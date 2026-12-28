@@ -170,9 +170,10 @@ test('#553 enters, nests, releases on exceptions, checks live token ownership, a
         $inner = wp_mem_roles_enter_owner_lock(1, $opts);
         $rowWhileHeld = $rows['wp_mem_roles_owner_lock_1'] ?? null;
 
-        // Verified write check succeeds only while the request still owns the live token.
+        // Verified write check succeeds only while the request still owns the live token (including bulk sentinel 0).
         wp_mem_roles_mark_verified_write(1, 42, true);
-        $verifiedWhileOwned = wp_mem_roles_has_verified_write(1, 42);
+        wp_mem_roles_mark_verified_write(1, 0, true);
+        $verifiedWhileOwned = wp_mem_roles_has_verified_write(1, 42) && wp_mem_roles_has_verified_write(1, 0);
 
         // Per-site isolation: site 2 can enter its own lock independently of site 1.
         $site2 = wp_mem_roles_enter_owner_lock(2, $opts);
@@ -186,8 +187,9 @@ test('#553 enters, nests, releases on exceptions, checks live token ownership, a
 
         wp_mem_roles_leave_owner_lock($outer);
         $rowAfterOuterRelease = $rows['wp_mem_roles_owner_lock_1'] ?? null;
-        $verifiedAfterRelease = wp_mem_roles_has_verified_write(1, 42);
+        $verifiedAfterRelease = wp_mem_roles_has_verified_write(1, 42) || wp_mem_roles_has_verified_write(1, 0);
         wp_mem_roles_mark_verified_write(1, 42, false);
+        wp_mem_roles_mark_verified_write(1, 0, false);
 
         // 2. Active lock held by another worker causes busy rejection without disturbing the row.
         $peerRow = ($now + 10) . ':' . str_repeat('b', 32);

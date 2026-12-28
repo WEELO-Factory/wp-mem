@@ -688,9 +688,10 @@ function wp_mem_roles_owner_lock_option_name( ?int $blog_id = null ): string {
  */
 function &wp_mem_roles_lock_state(): array {
 	static $state = array(
-		'verified'      => array(),
-		'profile_locks' => array(),
-		'blocked_meta'  => array(),
+		'verified'       => array(),
+		'profile_locks'  => array(),
+		'blocked_meta'   => array(),
+		'blocked_delete' => array(),
 	);
 	return $state;
 }
@@ -1538,6 +1539,10 @@ function wp_mem_roles_protect_last_owner_rest_dispatch( $dispatch_result, $reque
 							if ( function_exists( 'wp_cache_delete' ) ) {
 								wp_cache_delete( $target_id, 'user_meta' );
 							}
+							$restored = wp_mem_roles_refresh_user( $target_id, $site_id );
+							if ( $restored instanceof WP_User ) {
+								$restored->update_user_level_from_caps();
+							}
 						} finally {
 							wp_mem_roles_mark_verified_write( $site_id, $target_id, false );
 						}
@@ -1556,9 +1561,29 @@ function wp_mem_roles_protect_last_owner_rest_dispatch( $dispatch_result, $reque
 }
 
 /**
+ * Refresh cached user metadata and the global current user object after blocking
+ * an unauthorized or last-owner capability write/delete.
+ *
+ * @param int $user_id Target user ID.
+ * @param int $site_id Site ID.
+ * @return void
+ */
+function wp_mem_roles_reset_blocked_user_cache( int $user_id, int $site_id ): void {
+	if ( function_exists( 'clean_user_cache' ) ) {
+		clean_user_cache( $user_id );
+	}
+	if ( function_exists( 'wp_cache_delete' ) ) {
+		wp_cache_delete( $user_id, 'user_meta' );
+	}
+	if ( isset( $GLOBALS['current_user'] ) && $GLOBALS['current_user'] instanceof WP_User && (int) $GLOBALS['current_user']->ID === $user_id ) {
+		$GLOBALS['current_user']->for_site( $site_id );
+	}
+}
+
+/**
  * Low-level WordPress user_meta write barrier: serialize and enforce last-owner protection
- * for direct set_role(), wp_update_user(), bulk role changes, or update_user_meta() calls
- * that modify the current site's capabilities metadata.
+ * for direct set_role(), add_role(), remove_role(), wp_update_user(), bulk role changes,
+ * or update_user_meta() calls that modify the current site's capabilities metadata.
  *
  * @param null|bool $check      Existing short-circuit decision.
  * @param int       $object_id  Target user ID.
@@ -1576,53 +1601,64 @@ function wp_mem_roles_protect_last_owner_cap_meta_update( $check, int $object_id
 	}
 
 	global $wpdb;
-	$site_id = function_exists( 'get_current_blog_id' ) ? (int) get_current_blog_id() : 1;
-	$cap_key = isset( $wpdb ) && method_exists( $wpdb, 'get_blog_prefix' )
-		? $wpdb->get_blog_prefix( $site_id ) . 'capabilities'
+	$site_id   = function_exists( 'get_current_blog_id' ) ? (int) get_current_blog_id() : 1;
+	$prefix    = isset( $wpdb ) && method_exists( $wpdb, 'get_blog_prefix' )
+		? $wpdb->get_blog_prefix( $site_id )
 		: '';
-	if ( '' === $cap_key || $meta_key !== $cap_key ) {
+	$cap_key   = '' !== $prefix ? $prefix . 'capabilities' : '';
+	$level_key = '' !== $prefix ? $prefix . 'user_level' : '';
+	if ( '' === $cap_key ) {
+		return $check;
+	}
+
+	$state     = &wp_mem_roles_lock_state();
+	$block_key = max( 1, $site_id ) . ':' . $object_id;
+
+	// When a capabilities write was just blocked, also block WP_User::update_user_level_from_caps()
+	// so user_level stays aligned with the preserved database capabilities across set_role/add_role/remove_role/add_cap/remove_cap.
+	if ( $meta_key === $level_key ) {
+		if ( ! empty( $state['blocked_meta'][ $block_key ] ) ) {
+			unset( $state['blocked_meta'][ $block_key ] );
+			wp_mem_roles_reset_blocked_user_cache( $object_id, $site_id );
+			return false;
+		}
+		return $check;
+	}
+
+	if ( $meta_key !== $cap_key ) {
 		return $check;
 	}
 
 	if ( wp_mem_roles_has_verified_write( $site_id, $object_id ) ) {
+		unset( $state['blocked_meta'][ $block_key ] );
 		return $check;
 	}
 
 	$all_roles     = wp_mem_roles_all_role_definitions();
 	$will_be_owner = wp_mem_roles_caps_map_is_owner( $meta_value, $all_roles, wp_mem_roles_is_network_super_admin( $object_id ) );
 
-	$state  = &wp_mem_roles_lock_state();
 	$locked = wp_mem_roles_with_owner_lock(
 		$site_id,
-		static function ( $lock_handle ) use ( $object_id, $site_id, $meta_key, $meta_value, $prev_value, $will_be_owner, &$state ) {
+		static function ( $lock_handle ) use ( $object_id, $site_id, $meta_key, $meta_value, $prev_value, $will_be_owner, $block_key, &$state ) {
 			if ( ! $will_be_owner ) {
 				$target = wp_mem_roles_refresh_user( $object_id, $site_id );
 				if ( $target instanceof WP_User && wp_mem_roles_is_site_member( $object_id, $site_id ) && wp_mem_roles_is_effective_owner( $target ) ) {
 					$other_owners = array_diff( wp_mem_roles_site_owner_ids( $site_id, true ), array( $object_id ) );
 					if ( empty( $other_owners ) ) {
-						$state['blocked_meta'][ $object_id ] = true;
-						if ( function_exists( 'clean_user_cache' ) ) {
-							clean_user_cache( $object_id );
-						}
-						if ( function_exists( 'wp_cache_delete' ) ) {
-							wp_cache_delete( $object_id, 'user_meta' );
-						}
+						$state['blocked_meta'][ $block_key ] = true;
+						wp_mem_roles_reset_blocked_user_cache( $object_id, $site_id );
 						return false;
 					}
 				}
 			}
 
 			if ( ! wp_mem_roles_owner_lock_is_live( $lock_handle ) ) {
-				$state['blocked_meta'][ $object_id ] = true;
-				if ( function_exists( 'clean_user_cache' ) ) {
-					clean_user_cache( $object_id );
-				}
-				if ( function_exists( 'wp_cache_delete' ) ) {
-					wp_cache_delete( $object_id, 'user_meta' );
-				}
+				$state['blocked_meta'][ $block_key ] = true;
+				wp_mem_roles_reset_blocked_user_cache( $object_id, $site_id );
 				return false;
 			}
 
+			unset( $state['blocked_meta'][ $block_key ] );
 			wp_mem_roles_mark_verified_write( $site_id, $object_id, true );
 			try {
 				$slashed_value = function_exists( 'wp_slash' ) ? wp_slash( $meta_value ) : $meta_value;
@@ -1639,13 +1675,8 @@ function wp_mem_roles_protect_last_owner_cap_meta_update( $check, int $object_id
 	);
 
 	if ( is_wp_error( $locked ) ) {
-		$state['blocked_meta'][ $object_id ] = true;
-		if ( function_exists( 'clean_user_cache' ) ) {
-			clean_user_cache( $object_id );
-		}
-		if ( function_exists( 'wp_cache_delete' ) ) {
-			wp_cache_delete( $object_id, 'user_meta' );
-		}
+		$state['blocked_meta'][ $block_key ] = true;
+		wp_mem_roles_reset_blocked_user_cache( $object_id, $site_id );
 		return false;
 	}
 
@@ -1654,7 +1685,8 @@ function wp_mem_roles_protect_last_owner_cap_meta_update( $check, int $object_id
 
 /**
  * Low-level WordPress user_meta delete barrier: prevent deleting the last workspace owner's
- * site capabilities metadata under concurrent requests.
+ * site capabilities metadata (and accompanying user_level meta on multisite removal) under
+ * concurrent requests.
  *
  * @param null|bool $check      Existing short-circuit decision.
  * @param int       $object_id  Target user ID.
@@ -1672,21 +1704,45 @@ function wp_mem_roles_protect_last_owner_cap_meta_delete( $check, int $object_id
 	}
 
 	global $wpdb;
-	$site_id = function_exists( 'get_current_blog_id' ) ? (int) get_current_blog_id() : 1;
-	$cap_key = isset( $wpdb ) && method_exists( $wpdb, 'get_blog_prefix' )
-		? $wpdb->get_blog_prefix( $site_id ) . 'capabilities'
+	$site_id   = function_exists( 'get_current_blog_id' ) ? (int) get_current_blog_id() : 1;
+	$prefix    = isset( $wpdb ) && method_exists( $wpdb, 'get_blog_prefix' )
+		? $wpdb->get_blog_prefix( $site_id )
 		: '';
-	if ( '' === $cap_key || $meta_key !== $cap_key ) {
+	$cap_key   = '' !== $prefix ? $prefix . 'capabilities' : '';
+	$level_key = '' !== $prefix ? $prefix . 'user_level' : '';
+	if ( '' === $cap_key ) {
 		return $check;
 	}
 
-	if ( ! $delete_all && $object_id > 0 && wp_mem_roles_has_verified_write( $site_id, $object_id ) ) {
+	$state     = &wp_mem_roles_lock_state();
+	$block_key = max( 1, $site_id ) . ':' . max( 0, $object_id );
+
+	// On multisite, remove_user_from_blog() deletes site capabilities and then user_level.
+	// If the capabilities delete was blocked for this user, preserve user_level as well.
+	if ( $meta_key === $level_key ) {
+		if ( ! $delete_all && $object_id > 0 && ! empty( $state['blocked_delete'][ $block_key ] ) ) {
+			unset( $state['blocked_delete'][ $block_key ] );
+			wp_mem_roles_reset_blocked_user_cache( $object_id, $site_id );
+			return false;
+		}
+		return $check;
+	}
+
+	if ( $meta_key !== $cap_key ) {
+		return $check;
+	}
+
+	$verified_id = $delete_all ? 0 : $object_id;
+	if ( ( $delete_all || $object_id > 0 ) && wp_mem_roles_has_verified_write( $site_id, $verified_id ) ) {
+		if ( ! $delete_all ) {
+			unset( $state['blocked_delete'][ $block_key ] );
+		}
 		return $check;
 	}
 
 	$locked = wp_mem_roles_with_owner_lock(
 		$site_id,
-		static function ( $lock_handle ) use ( $object_id, $site_id, $meta_key, $meta_value, $delete_all ) {
+		static function ( $lock_handle ) use ( $object_id, $site_id, $meta_key, $meta_value, $delete_all, $verified_id, $block_key, &$state ) {
 			if ( $delete_all ) {
 				if ( ! empty( wp_mem_roles_site_owner_ids( $site_id, true ) ) ) {
 					return false;
@@ -1696,31 +1752,48 @@ function wp_mem_roles_protect_last_owner_cap_meta_delete( $check, int $object_id
 				if ( $target instanceof WP_User && wp_mem_roles_is_site_member( $object_id, $site_id ) && wp_mem_roles_is_effective_owner( $target ) ) {
 					$other_owners = array_diff( wp_mem_roles_site_owner_ids( $site_id, true ), array( $object_id ) );
 					if ( empty( $other_owners ) ) {
+						$state['blocked_delete'][ $block_key ] = true;
+						wp_mem_roles_reset_blocked_user_cache( $object_id, $site_id );
 						return false;
 					}
 				}
 			}
 
 			if ( ! wp_mem_roles_owner_lock_is_live( $lock_handle ) ) {
+				if ( ! $delete_all && $object_id > 0 ) {
+					$state['blocked_delete'][ $block_key ] = true;
+					wp_mem_roles_reset_blocked_user_cache( $object_id, $site_id );
+				}
 				return false;
 			}
 
-			wp_mem_roles_mark_verified_write( $site_id, $object_id, true );
+			if ( ! $delete_all && $object_id > 0 ) {
+				unset( $state['blocked_delete'][ $block_key ] );
+			}
+			wp_mem_roles_mark_verified_write( $site_id, $verified_id, true );
 			try {
 				$deleted = delete_metadata( 'user', $object_id, $meta_key, $meta_value, $delete_all );
 			} finally {
-				wp_mem_roles_mark_verified_write( $site_id, $object_id, false );
+				wp_mem_roles_mark_verified_write( $site_id, $verified_id, false );
 			}
 
 			return (bool) $deleted;
 		}
 	);
 
-	return is_wp_error( $locked ) ? false : (bool) $locked;
+	if ( is_wp_error( $locked ) ) {
+		if ( ! $delete_all && $object_id > 0 ) {
+			$state['blocked_delete'][ $block_key ] = true;
+			wp_mem_roles_reset_blocked_user_cache( $object_id, $site_id );
+		}
+		return false;
+	}
+
+	return (bool) $locked;
 }
 
 /**
- * Re-sync user_level and user caches when a direct WP_User::set_role() call was blocked
+ * Re-sync user_level and user caches when a direct WP_User role helper was blocked
  * by the low-level last-owner write barrier.
  *
  * @param int $user_id Target user ID.
@@ -1730,12 +1803,15 @@ function wp_mem_roles_restore_blocked_role_sync( int $user_id ): void {
 	if ( $user_id <= 0 ) {
 		return;
 	}
-	$state = &wp_mem_roles_lock_state();
-	if ( empty( $state['blocked_meta'][ $user_id ] ) ) {
+	$site_id   = function_exists( 'get_current_blog_id' ) ? (int) get_current_blog_id() : 1;
+	$block_key = max( 1, $site_id ) . ':' . $user_id;
+	$state     = &wp_mem_roles_lock_state();
+	if ( empty( $state['blocked_meta'][ $block_key ] ) ) {
 		return;
 	}
-	unset( $state['blocked_meta'][ $user_id ] );
-	$preserved = wp_mem_roles_refresh_user( $user_id );
+	unset( $state['blocked_meta'][ $block_key ] );
+	wp_mem_roles_reset_blocked_user_cache( $user_id, $site_id );
+	$preserved = wp_mem_roles_refresh_user( $user_id, $site_id );
 	if ( $preserved instanceof WP_User ) {
 		$preserved->update_user_level_from_caps();
 	}
@@ -2009,6 +2085,8 @@ if ( function_exists( 'add_action' ) ) {
 	add_action( 'user_profile_update_errors', 'wp_mem_roles_profile_lock_release_on_errors', PHP_INT_MAX, 3 );
 	add_action( 'profile_update', 'wp_mem_roles_profile_lock_end', 10, 1 );
 	add_action( 'set_user_role', 'wp_mem_roles_restore_blocked_role_sync', 1, 1 );
+	add_action( 'add_user_role', 'wp_mem_roles_restore_blocked_role_sync', 1, 1 );
+	add_action( 'remove_user_role', 'wp_mem_roles_restore_blocked_role_sync', 1, 1 );
 }
 
 if ( function_exists( 'add_filter' ) ) {

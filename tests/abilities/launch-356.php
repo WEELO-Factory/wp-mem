@@ -838,5 +838,20 @@ $recovered = mcp_call( 'change-member-role', array( 'userId' => 2, 'role' => 'ed
 mcp_assert( true === $recovered['changed'] && 1 === $recovered['ownerCount'], 'Expired owner lock lease is atomically recovered via CAS' );
 mcp_assert( array( 1 ) === wp_mem_roles_site_owner_ids( null, true ), 'User 1 remains sole owner after stale-lock recovery demotion' );
 
+// Blocked remove_role() and blocked capability meta deletes preserve user_level and current_user state.
+$sole_owner = new WP_User( 1 );
+$sole_owner->remove_role( 'administrator' );
+$after_remove_role = wp_mem_roles_refresh_user( 1 );
+mcp_assert( $after_remove_role instanceof WP_User && in_array( 'administrator', (array) $after_remove_role->roles, true ), 'Blocked remove_role() on sole owner keeps administrator role' );
+mcp_assert( 10 === (int) get_user_meta( 1, $wpdb->get_blog_prefix() . 'user_level', true ), 'Blocked remove_role() on sole owner preserves user_level 10' );
+mcp_assert( in_array( 'administrator', (array) wp_get_current_user()->roles, true ), 'Blocked role write refreshes global current_user roles' );
+
+$cap_meta_key   = $wpdb->get_blog_prefix() . 'capabilities';
+$level_meta_key = $wpdb->get_blog_prefix() . 'user_level';
+mcp_assert( false === delete_user_meta( 1, $cap_meta_key ), 'Direct capability meta delete is blocked for sole owner' );
+mcp_assert( false === delete_user_meta( 1, $level_meta_key ), 'Follow-up user_level meta delete is also blocked after rejected capability delete' );
+mcp_assert( 10 === (int) get_user_meta( 1, $level_meta_key, true ), 'Sole owner user_level remains 10 after blocked capability+level deletion sequence' );
+mcp_assert( false === delete_metadata( 'user', 0, $cap_meta_key, '', true ), 'Bulk delete_metadata on capabilities is blocked while owners exist' );
+
 wp_set_current_user( 1 );
 mcp_feature( 356 );
