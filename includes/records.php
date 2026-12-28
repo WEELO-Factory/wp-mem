@@ -41,13 +41,268 @@ function wp_mem_record_public_comments( $query ) {
 	}
 }
 
+/**
+ * Track in-request suppression depth for wp_mem_record_saved() per record ID so
+ * REST record updates and rollbacks that already claim or restore _wp_mem_record_rev
+ * atomically do not double-bump the revision inside wp_update_post().
+ *
+ * @param int       $record_id Record post ID.
+ * @param bool|null $suppress  True to increment, false to decrement, null to query.
+ * @return bool True when the save_post_wp_mem_record hook is currently suppressed.
+ */
+function wp_mem_record_saved_hook_suppressed( $record_id, $suppress = null ) {
+	static $depth = array();
+
+	$id = (int) $record_id;
+	if ( $id <= 0 ) {
+		return false;
+	}
+
+	if ( true === $suppress ) {
+		$depth[ $id ] = ( $depth[ $id ] ?? 0 ) + 1;
+		return true;
+	}
+
+	if ( false === $suppress ) {
+		if ( ! empty( $depth[ $id ] ) ) {
+			--$depth[ $id ];
+			if ( $depth[ $id ] <= 0 ) {
+				unset( $depth[ $id ] );
+			}
+		}
+		return ! empty( $depth[ $id ] );
+	}
+
+	return ! empty( $depth[ $id ] );
+}
+
+/**
+ * Read a record's current monotonic revision, optionally bypassing the object cache.
+ *
+ * @param int  $record_id Record post ID.
+ * @param bool $fresh     Whether to read directly from storage.
+ * @return int Revision number (>= 1).
+ */
+function wp_mem_record_get_revision( $record_id, $fresh = false ) {
+	global $wpdb;
+
+	$id = (int) $record_id;
+	if ( $id <= 0 ) {
+		return 1;
+	}
+
+	if ( $fresh ) {
+		if ( function_exists( 'wp_cache_delete' ) ) {
+			wp_cache_delete( $id, 'post_meta' );
+		}
+		if ( is_object( $wpdb ) && ! empty( $wpdb->postmeta ) && method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'get_var' ) ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Fresh revision read for compare-and-swap.
+			$raw = $wpdb->get_var(
+				$wpdb->prepare(
+					"SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s ORDER BY meta_id ASC LIMIT 1",
+					$id,
+					'_wp_mem_record_rev'
+				)
+			);
+			return max( 1, (int) $raw );
+		}
+	}
+
+	return max( 1, (int) get_post_meta( $id, '_wp_mem_record_rev', true ) );
+}
+
+/**
+ * Atomically compare-and-swap a record's `_wp_mem_record_rev` post meta.
+ *
+ * WordPress core's `update_post_meta()` reads and unconditionally overwrites without
+ * conditional matching, and `wp_postmeta` has no unique index on `(post_id, meta_key)`.
+ * This helper executes a conditional SQL `UPDATE ... WHERE meta_value = %s` for existing
+ * rows, and serializes one-time initialization from implicit revision 1 via `wp_options`'s
+ * `UNIQUE (option_name)` index so strictly one concurrent writer succeeds in both MySQL
+ * and SQLite.
+ *
+ * @param int $record_id    Record post ID.
+ * @param int $expected_rev Expected current revision (>= 1).
+ * @param int $next_rev     Target revision (>= 1, distinct from expected).
+ * @return bool True if the transition succeeded, false on conflict or storage error.
+ */
+function wp_mem_record_compare_and_swap_revision( $record_id, $expected_rev, $next_rev ) {
+	global $wpdb;
+
+	$id       = (int) $record_id;
+	$expected = (int) $expected_rev;
+	$next     = (int) $next_rev;
+	if ( $id <= 0 || $expected < 1 || $next < 1 || $expected === $next ) {
+		return false;
+	}
+
+	$use_db = is_object( $wpdb )
+		&& ! empty( $wpdb->postmeta )
+		&& method_exists( $wpdb, 'prepare' )
+		&& method_exists( $wpdb, 'query' );
+
+	if ( ! $use_db ) {
+		if ( wp_mem_record_get_revision( $id, true ) !== $expected ) {
+			return false;
+		}
+		return false !== update_post_meta( $id, '_wp_mem_record_rev', $next );
+	}
+
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic revision compare-and-swap; core update_post_meta() is non-atomic.
+	$updated = $wpdb->query(
+		$wpdb->prepare(
+			"UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE post_id = %d AND meta_key = %s AND meta_value = %s",
+			(string) $next,
+			$id,
+			'_wp_mem_record_rev',
+			(string) $expected
+		)
+	);
+
+	if ( false === $updated ) {
+		return false;
+	}
+
+	if ( (int) $updated >= 1 ) {
+		if ( function_exists( 'wp_cache_delete' ) ) {
+			wp_cache_delete( $id, 'post_meta' );
+		}
+		return true;
+	}
+
+	// Legacy or migrated records may lack a `_wp_mem_record_rev` row while reporting implicit revision 1.
+	if ( 1 !== $expected || ! method_exists( $wpdb, 'get_var' ) ) {
+		if ( function_exists( 'wp_cache_delete' ) ) {
+			wp_cache_delete( $id, 'post_meta' );
+		}
+		return false;
+	}
+
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Inspect whether revision row is absent before atomic initialization.
+	$existing = $wpdb->get_var(
+		$wpdb->prepare(
+			"SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s ORDER BY meta_id ASC LIMIT 1",
+			$id,
+			'_wp_mem_record_rev'
+		)
+	);
+	if ( null !== $existing && '' !== (string) $existing && '0' !== (string) $existing ) {
+		if ( function_exists( 'wp_cache_delete' ) ) {
+			wp_cache_delete( $id, 'post_meta' );
+		}
+		return false;
+	}
+
+	if ( empty( $wpdb->options ) || ! method_exists( $wpdb, 'insert' ) ) {
+		return false;
+	}
+
+	$init_option = 'wp_mem_rev_init_' . $id;
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic UNIQUE(option_name) claim for one-time revision row creation.
+	$claimed = $wpdb->query(
+		$wpdb->prepare(
+			"INSERT IGNORE INTO {$wpdb->options} ( option_name, option_value, autoload ) VALUES ( %s, %s, %s )",
+			$init_option,
+			(string) $next,
+			'off'
+		)
+	);
+	if ( function_exists( 'wp_cache_delete' ) ) {
+		wp_cache_delete( $init_option, 'options' );
+		wp_cache_delete( 'notoptions', 'options' );
+	}
+	if ( 1 !== (int) $claimed ) {
+		if ( function_exists( 'wp_cache_delete' ) ) {
+			wp_cache_delete( $id, 'post_meta' );
+		}
+		return false;
+	}
+
+	$ok = false;
+	try {
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Re-check revision row under atomic init claim.
+		$recheck = $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s ORDER BY meta_id ASC LIMIT 1",
+				$id,
+				'_wp_mem_record_rev'
+			)
+		);
+		if ( null === $recheck ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- Single serialized insert of initial revision row.
+			$inserted = $wpdb->insert(
+				$wpdb->postmeta,
+				array(
+					'post_id'    => $id,
+					'meta_key'   => '_wp_mem_record_rev',
+					'meta_value' => (string) $next,
+				),
+				array( '%d', '%s', '%s' )
+			);
+			$ok = ( 1 === (int) $inserted );
+		} elseif ( '' === (string) $recheck || '0' === (string) $recheck ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Promote empty/zero revision meta to target revision.
+			$reupdated = $wpdb->query(
+				$wpdb->prepare(
+					"UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE post_id = %d AND meta_key = %s AND meta_value = %s",
+					(string) $next,
+					$id,
+					'_wp_mem_record_rev',
+					(string) $recheck
+				)
+			);
+			$ok = ( false !== $reupdated && (int) $reupdated >= 1 );
+		}
+	} finally {
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Release one-time revision initialization claim.
+		$wpdb->query(
+			$wpdb->prepare(
+				"DELETE FROM {$wpdb->options} WHERE option_name = %s",
+				$init_option
+			)
+		);
+		if ( function_exists( 'wp_cache_delete' ) ) {
+			wp_cache_delete( $init_option, 'options' );
+			wp_cache_delete( 'notoptions', 'options' );
+			wp_cache_delete( $id, 'post_meta' );
+		}
+	}
+
+	return $ok;
+}
+
+/**
+ * Atomically increment a record's monotonic revision using compare-and-swap retries.
+ *
+ * @param int $record_id Record post ID.
+ * @return int|false The new revision number on success, or false on failure.
+ */
+function wp_mem_record_increment_revision( $record_id ) {
+	$id = (int) $record_id;
+	if ( $id <= 0 ) {
+		return false;
+	}
+
+	for ( $attempt = 0; $attempt < 8; $attempt++ ) {
+		$current = wp_mem_record_get_revision( $id, true );
+		$next    = $current + 1;
+		if ( wp_mem_record_compare_and_swap_revision( $id, $current, $next ) ) {
+			return $next;
+		}
+	}
+
+	return false;
+}
+
 /** Invalidate open property editors when Gutenberg saves a title or body. */
 function wp_mem_record_saved( $id, $post, $update ) {
 	if ( ! $update || ( defined( 'DOING_AUTOSAVE' ) && DOING_AUTOSAVE ) ) {
 		return;
 	}
-	$revision = max( 1, (int) get_post_meta( $id, '_wp_mem_record_rev', true ) );
-	update_post_meta( $id, '_wp_mem_record_rev', $revision + 1 );
+	if ( wp_mem_record_saved_hook_suppressed( (int) $id ) ) {
+		return;
+	}
+	wp_mem_record_increment_revision( (int) $id );
 	update_post_meta( $id, '_wp_mem_last_editor', get_current_user_id() );
 	update_post_meta( $id, '_wp_mem_modified_at', current_time( 'mysql', true ) );
 }

@@ -1,0 +1,504 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const recordsPhp = fileURLToPath(new URL('../includes/records.php', import.meta.url));
+const databasesPhp = fileURLToPath(new URL('../includes/databases.php', import.meta.url));
+
+function runPhp(body) {
+    const prelude = `
+define( 'ABSPATH', '/tmp/' );
+define( 'WP_MEM_URL', 'https://example.test/wp-content/plugins/wp-mem/' );
+define( 'WP_MEM_VERSION', '0.0.18' );
+
+$GLOBALS['actions'] = array();
+$GLOBALS['filters'] = array();
+$GLOBALS['posts'] = array();
+$GLOBALS['meta'] = array();
+$GLOBALS['options'] = array();
+$GLOBALS['next_post_id'] = 100;
+$GLOBALS['current_user_id'] = 1;
+$GLOBALS['editable_posts'] = array();
+$GLOBALS['readable_posts'] = array();
+$GLOBALS['fail_update_post'] = false;
+$GLOBALS['fail_meta_writes'] = array();
+$GLOBALS['on_post_saved'] = null;
+$GLOBALS['on_before_cas'] = null;
+$GLOBALS['on_meta_write'] = null;
+
+function add_action( $tag, $cb, $p = 10, $args = 1 ) { $GLOBALS['actions'][$tag][] = $cb; }
+function add_filter( $tag, $cb, $p = 10, $args = 1 ) { $GLOBALS['filters'][$tag][] = $cb; }
+function has_filter( $tag, $cb = false ) { return false; }
+function remove_filter( $tag, $cb ) {}
+function __( $s ) { return $s; }
+function sanitize_text_field( $s ) { return trim( (string) $s ); }
+function sanitize_key( $s ) { return strtolower( preg_replace( '/[^a-z0-9_\\-]/', '', (string) $s ) ); }
+function wp_slash( $v ) { return $v; }
+function wp_unslash( $v ) { return $v; }
+function wp_kses_post( $s ) { return (string) $s; }
+function current_time( $type, $gmt = 0 ) { return '2026-12-28 01:00:00'; }
+function get_current_user_id() { return (int) $GLOBALS['current_user_id']; }
+function is_user_logged_in() { return $GLOBALS['current_user_id'] > 0; }
+function current_user_can( $cap, $id = 0 ) {
+    if ( 'read' === $cap || 'publish_pages' === $cap ) return true;
+    if ( 'edit_post' === $cap ) return ! empty( $GLOBALS['editable_posts'][(int) $id] );
+    if ( 'read_post' === $cap ) return ! empty( $GLOBALS['readable_posts'][(int) $id] ) || ! empty( $GLOBALS['editable_posts'][(int) $id] );
+    return false;
+}
+function user_can( $user_id, $cap, $id = 0 ) { return current_user_can( $cap, $id ); }
+function get_userdata( $id ) { return (object) array( 'ID' => (int) $id, 'display_name' => 'User ' . (int) $id ); }
+function get_users( $args = array() ) { return array( get_userdata( 1 ) ); }
+function maybe_serialize( $data ) { return ( is_array( $data ) || is_object( $data ) ) ? serialize( $data ) : $data; }
+function wp_cache_delete( $key, $group = '' ) {}
+function clean_post_cache( $id ) {}
+function rest_ensure_response( $data ) { return new WP_REST_Response( $data, 200 ); }
+function wp_mem_entry_workspace_url() { return 'https://example.test/'; }
+function wp_mem_schema_version( $id ) { return 1; }
+function wp_strip_all_tags( $s ) { return strip_tags( (string) $s ); }
+
+class WP_Post {
+    public $ID;
+    public $post_type;
+    public $post_status;
+    public $post_title;
+    public $post_content;
+    public $post_author;
+    public $post_date;
+    public $post_date_gmt;
+    public $post_modified;
+    public $post_modified_gmt;
+    public $post_password = '';
+    public $post_name = '';
+    public function __construct( array $a ) {
+        foreach ( $a as $k => $v ) { $this->$k = $v; }
+    }
+}
+
+class WP_Error {
+    public $code;
+    public $message;
+    public $data;
+    public function __construct( $code, $message = '', $data = array() ) {
+        $this->code = $code;
+        $this->message = $message;
+        $this->data = $data;
+    }
+    public function get_error_code() { return $this->code; }
+    public function get_error_message() { return $this->message; }
+    public function get_error_data() { return $this->data; }
+}
+function is_wp_error( $thing ) { return $thing instanceof WP_Error; }
+
+class WP_REST_Response {
+    public $data;
+    public $status;
+    public function __construct( $data, $status = 200 ) { $this->data = $data; $this->status = $status; }
+    public function get_status() { return $this->status; }
+    public function get_data() { return $this->data; }
+}
+
+class WP_REST_Request {
+    private $params;
+    private $json;
+    public function __construct( array $params = array(), array $json = array() ) {
+        $this->params = $params;
+        $this->json = $json;
+    }
+    public function get_url_params() { return $this->params; }
+    public function get_param( $key ) { return $this->params[$key] ?? ( $this->json[$key] ?? null ); }
+    public function get_params() { return array_merge( $this->params, $this->json ); }
+    public function get_json_params() { return $this->json; }
+}
+
+class Fake_WPDB {
+    public $postmeta = 'wp_postmeta';
+    public $options = 'wp_options';
+    public function prepare( $sql, ...$args ) {
+        if ( 1 === count( $args ) && is_array( $args[0] ) ) $args = $args[0];
+        return array( 'sql' => $sql, 'args' => $args );
+    }
+    public function get_var( $prepared ) {
+        $sql = $prepared['sql'];
+        $args = $prepared['args'];
+        if ( str_contains( $sql, 'FROM wp_postmeta' ) ) {
+            $post_id = (int) $args[0];
+            $key = (string) $args[1];
+            return array_key_exists( $key, $GLOBALS['meta'][$post_id] ?? array() ) ? (string) $GLOBALS['meta'][$post_id][$key] : null;
+        }
+        return null;
+    }
+    public function query( $prepared ) {
+        $sql = $prepared['sql'];
+        $args = $prepared['args'];
+        if ( str_contains( $sql, 'UPDATE wp_postmeta SET meta_value' ) ) {
+            $next = (string) $args[0];
+            $post_id = (int) $args[1];
+            $key = (string) $args[2];
+            $expected = (string) $args[3];
+            if ( is_callable( $GLOBALS['on_before_cas'] ) ) {
+                $cb = $GLOBALS['on_before_cas'];
+                $cb( $post_id, $expected, $next );
+            }
+            if ( ! array_key_exists( $key, $GLOBALS['meta'][$post_id] ?? array() ) ) return 0;
+            if ( (string) $GLOBALS['meta'][$post_id][$key] !== $expected ) return 0;
+            $GLOBALS['meta'][$post_id][$key] = $next;
+            return 1;
+        }
+        if ( str_contains( $sql, 'INSERT IGNORE INTO wp_options' ) ) {
+            $name = (string) $args[0];
+            if ( isset( $GLOBALS['options'][$name] ) ) return 0;
+            $GLOBALS['options'][$name] = (string) $args[1];
+            return 1;
+        }
+        if ( str_contains( $sql, 'DELETE FROM wp_options' ) ) {
+            $name = (string) $args[0];
+            unset( $GLOBALS['options'][$name] );
+            return 1;
+        }
+        return 0;
+    }
+    public function insert( $table, $data ) {
+        if ( 'wp_postmeta' === $table ) {
+            $GLOBALS['meta'][(int) $data['post_id']][(string) $data['meta_key']] = (string) $data['meta_value'];
+            return 1;
+        }
+        return 0;
+    }
+}
+$GLOBALS['wpdb'] = new Fake_WPDB();
+
+function get_post( $id ) { return $GLOBALS['posts'][(int) $id] ?? null; }
+function get_post_type( $id ) { $p = get_post( $id ); return $p ? $p->post_type : false; }
+function metadata_exists( $type, $id, $key ) { return array_key_exists( $key, $GLOBALS['meta'][(int) $id] ?? array() ); }
+function get_post_meta( $id, $key, $single = false ) {
+    if ( ! metadata_exists( 'post', $id, $key ) ) return $single ? '' : array();
+    $v = $GLOBALS['meta'][(int) $id][$key];
+    return $single ? $v : array( $v );
+}
+function update_post_meta( $id, $key, $value ) {
+    $id = (int) $id;
+    if ( is_callable( $GLOBALS['on_meta_write'] ) ) {
+        $cb = $GLOBALS['on_meta_write'];
+        $cb( $id, $key, $value );
+    }
+    if ( ! empty( $GLOBALS['fail_meta_writes']["$id:$key"] ) ) return false;
+    if ( metadata_exists( 'post', $id, $key ) && maybe_serialize( $GLOBALS['meta'][$id][$key] ) === maybe_serialize( $value ) ) {
+        return false;
+    }
+    $GLOBALS['meta'][$id][$key] = $value;
+    return true;
+}
+function delete_post_meta( $id, $key ) { unset( $GLOBALS['meta'][(int) $id][$key] ); return true; }
+function wp_insert_post( $arr, $wp_error = false ) {
+    $id = $GLOBALS['next_post_id']++;
+    $post = new WP_Post( array(
+        'ID' => $id,
+        'post_type' => $arr['post_type'] ?? 'wp_mem_record',
+        'post_status' => $arr['post_status'] ?? 'publish',
+        'post_title' => $arr['post_title'] ?? '',
+        'post_content' => $arr['post_content'] ?? '',
+        'post_author' => (int) ( $arr['post_author'] ?? 1 ),
+        'post_date' => '2026-12-28 00:00:00',
+        'post_date_gmt' => '2026-12-28 00:00:00',
+        'post_modified' => '2026-12-28 00:00:00',
+        'post_modified_gmt' => '2026-12-28 00:00:00',
+    ) );
+    $GLOBALS['posts'][$id] = $post;
+    $GLOBALS['readable_posts'][$id] = true;
+    $GLOBALS['editable_posts'][$id] = true;
+    if ( is_callable( $GLOBALS['on_post_saved'] ) ) {
+        $cb = $GLOBALS['on_post_saved'];
+        $cb( $id, $post, false );
+    }
+    return $id;
+}
+function wp_update_post( $arr, $wp_error = false ) {
+    if ( $GLOBALS['fail_update_post'] ) {
+        return new WP_Error( 'empty_content', 'Simulated post update failure.', array( 'status' => 500 ) );
+    }
+    $id = (int) $arr['ID'];
+    $post = $GLOBALS['posts'][$id] ?? null;
+    if ( ! $post ) return new WP_Error( 'not_found', 'Missing post', array( 'status' => 404 ) );
+    foreach ( array( 'post_title', 'post_content', 'post_author', 'post_date', 'post_date_gmt' ) as $k ) {
+        if ( array_key_exists( $k, $arr ) ) $post->$k = $arr[$k];
+    }
+    wp_mem_record_saved( $id, $post, true );
+    if ( is_callable( $GLOBALS['on_post_saved'] ) ) {
+        $cb = $GLOBALS['on_post_saved'];
+        $cb( $id, $post, true );
+    }
+    return $id;
+}
+function wp_delete_post( $id, $force = false ) {
+    $id = (int) $id;
+    unset( $GLOBALS['posts'][$id], $GLOBALS['meta'][$id] );
+    return true;
+}
+
+require_once ${JSON.stringify(recordsPhp)};
+require_once ${JSON.stringify(databasesPhp)};
+
+function seed_db( $id, $title, $schema ) {
+    $GLOBALS['posts'][$id] = new WP_Post( array(
+        'ID' => $id,
+        'post_type' => 'wp_mem_db',
+        'post_status' => 'publish',
+        'post_title' => $title,
+        'post_content' => '',
+        'post_author' => 1,
+        'post_date' => '2026-12-28 00:00:00',
+        'post_date_gmt' => '2026-12-28 00:00:00',
+        'post_modified' => '2026-12-28 00:00:00',
+        'post_modified_gmt' => '2026-12-28 00:00:00',
+    ) );
+    $GLOBALS['meta'][$id]['_wp_mem_db_schema'] = $schema;
+    $GLOBALS['readable_posts'][$id] = true;
+    $GLOBALS['editable_posts'][$id] = true;
+}
+
+function seed_record( $id, $db_id, $title, $fields = array(), $rev = 1 ) {
+    $GLOBALS['posts'][$id] = new WP_Post( array(
+        'ID' => $id,
+        'post_type' => 'wp_mem_record',
+        'post_status' => 'publish',
+        'post_title' => $title,
+        'post_content' => '',
+        'post_author' => 1,
+        'post_date' => '2026-12-28 00:00:00',
+        'post_date_gmt' => '2026-12-28 00:00:00',
+        'post_modified' => '2026-12-28 00:00:00',
+        'post_modified_gmt' => '2026-12-28 00:00:00',
+    ) );
+    $GLOBALS['meta'][$id]['_wp_mem_db'] = $db_id;
+    $GLOBALS['meta'][$id]['_wp_mem_fields'] = $fields;
+    if ( null !== $rev ) {
+        $GLOBALS['meta'][$id]['_wp_mem_record_rev'] = (string) $rev;
+    }
+    $GLOBALS['readable_posts'][$id] = true;
+    $GLOBALS['editable_posts'][$id] = true;
+}
+`;
+    const out = execFileSync('php', ['-r', prelude + '\n' + body], { encoding: 'utf8' });
+    return JSON.parse(out);
+}
+
+test('#575 revision compare-and-swap allows strictly one winner, initializes legacy rows once, and suppresses double bumps', () => {
+    const result = runPhp(`
+seed_db( 10, 'Tasks', array( array( 'id' => 'notes', 'name' => 'Notes', 'type' => 'text', 'options' => array(), 'default' => '' ) ) );
+seed_record( 20, 10, 'Legacy item', array( 'notes' => 'start' ), null );
+
+$first_legacy  = wp_mem_record_compare_and_swap_revision( 20, 1, 2 );
+$second_legacy = wp_mem_record_compare_and_swap_revision( 20, 1, 2 );
+$after_legacy  = wp_mem_record_get_revision( 20, true );
+$leftover_opt  = isset( $GLOBALS['options']['wp_mem_rev_init_20'] );
+
+// Simulate one concurrent CAS race during increment_revision().
+$raced = false;
+$GLOBALS['on_before_cas'] = function ( $post_id, $expected ) use ( &$raced ) {
+    if ( ! $raced && 20 === $post_id && '2' === $expected ) {
+        $raced = true;
+        $GLOBALS['meta'][20]['_wp_mem_record_rev'] = '3';
+    }
+};
+$bumped = wp_mem_record_increment_revision( 20 );
+$GLOBALS['on_before_cas'] = null;
+
+// Verify suppression prevents double bump inside wp_update_post().
+wp_mem_record_saved_hook_suppressed( 20, true );
+wp_mem_record_saved( 20, get_post( 20 ), true );
+$rev_while_suppressed = wp_mem_record_get_revision( 20, true );
+wp_mem_record_saved_hook_suppressed( 20, false );
+wp_mem_record_saved( 20, get_post( 20 ), true );
+$rev_after_unsuppressed = wp_mem_record_get_revision( 20, true );
+
+echo json_encode( compact(
+    'first_legacy', 'second_legacy', 'after_legacy', 'leftover_opt',
+    'bumped', 'rev_while_suppressed', 'rev_after_unsuppressed'
+) );
+`);
+    assert.deepEqual(result, {
+        first_legacy: true,
+        second_legacy: false,
+        after_legacy: 2,
+        leftover_opt: false,
+        bumped: 4,
+        rev_while_suppressed: 4,
+        rev_after_unsuppressed: 5,
+    });
+});
+
+test('#573 create-record rolls back the new post and any synced target when reciprocal sync fails', () => {
+    const result = runPhp(`
+seed_db( 10, 'DB A', array(
+    array( 'id' => 'rel_b', 'name' => 'Rel B', 'type' => 'relation', 'targetDb' => 11, 'reciprocalFieldId' => 'back_a', 'options' => array(), 'default' => array() ),
+) );
+seed_db( 11, 'DB B', array(
+    array( 'id' => 'back_a', 'name' => 'Back A', 'type' => 'relation', 'targetDb' => 10, 'reciprocalFieldId' => 'rel_b', 'options' => array(), 'default' => array() ),
+) );
+seed_record( 30, 11, 'Target B1', array( 'back_a' => array() ), 2 );
+seed_record( 31, 11, 'Target B2', array( 'back_a' => array() ), 4 );
+
+// Case 1: permission on B1 is revoked after pre-check and before reciprocal sync.
+$GLOBALS['on_post_saved'] = function () {
+    $GLOBALS['editable_posts'][30] = false;
+};
+$res_perm = wp_mem_databases_rest_create_record( new WP_REST_Request(
+    array( 'id' => 10 ),
+    array( 'title' => 'Orphan candidate', 'fields' => array( 'rel_b' => array( 30 ) ) )
+) );
+$GLOBALS['on_post_saved'] = null;
+$GLOBALS['editable_posts'][30] = true;
+$orphan_after_perm = isset( $GLOBALS['posts'][100] );
+
+// Case 2: B1 succeeds, B2 meta write fails -> B1 must roll back (fields & rev) and new post must be deleted.
+$GLOBALS['fail_meta_writes']['31:_wp_mem_fields'] = true;
+$res_fail = wp_mem_databases_rest_create_record( new WP_REST_Request(
+    array( 'id' => 10 ),
+    array( 'title' => 'Partial sync candidate', 'fields' => array( 'rel_b' => array( 30, 31 ) ) )
+) );
+unset( $GLOBALS['fail_meta_writes']['31:_wp_mem_fields'] );
+$orphan_after_fail = isset( $GLOBALS['posts'][101] );
+$b1_fields_after_fail = get_post_meta( 30, '_wp_mem_fields', true );
+$b1_rev_after_fail = wp_mem_record_get_revision( 30, true );
+$b2_fields_after_fail = get_post_meta( 31, '_wp_mem_fields', true );
+
+// Case 3: positive create links both ends and returns 201.
+$res_ok = wp_mem_databases_rest_create_record( new WP_REST_Request(
+    array( 'id' => 10 ),
+    array( 'title' => 'Valid linked record', 'fields' => array( 'rel_b' => array( 30 ) ) )
+) );
+$created_id = $res_ok->get_data()['record']['id'];
+$b1_fields_after_ok = get_post_meta( 30, '_wp_mem_fields', true );
+
+echo json_encode( array(
+    'perm_code' => is_wp_error( $res_perm ) ? $res_perm->get_error_code() : null,
+    'perm_status' => is_wp_error( $res_perm ) ? $res_perm->get_error_data()['status'] : $res_perm->get_status(),
+    'orphan_after_perm' => $orphan_after_perm,
+    'fail_code' => is_wp_error( $res_fail ) ? $res_fail->get_error_code() : null,
+    'fail_status' => is_wp_error( $res_fail ) ? $res_fail->get_error_data()['status'] : $res_fail->get_status(),
+    'orphan_after_fail' => $orphan_after_fail,
+    'b1_fields_after_fail' => $b1_fields_after_fail,
+    'b1_rev_after_fail' => $b1_rev_after_fail,
+    'b2_fields_after_fail' => $b2_fields_after_fail,
+    'ok_status' => $res_ok->get_status(),
+    'created_id' => $created_id,
+    'b1_fields_after_ok' => $b1_fields_after_ok,
+) );
+`);
+    assert.deepEqual(result, {
+        perm_code: 'wp_mem_reciprocal_forbidden',
+        perm_status: 403,
+        orphan_after_perm: false,
+        fail_code: 'wp_mem_reciprocal_sync_failed',
+        fail_status: 500,
+        orphan_after_fail: false,
+        b1_fields_after_fail: { back_a: [] },
+        b1_rev_after_fail: 2,
+        b2_fields_after_fail: { back_a: [] },
+        ok_status: 201,
+        created_id: 102,
+        b1_fields_after_ok: { back_a: [102] },
+    });
+});
+
+test('#574 and #575 update-record preserves reciprocal links on failure and enforces CAS on overlapping revisions', () => {
+    const result = runPhp(`
+seed_db( 10, 'DB A', array(
+    array( 'id' => 'notes', 'name' => 'Notes', 'type' => 'text', 'options' => array(), 'default' => '' ),
+    array( 'id' => 'rel_b', 'name' => 'Rel B', 'type' => 'relation', 'targetDb' => 11, 'reciprocalFieldId' => 'back_a', 'options' => array(), 'default' => array() ),
+) );
+seed_db( 11, 'DB B', array(
+    array( 'id' => 'back_a', 'name' => 'Back A', 'type' => 'relation', 'targetDb' => 10, 'reciprocalFieldId' => 'rel_b', 'options' => array(), 'default' => array() ),
+) );
+seed_record( 40, 10, 'Source A', array( 'notes' => 'orig', 'rel_b' => array( 50 ) ), 3 );
+seed_record( 50, 11, 'Target B', array( 'back_a' => array( 40 ) ), 5 );
+
+// #574 Case 1: wp_update_post fails -> target B is never modified and source revision rolls back to 3.
+$GLOBALS['fail_update_post'] = true;
+$res_post_fail = wp_mem_databases_rest_update_record( new WP_REST_Request(
+    array( 'id' => 10, 'recordId' => 40 ),
+    array( 'revision' => 3, 'title' => 'Should fail', 'fields' => array( 'rel_b' => array() ) )
+) );
+$GLOBALS['fail_update_post'] = false;
+$after_post_fail = array(
+    'status' => is_wp_error( $res_post_fail ) ? $res_post_fail->get_error_data()['status'] : 200,
+    'a_title' => get_post( 40 )->post_title,
+    'a_rev' => wp_mem_record_get_revision( 40, true ),
+    'a_rel_b' => get_post_meta( 40, '_wp_mem_fields', true )['rel_b'],
+    'b_back_a' => get_post_meta( 50, '_wp_mem_fields', true )['back_a'],
+    'b_rev' => wp_mem_record_get_revision( 50, true ),
+);
+
+// #574 Case 2: source post + fields succeed, then reciprocal sync fails -> source rolls back completely.
+$GLOBALS['fail_meta_writes']['50:_wp_mem_fields'] = true;
+$res_sync_fail = wp_mem_databases_rest_update_record( new WP_REST_Request(
+    array( 'id' => 10, 'recordId' => 40 ),
+    array( 'revision' => 3, 'title' => 'Should roll back', 'fields' => array( 'notes' => 'rolled', 'rel_b' => array() ) )
+) );
+unset( $GLOBALS['fail_meta_writes']['50:_wp_mem_fields'] );
+$after_sync_fail = array(
+    'code' => is_wp_error( $res_sync_fail ) ? $res_sync_fail->get_error_code() : null,
+    'a_title' => get_post( 40 )->post_title,
+    'a_rev' => wp_mem_record_get_revision( 40, true ),
+    'a_fields' => get_post_meta( 40, '_wp_mem_fields', true ),
+    'b_back_a' => get_post_meta( 50, '_wp_mem_fields', true )['back_a'],
+    'b_rev' => wp_mem_record_get_revision( 50, true ),
+);
+
+// #575 Case 3: Concurrent PATCH wins CAS just before request A attempts CAS -> A fails with 409 and does not overwrite B.
+$raced_patch = false;
+$res_concurrent_winner = null;
+$GLOBALS['on_before_cas'] = function ( $post_id, $expected ) use ( &$raced_patch, &$res_concurrent_winner ) {
+    if ( ! $raced_patch && 40 === $post_id && '3' === $expected ) {
+        $raced_patch = true;
+        $res_concurrent_winner = wp_mem_databases_rest_update_record( new WP_REST_Request(
+            array( 'id' => 10, 'recordId' => 40 ),
+            array( 'revision' => 3, 'title' => 'Winner title', 'fields' => array( 'notes' => 'winner' ) )
+        ) );
+    }
+};
+$res_concurrent_loser = wp_mem_databases_rest_update_record( new WP_REST_Request(
+    array( 'id' => 10, 'recordId' => 40 ),
+    array( 'revision' => 3, 'title' => 'Loser title', 'fields' => array( 'notes' => 'loser' ) )
+) );
+$GLOBALS['on_before_cas'] = null;
+
+$after_race = array(
+    'winner_status' => is_wp_error( $res_concurrent_winner ) ? $res_concurrent_winner->get_error_data()['status'] : $res_concurrent_winner->get_status(),
+    'winner_rev' => is_wp_error( $res_concurrent_winner ) ? null : $res_concurrent_winner->get_data()['record']['revision'],
+    'loser_code' => is_wp_error( $res_concurrent_loser ) ? $res_concurrent_loser->get_error_code() : null,
+    'loser_status' => is_wp_error( $res_concurrent_loser ) ? $res_concurrent_loser->get_error_data()['status'] : $res_concurrent_loser->get_status(),
+    'a_title' => get_post( 40 )->post_title,
+    'a_notes' => get_post_meta( 40, '_wp_mem_fields', true )['notes'],
+    'a_rev' => wp_mem_record_get_revision( 40, true ),
+);
+
+echo json_encode( compact( 'after_post_fail', 'after_sync_fail', 'after_race' ) );
+`);
+    assert.deepEqual(result.after_post_fail, {
+        status: 500,
+        a_title: 'Source A',
+        a_rev: 3,
+        a_rel_b: [50],
+        b_back_a: [40],
+        b_rev: 5,
+    });
+    assert.deepEqual(result.after_sync_fail, {
+        code: 'wp_mem_reciprocal_sync_failed',
+        a_title: 'Source A',
+        a_rev: 3,
+        a_fields: { notes: 'orig', rel_b: [50] },
+        b_back_a: [40],
+        b_rev: 5,
+    });
+    assert.deepEqual(result.after_race, {
+        winner_status: 200,
+        winner_rev: 4,
+        loser_code: 'wp_mem_revision_conflict',
+        loser_status: 409,
+        a_title: 'Winner title',
+        a_notes: 'winner',
+        a_rev: 4,
+    });
+});

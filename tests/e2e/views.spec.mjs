@@ -1341,6 +1341,85 @@ test('#55 disables unavailable reciprocal setup, rejects one-sided REST pairing 
     await expect(page.getByRole('link', { name: 'Open Apollo Program', exact: true })).toBeVisible();
 });
 
+test('#55 keeps reciprocal links atomic on denied creates and failed record updates', async ({ page, site }) => {
+    const programs = await createDb(site, 'Atomic Programs');
+    const workItems = await createDb(site, 'Atomic Work Items', {
+        fields: [
+            ...programs.fields,
+            {
+                id: 'program',
+                name: 'Program',
+                type: 'relation',
+                targetDb: programs.id,
+                reciprocalName: 'Linked work',
+            },
+        ],
+    });
+    const apollo = await createRecord(site, programs.id, 'Apollo Target');
+    const linked = await createRecord(site, workItems.id, 'Initial Work Item', { program: [apollo.id] });
+
+    // Confirm positive reciprocal link appears on both records in the workspace UI.
+    await site.open(page, `read/${apollo.id}`);
+    await expect(page.getByRole('link', { name: 'Open Initial Work Item', exact: true })).toBeVisible();
+
+    // Grant subscriber edit access on Atomic Work Items ONLY (not on Atomic Programs).
+    const readerUser = (await site.api('GET', `/wp-mem/v1/databases/${workItems.id}`)).people.find((u) => u.name === 'reader');
+    expect(readerUser).toBeTruthy();
+    await site.post(`/wp-mem/v1/sharing/pages/${workItems.id}/grants`, {
+        user_id: readerUser.id,
+        level: 'edit',
+    });
+    await site.post(`/wp-mem/v1/sharing/pages/${linked.id}/grants`, {
+        user_id: readerUser.id,
+        level: 'edit',
+    });
+
+    const readerPage = await site.login('reader');
+    await site.open(readerPage, `database/${workItems.id}`);
+
+    // Denied reciprocal create must return 403 without creating an orphan record or one-way link.
+    const deniedCreate = await readerPage.evaluate(async ({ dbId, targetId }) => {
+        const nonceRes = await fetch('/wp-admin/admin-ajax.php?action=rest-nonce');
+        const nonce = await nonceRes.text();
+        const res = await fetch(`/?rest_route=${encodeURIComponent(`/wp-mem/v1/databases/${dbId}/records`)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-WP-Nonce': nonce },
+            body: JSON.stringify({
+                title: 'Unauthorized Reciprocal Create',
+                visibility: 'workspace',
+                fields: { program: [targetId] },
+            }),
+        });
+        return { status: res.status, body: await res.json() };
+    }, { dbId: workItems.id, targetId: apollo.id });
+    expect(deniedCreate.status).toBe(403);
+    expect(deniedCreate.body.code).toBe('wp_mem_reciprocal_forbidden');
+
+    // Denied reciprocal update must return 403 and keep both sides intact.
+    const deniedUpdate = await readerPage.evaluate(async ({ dbId, recordId, revision }) => {
+        const nonceRes = await fetch('/wp-admin/admin-ajax.php?action=rest-nonce');
+        const nonce = await nonceRes.text();
+        const res = await fetch(`/?rest_route=${encodeURIComponent(`/wp-mem/v1/databases/${dbId}/records/${recordId}`)}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json', 'X-WP-Nonce': nonce },
+            body: JSON.stringify({
+                revision,
+                title: 'Should Not Persist',
+                fields: { program: [] },
+            }),
+        });
+        return { status: res.status, body: await res.json() };
+    }, { dbId: workItems.id, recordId: linked.id, revision: linked.revision });
+    expect(deniedUpdate.status).toBe(403);
+    expect(deniedUpdate.body.code).toBe('wp_mem_reciprocal_forbidden');
+
+    // Confirm no orphan record was created and Apollo still links only to Initial Work Item.
+    const workItemsAfter = await site.api('GET', `/wp-mem/v1/databases/${workItems.id}`);
+    expect(workItemsAfter.records.map((r) => r.title)).toEqual(['Initial Work Item']);
+    const apolloAfter = (await site.api('GET', `/wp-mem/v1/databases/${programs.id}/records/${apollo.id}`)).record;
+    expect(apolloAfter.fields.linked_work).toEqual([linked.id]);
+});
+
 test('#56 creates a recurring entry template with default properties and page content', async ({ page, site }) => {
     const db = await createDb(site, 'Bug Tracker');
     await openDatabase(page, site, db.id, 'Bug Tracker');
