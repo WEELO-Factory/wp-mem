@@ -272,10 +272,11 @@ foreach ( array( '/\\evil.example/phish', '//evil.example/phish', '\\/evil.examp
 		400
 	);
 }
-$p550_raw_html = '<p><a href="/\\evil.example/phish">Payroll</a> <a href="//evil.example/proto">Proto</a> <a href="/&#92;evil.example/entity">Entity</a> <img src="/\\evil.example/x.png" srcset="/\\evil.example/x.png 1x" alt="Remote" /> <a href="/docs/payroll">Safe Path</a> <a href="https://wordpress.org/documentation/">Safe Docs</a> <a href="#/read/' . $p6_colors . '">Safe Route</a></p>';
+$p550_raw_html = '<p><a href="/\\evil.example/phish">Payroll</a> <a href="//evil.example/proto">Proto</a> <a href="/&#92;evil.example/entity">Entity</a> <picture><source srcset="/\\evil.example/x.png 1x" /><img src="/\\evil.example/x.png" alt="Remote" /></picture> <picture><source srcset="https://cdn.example.invalid/img.jpg?resize=800,600 800w, trend.jpg 1x" /><img src="trend.jpg" alt="Responsive" /></picture> <a href="/docs/payroll">Safe Path</a> <a href="https://wordpress.org/documentation/">Safe Docs</a> <a href="#/read/' . $p6_colors . '">Safe Route</a></p>';
 $p550_clean    = wp_mem_document_sanitize_html( $p550_raw_html );
 mcp_assert( false === strpos( $p550_clean, 'evil.example' ), '#550 server reader sanitizer strips backslash, protocol-relative, entity-encoded, and srcset evil.example URLs' );
 mcp_assert( false !== strpos( $p550_clean, 'Payroll' ) && false !== strpos( $p550_clean, 'Proto' ) && false !== strpos( $p550_clean, 'Entity' ), '#550 server reader sanitizer preserves visible link text' );
+mcp_assert( false !== strpos( $p550_clean, 'srcset="https://cdn.example.invalid/img.jpg?resize=800,600 800w, trend.jpg 1x"' ), '#550 server reader sanitizer preserves bare relative and comma-query srcset candidates' );
 mcp_assert( false !== strpos( $p550_clean, 'href="/docs/payroll"' ) && false !== strpos( $p550_clean, 'href="https://wordpress.org/documentation/"' ) && false !== strpos( $p550_clean, 'href="#/read/' . $p6_colors . '"' ), '#550 server reader sanitizer preserves safe relative, HTTPS, and hash links' );
 
 $p550_page = wp_insert_post(

@@ -732,18 +732,51 @@ function wp_mem_transfer_strip_unsafe_html_urls( $html ) {
 		}
 		$raw_srcset = $processor->get_attribute( 'srcset' );
 		if ( is_string( $raw_srcset ) ) {
-			$candidates = array_filter(
-				array_map(
-					static function ( $entry ) {
-						$parts = preg_split( '/\s+/', trim( $entry ) );
-						return is_array( $parts ) && isset( $parts[0] ) ? $parts[0] : '';
-					},
-					explode( ',', $raw_srcset )
-				),
-				static function ( $candidate ) {
-					return '' !== $candidate;
+			if ( function_exists( 'wp_mem_document_extract_srcset_urls' ) ) {
+				$candidates = wp_mem_document_extract_srcset_urls( $raw_srcset );
+			} else {
+				$input      = $raw_srcset;
+				$len        = strlen( $input );
+				$candidates = array();
+				$pos        = 0;
+				while ( $pos < $len ) {
+					while ( $pos < $len && ( ',' === $input[ $pos ] || false !== strpos( " \t\n\f\r", $input[ $pos ] ) ) ) {
+						++$pos;
+					}
+					if ( $pos >= $len ) {
+						break;
+					}
+					$start = $pos;
+					while ( $pos < $len && false === strpos( " \t\n\f\r", $input[ $pos ] ) ) {
+						++$pos;
+					}
+					$url = substr( $input, $start, $pos - $start );
+					if ( '' !== $url && ',' === substr( $url, -1 ) ) {
+						$url = rtrim( $url, ',' );
+						if ( '' !== $url ) {
+							$candidates[] = $url;
+						}
+						continue;
+					}
+					if ( '' !== $url ) {
+						$candidates[] = $url;
+					}
+					$in_parens = false;
+					while ( $pos < $len ) {
+						$ch = $input[ $pos ];
+						++$pos;
+						if ( $in_parens ) {
+							if ( ')' === $ch ) {
+								$in_parens = false;
+							}
+						} elseif ( '(' === $ch ) {
+							$in_parens = true;
+						} elseif ( ',' === $ch ) {
+							break;
+						}
+					}
 				}
-			);
+			}
 			$srcset_safe = ! empty( $candidates );
 			foreach ( $candidates as $candidate ) {
 				if ( ! $is_safe( $candidate, false ) ) {

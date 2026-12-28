@@ -1842,6 +1842,8 @@ test('#550 reader isSafeLinkUrl and PHP wp_mem_document_is_safe_url reject backs
         '?page_id=42',
         './sibling',
         '../parent',
+        'trend.jpg',
+        'images/diagram-2x.png',
         'https://wordpress.org/documentation/',
         'http://example.org/spec',
         'mailto:team@example.org',
@@ -1873,10 +1875,25 @@ test('#550 reader isSafeLinkUrl and PHP wp_mem_document_is_safe_url reject backs
     for (const url of unsafeUrls) {
         assert.equal(documentModule.isSafeLinkUrl(url), false, `Expected unsafe URL: ${JSON.stringify(url)}`);
     }
+    assert.equal(documentModule.isSafeLinkUrl('mailto:team@example.org', { allowContactSchemes: false }), false);
+    assert.equal(documentModule.isSafeLinkUrl('tel:+15551234567', { allowContactSchemes: false }), false);
+
+    // WHATWG srcset parsing keeps bare relative filenames and commas inside URLs (e.g. ?resize=800,600).
+    assert.deepEqual(
+        documentModule.extractSrcsetUrls(
+            'https://cdn.example.invalid/img.jpg?resize=800,600 800w, trend.jpg 1x, images/diagram.png, /\\evil.example/x.png 2x'
+        ),
+        [
+            'https://cdn.example.invalid/img.jpg?resize=800,600',
+            'trend.jpg',
+            'images/diagram.png',
+            '/\\evil.example/x.png',
+        ]
+    );
 
     const docPhp = fileURLToPath(new URL('../includes/document.php', import.meta.url));
     const phpInput = {
-        safe: [...safeUrls, 'trend.jpg'],
+        safe: safeUrls,
         unsafe: [
             ...unsafeUrls,
             '/&#92;evil.example/phish',
@@ -1901,6 +1918,7 @@ test('#550 reader isSafeLinkUrl and PHP wp_mem_document_is_safe_url reject backs
                     'unsafe' => array_map(fn($u) => wp_mem_document_is_safe_url($u, true), $data['unsafe']),
                     'mediaMailto' => wp_mem_document_is_safe_url('mailto:team@example.org', false),
                     'mediaTel' => wp_mem_document_is_safe_url('tel:+15551234567', false),
+                    'srcset' => wp_mem_document_extract_srcset_urls('https://cdn.example.invalid/img.jpg?resize=800,600 800w, trend.jpg 1x, images/diagram.png, /\\\\evil.example/x.png 2x'),
                 ], JSON_THROW_ON_ERROR);
                 `,
                 docPhp,
@@ -1912,4 +1930,10 @@ test('#550 reader isSafeLinkUrl and PHP wp_mem_document_is_safe_url reject backs
     assert.deepEqual(phpResult.unsafe, phpInput.unsafe.map(() => false));
     assert.equal(phpResult.mediaMailto, false);
     assert.equal(phpResult.mediaTel, false);
+    assert.deepEqual(phpResult.srcset, [
+        'https://cdn.example.invalid/img.jpg?resize=800,600',
+        'trend.jpg',
+        'images/diagram.png',
+        '/\\evil.example/x.png',
+    ]);
 });

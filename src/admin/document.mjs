@@ -809,7 +809,8 @@ const FORBIDDEN_TAGS = new Set([
 	'CANVAS',
 ]);
 
-const URL_ATTRS = new Set(['href', 'src', 'poster', 'cite', 'action']);
+const LINK_URL_ATTRS = new Set(['href', 'cite', 'action']);
+const MEDIA_URL_ATTRS = new Set(['src', 'poster']);
 
 const COLOR_STYLE_TAGS = new Set([
 	'MARK',
@@ -1027,16 +1028,19 @@ const SYNTHETIC_URL_BASE = `${SYNTHETIC_URL_ORIGIN}/workspace/page/`;
 /**
  * Validate a link or media URL attribute in the workspace reader (#550).
  *
- * Allows empty values, same-origin relative URLs (`#`, `?`, `/`, `./`, `../`)
- * that stay on the current origin under WHATWG URL parsing, and explicit
- * `http://`, `https://`, `mailto:`, and `tel:` URLs. Rejects ASCII control
+ * Allows empty values, same-origin relative URLs (`#`, `?`, `/`, `./`, `../`,
+ * and schemeless relative paths) that stay on the current origin under WHATWG
+ * URL parsing, and explicit `http://`, `https://`, `mailto:`, and `tel:` URLs
+ * (contact schemes can be disabled for media attributes). Rejects ASCII control
  * characters, protocol-relative URLs (`//...`), backslash-authority forms
  * (`/\...`, `\/...`, `\\...`, `\...`), and unsafe schemes.
  *
  * @param {string|null|undefined} rawValue
+ * @param {{ allowContactSchemes?: boolean }} [options]
  * @returns {boolean}
  */
-export function isSafeLinkUrl(rawValue) {
+export function isSafeLinkUrl(rawValue, options = {}) {
+	const { allowContactSchemes = true } = options || {};
 	const value = String(rawValue || '').trim();
 	if (!value) {
 		return true;
@@ -1055,7 +1059,8 @@ export function isSafeLinkUrl(rawValue) {
 		value.startsWith('?') ||
 		value.startsWith('/') ||
 		value.startsWith('./') ||
-		value.startsWith('../')
+		value.startsWith('../') ||
+		!/^[^/?#]*:/.test(value)
 	) {
 		try {
 			const resolved = new URL(value, SYNTHETIC_URL_BASE);
@@ -1079,7 +1084,7 @@ export function isSafeLinkUrl(rawValue) {
 			return false;
 		}
 	}
-	if (lower.startsWith('mailto:') || lower.startsWith('tel:')) {
+	if (allowContactSchemes && (lower.startsWith('mailto:') || lower.startsWith('tel:'))) {
 		try {
 			const parsed = new URL(value);
 			return parsed.protocol === 'mailto:' || parsed.protocol === 'tel:';
@@ -1088,6 +1093,64 @@ export function isSafeLinkUrl(rawValue) {
 		}
 	}
 	return false;
+}
+
+/**
+ * Extract candidate image URLs from an HTML `srcset` attribute following the
+ * WHATWG HTML srcset parsing algorithm (preserving commas inside URLs such as
+ * `?resize=800,600`).
+ *
+ * @param {string|null|undefined} rawSrcset
+ * @returns {string[]}
+ */
+export function extractSrcsetUrls(rawSrcset) {
+	const input = String(rawSrcset || '');
+	const len = input.length;
+	const urls = [];
+	const isAsciiSpace = (ch) =>
+		ch === ' ' || ch === '\t' || ch === '\n' || ch === '\f' || ch === '\r';
+	let pos = 0;
+
+	while (pos < len) {
+		while (pos < len && (isAsciiSpace(input[pos]) || input[pos] === ',')) {
+			pos += 1;
+		}
+		if (pos >= len) {
+			break;
+		}
+		const start = pos;
+		while (pos < len && !isAsciiSpace(input[pos])) {
+			pos += 1;
+		}
+		let url = input.slice(start, pos);
+		if (url.endsWith(',')) {
+			url = url.replace(/,+$/, '');
+			if (url) {
+				urls.push(url);
+			}
+			continue;
+		}
+		if (url) {
+			urls.push(url);
+		}
+		// Advance past descriptors until an unparenthesized comma or end of string.
+		let inParens = false;
+		while (pos < len) {
+			const ch = input[pos];
+			pos += 1;
+			if (inParens) {
+				if (ch === ')') {
+					inParens = false;
+				}
+			} else if (ch === '(') {
+				inParens = true;
+			} else if (ch === ',') {
+				break;
+			}
+		}
+	}
+
+	return urls;
 }
 
 /**
@@ -1144,16 +1207,21 @@ export function sanitizeHtmlToFragment(rawHtml, doc) {
 						continue;
 					}
 					if (name === 'srcset') {
-						const candidates = String(attr.value || '')
-							.split(',')
-							.map((entry) => entry.trim().split(/\s+/)[0] || '')
-							.filter(Boolean);
-						if (!candidates.length || candidates.some((candidate) => !isSafeLinkUrl(candidate))) {
+						const candidates = extractSrcsetUrls(attr.value);
+						if (
+							!candidates.length ||
+							candidates.some((candidate) => !isSafeLinkUrl(candidate, { allowContactSchemes: false }))
+						) {
 							node.removeAttribute(attr.name);
 						}
 						continue;
 					}
-					if (URL_ATTRS.has(name) && !isSafeLinkUrl(attr.value)) {
+					if (LINK_URL_ATTRS.has(name) && !isSafeLinkUrl(attr.value)) {
+						node.removeAttribute(attr.name);
+					} else if (
+						MEDIA_URL_ATTRS.has(name) &&
+						!isSafeLinkUrl(attr.value, { allowContactSchemes: false })
+					) {
 						node.removeAttribute(attr.name);
 					}
 				}

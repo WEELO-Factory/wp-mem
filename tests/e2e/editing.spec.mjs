@@ -640,7 +640,7 @@ test('#6 workspace reader strips backslash and protocol-relative hrefs while pre
         async (route) => {
             const response = await route.fetch();
             const json = await response.json();
-            json.html = '<p><a href="/\\evil.example/client">ClientBypass</a> <a href="//evil.example/client2">ClientProto</a> <img src="/\\evil.example/client.png" srcset="/\\evil.example/client.png 1x" alt="ClientImg" /> <a href="/docs/ok">ClientSafe</a></p>';
+            json.html = '<p><a href="/\\evil.example/client">ClientBypass</a> <a href="//evil.example/client2">ClientProto</a> <img src="/\\evil.example/client.png" srcset="/\\evil.example/client.png 1x" alt="ClientImg" /> <img src="trend.jpg" srcset="/img.jpg?resize=800,600 800w, trend.jpg 1x" alt="ResponsiveImg" /> <a href="/docs/ok">ClientSafe</a></p>';
             await route.fulfill({ response, json });
         },
         { times: 1 }
@@ -650,6 +650,7 @@ test('#6 workspace reader strips backslash and protocol-relative hrefs while pre
     await expect(body.locator('a[href*="evil.example"]')).toHaveCount(0);
     await expect(body.locator('img[src*="evil.example"]')).toHaveCount(0);
     await expect(body.locator('img[srcset*="evil.example"]')).toHaveCount(0);
+    await expect(body.locator('img[alt="ResponsiveImg"]')).toHaveAttribute('srcset', '/img.jpg?resize=800,600 800w, trend.jpg 1x');
     await expect(body.locator('a', { hasText: 'ClientBypass' })).not.toHaveAttribute('href', /.+/);
     await expect(body.locator('a', { hasText: 'ClientSafe' })).toHaveAttribute('href', '/docs/ok');
     expect(evilRequests).toEqual([]);

@@ -824,6 +824,60 @@ function wp_mem_document_is_safe_url( $raw_url, $allow_contact_schemes = true ) 
 }
 
 /**
+ * Extract candidate URLs from an HTML `srcset` attribute following the WHATWG HTML
+ * srcset parsing algorithm (preserving commas inside URLs such as `?resize=800,600`).
+ *
+ * @param string $raw_srcset Raw srcset attribute value.
+ * @return string[]
+ */
+function wp_mem_document_extract_srcset_urls( $raw_srcset ) {
+	$input = (string) $raw_srcset;
+	$len   = strlen( $input );
+	$urls  = array();
+	$pos   = 0;
+
+	while ( $pos < $len ) {
+		while ( $pos < $len && ( ',' === $input[ $pos ] || false !== strpos( " \t\n\f\r", $input[ $pos ] ) ) ) {
+			++$pos;
+		}
+		if ( $pos >= $len ) {
+			break;
+		}
+		$start = $pos;
+		while ( $pos < $len && false === strpos( " \t\n\f\r", $input[ $pos ] ) ) {
+			++$pos;
+		}
+		$url = substr( $input, $start, $pos - $start );
+		if ( '' !== $url && ',' === substr( $url, -1 ) ) {
+			$url = rtrim( $url, ',' );
+			if ( '' !== $url ) {
+				$urls[] = $url;
+			}
+			continue;
+		}
+		if ( '' !== $url ) {
+			$urls[] = $url;
+		}
+		$in_parens = false;
+		while ( $pos < $len ) {
+			$ch = $input[ $pos ];
+			++$pos;
+			if ( $in_parens ) {
+				if ( ')' === $ch ) {
+					$in_parens = false;
+				}
+			} elseif ( '(' === $ch ) {
+				$in_parens = true;
+			} elseif ( ',' === $ch ) {
+				break;
+			}
+		}
+	}
+
+	return $urls;
+}
+
+/**
  * Sanitize rendered page HTML so no arbitrary scripts, embeds, unsafe URLs, or arbitrary CSS survive.
  *
  * Removes dangerous element subtrees before running strict wp_kses filtering and
@@ -917,18 +971,7 @@ function wp_mem_document_sanitize_html( $html ) {
 			}
 			$raw_srcset = $processor->get_attribute( 'srcset' );
 			if ( is_string( $raw_srcset ) ) {
-				$candidates = array_filter(
-					array_map(
-						static function ( $entry ) {
-							$parts = preg_split( '/\s+/', trim( $entry ) );
-							return is_array( $parts ) && isset( $parts[0] ) ? $parts[0] : '';
-						},
-						explode( ',', $raw_srcset )
-					),
-					static function ( $candidate ) {
-						return '' !== $candidate;
-					}
-				);
+				$candidates  = wp_mem_document_extract_srcset_urls( $raw_srcset );
 				$srcset_safe = ! empty( $candidates );
 				foreach ( $candidates as $candidate ) {
 					if ( ! wp_mem_document_is_safe_url( $candidate, false ) ) {
