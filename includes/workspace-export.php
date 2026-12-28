@@ -891,12 +891,22 @@ function wp_mem_workspace_export_is_outside_webroot( string $candidate, ?array $
 }
 
 /**
- * Return (and ensure) a private 0700 temp directory outside the webroot for export staging.
+ * Return the site-scoped staging subdirectory name.
+ *
+ * @return string
+ */
+function wp_mem_workspace_export_dir_name(): string {
+	$site_key = ( defined( 'ABSPATH' ) ? ABSPATH : __DIR__ ) . '|' . ( function_exists( 'get_current_blog_id' ) ? (string) get_current_blog_id() : '1' );
+	return 'wp-mem-exports-' . substr( hash( 'sha256', $site_key ), 0, 16 );
+}
+
+/**
+ * Resolve the configured base temp directory before site-scoping or webroot validation.
  *
  * @param string|null $override_base Optional base temp directory (for isolated tests).
- * @return string|WP_Error
+ * @return string
  */
-function wp_mem_workspace_export_temp_dir( ?string $override_base = null ) {
+function wp_mem_workspace_export_resolve_temp_base( ?string $override_base = null ): string {
 	if ( null !== $override_base && '' !== $override_base ) {
 		$base = $override_base;
 	} elseif ( function_exists( 'get_temp_dir' ) ) {
@@ -912,13 +922,113 @@ function wp_mem_workspace_export_temp_dir( ?string $override_base = null ) {
 		}
 	}
 
-	$base = is_string( $base ) ? trim( $base ) : '';
+	return is_string( $base ) ? trim( $base ) : '';
+}
+
+/**
+ * Locate any existing legacy staging directories under web-accessible roots so
+ * cleanup can purge pre-upgrade or stranded archives without ever creating them.
+ *
+ * @param string|null $override_base Optional base temp directory (for isolated tests).
+ * @return string[]
+ */
+function wp_mem_workspace_export_legacy_webroot_dirs( ?string $override_base = null ): array {
+	$dir_name = wp_mem_workspace_export_dir_name();
+	$bases    = array();
+	$base     = wp_mem_workspace_export_resolve_temp_base( $override_base );
+	if ( '' !== $base ) {
+		$bases[] = $base;
+	}
+
+	if ( null === $override_base || '' === $override_base ) {
+		if ( defined( 'WP_CONTENT_DIR' ) && is_string( WP_CONTENT_DIR ) && '' !== trim( WP_CONTENT_DIR ) ) {
+			$bases[] = WP_CONTENT_DIR;
+		}
+		if ( defined( 'ABSPATH' ) && is_string( ABSPATH ) && '' !== trim( ABSPATH ) ) {
+			$bases[] = rtrim( ABSPATH, '/\\' ) . '/wp-content';
+		}
+	}
+
+	$found = array();
+	$seen  = array();
+	foreach ( $bases as $candidate_base ) {
+		$candidate = rtrim( $candidate_base, '/\\' ) . '/' . $dir_name;
+		if ( is_link( $candidate ) || ! is_dir( $candidate ) ) {
+			continue;
+		}
+		if ( wp_mem_workspace_export_is_outside_webroot( $candidate ) ) {
+			continue;
+		}
+		$norm = wp_mem_workspace_export_normalize_path( $candidate );
+		if ( '' === $norm || isset( $seen[ $norm ] ) ) {
+			continue;
+		}
+		$seen[ $norm ] = true;
+		$found[]       = $candidate;
+	}
+
+	return $found;
+}
+
+/**
+ * Purge stranded export artifacts from a single existing legacy webroot staging
+ * directory and remove the directory if empty.
+ *
+ * @param string $dir Candidate legacy webroot staging directory.
+ * @return int Number of files removed.
+ */
+function wp_mem_workspace_export_purge_legacy_webroot_dir( string $dir ): int {
+	if ( is_link( $dir ) || ! is_dir( $dir ) ) {
+		return 0;
+	}
+	if ( basename( rtrim( str_replace( '\\', '/', $dir ), '/' ) ) !== wp_mem_workspace_export_dir_name() ) {
+		return 0;
+	}
+	if ( wp_mem_workspace_export_is_outside_webroot( $dir ) ) {
+		return 0;
+	}
+
+	$entries = scandir( $dir );
+	if ( ! is_array( $entries ) ) {
+		return 0;
+	}
+
+	$removed = 0;
+	foreach ( $entries as $entry ) {
+		if ( '.' === $entry || '..' === $entry ) {
+			continue;
+		}
+		if ( 1 !== preg_match( '/^exp_[a-f0-9]{32}\.(?:zip|json|zip\.part)$/', $entry ) ) {
+			continue;
+		}
+		$full = $dir . '/' . $entry;
+		wp_mem_workspace_export_untrack_temp( $full );
+		if ( is_file( $full ) && ! is_link( $full ) && @unlink( $full ) ) {
+			++$removed;
+		}
+	}
+
+	$remaining = scandir( $dir );
+	if ( is_array( $remaining ) && array() === array_values( array_diff( $remaining, array( '.', '..' ) ) ) ) {
+		@rmdir( $dir ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort cleanup of empty legacy webroot staging directory.
+	}
+
+	return $removed;
+}
+
+/**
+ * Return (and ensure) a private 0700 temp directory outside the webroot for export staging.
+ *
+ * @param string|null $override_base Optional base temp directory (for isolated tests).
+ * @return string|WP_Error
+ */
+function wp_mem_workspace_export_temp_dir( ?string $override_base = null ) {
+	$base = wp_mem_workspace_export_resolve_temp_base( $override_base );
 	if ( '' === $base ) {
 		return new WP_Error( 'wp_mem_export_temp_unavailable', __( 'Could not resolve a private temporary export directory.', 'wp-mem' ), array( 'status' => 500 ) );
 	}
 
-	$site_key = ( defined( 'ABSPATH' ) ? ABSPATH : __DIR__ ) . '|' . ( function_exists( 'get_current_blog_id' ) ? (string) get_current_blog_id() : '1' );
-	$dir      = rtrim( $base, '/\\' ) . '/wp-mem-exports-' . substr( hash( 'sha256', $site_key ), 0, 16 );
+	$dir = rtrim( $base, '/\\' ) . '/' . wp_mem_workspace_export_dir_name();
 
 	if ( is_link( $dir ) ) {
 		return new WP_Error( 'wp_mem_export_temp_unsafe', __( 'Export temporary directory cannot be a symbolic link.', 'wp-mem' ), array( 'status' => 500 ) );
@@ -1030,6 +1140,9 @@ function wp_mem_workspace_export_new_id(): string {
 /**
  * Delete a staged export's ZIP and sidecar metadata files immediately.
  *
+ * Also cleans up matching files in any existing legacy webroot staging directory
+ * so pre-upgrade archives are not stranded after the webroot guard takes effect.
+ *
  * @param string      $export_id     Export ID.
  * @param string|null $override_base Optional base temp dir.
  * @return bool True if at least one file existed and was deleted.
@@ -1038,18 +1151,37 @@ function wp_mem_workspace_export_delete_files( string $export_id, ?string $overr
 	if ( ! wp_mem_workspace_export_valid_id( $export_id ) ) {
 		return false;
 	}
-	$dir = wp_mem_workspace_export_temp_dir( $override_base );
-	if ( is_wp_error( $dir ) ) {
+
+	$dirs        = array();
+	$legacy_dirs = wp_mem_workspace_export_legacy_webroot_dirs( $override_base );
+	$active_dir  = wp_mem_workspace_export_temp_dir( $override_base );
+	if ( ! is_wp_error( $active_dir ) && is_dir( $active_dir ) ) {
+		$dirs[] = array( 'path' => $active_dir, 'legacy' => false );
+	}
+	foreach ( $legacy_dirs as $legacy_dir ) {
+		$dirs[] = array( 'path' => $legacy_dir, 'legacy' => true );
+	}
+
+	if ( empty( $dirs ) ) {
 		return false;
 	}
 
 	$deleted = false;
-	foreach ( array( '.zip', '.json', '.zip.part' ) as $suffix ) {
-		$path = $dir . '/' . $export_id . $suffix;
-		wp_mem_workspace_export_untrack_temp( $path );
-		if ( is_file( $path ) && ! is_link( $path ) ) {
-			if ( @unlink( $path ) ) {
-				$deleted = true;
+	foreach ( $dirs as $target ) {
+		$dir = $target['path'];
+		foreach ( array( '.zip', '.json', '.zip.part' ) as $suffix ) {
+			$path = $dir . '/' . $export_id . $suffix;
+			wp_mem_workspace_export_untrack_temp( $path );
+			if ( is_file( $path ) && ! is_link( $path ) ) {
+				if ( @unlink( $path ) ) {
+					$deleted = true;
+				}
+			}
+		}
+		if ( $target['legacy'] ) {
+			$remaining = scandir( $dir );
+			if ( is_array( $remaining ) && array() === array_values( array_diff( $remaining, array( '.', '..' ) ) ) ) {
+				@rmdir( $dir ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort cleanup of empty legacy webroot staging directory.
 			}
 		}
 	}
@@ -1057,16 +1189,22 @@ function wp_mem_workspace_export_delete_files( string $export_id, ?string $overr
 }
 
 /**
- * Sweep expired staged exports and orphaned .part files from interrupted generations.
+ * Sweep expired staged exports and orphaned .part files from interrupted generations,
+ * and immediately purge any stranded legacy archives left under web-accessible roots.
  *
  * @param int|null    $ttl_seconds   Maximum age in seconds (defaults to WP_MEM_WORKSPACE_EXPORT_TTL).
  * @param string|null $override_base Optional base temp dir.
  * @return int Number of files removed.
  */
 function wp_mem_workspace_export_cleanup_stale( ?int $ttl_seconds = null, ?string $override_base = null ): int {
+	$removed = 0;
+	foreach ( wp_mem_workspace_export_legacy_webroot_dirs( $override_base ) as $legacy_dir ) {
+		$removed += wp_mem_workspace_export_purge_legacy_webroot_dir( $legacy_dir );
+	}
+
 	$dir = wp_mem_workspace_export_temp_dir( $override_base );
 	if ( is_wp_error( $dir ) || ! is_dir( $dir ) ) {
-		return 0;
+		return $removed;
 	}
 
 	$ttl = null !== $ttl_seconds
@@ -1074,10 +1212,9 @@ function wp_mem_workspace_export_cleanup_stale( ?int $ttl_seconds = null, ?strin
 		: ( function_exists( 'apply_filters' ) ? (int) apply_filters( 'wp_mem_workspace_export_ttl', WP_MEM_WORKSPACE_EXPORT_TTL ) : WP_MEM_WORKSPACE_EXPORT_TTL );
 
 	$now     = time();
-	$removed = 0;
 	$entries = scandir( $dir );
 	if ( ! is_array( $entries ) ) {
-		return 0;
+		return $removed;
 	}
 
 	foreach ( $entries as $entry ) {

@@ -212,16 +212,26 @@ try {
 $staging_dir = wp_mem_workspace_export_temp_dir();
 mcp_assert( is_string( $staging_dir ) && wp_mem_workspace_export_is_outside_webroot( $staging_dir ), '#559 default workspace export staging dir is strictly outside webroot.' );
 
+// Pre-existing stranded legacy staging archive under WP_CONTENT_DIR must be purged
+// even when the webroot guard refuses new staging.
+$legacy_dir = rtrim( WP_CONTENT_DIR, '/\\' ) . '/' . wp_mem_workspace_export_dir_name();
+$legacy_id  = 'exp_' . str_repeat( 'f', 32 );
+mkdir( $legacy_dir, 0700, true );
+file_put_contents( $legacy_dir . '/' . $legacy_id . '.zip', 'PK-stranded' );
+file_put_contents( $legacy_dir . '/' . $legacy_id . '.json', wp_json_encode( array( 'ownerUserId' => 1, 'expiresAtUnix' => time() + 600 ) ) );
+
 $public_temp_filter = static fn() => WP_CONTENT_DIR;
 add_filter( 'wp_mem_workspace_export_temp_base', $public_temp_filter );
 try {
-	// Owner request must fail closed with 500 wp_mem_export_temp_public and create no directory in wp-content.
+	// Owner request must purge stranded legacy files, fail closed with 500 wp_mem_export_temp_public,
+	// and leave no wp-mem-exports-* directory in wp-content.
 	wp_set_current_user( 1 );
 	$rest_res = mcp_response( 'export-workspace', array( 'includeDrafts' => true, 'includePrivate' => true ) );
 	$rest_data = $rest_res->get_data();
 	mcp_assert( 500 === $rest_res->get_status(), '#559 REST export-workspace must return 500 when staging dir is under webroot.' );
 	mcp_assert( 'wp_mem_export_temp_public' === ( $rest_data['code'] ?? '' ), '#559 REST export-workspace must return wp_mem_export_temp_public error code.' );
 	mcp_assert( ! str_contains( (string) ( $rest_data['message'] ?? '' ), ABSPATH ), '#559 error message must not leak ABSPATH.' );
+	mcp_assert( ! is_dir( $legacy_dir ), '#559 pre-existing stranded legacy webroot staging directory must be purged.' );
 
 	if ( function_exists( 'mcp_adapter_execute' ) ) {
 		$mcp_res = mcp_adapter_execute( 'export-workspace', array( 'includeDrafts' => true, 'includePrivate' => true ) );

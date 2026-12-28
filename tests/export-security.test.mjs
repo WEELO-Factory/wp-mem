@@ -397,3 +397,95 @@ test('#559 enforces webroot refusal, filter overrides, and symlink rejection whe
 		rmSync(sandbox, { recursive: true, force: true });
 	}
 });
+
+test('#559 purges stranded legacy webroot archives on cleanup and delete_files without following symlinks or deleting unrelated files', () => {
+	const sandbox = mkdtempSync(join(tmpdir(), 'wpmem-559-legacy-'));
+	const webroot = join(sandbox, 'webroot');
+	const wpContent = join(webroot, 'wp-content');
+	const outsideOk = join(sandbox, 'outside-tmp');
+	const victimFile = join(sandbox, 'outside-victim.txt');
+
+	mkdirSync(wpContent, { recursive: true });
+	mkdirSync(outsideOk, { recursive: true });
+	writeFileSync(victimFile, 'must-survive');
+
+	try {
+		const res = runPhp(
+			`
+			[$webroot, $wpContent, $outsideOk, $victimFile] = $args;
+			define('ABSPATH', $webroot . '/');
+			define('WP_CONTENT_DIR', $wpContent);
+
+			class WP_Error {
+				public $code; public $message; public $data;
+				public function __construct($c, $m, $d = []) { $this->code = $c; $this->message = $m; $this->data = $d; }
+				public function get_error_code() { return $this->code; }
+				public function get_error_data() { return $this->data; }
+			}
+			function is_wp_error($v) { return $v instanceof WP_Error; }
+			function __($s) { return $s; }
+			function get_current_blog_id() { return 1; }
+			function get_temp_dir() { return $GLOBALS['test_temp_dir']; }
+
+			$GLOBALS['test_temp_dir'] = $wpContent . '/';
+			require $files[0];
+
+			$legacyDir = $wpContent . '/' . wp_mem_workspace_export_dir_name();
+			mkdir($legacyDir, 0700, true);
+
+			// 1. delete_files() removes a specific stranded export even when temp_dir() refuses webroot.
+			$id1 = 'exp_' . str_repeat('1', 32);
+			file_put_contents($legacyDir . '/' . $id1 . '.zip', 'PK-legacy-1');
+			file_put_contents($legacyDir . '/' . $id1 . '.json', '{"ownerUserId":1}');
+			$deletedSpecific = wp_mem_workspace_export_delete_files($id1, $wpContent);
+			$dirRemovedAfterDelete = !is_dir($legacyDir);
+
+			// 2. cleanup_stale() purges stranded webroot files even after WP_TEMP_DIR moves outside webroot
+			//    and even with a large TTL, while keeping fresh outside-webroot files and skipping symlinks/unrelated files.
+			mkdir($legacyDir, 0700, true);
+			$id2 = 'exp_' . str_repeat('2', 32);
+			$id3 = 'exp_' . str_repeat('3', 32);
+			$idLink = 'exp_' . str_repeat('4', 32);
+			file_put_contents($legacyDir . '/' . $id2 . '.zip', 'PK-legacy-2');
+			file_put_contents($legacyDir . '/' . $id2 . '.json', '{"ownerUserId":1}');
+			file_put_contents($legacyDir . '/' . $id3 . '.zip.part', 'partial');
+			symlink($victimFile, $legacyDir . '/' . $idLink . '.zip');
+			file_put_contents($legacyDir . '/keep-unrelated.txt', 'keep');
+
+			$GLOBALS['test_temp_dir'] = $outsideOk . '/';
+			$safeDir = wp_mem_workspace_export_temp_dir();
+			$freshId = 'exp_' . str_repeat('5', 32);
+			file_put_contents($safeDir . '/' . $freshId . '.zip', 'PK-fresh');
+
+			$removedCount = wp_mem_workspace_export_cleanup_stale(900);
+
+			echo json_encode([
+				'deletedSpecific' => $deletedSpecific,
+				'dirRemovedAfterDelete' => $dirRemovedAfterDelete,
+				'removedCount' => $removedCount,
+				'legacyZipGone' => !file_exists($legacyDir . '/' . $id2 . '.zip'),
+				'legacyJsonGone' => !file_exists($legacyDir . '/' . $id2 . '.json'),
+				'legacyPartGone' => !file_exists($legacyDir . '/' . $id3 . '.zip.part'),
+				'unrelatedKept' => file_exists($legacyDir . '/keep-unrelated.txt'),
+				'symlinkNotUnlinkedTarget' => file_exists($victimFile),
+				'freshSafeKept' => file_exists($safeDir . '/' . $freshId . '.zip'),
+			]);
+			`,
+			[workspaceExportPhp],
+			{},
+			[webroot, wpContent, outsideOk, victimFile]
+		);
+
+		assert.equal(res.deletedSpecific, true);
+		assert.equal(res.dirRemovedAfterDelete, true);
+		assert.equal(res.removedCount, 3);
+		assert.equal(res.legacyZipGone, true);
+		assert.equal(res.legacyJsonGone, true);
+		assert.equal(res.legacyPartGone, true);
+		assert.equal(res.unrelatedKept, true);
+		assert.equal(res.symlinkNotUnlinkedTarget, true);
+		assert.equal(res.freshSafeKept, true);
+	} finally {
+		rmSync(sandbox, { recursive: true, force: true });
+	}
+});
