@@ -204,7 +204,7 @@ mcp_assert(
 // Simulate an unfiltered_html editor saving raw checklist markup directly to post_content.
 $p5_raw = $blocks_make_page(
 	'Checklist Raw Unfiltered #549',
-	'<!-- wp:wp-mem/checklist {"items":[{"id":"r1","text":"<img src=x onerror=\"synthetic\">Audit <strong>permissions</strong>, <em>italic</em>, <code>wp eval</code>, <s>old</s>, <mark style=\"background-color:#ffe082;position:fixed\" class=\"has-inline-color\">hi</mark>, and <a href=\"https://docs.example.com/audit\" onclick=\"synthetic\">Guide</a>","checked":false},{"id":"r2","text":"<script>synthetic()</script><a href=\"javascript:void(0)\">Fallback</a>","checked":false}]} /-->'
+	'<!-- wp:wp-mem/checklist {"items":[{"id":"r1","text":"<img src=x onerror=\"synthetic\">Audit <strong>permissions</strong>, <em>italic</em>, <code>wp eval</code>, <s>old</s>, <mark style=\"background-color:#ffe082;position:fixed\" class=\"has-inline-color\">hi</mark>, <a href=\"https://docs.example.com/audit\" onclick=\"synthetic\">Guide</a>, and <a href=\"docs/setup\">Setup</a>","checked":false},{"id":"r2","text":"<script>synthetic()</script><a href=\"javascript:void(0)\">Fallback</a>","checked":false}]} /-->'
 );
 $r549       = mcp_call( 'get-document-blocks', array( 'pageId' => $p5_raw ) );
 $r549_item1 = $r549['blocks'][0]['attrs']['items'][0] ?? array();
@@ -212,7 +212,7 @@ $r549_item2 = $r549['blocks'][0]['attrs']['items'][1] ?? array();
 $r1_html    = (string) ( $r549_item1['html'] ?? '' );
 $r2_html    = (string) ( $r549_item2['html'] ?? '' );
 mcp_assert(
-	'Audit permissions, italic, wp eval, old, hi, and Guide' === ( $r549_item1['text'] ?? '' )
+	'Audit permissions, italic, wp eval, old, hi, Guide, and Setup' === ( $r549_item1['text'] ?? '' )
 		&& false === stripos( $r1_html, '<img' )
 		&& false === stripos( $r1_html, 'onerror' )
 		&& false === stripos( $r1_html, 'onclick' )
@@ -225,7 +225,8 @@ mcp_assert(
 		&& false !== strpos( $r1_html, '<code>wp eval</code>' )
 		&& false !== strpos( $r1_html, '<s>old</s>' )
 		&& false !== strpos( $r1_html, 'background-color:#ffe082' )
-		&& false !== strpos( $r1_html, 'https://docs.example.com/audit' ),
+		&& false !== strpos( $r1_html, 'https://docs.example.com/audit' )
+		&& false !== strpos( $r1_html, 'href="docs/setup"' ),
 	'#549 get-document-blocks preserves supported inline formatting on raw checklist items'
 );
 mcp_assert(
@@ -262,9 +263,25 @@ mcp_assert(
 	'#549 set-checklist-item persists toggle and returns sanitized item HTML'
 );
 
-// Failure cases: missing checklist item returns 404, unsafe link URL on checklist item returns 400.
+// Failure cases: missing checklist item returns 404, unsafe/malformed link URLs on checklist item return 400.
 mcp_denied( 'set-checklist-item', array( 'pageId' => $p5_raw, 'itemId' => 'missing-id', 'checked' => true ), 404 );
-mcp_denied(
+foreach ( array( 'javascript:void(0)', 'https://', 'https:///evil.example', 'http:evil.example', 'https://\\evil.example', '//evil.example/x' ) as $bad_checklist_url ) {
+	mcp_denied(
+		'format-inline-text',
+		array(
+			'pageId'   => $p5_raw,
+			'blockRef' => $r549['blocks'][0]['blockRef'],
+			'itemId'   => 'r1',
+			'action'   => 'add',
+			'format'   => 'link',
+			'text'     => 'Audit',
+			'url'      => $bad_checklist_url,
+		),
+		400
+	);
+}
+// Root-relative checklist links remain allowed via format-inline-text.
+$rel_link549 = mcp_call(
 	'format-inline-text',
 	array(
 		'pageId'   => $p5_raw,
@@ -273,9 +290,12 @@ mcp_denied(
 		'action'   => 'add',
 		'format'   => 'link',
 		'text'     => 'Audit',
-		'url'      => 'javascript:void(0)',
-	),
-	400
+		'url'      => '/docs/setup',
+	)
+);
+mcp_assert(
+	false !== strpos( (string) ( $rel_link549['block']['attrs']['items'][0]['html'] ?? '' ), 'href="/docs/setup"' ),
+	'#549 format-inline-text preserves root-relative links on checklist items'
 );
 
 // Cross-editor read: a second editor (ID 2) calling get-document-blocks receives sanitized HTML/text.

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { casesFor } from './support/unit.mjs';
 
@@ -1249,8 +1251,9 @@ check(
 );
 
 // #5 – Regression #549: checklist editor never assigns unsanitized HTML to active-document innerHTML
-function loadFeature5Script({ withInertDoc = true, withWpDom = true } = {}) {
+function loadFeature5Script({ withInertDoc = true, withWpDom = true, withHelpers = true } = {}) {
     const source = readFileSync(new URL('../assets/features/5.js', import.meta.url), 'utf8');
+    const helpersSource = readFileSync(new URL('../assets/admin/helpers.js', import.meta.url), 'utf8');
     const activeInnerHtmlWrites = [];
     const inertInnerHtmlWrites = [];
     const wpSafeHtmlCalls = [];
@@ -1325,6 +1328,8 @@ function loadFeature5Script({ withInertDoc = true, withWpDom = true } = {}) {
 
     const window = {
         document,
+        URL,
+        URLSearchParams,
         wp: {
             dom: withWpDom
                 ? {
@@ -1389,18 +1394,24 @@ function loadFeature5Script({ withInertDoc = true, withWpDom = true } = {}) {
         },
     };
 
-    runInNewContext(source, { window, document });
+    const sandbox = { window, document, URL, URLSearchParams };
+    if (withHelpers) {
+        runInNewContext(helpersSource, sandbox);
+        window.wpMemHelpers = sandbox.wpMemHelpers;
+    }
+    runInNewContext(source, sandbox);
     return {
         registeredBlocks,
         renderedElements,
         activeInnerHtmlWrites,
         inertInnerHtmlWrites,
         wpSafeHtmlCalls,
+        wpMemHelpers: window.wpMemHelpers,
     };
 }
 
 test('#5 checklist editor parses item, list, and legacy paragraph HTML only in inert documents (#549)', () => {
-    const env = loadFeature5Script({ withInertDoc: true, withWpDom: true });
+    const env = loadFeature5Script({ withInertDoc: true, withWpDom: true, withHelpers: true });
     const checklist = env.registeredBlocks['wp-mem/checklist'];
     const callout = env.registeredBlocks['wp-mem/callout'];
     assert.ok(checklist && callout);
@@ -1434,8 +1445,63 @@ test('#5 checklist editor parses item, list, and legacy paragraph HTML only in i
     assert.ok(env.wpSafeHtmlCalls.length >= 3);
 });
 
+test('#5 checklist editor aligns link validation with canonical URL policy via wpMemHelpers (#549)', () => {
+    const env = loadFeature5Script({ withInertDoc: true, withWpDom: true, withHelpers: true });
+    const { isSafeLinkUrl } = env.wpMemHelpers;
+
+    for (const allowed of [
+        'https://docs.example.com/spec',
+        'http://example.com',
+        'https://exämple.com',
+        'mailto:editor@example.com',
+        'tel:+15551212',
+        '/docs/guide',
+        './relative',
+        '../up',
+        '#section',
+        '?page_id=12',
+        'docs/setup',
+        'notes.html',
+    ]) {
+        assert.equal(
+            isSafeLinkUrl(allowed, { allowEmpty: false, allowTel: true }),
+            true,
+            `Expected checklist URL policy to accept ${allowed}`,
+        );
+    }
+
+    for (const rejected of [
+        '',
+        'https://',
+        'https:///evil.com',
+        'http:evil.com',
+        'https://\\evil.com',
+        'https://[invalid',
+        '//evil.com',
+        '/\\evil.com',
+        '\\/evil.com',
+        '\\evil.com',
+        '/&#47;evil.com',
+        '/&#92;evil.com',
+        'docs\\setup',
+        'javascript:alert(1)',
+        'javascript\u00a0:alert(1)',
+        'java&#x09;script:alert(1)',
+        'javascript://example.com/%0aalert(1)',
+        'data:text/html,hi',
+        'vbscript:msgbox(1)',
+        'file:///etc/passwd',
+    ]) {
+        assert.equal(
+            isSafeLinkUrl(rejected, { allowEmpty: false, allowTel: true }),
+            false,
+            `Expected checklist URL policy to reject ${rejected}`,
+        );
+    }
+});
+
 test('#5 checklist editor falls back safely without touching active-document innerHTML when inert document API is absent (#549)', () => {
-    const env = loadFeature5Script({ withInertDoc: false, withWpDom: false });
+    const env = loadFeature5Script({ withInertDoc: false, withWpDom: false, withHelpers: false });
     const checklist = env.registeredBlocks['wp-mem/checklist'];
     const callout = env.registeredBlocks['wp-mem/callout'];
 
@@ -1468,11 +1534,34 @@ test('#5 checklist editor falls back safely without touching active-document inn
     assert.deepEqual(env.activeInnerHtmlWrites, []);
 });
 
-test('#5 registers wp-dom as a dependency for the checklist editor script (#549)', () => {
-    const php = readFileSync(new URL('../includes/features/5.php', import.meta.url), 'utf8');
-    const match = php.match(
-        /wp_register_script\(\s*'wp-mem-feature-5-editor',[\s\S]*?array\(([^)]*)\)/,
+test('#5 registers wp-dom and wp-mem-helpers as dependencies for the checklist editor script (#549)', () => {
+    const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+    const php = `
+        define('ABSPATH', $argv[1] . '/');
+        define('WP_MEM_DIR', $argv[1] . '/');
+        define('WP_MEM_URL', 'https://example.test/wp-content/plugins/wp-mem/');
+        $registered = array();
+        function add_action() {}
+        function wp_mem_version() { return '0.0.18'; }
+        function __( $s ) { return $s; }
+        function wp_register_style() {}
+        function register_block_type() {}
+        function wp_script_is( $h, $list = 'enqueued' ) { global $registered; return 'registered' === $list && isset( $registered[ $h ] ); }
+        function wp_register_script( $h, $src = '', $deps = array() ) { global $registered; $registered[ $h ] = array( 'src' => $src, 'deps' => $deps ); }
+        require WP_MEM_DIR . 'includes/helpers.php';
+        require WP_MEM_DIR . 'includes/features/5.php';
+        wp_mem_feature_5_register_blocks();
+        echo json_encode( $registered, JSON_THROW_ON_ERROR );
+    `;
+    const registered = JSON.parse(execFileSync('php', ['-r', php, repoRoot], { encoding: 'utf8' }));
+    assert.ok(registered['wp-mem-helpers'], 'wp-mem-helpers must be registered');
+    assert.ok(registered['wp-mem-feature-5-editor'], 'wp-mem-feature-5-editor must be registered');
+    assert.ok(
+        registered['wp-mem-feature-5-editor'].deps.includes('wp-dom'),
+        'wp-mem-feature-5-editor must depend on wp-dom',
     );
-    assert.ok(match, 'Expected wp-mem-feature-5-editor registration in includes/features/5.php');
-    assert.match(match[1], /'wp-dom'/);
+    assert.ok(
+        registered['wp-mem-feature-5-editor'].deps.includes('wp-mem-helpers'),
+        'wp-mem-feature-5-editor must depend on wp-mem-helpers',
+    );
 });

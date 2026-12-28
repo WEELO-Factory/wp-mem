@@ -128,10 +128,15 @@ function wp_mem_feature_5_register_blocks() {
 		wp_mem_feature_5_asset_version( 'assets/features/5.css' )
 	);
 
+	$editor_deps = array( 'wp-blocks', 'wp-element', 'wp-block-editor', 'wp-components', 'wp-i18n', 'wp-rich-text', 'wp-data', 'wp-dom' );
+	if ( function_exists( 'wp_mem_register_shared_helpers_script' ) && '' !== wp_mem_register_shared_helpers_script() ) {
+		$editor_deps[] = 'wp-mem-helpers';
+	}
+
 	wp_register_script(
 		'wp-mem-feature-5-editor',
 		WP_MEM_URL . 'assets/features/5.js',
-		array( 'wp-blocks', 'wp-element', 'wp-block-editor', 'wp-components', 'wp-i18n', 'wp-rich-text', 'wp-data', 'wp-dom' ),
+		$editor_deps,
 		wp_mem_feature_5_asset_version( 'assets/features/5.js' ),
 		true
 	);

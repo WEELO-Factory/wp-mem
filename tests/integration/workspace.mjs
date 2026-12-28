@@ -1004,10 +1004,20 @@ try {
             return el;
         };
 
-        const runChecklistScenario = (includeWpDom) => {
+        const helpersBundle = readFileSync(new URL('../../assets/admin/helpers.js', import.meta.url), 'utf8');
+        const feat5Script = readFileSync(new URL('../../assets/features/5.js', import.meta.url), 'utf8');
+
+        const runChecklistScenario = (includeWpDom, includeHelpers = true) => {
             const blocks = {};
             const richTexts = [];
             const checkboxes = [];
+            if (includeHelpers) {
+                feat5Dom.window.wpMemHelpers = new Function(
+                    `${helpersBundle}\nreturn wpMemHelpers;`
+                )();
+            } else {
+                delete feat5Dom.window.wpMemHelpers;
+            }
             feat5Dom.window.wp = {
                 dom: includeWpDom
                     ? {
@@ -1078,10 +1088,7 @@ try {
                 },
             };
 
-            new Function('window', 'document', readFileSync(new URL('../../assets/features/5.js', import.meta.url), 'utf8'))(
-                feat5Dom.window,
-                feat5Dom.window.document
-            );
+            new Function('window', 'document', feat5Script)(feat5Dom.window, feat5Dom.window.document);
 
             const checklist = blocks['wp-mem/checklist'];
             const callout = blocks['wp-mem/callout'];
@@ -1096,11 +1103,31 @@ try {
                                 '<mark style="background-color:#ffe082;position:fixed" class="has-inline-color">hi</mark>, ' +
                                 '<mark style="background-color:rgba(0, 0, 0, 0)" class="has-inline-color has-vivid-red-color">ink</mark>, ' +
                                 '<a href="https://docs.example.com/spec" target="_blank" data-type="URL" data-id="https://docs.example.com/spec" onclick="window.__m=2">Spec</a>, ' +
+                                '<a href="mailto:team@example.com">Mail</a>, ' +
+                                '<a href="tel:+15551212">Call</a>, ' +
                                 '<a href="docs/setup">Setup</a>, ' +
                                 '<a href="notes.html">Notes</a>, ' +
+                                '<a href="/docs/guide">RootRel</a>, ' +
+                                '<a href="./sub">DotRel</a>, ' +
+                                '<a href="../up">UpRel</a>, ' +
+                                '<a href="#sec">Hash</a>, ' +
+                                '<a href="?page_id=5">Query</a>, ' +
+                                '<a href="https://">Hostless</a>, ' +
+                                '<a href="https:///evil.example">TripleSlash</a>, ' +
+                                '<a href="http:evil.example">NoSlashes</a>, ' +
+                                '<a href="https://\\evil.example">BackslashHost</a>, ' +
+                                '<a href="https://[invalid">BadIpv6</a>, ' +
                                 '<a href="//evil.example/x">ProtoRel</a>, ' +
+                                '<a href="/\\evil.example/x">FwdBack</a>, ' +
+                                '<a href="\\/evil.example/x">BackFwd</a>, ' +
                                 '<a href="\\\\evil.example/x">SlashRel</a>, ' +
+                                '<a href="/&#47;evil.example">EntSlash</a>, ' +
+                                '<a href="/&#92;evil.example">EntBack</a>, ' +
+                                '<a href="docs\\setup">BackPath</a>, ' +
                                 '<a href="javascript://example.com/%0aalert(1)">JsComment</a>, ' +
+                                '<a href="javascript\u00a0:alert(1)">NbspJs</a>, ' +
+                                '<a href="data:text/html,hi">DataLink</a>, ' +
+                                '<a href="file:///etc/passwd">FileLink</a>, ' +
                                 '<a href="java&#x09;script:alert(1)">BadLink</a> &lt;img&gt;',
                             checked: false,
                         },
@@ -1116,21 +1143,37 @@ try {
                 clientId: 'c1',
             });
 
+            if (!includeHelpers) {
+                // Fail-closed: without window.wpMemHelpers, no link href or inline color style is admitted.
+                assert.equal(richTexts[0].value.includes('<a '), false);
+                assert.equal(richTexts[0].value.includes('style='), false);
+                assert.equal(richTexts[1].value, '');
+                return;
+            }
+
             assert.equal(
                 richTexts[0].value,
                 'Ship <strong>bold</strong>, <em>italic</em>, <code>wp eval</code>, <s>old</s>, ' +
                     '<mark style="background-color:#ffe082" class="has-inline-color">hi</mark>, ' +
                     '<mark style="background-color:rgba(0, 0, 0, 0)" class="has-inline-color has-vivid-red-color">ink</mark>, ' +
                     '<a href="https://docs.example.com/spec" target="_blank" data-type="URL" data-id="https://docs.example.com/spec" rel="noopener noreferrer">Spec</a>, ' +
+                    '<a href="mailto:team@example.com">Mail</a>, ' +
+                    '<a href="tel:+15551212">Call</a>, ' +
                     '<a href="docs/setup">Setup</a>, ' +
                     '<a href="notes.html">Notes</a>, ' +
-                    'ProtoRel, SlashRel, JsComment, ' +
-                    'BadLink &lt;img&gt;'
+                    '<a href="/docs/guide">RootRel</a>, ' +
+                    '<a href="./sub">DotRel</a>, ' +
+                    '<a href="../up">UpRel</a>, ' +
+                    '<a href="#sec">Hash</a>, ' +
+                    '<a href="?page_id=5">Query</a>, ' +
+                    'Hostless, TripleSlash, NoSlashes, BackslashHost, BadIpv6, ' +
+                    'ProtoRel, FwdBack, BackFwd, SlashRel, EntSlash, EntBack, BackPath, ' +
+                    'JsComment, NbspJs, DataLink, FileLink, BadLink &lt;img&gt;'
             );
             assert.equal(richTexts[1].value, '');
             assert.equal(
                 checkboxes[0]['aria-label'],
-                'Toggle completion for Ship bold, italic, wp eval, old, hi, ink, Spec, Setup, Notes, ProtoRel, SlashRel, JsComment, BadLink <img>'
+                'Toggle completion for Ship bold, italic, wp eval, old, hi, ink, Spec, Mail, Call, Setup, Notes, RootRel, DotRel, UpRel, Hash, Query, Hostless, TripleSlash, NoSlashes, BackslashHost, BadIpv6, ProtoRel, FwdBack, BackFwd, SlashRel, EntSlash, EntBack, BackPath, JsComment, NbspJs, DataLink, FileLink, BadLink <img>'
             );
             assert.equal(checkboxes[1]['aria-label'], 'Toggle completion for Task 2');
 
@@ -1139,20 +1182,20 @@ try {
                     ordered: false,
                     values:
                         '<li><img src=x onerror="window.__m=5">Top <strong>task</strong>' +
-                        '<ul><li><script>window.__m=6</script>Sub <a href="https://docs.example.com/sub">link</a></li></ul></li>',
+                        '<ul><li><script>window.__m=6</script>Sub <a href="https://docs.example.com/sub">link</a> and <a href="https:///evil.example">bad</a></li></ul></li>',
                 },
                 []
             );
             assert.deepEqual(fromList.attributes.items, [
                 { id: 't1', text: 'Top <strong>task</strong>', checked: false },
-                { id: 't2', text: 'Sub <a href="https://docs.example.com/sub">link</a>', checked: false, depth: 1 },
+                { id: 't2', text: 'Sub <a href="https://docs.example.com/sub">link</a> and bad', checked: false, depth: 1 },
             ]);
 
             const fromQuote = callout.transforms.from[1].transform(
                 {
                     value:
                         '<p><img src=x onerror="window.__m=7">First <em>para</em></p>' +
-                        '<p><a href="javascript:void(0)">Second</a></p>',
+                        '<p><a href="https://\\evil.example">Second</a></p>',
                 },
                 []
             );
@@ -1163,8 +1206,9 @@ try {
         };
 
         try {
-            runChecklistScenario(true);
-            runChecklistScenario(false);
+            runChecklistScenario(true, true);
+            runChecklistScenario(false, true);
+            runChecklistScenario(true, false);
             assert.deepEqual(activeWrites, []);
         } finally {
             feat5Dom.window.close();

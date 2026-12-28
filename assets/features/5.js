@@ -81,30 +81,6 @@
         _top: true,
     };
 
-    var SAFE_COLOR_KEYWORDS = (function () {
-        var names = (
-            'transparent currentcolor aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond ' +
-            'blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan ' +
-            'darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange ' +
-            'darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet ' +
-            'deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite ' +
-            'gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush ' +
-            'lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey ' +
-            'lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime ' +
-            'limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen ' +
-            'mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin ' +
-            'navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise ' +
-            'palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue ' +
-            'saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow ' +
-            'springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen'
-        ).split(' ');
-        var map = {};
-        for (var i = 0; i < names.length; i += 1) {
-            map[names[i]] = true;
-        }
-        return map;
-    })();
-
     function createInertHtmlDocument() {
         if (
             typeof document !== 'undefined' &&
@@ -140,162 +116,26 @@
         return doc;
     }
 
-    function isValidRgbChannel(token) {
-        if (/^(?:\d+(?:\.\d+)?|\.\d+)%$/.test(token)) {
-            var pct = parseFloat(token.slice(0, -1));
-            return pct >= 0 && pct <= 100;
-        }
-        if (/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(token)) {
-            var num = parseFloat(token);
-            return num >= 0 && num <= 255;
-        }
-        return false;
+    function getSharedHelpers() {
+        return typeof window !== 'undefined' && window && window.wpMemHelpers
+            ? window.wpMemHelpers
+            : null;
     }
 
-    function isValidAlphaChannel(token) {
-        if (/^(?:\d+(?:\.\d+)?|\.\d+)%$/.test(token)) {
-            var pct = parseFloat(token.slice(0, -1));
-            return pct >= 0 && pct <= 100;
-        }
-        if (/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(token)) {
-            var num = parseFloat(token);
-            return num >= 0 && num <= 1;
-        }
-        return false;
-    }
-
-    function isSafeColorValue(rawValue) {
-        var value = String(rawValue || '').trim();
-        if (!value || value.length > 80) {
+    function isAllowedChecklistColor(rawValue) {
+        var helpers = getSharedHelpers();
+        if (!helpers || typeof helpers.isSafeColorValue !== 'function') {
             return false;
         }
-        if (/[\u0000-\u001F\u007F;\\!{}'"<>]|\/\*|\*\//.test(value)) {
-            return false;
-        }
-        if (/^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(value)) {
-            return true;
-        }
-        if (/^var\(\s*--wp--preset--color--[a-z0-9-]+\s*\)$/i.test(value)) {
-            return true;
-        }
-        var rgbMatch = value.match(/^rgba?\(\s*([^()]+?)\s*\)$/i);
-        if (rgbMatch) {
-            var rgbInner = rgbMatch[1].trim();
-            if (rgbInner.indexOf(',') !== -1) {
-                var rgbParts = rgbInner.split(',').map(function (p) {
-                    return p.trim();
-                });
-                if (rgbParts.length !== 3 && rgbParts.length !== 4) {
-                    return false;
-                }
-                if (
-                    !isValidRgbChannel(rgbParts[0]) ||
-                    !isValidRgbChannel(rgbParts[1]) ||
-                    !isValidRgbChannel(rgbParts[2])
-                ) {
-                    return false;
-                }
-                return rgbParts.length === 3 || isValidAlphaChannel(rgbParts[3]);
-            }
-            var rgbSpace = rgbInner.match(/^([^\s/]+)\s+([^\s/]+)\s+([^\s/]+)(?:\s*\/\s*([^\s/]+))?$/);
-            if (!rgbSpace) {
-                return false;
-            }
-            if (
-                !isValidRgbChannel(rgbSpace[1]) ||
-                !isValidRgbChannel(rgbSpace[2]) ||
-                !isValidRgbChannel(rgbSpace[3])
-            ) {
-                return false;
-            }
-            return !rgbSpace[4] || isValidAlphaChannel(rgbSpace[4]);
-        }
-        var hslMatch = value.match(/^hsla?\(\s*([^()]+?)\s*\)$/i);
-        if (hslMatch) {
-            var hslInner = hslMatch[1].trim();
-            var h = '';
-            var s = '';
-            var l = '';
-            var a = '';
-            if (hslInner.indexOf(',') !== -1) {
-                var hslParts = hslInner.split(',').map(function (p) {
-                    return p.trim();
-                });
-                if (hslParts.length !== 3 && hslParts.length !== 4) {
-                    return false;
-                }
-                h = hslParts[0];
-                s = hslParts[1];
-                l = hslParts[2];
-                a = hslParts.length === 4 ? hslParts[3] : '';
-            } else {
-                var hslSpace = hslInner.match(/^([^\s/]+)\s+([^\s/]+)\s+([^\s/]+)(?:\s*\/\s*([^\s/]+))?$/);
-                if (!hslSpace) {
-                    return false;
-                }
-                h = hslSpace[1];
-                s = hslSpace[2];
-                l = hslSpace[3];
-                a = hslSpace[4] || '';
-            }
-            if (!/^(?:\d+(?:\.\d+)?|\.\d+)(?:deg)?$/i.test(h)) {
-                return false;
-            }
-            var hue = parseFloat(h.replace(/deg$/i, ''));
-            if (hue < 0 || hue > 360) {
-                return false;
-            }
-            var pcts = [s, l];
-            for (var i = 0; i < pcts.length; i += 1) {
-                if (!/^(?:\d+(?:\.\d+)?|\.\d+)%$/.test(pcts[i])) {
-                    return false;
-                }
-                var num = parseFloat(pcts[i].slice(0, -1));
-                if (num < 0 || num > 100) {
-                    return false;
-                }
-            }
-            return !a || isValidAlphaChannel(a);
-        }
-        var lower = value.toLowerCase();
-        return /^[a-z]+$/.test(lower) && Boolean(SAFE_COLOR_KEYWORDS[lower]);
+        return Boolean(helpers.isSafeColorValue(String(rawValue || '')));
     }
 
-    function sanitizeSafeColorStyle(rawStyle) {
-        var input = String(rawStyle || '').trim();
-        if (!input) {
+    function sanitizeChecklistColorStyle(rawStyle) {
+        var helpers = getSharedHelpers();
+        if (!helpers || typeof helpers.sanitizeSafeColorStyle !== 'function') {
             return '';
         }
-        var kept = {};
-        var order = [];
-        var parts = input.split(';');
-        for (var i = 0; i < parts.length; i += 1) {
-            var decl = parts[i].trim();
-            if (!decl) {
-                continue;
-            }
-            var colon = decl.indexOf(':');
-            if (colon === -1) {
-                continue;
-            }
-            var prop = decl.slice(0, colon).trim().toLowerCase();
-            var val = decl.slice(colon + 1).trim();
-            if (prop !== 'color' && prop !== 'background-color') {
-                continue;
-            }
-            if (!isSafeColorValue(val)) {
-                continue;
-            }
-            if (!Object.prototype.hasOwnProperty.call(kept, prop)) {
-                order.push(prop);
-            }
-            kept[prop] = prop + ':' + val;
-        }
-        var result = [];
-        for (var j = 0; j < order.length; j += 1) {
-            result.push(kept[order[j]]);
-        }
-        return result.join(';');
+        return String(helpers.sanitizeSafeColorStyle(String(rawStyle || '')) || '');
     }
 
     function sanitizeClassList(rawClass) {
@@ -311,41 +151,13 @@
         return kept.join(' ');
     }
 
-    function isSafeLinkUrl(rawValue) {
-        var value = String(rawValue || '').trim();
-        if (!value) {
+    function isAllowedChecklistLinkUrl(rawValue) {
+        var helpers = getSharedHelpers();
+        if (!helpers || typeof helpers.isSafeLinkUrl !== 'function') {
             return false;
         }
-        if (/[\u0000-\u001F\u007F]/.test(value)) {
-            return false;
-        }
-        if (
-            value.indexOf('//') === 0 ||
-            value.indexOf('/\\') === 0 ||
-            value.charAt(0) === '\\'
-        ) {
-            return false;
-        }
-        if (
-            value.charAt(0) === '#' ||
-            value.charAt(0) === '?' ||
-            value.charAt(0) === '/' ||
-            value.indexOf('./') === 0 ||
-            value.indexOf('../') === 0
-        ) {
-            return true;
-        }
-        var normalized = value.replace(/[\u0000-\u0020]+/g, '').toLowerCase();
-        var colon = normalized.indexOf(':');
-        var firstSep = normalized.search(/[/?#]/);
-        if (colon === -1 || (firstSep !== -1 && colon > firstSep)) {
-            return true;
-        }
-        return (
-            normalized.indexOf('http:') === 0 ||
-            normalized.indexOf('https:') === 0 ||
-            normalized.indexOf('mailto:') === 0 ||
-            normalized.indexOf('tel:') === 0
+        return Boolean(
+            helpers.isSafeLinkUrl(String(rawValue || ''), { allowEmpty: false, allowTel: true }),
         );
     }
 
@@ -395,7 +207,7 @@
                 var attrVal = String(attrs[j].value || '');
                 if (tag === 'A') {
                     if (attrName === 'href') {
-                        if (isSafeLinkUrl(attrVal)) {
+                        if (isAllowedChecklistLinkUrl(attrVal)) {
                             hasValidHref = true;
                             node.setAttribute('href', attrVal.trim());
                         } else {
@@ -417,7 +229,7 @@
                     if (attrName === 'data-type' && /^[a-zA-Z0-9_-]{1,64}$/.test(attrVal.trim())) {
                         continue;
                     }
-                    if (attrName === 'data-id' && (/^\d+$/.test(attrVal.trim()) || isSafeLinkUrl(attrVal))) {
+                    if (attrName === 'data-id' && (/^\d+$/.test(attrVal.trim()) || isAllowedChecklistLinkUrl(attrVal))) {
                         continue;
                     }
                     if (attrName === 'class') {
@@ -431,7 +243,7 @@
                     }
                 } else if (tag === 'MARK' || tag === 'SPAN') {
                     if (attrName === 'style') {
-                        var safeCss = sanitizeSafeColorStyle(attrVal);
+                        var safeCss = sanitizeChecklistColorStyle(attrVal);
                         if (safeCss) {
                             node.setAttribute('style', safeCss);
                         } else {
@@ -448,7 +260,7 @@
                         }
                         continue;
                     }
-                    if (tag === 'MARK' && attrName === 'data-color' && isSafeColorValue(attrVal)) {
+                    if (tag === 'MARK' && attrName === 'data-color' && isAllowedChecklistColor(attrVal)) {
                         continue;
                     }
                 }

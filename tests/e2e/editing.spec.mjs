@@ -310,7 +310,8 @@ test('#5 renders checklists as read-only for a subscriber and sanitizes unsafe c
                 `<img src="x" onerror="${marker}">Review <strong>bold</strong>, <em>italic</em>, ` +
                 `<code>wp eval</code>, <s>done</s>, ` +
                 `<mark style="background-color:#ffe082;position:fixed" class="has-inline-color">highlight</mark>, ` +
-                `and <a href="https://docs.example.com/spec" onclick="${marker}">Spec</a>`,
+                `<a href="https://docs.example.com/spec" onclick="${marker}">Spec</a>, and ` +
+                `<a href="docs/setup">Setup</a>`,
             checked: false,
         },
         {
@@ -320,7 +321,13 @@ test('#5 renders checklists as read-only for a subscriber and sanitizes unsafe c
         },
         {
             id: 't3',
-            text: `<a href="javascript:void(0)" onclick="${marker}">Plain fallback</a>`,
+            text:
+                `<a href="javascript:void(0)" onclick="${marker}">Plain</a> ` +
+                `<a href="https://">Hostless</a> ` +
+                `<a href="https:///evil.example">Triple</a> ` +
+                `<a href="http:evil.example">NoSlashes</a> ` +
+                `<a href="https://\\evil.example">Backslash</a> ` +
+                `<a href="//evil.example/x">ProtoRel</a>`,
             checked: true,
         },
     ];
@@ -334,6 +341,11 @@ test('#5 renders checklists as read-only for a subscriber and sanitizes unsafe c
     const canvas = await site.editor(editorPage, sanitizedId);
     const editorChecklist = canvas.locator('.wp-mem-checklist');
     await expect(editorChecklist).toBeVisible();
+
+    const helpersLoaded = await editorPage.evaluate(
+        () => Boolean(window.wpMemHelpers && typeof window.wpMemHelpers.isSafeLinkUrl === 'function')
+    );
+    expect(helpersLoaded).toBe(true);
 
     const outerTriggered = await editorPage.evaluate(() => window.__wpMem549Triggered || 0);
     const canvasTriggered = await editorChecklist.evaluate(
@@ -359,12 +371,14 @@ test('#5 renders checklists as read-only for a subscriber and sanitizes unsafe c
 
     await expect(
         editorChecklist.getByRole('checkbox', {
-            name: 'Toggle completion for Review bold, italic, wp eval, done, highlight, and Spec',
+            name: 'Toggle completion for Review bold, italic, wp eval, done, highlight, Spec, and Setup',
         })
     ).not.toBeChecked();
     await expect(editorChecklist.getByRole('checkbox', { name: 'Toggle completion for Task 2' })).not.toBeChecked();
     await expect(
-        editorChecklist.getByRole('checkbox', { name: 'Toggle completion for Plain fallback' })
+        editorChecklist.getByRole('checkbox', {
+            name: 'Toggle completion for Plain Hostless Triple NoSlashes Backslash ProtoRel',
+        })
     ).toBeChecked();
 
     const firstText = editorChecklist.locator('.wp-mem-checklist__text').first();
@@ -372,8 +386,9 @@ test('#5 renders checklists as read-only for a subscriber and sanitizes unsafe c
     await expect(firstText.locator('em')).toHaveText('italic');
     await expect(firstText.locator('code')).toHaveText('wp eval');
     await expect(firstText.locator('s')).toHaveText('done');
-    await expect(firstText.locator('a')).toHaveText('Spec');
-    await expect(firstText.locator('a')).toHaveAttribute('href', 'https://docs.example.com/spec');
+    await expect(firstText.locator('a')).toHaveText(['Spec', 'Setup']);
+    await expect(firstText.locator('a').nth(0)).toHaveAttribute('href', 'https://docs.example.com/spec');
+    await expect(firstText.locator('a').nth(1)).toHaveAttribute('href', 'docs/setup');
     const markStyle = await firstText.locator('mark').evaluate((el) => {
         const cs = el.ownerDocument.defaultView.getComputedStyle(el);
         return {
@@ -388,12 +403,14 @@ test('#5 renders checklists as read-only for a subscriber and sanitizes unsafe c
     expect(markStyle.backgroundColor).toBe('rgb(255, 224, 130)');
     expect(markStyle.position).toBe('static');
     await expect(editorChecklist.locator('.wp-mem-checklist__text').nth(2).locator('a')).toHaveCount(0);
-    await expect(editorChecklist.locator('.wp-mem-checklist__text').nth(2)).toHaveText('Plain fallback');
+    await expect(editorChecklist.locator('.wp-mem-checklist__text').nth(2)).toHaveText(
+        'Plain Hostless Triple NoSlashes Backslash ProtoRel'
+    );
 
     // Toggling and saving persists the sanitized checklist with all supported formatting intact.
     await editorChecklist
         .getByRole('checkbox', {
-            name: 'Toggle completion for Review bold, italic, wp eval, done, highlight, and Spec',
+            name: 'Toggle completion for Review bold, italic, wp eval, done, highlight, Spec, and Setup',
         })
         .click();
     await saveEditor(editorPage);
@@ -409,7 +426,9 @@ test('#5 renders checklists as read-only for a subscriber and sanitizes unsafe c
     await expect(readFirst.locator('code')).toHaveText('wp eval');
     await expect(readFirst.locator('s')).toHaveText('done');
     await expect(readFirst.locator('mark')).toHaveText('highlight');
-    await expect(readFirst.locator('a')).toHaveAttribute('href', 'https://docs.example.com/spec');
+    await expect(readFirst.locator('a').nth(0)).toHaveAttribute('href', 'https://docs.example.com/spec');
+    await expect(readFirst.locator('a').nth(1)).toHaveAttribute('href', 'docs/setup');
+    await expect(readChecklist.locator('.wp-mem-checklist__text').nth(2).locator('a')).toHaveCount(0);
     await expect(readChecklist.locator('input[type="checkbox"]').first()).toBeChecked();
     await expect(readChecklist.locator('input[type="checkbox"]').first()).toBeDisabled();
 
