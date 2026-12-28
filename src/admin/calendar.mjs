@@ -1,5 +1,5 @@
 /**
- * Shared calendar month and spaced relative date query helpers (#470).
+ * Shared calendar month and spaced relative date query helpers.
  *
  * Node-safe: no top-level DOM or window reads.
  */

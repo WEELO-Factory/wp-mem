@@ -13,10 +13,10 @@ function normalizeRow(cells, columnCount) {
     return row;
 }
 
-export function editTable({ table, action, index, cells, header = '', footerCell = '' } = {}) {
+export function editTable({ table, action, index, cells, header = '', footerCell = '' } = /** @type {any} */ ({})) {
     const headers = Array.isArray(table?.headers) ? [...table.headers] : [];
     const rows = Array.isArray(table?.rows) ? table.rows.map((row) => [...row]) : [];
-    const hasFooter = Object.prototype.hasOwnProperty.call(table ?? {}, 'footer');
+    const hasFooter = Object.hasOwn(table ?? {}, 'footer');
     const footer = Array.isArray(table?.footer) ? [...table.footer] : table?.footer;
 
     const columnCount = headers.length || (rows[0]?.length ?? 0);
@@ -63,7 +63,7 @@ export function editTable({ table, action, index, cells, header = '', footerCell
  * @param {{ headers?: string[], rows?: string[][], footer?: string[] }} table
  * @returns {Array<{ section: 'head'|'body'|'foot', rowIndex: number, columnIndex: number, text: string }>}
  */
-export function tableCellOrder(table = {}) {
+export function tableCellOrder(table = /** @type {any} */ ({})) {
     const ordered = [];
     if (Array.isArray(table?.headers) && table.headers.length > 0) {
         table.headers.forEach((cell, columnIndex) => {
@@ -104,7 +104,7 @@ export function resolveTableTabNavigation({
     isComposing = false,
     hasModifier = false,
     hasOpenPopover = false,
-} = {}) {
+} = /** @type {any} */ ({})) {
     if (
         isComposing ||
         hasModifier ||

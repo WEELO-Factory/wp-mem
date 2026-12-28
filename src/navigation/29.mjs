@@ -5,8 +5,8 @@ function isReadableBy(page, viewerId) {
 /**
  * Build a per-user workspace sidebar tree from accessible pages and saved state.
  *
- * @param {object} input
- * @param {string} input.viewerId
+ * @param {object} [input]
+ * @param {string} [input.viewerId]
  * @param {string|null} [input.activePageId]
  * @param {string|null} [input.togglePageId]
  * @param {Array<{id: string, title: string, parentId?: string|null, readers?: string[], deleted?: boolean}>} [input.pages]
@@ -17,8 +17,8 @@ export function buildWorkspaceSidebar({
     activePageId = null,
     togglePageId = null,
     pages = [],
-    savedStates = {},
-} = {}) {
+    savedStates = /** @type {any} */ ({}),
+} = /** @type {any} */ ({})) {
     const accessiblePages = [];
     const accessibleById = new Map();
 

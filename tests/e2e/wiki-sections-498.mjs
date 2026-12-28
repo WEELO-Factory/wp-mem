@@ -87,7 +87,7 @@ export async function checkSectionMoves(page, site, server) {
         expect(doc.wiki.section).toBeNull();
     });
 
-    server.useClassicEditor();
+    server.enableClassicEditor();
     const id = await site.createPage('On call', '', { parent: engineering, meta: { _wp_mem_wiki_category: 'guide' } });
     await page.goto(`/wp-admin/post.php?post=${id}&action=edit`);
     const section = page.locator('#wp-mem-wiki-category');
@@ -121,7 +121,7 @@ export async function checkSectionMoves(page, site, server) {
 }
 
 export async function checkPrivateSectionSave(site, server) {
-    server.useClassicEditor();
+    server.enableClassicEditor();
     const writer = await site.post('/wp/v2/users', {
         username: 'contributor498', email: 'writer498@example.test', password: process.env.WP_MEM_E2E_PASSWORD, roles: ['page_writer'],
     });

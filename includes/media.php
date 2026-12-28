@@ -24,6 +24,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/shared.php';
+
 if ( ! defined( 'WP_MEM_MEDIA_META_PRIVATE' ) ) {
 	define( 'WP_MEM_MEDIA_META_PRIVATE', '_wp_mem_private_media' );
 }
@@ -115,35 +117,7 @@ function wp_mem_media_blocked_mimes(): array {
  * @return string Normalized forward-slash path (empty string on invalid input).
  */
 function wp_mem_media_normalize_path( string $path ): string {
-	$path = trim( $path );
-	if ( '' === $path || false !== strpos( $path, "\0" ) ) {
-		return '';
-	}
-	$replaced = str_replace( '\\', '/', $path );
-	$real     = @realpath( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- open_basedir may warn on paths outside allowed directories; false return is handled.
-	if ( false !== $real ) {
-		return rtrim( str_replace( '\\', '/', $real ), '/' ) ?: '/';
-	}
-
-	// Resolve deepest existing ancestor when the leaf directory does not exist yet.
-	$trimmed  = rtrim( $replaced, '/' );
-	$segments = array();
-	$current  = $trimmed;
-	while ( '' !== $current && '/' !== $current && ! preg_match( '/^[A-Za-z]:$/', $current ) ) {
-		$parent = dirname( $current );
-		if ( $parent === $current ) {
-			break;
-		}
-		array_unshift( $segments, basename( $current ) );
-		$current       = $parent;
-		$ancestor_real = @realpath( $current ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- open_basedir may warn when probing ancestor directories; false return is handled.
-		if ( false !== $ancestor_real ) {
-			$base = rtrim( str_replace( '\\', '/', $ancestor_real ), '/' );
-			return $base . '/' . implode( '/', $segments );
-		}
-	}
-
-	return '' !== $trimmed ? $trimmed : '/';
+	return wp_mem_normalize_filesystem_path( $path );
 }
 
 /**
@@ -186,58 +160,7 @@ function wp_mem_media_validate_relative_path( string $relative ): ?string {
  * @return bool
  */
 function wp_mem_media_is_outside_webroot( string $candidate, ?array $roots = null ): bool {
-	if ( '' === trim( $candidate ) || false !== strpos( $candidate, "\0" ) ) {
-		return false;
-	}
-	$raw_segments = explode( '/', str_replace( '\\', '/', $candidate ) );
-	if ( in_array( '..', $raw_segments, true ) ) {
-		return false;
-	}
-	if ( is_link( $candidate ) ) {
-		return false;
-	}
-
-	$norm = wp_mem_media_normalize_path( $candidate );
-	if ( '' === $norm || '/' === $norm ) {
-		return false;
-	}
-	$norm_with_slash = rtrim( $norm, '/' ) . '/';
-
-	if ( null === $roots ) {
-		$roots = array();
-		if ( defined( 'ABSPATH' ) && is_string( ABSPATH ) && '' !== ABSPATH ) {
-			$roots[] = ABSPATH;
-		}
-		if ( defined( 'WP_CONTENT_DIR' ) && is_string( WP_CONTENT_DIR ) && '' !== WP_CONTENT_DIR ) {
-			$roots[] = WP_CONTENT_DIR;
-		}
-		if ( function_exists( 'wp_get_upload_dir' ) ) {
-			$uploads = wp_get_upload_dir();
-			if ( is_array( $uploads ) && ! empty( $uploads['basedir'] ) ) {
-				$roots[] = (string) $uploads['basedir'];
-			}
-		}
-		if ( ! empty( $_SERVER['DOCUMENT_ROOT'] ) && is_string( $_SERVER['DOCUMENT_ROOT'] ) ) {
-			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Server filesystem path normalized by wp_mem_media_normalize_path(); wp_unslash() would strip Windows backslashes.
-			$roots[] = $_SERVER['DOCUMENT_ROOT'];
-		}
-	}
-
-	foreach ( $roots as $root ) {
-		if ( ! is_string( $root ) || '' === trim( $root ) ) {
-			continue;
-		}
-		$norm_root = wp_mem_media_normalize_path( $root );
-		if ( '' === $norm_root || '/' === $norm_root ) {
-			continue;
-		}
-		$root_prefix = rtrim( $norm_root, '/' ) . '/';
-		if ( $norm === $norm_root || str_starts_with( $norm_with_slash, $root_prefix ) ) {
-			return false;
-		}
-	}
-
-	return true;
+	return wp_mem_is_outside_webroot( $candidate, $roots );
 }
 
 /**
@@ -1413,6 +1336,7 @@ function wp_mem_media_on_add_attachment( int $attachment_id ): void {
 		if ( isset( $wpdb ) && is_object( $wpdb ) && ! empty( $wpdb->posts ) ) {
 			$post = get_post( $attachment_id );
 			if ( $post instanceof WP_Post && false !== strpos( (string) $post->guid, WP_MEM_MEDIA_QUERY_VAR . '=pending' ) ) {
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- GUID is not writable through wp_update_post(); cache is cleared immediately below.
 				$wpdb->update(
 					$wpdb->posts,
 					array( 'guid' => wp_mem_media_protected_url( $attachment_id ) ),

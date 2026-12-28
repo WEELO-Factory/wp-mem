@@ -1418,6 +1418,9 @@ export function DatabaseDialogs() {
     return <ViewDialog {...dialog} />;
 }
 
+/**
+ * @param {{ value: any, onChange: any, db?: any }} props
+ */
 function Layout({ value, onChange, db }) {
     return (
         <SelectControl
@@ -1460,7 +1463,10 @@ function CreationVisibility({ value, onChange, record = false }) {
     );
 }
 
-function DatabaseForm({ db }) {
+/**
+ * @param {{ db?: any }} [props]
+ */
+function DatabaseForm({ db } = {}) {
     const { app, close, collections } = useWorkspace();
     const [title, name] = useState(db?.title || '');
     const [description, describe] = useState(db?.description || '');

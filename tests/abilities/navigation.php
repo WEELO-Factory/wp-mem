@@ -3321,3 +3321,160 @@ wp_trash_post( $blank_home_496 );
 wp_trash_post( $handbook_a_496 );
 wp_trash_post( $handbook_b_496 );
 mcp_call( 'set-wiki-root', array( 'rootPageId' => $saved_legacy_root_496 ) );
+
+// ============================================================================
+// Regression #544, #545, #546: Viewer-specific masking in document ?context=edit,
+// auto-generated excerpts, workspace search, and capture matching snippets.
+// ============================================================================
+wp_set_current_user( 1 );
+$secret_546_page = $nav_page(
+	'Staff only 546',
+	'<!-- wp:paragraph --><p>Confidential 546 page body.</p><!-- /wp:paragraph -->',
+	array( 'post_status' => 'private' )
+);
+$secret_546_link_page = $nav_page(
+	'Secret Linked Page 546',
+	'<!-- wp:paragraph --><p>Confidential linked page.</p><!-- /wp:paragraph -->',
+	array( 'post_status' => 'private' )
+);
+$secret_546_post = wp_insert_post(
+	array(
+		'post_type'    => 'post',
+		'post_status'  => 'private',
+		'post_title'   => 'Secret Linked Post 546',
+		'post_content' => '<!-- wp:paragraph --><p>Confidential linked post.</p><!-- /wp:paragraph -->',
+		'post_author'  => 1,
+	),
+	true
+);
+$secret_546_btn_page = $nav_page(
+	'Hidden Button Page 546',
+	'<!-- wp:paragraph --><p>Confidential button target.</p><!-- /wp:paragraph -->',
+	array( 'post_status' => 'private' )
+);
+$internal_546_host = $nav_page(
+	'InternalHost546 Overview',
+	'<!-- wp:paragraph --><p>Placeholder.</p><!-- /wp:paragraph -->',
+	array(
+		'post_status' => 'private',
+		'meta_input'  => array( '_wp_mem_audience' => 'internal' ),
+	)
+);
+// Store raw unredacted mention, inline page link, inline post link, and button directly in DB
+// to simulate pre-existing content or targets made private after save.
+global $wpdb;
+$raw_546_content = sprintf(
+	'<!-- wp:paragraph --><p>InternalHost546 summary mentions <span class="wp-mem-mention--page" data-wp-mem-mention-kind="page" data-wp-mem-mention-id="%1$d">Staff only 546</span>, links <a href="%2$s" data-type="page" data-id="%3$d">Secret Linked Page 546</a> and <a href="%4$s" data-type="post" data-id="%5$d">Secret Linked Post 546</a>.</p><!-- /wp:paragraph -->' . "\n" .
+	'<!-- wp:buttons --><div class="wp-block-buttons"><!-- wp:button {"metadata":{"wpMemTargetPageId":%6$d,"wpMemDefaultLabel":true}} --><div class="wp-block-button"><a class="wp-block-button__link wp-element-button" href="%7$s">Hidden Button Page 546</a></div><!-- /wp:button --></div><!-- /wp:buttons -->',
+	$secret_546_page,
+	esc_url( add_query_arg( 'page_id', $secret_546_link_page, home_url( '/' ) ) ),
+	$secret_546_link_page,
+	esc_url( (string) get_permalink( $secret_546_post ) ),
+	$secret_546_post,
+	$secret_546_btn_page,
+	esc_url( add_query_arg( 'page_id', $secret_546_btn_page, home_url( '/' ) ) )
+);
+$wpdb->update( $wpdb->posts, array( 'post_content' => $raw_546_content ), array( 'ID' => $internal_546_host ) );
+clean_post_cache( $internal_546_host );
+
+// #544: Subscriber calling GET /wp-mem/v1/document/{internalId}?context=edit sees Restricted page, never Staff only 546.
+wp_set_current_user( 3 );
+$prev_nav_ctx    = $_GET['context'] ?? null;
+$_GET['context'] = 'edit';
+try {
+	$doc_544_req = new WP_REST_Request( 'GET', '/wp-mem/v1/document/' . $internal_546_host );
+	$doc_544_req->set_param( 'context', 'edit' );
+	$doc_544_data = rest_do_request( $doc_544_req )->get_data();
+	$doc_544_html = (string) ( $doc_544_data['html'] ?? '' );
+	mcp_assert( str_contains( $doc_544_html, 'Restricted page' ), '#544 subscriber document?context=edit masks mention to Restricted page' );
+	foreach ( array( 'Staff only 546', 'Secret Linked Page 546', 'Secret Linked Post 546', 'Hidden Button Page 546' ) as $leaked_544 ) {
+		mcp_assert( ! str_contains( $doc_544_html, $leaked_544 ), '#544 subscriber document?context=edit never leaks ' . $leaked_544 );
+	}
+} finally {
+	if ( null === $prev_nav_ctx ) {
+		unset( $_GET['context'] );
+	} else {
+		$_GET['context'] = $prev_nav_ctx;
+	}
+}
+
+// #546: Subscriber cannot search for any of the 4 hidden titles and never sees them in search or capture snippets.
+foreach ( array( 'Staff only 546', 'Secret Linked Page 546', 'Secret Linked Post 546', 'Hidden Button Page 546' ) as $probe_546 ) {
+	$probe_srch = mcp_call( 'search-workspace', array( 'q' => $probe_546 ) );
+	mcp_assert( 0 === (int) $probe_srch['total'], '#546 subscriber search-workspace returns 0 results for ' . $probe_546 );
+
+	$cap_probe_req = new WP_REST_Request( 'POST', '/wp-mem/v1/capture/matches' );
+	$cap_probe_req->set_param( 'title', $probe_546 );
+	$cap_probe_req->set_param( 'text', $probe_546 );
+	$cap_probe_res = rest_do_request( $cap_probe_req )->get_data();
+	mcp_assert( 0 === (int) ( $cap_probe_res['total'] ?? -1 ), '#546 subscriber capture/matches returns 0 matches for ' . $probe_546 );
+}
+
+$host_srch_sub = mcp_call( 'search-workspace', array( 'q' => 'InternalHost546' ) );
+$host_sub_json = wp_json_encode( $host_srch_sub );
+mcp_assert( 1 === (int) $host_srch_sub['total'], '#546 subscriber still finds InternalHost546 by its own title' );
+mcp_assert( str_contains( $host_sub_json, 'Restricted page' ), '#546 subscriber search snippet includes Restricted page' );
+foreach ( array( 'Staff only 546', 'Secret Linked Page 546', 'Secret Linked Post 546', 'Hidden Button Page 546' ) as $leaked_546 ) {
+	mcp_assert( ! str_contains( $host_sub_json, $leaked_546 ), '#546 subscriber search snippet never leaks ' . $leaked_546 );
+}
+
+$cap_host_req = new WP_REST_Request( 'POST', '/wp-mem/v1/capture/matches' );
+$cap_host_req->set_param( 'title', 'InternalHost546' );
+$cap_host_res  = rest_do_request( $cap_host_req )->get_data();
+$cap_host_json = wp_json_encode( $cap_host_res );
+mcp_assert( (int) ( $cap_host_res['total'] ?? 0 ) >= 1, '#546 subscriber capture/matches finds InternalHost546 by its own title' );
+mcp_assert( str_contains( $cap_host_json, 'Restricted page' ), '#546 subscriber capture snippet includes Restricted page' );
+foreach ( array( 'Staff only 546', 'Secret Linked Page 546', 'Secret Linked Post 546', 'Hidden Button Page 546' ) as $leaked_546 ) {
+	mcp_assert( ! str_contains( $cap_host_json, $leaked_546 ), '#546 subscriber capture snippet never leaks ' . $leaked_546 );
+}
+
+// Authorized editor searching for Staff only 546 finds InternalHost546 with resolved live title in snippet.
+wp_set_current_user( 2 );
+$ed_srch_546 = mcp_call( 'search-workspace', array( 'q' => 'Staff only 546' ) );
+$ed_546_ids  = array_column( $ed_srch_546['results'], 'objectId' );
+mcp_assert( in_array( $internal_546_host, $ed_546_ids, true ), '#546 authorized editor finds host page mentioning readable private page' );
+
+// #545: Auto-generated excerpt on a public page mentioning a private page masks the private title for anonymous visitors.
+wp_set_current_user( 1 );
+$pub_545_host = $nav_page(
+	'Public Excerpt Host 545',
+	sprintf(
+		'<!-- wp:paragraph --><p>Public announcement referencing <span class="wp-mem-mention--page" data-wp-mem-mention-kind="page" data-wp-mem-mention-id="%d">Staff only 546</span> today.</p><!-- /wp:paragraph -->',
+		$secret_546_page
+	),
+	array( 'post_status' => 'publish', 'post_excerpt' => '' )
+);
+mcp_assert( ! str_contains( (string) get_post( $pub_545_host )->post_content, 'Staff only 546' ), '#545 saving public page masks stored private mention title' );
+// Also verify excerpt masking when DB still holds the raw private title (e.g. target became private after save).
+$wpdb->update(
+	$wpdb->posts,
+	array(
+		'post_content' => sprintf(
+			'<!-- wp:paragraph --><p>Public announcement referencing <span class="wp-mem-mention--page" data-wp-mem-mention-kind="page" data-wp-mem-mention-id="%d">Staff only 546</span> today.</p><!-- /wp:paragraph -->',
+			$secret_546_page
+		),
+	),
+	array( 'ID' => $pub_545_host )
+);
+clean_post_cache( $pub_545_host );
+
+wp_set_current_user( 0 );
+$pub_545_res  = rest_do_request( new WP_REST_Request( 'GET', '/wp/v2/pages/' . $pub_545_host ) )->get_data();
+$pub_545_excp = (string) ( $pub_545_res['excerpt']['rendered'] ?? '' );
+$pub_545_body = (string) ( $pub_545_res['content']['rendered'] ?? '' );
+mcp_assert( ! str_contains( $pub_545_excp, 'Staff only 546' ), '#545 anonymous /wp/v2/pages excerpt.rendered never leaks private mention title' );
+mcp_assert( str_contains( $pub_545_excp, 'Restricted page' ), '#545 anonymous /wp/v2/pages excerpt.rendered shows Restricted page' );
+mcp_assert( ! str_contains( $pub_545_body, 'Staff only 546' ), '#545 anonymous /wp/v2/pages content.rendered never leaks private mention title' );
+
+wp_set_current_user( 1 );
+$admin_545_res  = rest_do_request( new WP_REST_Request( 'GET', '/wp/v2/pages/' . $pub_545_host ) )->get_data();
+$admin_545_excp = (string) ( $admin_545_res['excerpt']['rendered'] ?? '' );
+mcp_assert( str_contains( $admin_545_excp, 'Staff only 546' ), '#545 authorized editor still sees live private mention title in excerpt.rendered' );
+
+// Cleanup #544/#545/#546 fixtures.
+wp_trash_post( $secret_546_page );
+wp_trash_post( $secret_546_link_page );
+wp_trash_post( $secret_546_post );
+wp_trash_post( $secret_546_btn_page );
+wp_trash_post( $internal_546_host );
+wp_trash_post( $pub_545_host );

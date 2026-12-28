@@ -9,7 +9,7 @@ function isPlainObject(value) {
 /**
  * Resolves multiple linked views against a single source database without duplicating records.
  */
-export function resolveLinkedDatabaseViews({ database, views, viewerId } = {}) {
+export function resolveLinkedDatabaseViews({ database, views, viewerId } = /** @type {any} */ ({})) {
     if (!isPlainObject(database)) {
         throw new TypeError('database must be an object.');
     }
@@ -51,7 +51,7 @@ export function updateRecordViaLinkedView({
     recordId,
     fieldUpdates,
     viewerId,
-} = {}) {
+} = /** @type {any} */ ({})) {
     if (!isPlainObject(database)) {
         throw new TypeError('database must be an object.');
     }
@@ -115,7 +115,7 @@ export function updateRecordViaLinkedView({
  * Detaches an embedded/linked database view block from a specific page without touching
  * other pages or the underlying source databases.
  */
-export function removeEmbeddedView({ pages, databases, pageId, embedBlockId } = {}) {
+export function removeEmbeddedView({ pages, databases, pageId, embedBlockId } = /** @type {any} */ ({})) {
     const nextPages = Array.isArray(pages) ? structuredClone(pages) : [];
     const nextDatabases = Array.isArray(databases) ? structuredClone(databases) : [];
 
