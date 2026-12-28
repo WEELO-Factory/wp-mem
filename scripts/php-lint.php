@@ -1,13 +1,13 @@
 #!/usr/bin/env php
 <?php
 /**
- * PHP syntax check (`php -l`) and `phpcs:ignore` reason enforcement for wp-mem.
+ * PHP syntax check (`php -l`) and PHPCS suppression-reason enforcement for wp-mem.
  *
  * Usage:
  *   php scripts/php-lint.php [--syntax] [--ignores] [path ...]
  *
  * When neither --syntax nor --ignores is passed, runs both checks.
- * When no paths are passed, checks `wp-mem.php` and `includes/`.
+ * When no paths are passed, checks `wp-mem.php`, `includes/`, `scripts/`, and `tests/`.
  *
  * @package wp-mem
  */
@@ -82,7 +82,7 @@ function wp_mem_lint_check_syntax( array $files ): int {
 /**
  * Inspect PHP comments for PHPCS suppression directives lacking a `-- reason`.
  *
- * Uses `token_get_all()` so string literals containing `phpcs:ignore` are ignored.
+ * Uses `token_get_all()` so string literals containing PHPCS ignore directives are skipped.
  *
  * @param array<int, string> $files PHP file paths.
  * @return array<int, array{file: string, line: int, directive: string, text: string}>
@@ -178,6 +178,8 @@ if ( empty( $target_paths ) ) {
 	$target_paths = array(
 		$root . '/wp-mem.php',
 		$root . '/includes',
+		$root . '/scripts',
+		$root . '/tests',
 	);
 }
 

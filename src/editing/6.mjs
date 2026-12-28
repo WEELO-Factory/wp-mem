@@ -1,7 +1,7 @@
-import { isSafeColorValue } from '../admin/document.mjs';
+import { isSafeColorValue } from '../shared/color.mjs';
+import { isSafeLinkUrl } from '../shared/url.mjs';
 
 const SUPPORTED_MARKS = new Set(['bold', 'italic', 'highlight', 'link', 'code']);
-const SAFE_LINK_PROTOCOLS = new Set(['http:', 'https:', 'mailto:', 'tel:']);
 const PALETTE_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 function isSafeHighlightColor(value) {
@@ -57,36 +57,6 @@ function decodeHtml(value) {
     );
 }
 
-function isSafeLinkUrl(rawHref) {
-    if (typeof rawHref !== 'string') {
-        return false;
-    }
-    const trimmed = rawHref.trim();
-    if (!trimmed) {
-        return false;
-    }
-    // Reject ASCII control characters that browsers strip when parsing schemes.
-    for (let i = 0; i < trimmed.length; i += 1) {
-        if (trimmed.charCodeAt(i) <= 0x1f) {
-            return false;
-        }
-    }
-    if (
-        trimmed.startsWith('#') ||
-        trimmed.startsWith('?') ||
-        trimmed.startsWith('./') ||
-        trimmed.startsWith('../') ||
-        (trimmed.startsWith('/') && !trimmed.startsWith('//'))
-    ) {
-        return true;
-    }
-    try {
-        const parsed = new URL(trimmed);
-        return SAFE_LINK_PROTOCOLS.has(parsed.protocol.toLowerCase());
-    } catch {
-        return false;
-    }
-}
 
 function openingTag(mark) {
     switch (mark.type) {
@@ -213,7 +183,7 @@ function sortMarks(marks) {
  * Apply inline formatting operations (bold, italic, highlight, link, code)
  * to ranges of a paragraph, rejecting unsafe links or invalid ranges atomically.
  */
-export function applyInlineFormats({ text = '', marks = [], operations = [] } = {}) {
+export function applyInlineFormats({ text = '', marks = [], operations = [] } = /** @type {any} */ ({})) {
     const existingMarks = sortMarks(structuredClone(marks));
     const stagedMarks = structuredClone(existingMarks);
 
@@ -244,7 +214,7 @@ export function applyInlineFormats({ text = '', marks = [], operations = [] } = 
             };
         }
 
-        if (op.type === 'link' && !isSafeLinkUrl(op.href)) {
+        if (op.type === 'link' && !isSafeLinkUrl(op.href, { allowEmpty: false, allowTel: true })) {
             return {
                 ok: false,
                 error: 'invalid_link_url',
@@ -320,11 +290,12 @@ export function applyInlineFormats({ text = '', marks = [], operations = [] } = 
 function parseAttributes(attrString) {
     const attrs = {};
     const attrPattern = /([a-zA-Z0-9:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
-    let match;
-    while ((match = attrPattern.exec(attrString)) !== null) {
+    let match = attrPattern.exec(attrString);
+    while (match !== null) {
         const name = match[1].toLowerCase();
         const rawValue = match[2] ?? match[3] ?? match[4] ?? '';
         attrs[name] = decodeHtml(rawValue);
+        match = attrPattern.exec(attrString);
     }
     return attrs;
 }
@@ -332,7 +303,7 @@ function parseAttributes(attrString) {
 /**
  * Parse inline-formatted paragraph HTML back into plain text and range-based marks.
  */
-export function parseInlineParagraph({ html = '' } = {}) {
+export function parseInlineParagraph({ html = '' } = /** @type {any} */ ({})) {
     const source = String(html ?? '');
     const tokenPattern = /(<\/?[a-zA-Z][a-zA-Z0-9]*(?:\s[^>]*)?\/?>)/g;
     const parts = source.split(tokenPattern);

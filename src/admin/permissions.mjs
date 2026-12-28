@@ -1,5 +1,5 @@
 /**
- * Pure four-level object permission helpers for the wp-mem workspace UI (#353).
+ * Pure four-level object permission helpers for the wp-mem workspace UI.
  *
  * Safe to import under Node with zero DOM/window dependencies.
  */

@@ -36,13 +36,13 @@ function decodeHtmlEntitiesOnce(text) {
     );
 }
 
-export function renderCodeBlock({ code = '' } = {}) {
+export function renderCodeBlock({ code = '' } = /** @type {any} */ ({})) {
     const normalized = normalizeLineEndings(code);
     const escaped = escapeHtmlText(normalized);
     return `<pre class="wp-block-code"><code>${escaped}</code></pre>`;
 }
 
-export function extractCodeFromBlock({ html = '' } = {}) {
+export function extractCodeFromBlock({ html = '' } = /** @type {any} */ ({})) {
     const source = String(html ?? '');
     const codeMatch = source.match(/<code\b[^>]*>([\s\S]*?)<\/code>/i);
     const rawContent = codeMatch

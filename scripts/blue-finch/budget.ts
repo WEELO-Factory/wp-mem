@@ -89,7 +89,7 @@ export function budget(db: DatabaseSync, now = Date.now) {
         if (!Number.isSafeInteger(input) || input < 4096 || input > 200000 ||
             !Number.isSafeInteger(output) || output <= 0) throw Error('Request outside supported billing bounds');
         const amount = estimate(model, input, output);
-        let id;
+        let id: number | bigint | undefined;
         db.exec('BEGIN IMMEDIATE');
         try {
             const state = status();

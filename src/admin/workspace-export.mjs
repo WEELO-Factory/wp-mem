@@ -1,5 +1,5 @@
 /**
- * Portable complete workspace offline archive export helpers (#361).
+ * Portable complete workspace offline archive export helpers.
  *
  * Pure exports are Node-safe (no top-level DOM/window reads).
  */

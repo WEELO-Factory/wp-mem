@@ -1,0 +1,1915 @@
+parameters:
+	ignoreErrors:
+		-
+			message: '#^Anonymous function has an unused use \$blocks\.$#'
+			identifier: closure.unusedUse
+			count: 1
+			path: includes/abilities/blocks.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 2
+			path: includes/abilities/blocks.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\{blockName\: string\|null, attrs\: array, innerBlocks\: array\<array\>, innerHTML\: string, innerContent\: array\} will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/abilities/blocks.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\{class\: string, style\: string, dataColor\: string\|null\} will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/abilities/blocks.php
+
+		-
+			message: '#^Call to function is_string\(\) with array\<string, mixed\> will always evaluate to false\.$#'
+			identifier: function.impossibleType
+			count: 1
+			path: includes/abilities/blocks.php
+
+		-
+			message: '#^Comparison operation "\<" between int\<1, max\> and 1 is always false\.$#'
+			identifier: smaller.alwaysFalse
+			count: 1
+			path: includes/abilities/blocks.php
+
+		-
+			message: '#^Offset ''blocks'' on array\{blocks\: string, blockCount\: int, warnings\: array\<int, array\<string, mixed\>\>\} in isset\(\) always exists and is not nullable\.$#'
+			identifier: isset.offset
+			count: 1
+			path: includes/abilities/blocks.php
+
+		-
+			message: '#^Offset ''innerHTML'' on array\{blockName\: string\|null, attrs\: array, innerBlocks\: array\<array\>, innerHTML\: string, innerContent\: array\} in isset\(\) always exists and is not nullable\.$#'
+			identifier: isset.offset
+			count: 1
+			path: includes/abilities/blocks.php
+
+		-
+			message: '#^Offset ''text'' on array\{id\?\: string, text\: string, checked\?\: bool, depth\?\: int, listOrdered\?\: bool\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: includes/abilities/blocks.php
+
+		-
+			message: '#^Offset ''text'' on array\{text\: string, depth\?\: int, listOrdered\?\: bool\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: includes/abilities/blocks.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<array\{blockName\: string\|null, attrs\: array, innerBlocks\: array\<array\>, innerHTML\: string, innerContent\: array\}\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: includes/abilities/blocks.php
+
+		-
+			message: '#^Parameter \#1 \$body_or_blocks of function wp_mem_mcp_blocks_build_callout expects array\<int, array\<string, mixed\>\>\|string, list\<string\> given\.$#'
+			identifier: argument.type
+			count: 1
+			path: includes/abilities/blocks.php
+
+		-
+			message: '#^Result of \|\| is always false\.$#'
+			identifier: booleanOr.alwaysFalse
+			count: 1
+			path: includes/abilities/blocks.php
+
+		-
+			message: '#^Right side of && is always true\.$#'
+			identifier: booleanAnd.rightAlwaysTrue
+			count: 3
+			path: includes/abilities/blocks.php
+
+		-
+			message: '#^Strict comparison using \=\=\= between null and int\<1, max\> will always evaluate to false\.$#'
+			identifier: identical.alwaysFalse
+			count: 1
+			path: includes/abilities/blocks.php
+
+		-
+			message: '#^Unreachable statement \- code above always terminates\.$#'
+			identifier: deadCode.unreachable
+			count: 1
+			path: includes/abilities/blocks.php
+
+		-
+			message: '#^Variable \$buffer in empty\(\) always exists and is always falsy\.$#'
+			identifier: empty.variable
+			count: 1
+			path: includes/abilities/blocks.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 6
+			path: includes/abilities/content.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/abilities/content.php
+
+		-
+			message: '#^Call to function method_exists\(\) with WP_HTML_Tag_Processor and ''get_attribute_names…'' will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/abilities/content.php
+
+		-
+			message: '#^Offset ''ext'' on array\{ext\: string\|false, type\: string\|false, proper_filename\: string\|false\} in isset\(\) always exists and is not nullable\.$#'
+			identifier: isset.offset
+			count: 1
+			path: includes/abilities/content.php
+
+		-
+			message: '#^Offset ''type'' on array\{ext\: string\|false, type\: string\|false, proper_filename\: string\|false\} in isset\(\) always exists and is not nullable\.$#'
+			identifier: isset.offset
+			count: 1
+			path: includes/abilities/content.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<array\<string, mixed\>\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: includes/abilities/content.php
+
+		-
+			message: '#^Parameter \#1 \$file_array of function media_handle_sideload expects array\<string\>, array\<string, int\<0, max\>\|string\> given\.$#'
+			identifier: argument.type
+			count: 1
+			path: includes/abilities/content.php
+
+		-
+			message: '#^Right side of && is always true\.$#'
+			identifier: booleanAnd.rightAlwaysTrue
+			count: 1
+			path: includes/abilities/content.php
+
+		-
+			message: '#^Right side of \|\| is always true\.$#'
+			identifier: booleanOr.rightAlwaysTrue
+			count: 1
+			path: includes/abilities/content.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between '''' and non\-falsy\-string will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 1
+			path: includes/abilities/content.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\{blockName\: string\|null, attrs\: array, innerBlocks\: array\<array\>, innerHTML\: string, innerContent\: array\} will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/abilities/discussions.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<array\<mixed\>\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: includes/abilities/navigation.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<array\{id\: ''dismiss\-overlay''\|''find\-in\-page''\|''format\-bold''\|''format\-italic''\|''format\-link''\|''help''\|''inbox''\|''insert\-block''\|''jump\-to\-page''\|''navigate\-regions''\|''navigate\-results''\|''new\-page''\|''new\-post''\|''open\-selected''\|''quick\-capture''\|''save\-page''\|''search''\|''slash\-insert''\|''table\-cell…''\|''toggle\-sidebar''\|''undo'', label\: ''Add or edit an…''\|''Browse or toggle…''\|''Close open dialog…''\|''Create a new page''\|''Create a new post''\|''Find text in the…''\|''Insert a block via…''\|''Insert a new block''\|''Jump to a page by…''\|''Move across Table…''\|''Move through search…''\|''Navigate between…''\|''Open Quick capture …''\|''Open selected page…''\|''Open Workspace help''\|''Open workspace Inbox''\|''Open workspace…''\|''Save document…''\|''Toggle bold…''\|''Toggle italic…''\|''Undo recent…'', category\: ''formatting''\|''insertion''\|''navigation''\|''saving''\|''undo''\|''workspace'', scope\: ''editor''\|''workspace'', keys\: non\-falsy\-string, alternateKeys\: array\{''/''\|''\?''\}\|array\{''ArrowUp''\|''Ctrl\+\\\\''\|''Ctrl\+`''\|''Ctrl\+B''\|''Ctrl\+F''\|''Ctrl\+I''\|''Ctrl\+K''\|''Ctrl\+K → New page''\|''Ctrl\+K → New post''\|''Ctrl\+S''\|''Ctrl\+Shift\+K''\|''Ctrl\+Shift\+U''\|''Ctrl\+Z''\|''Enter''\|''Escape'', ''ArrowDown''\|''Control\+Backquote''\|''Esc''\|''Return''\|''⌘\\\\''\|''⌘B''\|''⌘F''\|''⌘I''\|''⌘K''\|''⌘K → New page''\|''⌘K → New post''\|''⌘S''\|''⌘Z''\|''⌘⇧K''\|''⌘⇧U''\}\|array\{''Tab'', ''Shift\+Tab'', ''Escape''\}, description\: ''Apply or remove…''\|''Attach, retarget,…''\|''Browse role\-aware…''\|''Capture a personal…''\|''Create a new…''\|''Dismiss an open…''\|''Insert a paragraph…''\|''Look up a supported…''\|''Move forward or…''\|''Move keyboard focus…''\|''Open the chosen…''\|''Persist title,…''\|''Resolve matching…''\|''Revert a saved edit…''\|''Review permitted…''\|''Search across…''\|''Search for…''\|''Step through…''\|''Toggle the…'', keywords\: array\{''arrow''\|''escape''\|''jump''\|''region''\|''search''\|''table''\|''undo'', ''cell''\|''esc''\|''focus''\|''goto''\|''palette''\|''revert''\|''up'', ''close''\|''down''\|''editor''\|''find''\|''grid''\|''open''\|''restore'', ''cancel''\|''filter''\|''gutenberg''\|''results''\|''revision''\|''tab''\|''title'', ''dismiss''\|''exit''\|''history''\|''jump''\|''navigate''\|''select'', ''backquote''\|''command''\|''dialog''\|''list''\|''navigate''\|''page''\|''rollback''\}\|array\{''bold''\|''find''\|''help''\|''inbox''\|''italic''\|''link''\|''open''\|''save''\|''slash'', ''docs''\|''emphasis''\|''enter''\|''in\-page''\|''inserter''\|''notifications''\|''strong''\|''update''\|''url'', ''command''\|''documentation''\|''format''\|''href''\|''persist''\|''read''\|''search''\|''unread'', ''block''\|''commit''\|''document''\|''format''\|''guide''\|''highlight''\|''inline''\|''mentions'', ''document''\|''inline''\|''insert''\|''match''\|''shortcuts''\|''style''\|''updates''\|''visit''\}\|array\{''capture'', ''note'', ''task'', ''todo'', ''quick'', ''create'', ''update'', ''duplicate''\}\|array\{''insert'', ''block'', ''paragraph'', ''heading'', ''list'', ''checklist'', ''callout''\}\|array\{''new'', ''create'', ''page''\|''post'', ''draft''\}\|array\{''sidebar'', ''tree'', ''branch'', ''expand'', ''collapse'', ''favorites'', ''recents'', ''embedded'', \.\.\.\}, \.\.\.\}\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: includes/abilities/navigation.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<array\{id\: string, title\: string, summary\: string, keywords\: array\<mixed\>, steps\: array\<mixed\>, shortcuts\: array\<mixed\>, abilities\: array\{\}\|list\{0\: ''wp\-mem/export\-page''\|''wp\-mem/get\-command…''\|''wp\-mem/get\-database''\|''wp\-mem/get\-inbox''\|''wp\-mem/get\-record''\|''wp\-mem/get\-tree''\|''wp\-mem/list\-capture…''\|''wp\-mem/list\-wiki…''\|''wp\-mem/preview…''\|''wp\-mem/search…'', 1\: ''wp\-mem/export…''\|''wp\-mem/find\-capture…''\|''wp\-mem/get\-document''\|''wp\-mem/get\-record…''\|''wp\-mem/get\-wiki…''\|''wp\-mem/import…''\|''wp\-mem/jump\-to\-page''\|''wp\-mem/list…''\|''wp\-mem/mark\-inbox…''\|''wp\-mem/query\-view''\|''wp\-mem/search…'', 2\?\: ''wp\-mem/export\-page''\|''wp\-mem/find\-in…''\|''wp\-mem/get…''\|''wp\-mem/get\-document''\|''wp\-mem/get\-inbox''\|''wp\-mem/get\-page…''\|''wp\-mem/get\-record''\|''wp\-mem/get\-tree''\|''wp\-mem/jump\-to\-page''\|''wp\-mem/list\-trash''\|''wp\-mem/quick\-capture''\|''wp\-mem/search…''\|''wp\-mem/set\-wiki\-home'', 3\?\: ''wp\-mem/create…''\|''wp\-mem/export…''\|''wp\-mem/get…''\|''wp\-mem/get\-inbox''\|''wp\-mem/get\-tree''\|''wp\-mem/get\-wiki…''\|''wp\-mem/jump\-to\-page''\|''wp\-mem/pin\-page''\|''wp\-mem/set\-wiki\-root'', 4\?\: ''wp\-mem/create…''\|''wp\-mem/get\-account''\|''wp\-mem/get\-inbox''\|''wp\-mem/list\-trash''\|''wp\-mem/mark\-inbox…''\|''wp\-mem/request…''\|''wp\-mem/restore…''\|''wp\-mem/review\-wiki…''\|''wp\-mem/search…''\|''wp\-mem/set\-wiki\-home''\|''wp\-mem/update…'', 5\?\: ''wp\-mem/get\-account''\|''wp\-mem/jump\-to\-page''\|''wp\-mem/list\-block…''\|''wp\-mem/restore…''\|''wp\-mem/save\-capture…''\|''wp\-mem/set\-wiki…''\|''wp\-mem/set\-wiki\-root''\|''wp\-mem/update…'', 6\?\: ''wp\-mem/create…''\|''wp\-mem/create\-record''\|''wp\-mem/discard…''\|''wp\-mem/get\-account''\|''wp\-mem/insert\-block''\|''wp\-mem/list\-block…''\|''wp\-mem/manage\-wiki…''\|''wp\-mem/restore…''\|''wp\-mem/review\-wiki…''\|''wp\-mem/update…''\|''wp\-mem/update\-record'', 7\?\: ''wp\-mem/create\-record''\|''wp\-mem/format…''\|''wp\-mem/get\-account''\|''wp\-mem/get\-inbox''\|''wp\-mem/insert\-block''\|''wp\-mem/restore…''\|''wp\-mem/set\-wiki…''\|''wp\-mem/update…''\|''wp\-mem/update\-record'', \.\.\.\}, registeredAbilities\: list\{0\?\: ''wp\-mem/create…''\|''wp\-mem/create\-record''\|''wp\-mem/discard…''\|''wp\-mem/export…''\|''wp\-mem/export\-page''\|''wp\-mem/find\-capture…''\|''wp\-mem/find\-in…''\|''wp\-mem/format…''\|''wp\-mem/get\-account''\|''wp\-mem/get\-command…''\|''wp\-mem/get\-database''\|''wp\-mem/get…''\|''wp\-mem/get\-document''\|''wp\-mem/get\-inbox''\|''wp\-mem/get\-page…''\|''wp\-mem/get\-record''\|''wp\-mem/get\-record…''\|''wp\-mem/get\-tree''\|''wp\-mem/get\-wiki…''\|''wp\-mem/import…''\|''wp\-mem/insert\-block''\|''wp\-mem/jump\-to\-page''\|''wp\-mem/list\-block…''\|''wp\-mem/list\-capture…''\|''wp\-mem/list…''\|''wp\-mem/list\-trash''\|''wp\-mem/list\-wiki…''\|''wp\-mem/manage\-wiki…''\|''wp\-mem/mark\-inbox…''\|''wp\-mem/pin\-page''\|''wp\-mem/preview…''\|''wp\-mem/query\-view''\|''wp\-mem/quick\-capture''\|''wp\-mem/request…''\|''wp\-mem/restore…''\|''wp\-mem/review\-wiki…''\|''wp\-mem/save\-capture…''\|''wp\-mem/search…''\|''wp\-mem/set\-wiki\-home''\|''wp\-mem/set\-wiki…''\|''wp\-mem/set\-wiki\-root''\|''wp\-mem/update…''\|''wp\-mem/update\-record'', 1\?\: ''wp\-mem/create…''\|''wp\-mem/create\-record''\|''wp\-mem/discard…''\|''wp\-mem/export…''\|''wp\-mem/export\-page''\|''wp\-mem/find\-capture…''\|''wp\-mem/find\-in…''\|''wp\-mem/format…''\|''wp\-mem/get\-account''\|''wp\-mem/get…''\|''wp\-mem/get\-document''\|''wp\-mem/get\-inbox''\|''wp\-mem/get\-page…''\|''wp\-mem/get\-record''\|''wp\-mem/get\-record…''\|''wp\-mem/get\-tree''\|''wp\-mem/get\-wiki…''\|''wp\-mem/import…''\|''wp\-mem/insert\-block''\|''wp\-mem/jump\-to\-page''\|''wp\-mem/list\-block…''\|''wp\-mem/list…''\|''wp\-mem/list\-trash''\|''wp\-mem/manage\-wiki…''\|''wp\-mem/mark\-inbox…''\|''wp\-mem/pin\-page''\|''wp\-mem/query\-view''\|''wp\-mem/quick\-capture''\|''wp\-mem/request…''\|''wp\-mem/restore…''\|''wp\-mem/review\-wiki…''\|''wp\-mem/save\-capture…''\|''wp\-mem/search…''\|''wp\-mem/set\-wiki\-home''\|''wp\-mem/set\-wiki…''\|''wp\-mem/set\-wiki\-root''\|''wp\-mem/update…''\|''wp\-mem/update\-record'', 2\?\: ''wp\-mem/create…''\|''wp\-mem/create\-record''\|''wp\-mem/discard…''\|''wp\-mem/export…''\|''wp\-mem/export\-page''\|''wp\-mem/find\-in…''\|''wp\-mem/format…''\|''wp\-mem/get\-account''\|''wp\-mem/get…''\|''wp\-mem/get\-document''\|''wp\-mem/get\-inbox''\|''wp\-mem/get\-page…''\|''wp\-mem/get\-record''\|''wp\-mem/get\-tree''\|''wp\-mem/get\-wiki…''\|''wp\-mem/insert\-block''\|''wp\-mem/jump\-to\-page''\|''wp\-mem/list\-block…''\|''wp\-mem/list\-trash''\|''wp\-mem/manage\-wiki…''\|''wp\-mem/mark\-inbox…''\|''wp\-mem/pin\-page''\|''wp\-mem/quick\-capture''\|''wp\-mem/request…''\|''wp\-mem/restore…''\|''wp\-mem/review\-wiki…''\|''wp\-mem/save\-capture…''\|''wp\-mem/search…''\|''wp\-mem/set\-wiki\-home''\|''wp\-mem/set\-wiki…''\|''wp\-mem/set\-wiki\-root''\|''wp\-mem/update…''\|''wp\-mem/update\-record'', 3\?\: ''wp\-mem/create…''\|''wp\-mem/create\-record''\|''wp\-mem/discard…''\|''wp\-mem/export…''\|''wp\-mem/format…''\|''wp\-mem/get\-account''\|''wp\-mem/get…''\|''wp\-mem/get\-inbox''\|''wp\-mem/get\-tree''\|''wp\-mem/get\-wiki…''\|''wp\-mem/insert\-block''\|''wp\-mem/jump\-to\-page''\|''wp\-mem/list\-block…''\|''wp\-mem/list\-trash''\|''wp\-mem/manage\-wiki…''\|''wp\-mem/mark\-inbox…''\|''wp\-mem/pin\-page''\|''wp\-mem/request…''\|''wp\-mem/restore…''\|''wp\-mem/review\-wiki…''\|''wp\-mem/save\-capture…''\|''wp\-mem/search…''\|''wp\-mem/set\-wiki\-home''\|''wp\-mem/set\-wiki…''\|''wp\-mem/set\-wiki\-root''\|''wp\-mem/update…''\|''wp\-mem/update\-record'', 4\?\: ''wp\-mem/create…''\|''wp\-mem/create\-record''\|''wp\-mem/discard…''\|''wp\-mem/format…''\|''wp\-mem/get\-account''\|''wp\-mem/get\-inbox''\|''wp\-mem/insert\-block''\|''wp\-mem/jump\-to\-page''\|''wp\-mem/list\-block…''\|''wp\-mem/list\-trash''\|''wp\-mem/manage\-wiki…''\|''wp\-mem/mark\-inbox…''\|''wp\-mem/request…''\|''wp\-mem/restore…''\|''wp\-mem/review\-wiki…''\|''wp\-mem/save\-capture…''\|''wp\-mem/search…''\|''wp\-mem/set\-wiki\-home''\|''wp\-mem/set\-wiki…''\|''wp\-mem/set\-wiki\-root''\|''wp\-mem/update…''\|''wp\-mem/update\-record'', 5\?\: ''wp\-mem/create…''\|''wp\-mem/create\-record''\|''wp\-mem/discard…''\|''wp\-mem/format…''\|''wp\-mem/get\-account''\|''wp\-mem/get\-inbox''\|''wp\-mem/insert\-block''\|''wp\-mem/jump\-to\-page''\|''wp\-mem/list\-block…''\|''wp\-mem/manage\-wiki…''\|''wp\-mem/mark\-inbox…''\|''wp\-mem/restore…''\|''wp\-mem/review\-wiki…''\|''wp\-mem/save\-capture…''\|''wp\-mem/set\-wiki…''\|''wp\-mem/set\-wiki\-root''\|''wp\-mem/update…''\|''wp\-mem/update\-record'', 6\?\: ''wp\-mem/create…''\|''wp\-mem/create\-record''\|''wp\-mem/discard…''\|''wp\-mem/format…''\|''wp\-mem/get\-account''\|''wp\-mem/get\-inbox''\|''wp\-mem/insert\-block''\|''wp\-mem/list\-block…''\|''wp\-mem/manage\-wiki…''\|''wp\-mem/mark\-inbox…''\|''wp\-mem/restore…''\|''wp\-mem/review\-wiki…''\|''wp\-mem/set\-wiki…''\|''wp\-mem/update…''\|''wp\-mem/update\-record'', 7\?\: ''wp\-mem/create\-record''\|''wp\-mem/format…''\|''wp\-mem/get\-account''\|''wp\-mem/get\-inbox''\|''wp\-mem/insert\-block''\|''wp\-mem/list\-block…''\|''wp\-mem/manage\-wiki…''\|''wp\-mem/mark\-inbox…''\|''wp\-mem/restore…''\|''wp\-mem/set\-wiki…''\|''wp\-mem/update…''\|''wp\-mem/update\-record'', \.\.\.\}\}\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: includes/abilities/navigation.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<array\{pageId\: int\<0, max\>, title\: string, type\: non\-empty\-string, status\: non\-empty\-string, section\: string, context\: string, updatedAt\: string, route\: array\{view\: ''read'', id\: int\<0, max\>\}, \.\.\.\}\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: includes/abilities/navigation.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<int\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: includes/abilities/navigation.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<non\-empty\-array\<mixed, mixed\>\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 3
+			path: includes/abilities/navigation.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<non\-empty\-array\<mixed\>\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: includes/abilities/navigation.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\{scheme\?\: string, host\: string, port\?\: int\<0, 65535\>, user\?\: string, pass\?\: string, path\?\: string, query\?\: string, fragment\?\: string\} will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/abilities/pages.php
+
+		-
+			message: '#^Offset ''id'' on array\{id\: int, title\: string\} in isset\(\) always exists and is not nullable\.$#'
+			identifier: isset.offset
+			count: 1
+			path: includes/abilities/pages.php
+
+		-
+			message: '#^Offset ''title'' on array\{id\: int, title\: string\} in isset\(\) always exists and is not nullable\.$#'
+			identifier: isset.offset
+			count: 1
+			path: includes/abilities/pages.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between '''' and non\-empty\-string will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 1
+			path: includes/abilities/pages.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/abilities/transfer.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 4
+			path: includes/abilities/views.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\{blockName\: string\|null, attrs\: array, innerBlocks\: array\<array\>, innerHTML\: string, innerContent\: array\} will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/abilities/views.php
+
+		-
+			message: '#^Offset ''innerHTML'' on array\{blockName\: string\|null, attrs\: array, innerBlocks\: array\<array\>, innerHTML\: string, innerContent\: array\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: includes/abilities/views.php
+
+		-
+			message: '#^Parameter &\$removed by\-ref type of function wp_mem_mcp_views_remove_embed_at\(\) expects array\<string, mixed\>\|null, array\<mixed\> given\.$#'
+			identifier: parameterByRef.type
+			count: 1
+			path: includes/abilities/views.php
+
+		-
+			message: '#^Call to function is_array\(\) with array will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/backup.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<int, int\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 3
+			path: includes/backup.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 3
+			path: includes/backup.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\{error\: string, \.\.\.\}\|array\{file\: non\-empty\-string, url\: non\-empty\-string, type\: string\|false, error\: false\} will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/backup.php
+
+		-
+			message: '#^Call to function is_array\(\) with list\<string\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/backup.php
+
+		-
+			message: '#^Call to function method_exists\(\) with ZipArchive and ''getExternalAttribut…'' will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/backup.php
+
+		-
+			message: '#^Instanceof between WP_Comment and WP_Comment will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: includes/backup.php
+
+		-
+			message: '#^Instanceof between WP_Post and WP_Post will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 4
+			path: includes/backup.php
+
+		-
+			message: '#^Instanceof between WP_REST_Response and WP_REST_Response will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: includes/backup.php
+
+		-
+			message: '#^Instanceof between WP_User and WP_User will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 5
+			path: includes/backup.php
+
+		-
+			message: '#^Offset ''basedir'' on array\{path\: non\-empty\-string, url\: non\-empty\-string, subdir\: string, basedir\: non\-empty\-string, baseurl\: non\-empty\-string, error\: non\-empty\-string\|false\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: includes/backup.php
+
+		-
+			message: '#^Offset ''bytes'' on array\{sha256\: string, bytes\: int\} in isset\(\) always exists and is not nullable\.$#'
+			identifier: isset.offset
+			count: 1
+			path: includes/backup.php
+
+		-
+			message: '#^Offset ''error'' on array\{error\: string, \.\.\.\}\|array\{file\: ''0'', url\: non\-empty\-string, type\: string\|false, error\: false\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: includes/backup.php
+
+		-
+			message: '#^Offset ''error'' on array\{name\: array\<mixed\>, type\: array\<mixed\>, size\: array\<mixed\>, tmp_name\: array\<mixed\>, error\: array\<mixed\>, full_path\?\: array\<mixed\>\}\|array\{name\: non\-empty\-string, type\: string, size\: int\<0, max\>, tmp_name\: non\-empty\-string, error\: 0, full_path\?\: non\-empty\-string\}\|array\{name\: string, type\: string, size\: int\<0, max\>, tmp_name\: string, error\: int\<1, 8\>, full_path\?\: string\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: includes/backup.php
+
+		-
+			message: '#^Offset ''name'' on array\{name\: array\<mixed\>, type\: array\<mixed\>, size\: array\<mixed\>, tmp_name\: non\-empty\-array\<mixed\>, error\: array\<mixed\>, full_path\?\: array\<mixed\>\}\|array\{name\: non\-empty\-string, type\: string, size\: int\<0, max\>, tmp_name\: non\-falsy\-string, error\: 0, full_path\?\: non\-empty\-string\}\|array\{name\: string, type\: string, size\: int\<0, max\>, tmp_name\: non\-falsy\-string, error\: int\<1, 8\>, full_path\?\: string\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: includes/backup.php
+
+		-
+			message: '#^Offset ''name'' on array\{name\: string, index\: int, crc\: int, size\: int, mtime\: int, comp_size\: int, comp_method\: int, encryption_method\: int\} in isset\(\) always exists and is not nullable\.$#'
+			identifier: isset.offset
+			count: 1
+			path: includes/backup.php
+
+		-
+			message: '#^Offset ''sha256'' on array\{sha256\: string, bytes\: int\} in isset\(\) always exists and is not nullable\.$#'
+			identifier: isset.offset
+			count: 1
+			path: includes/backup.php
+
+		-
+			message: '#^Offset 2 on array\{non\-falsy\-string, numeric\-string, string\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: includes/backup.php
+
+		-
+			message: '#^Offset 3 on array\{non\-falsy\-string, ''edit''\|''read'', numeric\-string, string\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: includes/backup.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<array\{id\: string, page_id\: int\<1, max\>, user_id\: int, email\: string, level\: ''comment''\|''edit''\|''view'', source\: string, invite_id\: '''', link_id\: '''', \.\.\.\}\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: includes/backup.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<mixed\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: includes/backup.php
+
+		-
+			message: '#^Right side of && is always true\.$#'
+			identifier: booleanAnd.rightAlwaysTrue
+			count: 1
+			path: includes/backup.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between '''' and non\-falsy\-string will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 2
+			path: includes/backup.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between true and true will always evaluate to false\.$#'
+			identifier: notIdentical.alwaysFalse
+			count: 1
+			path: includes/backup.php
+
+		-
+			message: '#^Strict comparison using \=\=\= between '''' and non\-falsy\-string will always evaluate to false\.$#'
+			identifier: identical.alwaysFalse
+			count: 1
+			path: includes/backup.php
+
+		-
+			message: '#^Strict comparison using \=\=\= between null and string will always evaluate to false\.$#'
+			identifier: identical.alwaysFalse
+			count: 1
+			path: includes/backup.php
+
+		-
+			message: '#^Call to function is_array\(\) with array will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/commands.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 3
+			path: includes/commands.php
+
+		-
+			message: '#^Call to function is_object\(\) with object will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/commands.php
+
+		-
+			message: '#^Instanceof between WP_Post and WP_Post will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: includes/commands.php
+
+		-
+			message: '#^Offset ''kind'' on array\{id\: int, title\: string, kind\: string, route\: array\{view\: string, id\: int\}\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: includes/commands.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<array\<string, mixed\>\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: includes/commands.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<mixed\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: includes/commands.php
+
+		-
+			message: '#^Parameter \#2 \$callback of function array_filter expects \(callable\(string\)\: bool\)\|null, ''strlen'' given\.$#'
+			identifier: argument.type
+			count: 2
+			path: includes/commands.php
+
+		-
+			message: '#^Property WP_Post\:\:\$post_title \(string\) in isset\(\) is not nullable\.$#'
+			identifier: isset.property
+			count: 1
+			path: includes/commands.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<int, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 5
+			path: includes/databases.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 12
+			path: includes/databases.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/databases.php
+
+		-
+			message: '#^Instanceof between WP_User and WP_User will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: includes/databases.php
+
+		-
+			message: '#^Parameter \#1 \$args of function get_posts expects array\{numberposts\?\: int, category\?\: int\|string, include\?\: array\<int\>, exclude\?\: array\<int\>, suppress_filters\?\: bool, attachment_id\?\: int, author\?\: int\|string, author_name\?\: string, \.\.\.\}\|null, array\{post_type\: array\{''page'', ''wp_mem_record''\}, post_status\: array\{''publish'', ''private'', ''draft'', ''pending'', ''future''\}, posts_per_page\: \-1, meta_key\: ''_wp_mem_db'', meta_value\: int, orderby\: ''ID'', order\: ''ASC'', no_found_rows\: true\} given\.$#'
+			identifier: argument.type
+			count: 1
+			path: includes/databases.php
+
+		-
+			message: '#^Parameter \#2 \$callback of function array_filter expects \(callable\(string\)\: bool\)\|null, ''strlen'' given\.$#'
+			identifier: argument.type
+			count: 2
+			path: includes/databases.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<int, WP_Post\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/document.php
+
+		-
+			message: '#^Instanceof between WP_Post and WP_Post will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 3
+			path: includes/document.php
+
+		-
+			message: '#^Offset ''id'' on array\{id\: int, title\: string, url\: string\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: includes/document.php
+
+		-
+			message: '#^Property WP_Post\:\:\$post_content \(string\) in isset\(\) is not nullable\.$#'
+			identifier: isset.property
+			count: 1
+			path: includes/document.php
+
+		-
+			message: '#^Property WP_Post\:\:\$post_title \(string\) in isset\(\) is not nullable\.$#'
+			identifier: isset.property
+			count: 1
+			path: includes/document.php
+
+		-
+			message: '#^Property WP_Post\:\:\$post_type \(string\) in isset\(\) is not nullable\.$#'
+			identifier: isset.property
+			count: 1
+			path: includes/document.php
+
+		-
+			message: '#^Call to function is_array\(\) with array will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/entry.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/entry.php
+
+		-
+			message: '#^Call to function method_exists\(\) with ''WP_Icons_Registry'' and ''get_admin_icon_name…'' will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/entry.php
+
+		-
+			message: '#^Left side of && is always true\.$#'
+			identifier: booleanAnd.leftAlwaysTrue
+			count: 1
+			path: includes/entry.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between '''' and non\-falsy\-string will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 1
+			path: includes/entry.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 3
+			path: includes/features/18.php
+
+		-
+			message: '#^Call to function is_array\(\) with array will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/features/22.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/features/22.php
+
+		-
+			message: '#^Instanceof between WP_Post and WP_Post will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 2
+			path: includes/features/22.php
+
+		-
+			message: '#^Variable \$segments in empty\(\) always exists and is not falsy\.$#'
+			identifier: empty.variable
+			count: 1
+			path: includes/features/22.php
+
+		-
+			message: '#^Call to function is_array\(\) with list\<non\-falsy\-string\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/features/23.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/features/23.php
+
+		-
+			message: '#^Instanceof between WP_Post and WP_Post will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 2
+			path: includes/features/23.php
+
+		-
+			message: '#^Call to function is_array\(\) with array will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/features/24.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/features/24.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 3
+			path: includes/features/24.php
+
+		-
+			message: '#^Offset ''after_mask'' on array\{open_start\: int, open_end\: int, close_start\: int, close_end\: int, attrs\: array\<string, string\>\} on left side of \?\? does not exist\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: includes/features/24.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<array\{id\: int\<0, max\>, title\: string, url\: string, status\: non\-empty\-string, visibility\: mixed, type\: ''post'', subtype\: non\-empty\-string, completionLabel\: string\}\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: includes/features/24.php
+
+		-
+			message: '#^Property WP_HTML_Span\:\:\$length \(int\) in isset\(\) is not nullable\.$#'
+			identifier: isset.property
+			count: 1
+			path: includes/features/24.php
+
+		-
+			message: '#^Property WP_HTML_Span\:\:\$start \(int\) in isset\(\) is not nullable\.$#'
+			identifier: isset.property
+			count: 1
+			path: includes/features/24.php
+
+		-
+			message: '#^Property WP_Post\:\:\$post_author \(''''\|decimal\-int\-string\) does not accept int\.$#'
+			identifier: assign.propertyType
+			count: 1
+			path: includes/features/24.php
+
+		-
+			message: '#^Call to function is_array\(\) with array will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 2
+			path: includes/features/25.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<int, int\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/features/25.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/features/25.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 3
+			path: includes/features/25.php
+
+		-
+			message: '#^Call to function method_exists\(\) with WP_Rewrite and ''using_index…'' will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/features/25.php
+
+		-
+			message: '#^Instanceof between WP_Post and WP_Post will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 3
+			path: includes/features/25.php
+
+		-
+			message: '#^Parameter \#2 \$callback of function array_filter expects \(callable\(string\)\: bool\)\|null, ''strlen'' given\.$#'
+			identifier: argument.type
+			count: 1
+			path: includes/features/25.php
+
+		-
+			message: '#^Property WP_Rewrite\:\:\$index \(string\) on left side of \?\? is not nullable\.$#'
+			identifier: nullCoalesce.property
+			count: 1
+			path: includes/features/25.php
+
+		-
+			message: '#^Result of \|\| is always false\.$#'
+			identifier: booleanOr.alwaysFalse
+			count: 1
+			path: includes/features/25.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 4
+			path: includes/features/26.php
+
+		-
+			message: '#^Right side of && is always true\.$#'
+			identifier: booleanAnd.rightAlwaysTrue
+			count: 1
+			path: includes/features/26.php
+
+		-
+			message: '#^Call to function is_array\(\) with array will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 2
+			path: includes/features/27.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/features/27.php
+
+		-
+			message: '#^Strict comparison using \=\=\= between '''' and non\-empty\-string will always evaluate to false\.$#'
+			identifier: identical.alwaysFalse
+			count: 1
+			path: includes/features/27.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 3
+			path: includes/features/347.php
+
+		-
+			message: '#^Instanceof between WP_User and WP_User will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: includes/features/347.php
+
+		-
+			message: '#^Call to function is_array\(\) with array will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/features/38.php
+
+		-
+			message: '#^Call to function is_object\(\) with stdClass will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/features/38.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 2
+			path: includes/features/38.php
+
+		-
+			message: '#^Instanceof between WP_Post and WP_Post will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 9
+			path: includes/features/38.php
+
+		-
+			message: '#^Instanceof between WP_REST_Response and WP_REST_Response will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: includes/features/38.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<array\{key\: string, label\: string\}\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: includes/features/38.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<non\-empty\-array\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: includes/features/38.php
+
+		-
+			message: '#^Parameter \#2 \$callback of function array_filter expects \(callable\(string\)\: bool\)\|null, ''strlen'' given\.$#'
+			identifier: argument.type
+			count: 1
+			path: includes/features/38.php
+
+		-
+			message: '#^Property WP_Post\:\:\$post_modified \(string\) on left side of \?\? is not nullable\.$#'
+			identifier: nullCoalesce.property
+			count: 1
+			path: includes/features/38.php
+
+		-
+			message: '#^Result of \|\| is always false\.$#'
+			identifier: booleanOr.alwaysFalse
+			count: 2
+			path: includes/features/38.php
+
+		-
+			message: '#^Property WP_Block\:\:\$inner_blocks \(WP_Block_List\) in empty\(\) is not falsy\.$#'
+			identifier: empty.property
+			count: 1
+			path: includes/features/5.php
+
+		-
+			message: '#^Call to function is_array\(\) with non\-empty\-array\<int, WP_Comment\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/features/65.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/features/65.php
+
+		-
+			message: '#^Call to function is_wp_error\(\) with int\<min, \-1\>\|int\<1, max\> will always evaluate to false\.$#'
+			identifier: function.impossibleType
+			count: 3
+			path: includes/features/65.php
+
+		-
+			message: '#^Instanceof between WP_Comment and WP_Comment will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 2
+			path: includes/features/65.php
+
+		-
+			message: '#^Instanceof between WP_Post and WP_Post will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: includes/features/65.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/features/66.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 3
+			path: includes/features/66.php
+
+		-
+			message: '#^Instanceof between WP_Post and WP_Post will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: includes/features/66.php
+
+		-
+			message: '#^Property WP_Post\:\:\$post_author \(''''\|decimal\-int\-string\) does not accept int\.$#'
+			identifier: assign.propertyType
+			count: 1
+			path: includes/features/66.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 4
+			path: includes/guest-onboarding.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/guest-onboarding.php
+
+		-
+			message: '#^Call to function is_int\(\) with int will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/guest-onboarding.php
+
+		-
+			message: '#^Comparison operation "\<" between 1\|2\|3 and 1 is always false\.$#'
+			identifier: smaller.alwaysFalse
+			count: 1
+			path: includes/guest-onboarding.php
+
+		-
+			message: '#^Comparison operation "\>\=" between 1\|2\|3 and 1 is always true\.$#'
+			identifier: greaterOrEqual.alwaysTrue
+			count: 1
+			path: includes/guest-onboarding.php
+
+		-
+			message: '#^Instanceof between WP_Post and WP_Post will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: includes/guest-onboarding.php
+
+		-
+			message: '#^Offset ''postType'' on array\{pageId\: int, post\: WP_Post\|null, postType\: string, invites\: array, index\: int, invite\: array\|null\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 6
+			path: includes/guest-onboarding.php
+
+		-
+			message: '#^Property WP_Post\:\:\$ID \(int\<0, max\>\) in isset\(\) is not nullable\.$#'
+			identifier: isset.property
+			count: 1
+			path: includes/guest-onboarding.php
+
+		-
+			message: '#^Property WP_Post\:\:\$post_status \(string\) in isset\(\) is not nullable\.$#'
+			identifier: isset.property
+			count: 1
+			path: includes/guest-onboarding.php
+
+		-
+			message: '#^Property WP_Post\:\:\$post_status \(string\) on left side of \?\? is not nullable\.$#'
+			identifier: nullCoalesce.property
+			count: 1
+			path: includes/guest-onboarding.php
+
+		-
+			message: '#^Property WP_Post\:\:\$post_type \(string\) in isset\(\) is not nullable\.$#'
+			identifier: isset.property
+			count: 1
+			path: includes/guest-onboarding.php
+
+		-
+			message: '#^Property WP_Post\:\:\$post_type \(string\) on left side of \?\? is not nullable\.$#'
+			identifier: nullCoalesce.property
+			count: 1
+			path: includes/guest-onboarding.php
+
+		-
+			message: '#^Result of && is always false\.$#'
+			identifier: booleanAnd.alwaysFalse
+			count: 1
+			path: includes/guest-onboarding.php
+
+		-
+			message: '#^Result of \|\| is always true\.$#'
+			identifier: booleanOr.alwaysTrue
+			count: 1
+			path: includes/guest-onboarding.php
+
+		-
+			message: '#^Right side of && is always true\.$#'
+			identifier: booleanAnd.rightAlwaysTrue
+			count: 2
+			path: includes/guest-onboarding.php
+
+		-
+			message: '#^Unreachable statement \- code above always terminates\.$#'
+			identifier: deadCode.unreachable
+			count: 1
+			path: includes/guest-onboarding.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 7
+			path: includes/guests.php
+
+		-
+			message: '#^Comparison operation "\>" between 0 and 0 is always false\.$#'
+			identifier: greater.alwaysFalse
+			count: 2
+			path: includes/guests.php
+
+		-
+			message: '#^Offset ''active''\|''ended''\|''pending'' on array\{total\: int\<0, max\>, active\: int\<0, max\>, pending\: int\<0, max\>, ended\: int\<0, max\>, guests\: 0\} in isset\(\) always exists and is not nullable\.$#'
+			identifier: isset.offset
+			count: 1
+			path: includes/guests.php
+
+		-
+			message: '#^Offset int on array\{\} in isset\(\) does not exist\.$#'
+			identifier: isset.offset
+			count: 1
+			path: includes/guests.php
+
+		-
+			message: '#^Parameter \#1 \$array \(array\{\}\) to function array_values is empty, call has no effect\.$#'
+			identifier: arrayValues.empty
+			count: 1
+			path: includes/guests.php
+
+		-
+			message: '#^Right side of && is always true\.$#'
+			identifier: booleanAnd.rightAlwaysTrue
+			count: 1
+			path: includes/guests.php
+
+		-
+			message: '#^Action callback returns string but should not return anything\.$#'
+			identifier: phpstanWP.hookCallback.actionReturnValue
+			count: 1
+			path: includes/helpers.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/initial-access.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/initial-access.php
+
+		-
+			message: '#^Instanceof between WP_Post and WP_Post will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 2
+			path: includes/initial-access.php
+
+		-
+			message: '#^Instanceof between WP_REST_Request and WP_REST_Request will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: includes/initial-access.php
+
+		-
+			message: '#^Instanceof between WP_User and WP_User will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: includes/initial-access.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between null and WP_Post will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 2
+			path: includes/initial-access.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 5
+			path: includes/login.php
+
+		-
+			message: '#^Instanceof between WP_User and WP_User will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: includes/login.php
+
+		-
+			message: '#^Offset ''host'' on array\{scheme\: non\-falsy\-string, host\: non\-falsy\-string, port\?\: int\<0, 65535\>, path\?\: string, query\?\: string, fragment\?\: string\} in empty\(\) always exists and is not falsy\.$#'
+			identifier: empty.offset
+			count: 1
+			path: includes/login.php
+
+		-
+			message: '#^Offset ''scheme'' on array\{scheme\: string, host\: non\-falsy\-string, port\?\: int\<0, 65535\>, path\?\: string, query\?\: string, fragment\?\: string\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: includes/login.php
+
+		-
+			message: '#^Variable \$query in empty\(\) always exists and is not falsy\.$#'
+			identifier: empty.variable
+			count: 1
+			path: includes/login.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\{width\?\: int\<1, max\>, height\?\: int\<1, max\>, file\?\: non\-empty\-string, filesize\?\: int\<0, max\>, original_image\?\: non\-empty\-string, source_image\?\: non\-empty\-string, sizes\: array\<non\-empty\-string, array\{file\: non\-empty\-string, width\: int\<1, max\>, height\: int\<1, max\>, mime\-type\: non\-empty\-string, filesize\?\: int\<0, max\>, \.\.\.\}\>, image_meta\?\: array\{aperture\: int\|numeric\-string, credit\: string, camera\: string, caption\: string, created_timestamp\: int\|numeric\-string, copyright\: string, focal_length\: int\|numeric\-string, iso\: int\|numeric\-string, \.\.\.\}, \.\.\.\} will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/media.php
+
+		-
+			message: '#^Instanceof between WP_Post and WP_Post will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 3
+			path: includes/media.php
+
+		-
+			message: '#^Instanceof between WP_REST_Request and WP_REST_Request will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 2
+			path: includes/media.php
+
+		-
+			message: '#^Offset ''height'' on array\{file\: non\-empty\-string, width\: int\<1, max\>, height\: int\<1, max\>, mime\-type\: non\-empty\-string, filesize\?\: int\<0, max\>, \.\.\.\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 2
+			path: includes/media.php
+
+		-
+			message: '#^Offset ''width'' on array\{file\: non\-empty\-string, width\: int\<1, max\>, height\: int\<1, max\>, mime\-type\: non\-empty\-string, filesize\?\: int\<0, max\>, \.\.\.\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 2
+			path: includes/media.php
+
+		-
+			message: '#^Right side of && is always true\.$#'
+			identifier: booleanAnd.rightAlwaysTrue
+			count: 1
+			path: includes/media.php
+
+		-
+			message: '#^Variable \$clean in empty\(\) always exists and is not falsy\.$#'
+			identifier: empty.variable
+			count: 1
+			path: includes/media.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/notifications.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 2
+			path: includes/notifications.php
+
+		-
+			message: '#^Call to function is_object\(\) with WP_User will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/ownership-transfer.php
+
+		-
+			message: '#^Call to function is_object\(\) with object will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/ownership-transfer.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/ownership-transfer.php
+
+		-
+			message: '#^Instanceof between WP_User and WP_User will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: includes/ownership-transfer.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<array\{id\: int, title\: string, postType\: string, category\: string, status\: string, reason\: string\}\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: includes/ownership-transfer.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/permissions.php
+
+		-
+			message: '#^Comparison operation "\>" between int\<1, max\> and 0 is always true\.$#'
+			identifier: greater.alwaysTrue
+			count: 1
+			path: includes/permissions.php
+
+		-
+			message: '#^Instanceof between WP_REST_Request and WP_REST_Request will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 2
+			path: includes/permissions.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<mixed\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: includes/permissions.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 2
+			path: includes/resharing.php
+
+		-
+			message: '#^Call to function is_wp_error\(\) with WP_Error will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/resharing.php
+
+		-
+			message: '#^Instanceof between WP_User and WP_User will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: includes/resharing.php
+
+		-
+			message: '#^Call to function is_array\(\) with array will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/roles.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<array\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 2
+			path: includes/roles.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, bool\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 5
+			path: includes/roles.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/roles.php
+
+		-
+			message: '#^Call to function is_numeric\(\) with WP_User will always evaluate to false\.$#'
+			identifier: function.impossibleType
+			count: 1
+			path: includes/roles.php
+
+		-
+			message: '#^Call to function is_object\(\) with WP_Roles will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/roles.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 4
+			path: includes/roles.php
+
+		-
+			message: '#^Instanceof between WP_Error and WP_Error will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: includes/roles.php
+
+		-
+			message: '#^Instanceof between WP_REST_Request and WP_REST_Request will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: includes/roles.php
+
+		-
+			message: '#^Instanceof between WP_User and WP_User will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 4
+			path: includes/roles.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<array\<string, mixed\>\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: includes/roles.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between '''' and numeric\-string will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 1
+			path: includes/roles.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between null and mixed will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 1
+			path: includes/roles.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\{path\: non\-empty\-string, url\: non\-empty\-string, subdir\: string, basedir\: non\-empty\-string, baseurl\: non\-empty\-string, error\: non\-empty\-string\|false\} will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 2
+			path: includes/shared.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/shared.php
+
+		-
+			message: '#^Right side of && is always true\.$#'
+			identifier: booleanAnd.rightAlwaysTrue
+			count: 2
+			path: includes/shared.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/sharing-live.php
+
+		-
+			message: '#^Function wp_mem_live_snapshot\(\) never returns array\<string, mixed\> so it can be removed from the return type\.$#'
+			identifier: return.unusedType
+			count: 1
+			path: includes/sharing-live.php
+
+		-
+			message: '#^Offset 0 on array\{list\<string\>\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 2
+			path: includes/sharing-live.php
+
+		-
+			message: '#^Anonymous function has an unused use \$post_id\.$#'
+			identifier: closure.unusedUse
+			count: 1
+			path: includes/sharing.php
+
+		-
+			message: '#^Anonymous function has an unused use \$preserved_fields\.$#'
+			identifier: closure.unusedUse
+			count: 1
+			path: includes/sharing.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<int, array\<string, mixed\>\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 2
+			path: includes/sharing.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<int, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 2
+			path: includes/sharing.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<int\|WP_Post\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/sharing.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<non\-empty\-string, array\<int, array\{methods\: array\<string, true\>, callback\?\: \(callable\(\)\: mixed\)\|null, permission_callback\?\: \(callable\(\)\: mixed\)\|null, validate_callback\?\: \(callable\(\)\: mixed\)\|null, args\: array\<non\-empty\-string, array\{required\?\: bool, default\?\: mixed, type\?\: list\<string\>\|string, validate_callback\?\: \(callable\(\)\: mixed\)\|false\|null, sanitize_callback\?\: \(callable\(\)\: mixed\)\|false\|null, \.\.\.\}\>, accept_json\: bool, accept_raw\: bool, show_in_index\: bool, \.\.\., \.\.\.\}\>\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/sharing.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 21
+			path: includes/sharing.php
+
+		-
+			message: '#^Call to function is_numeric\(\) with int will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/sharing.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/sharing.php
+
+		-
+			message: '#^Call to function is_wp_error\(\) with int\<min, \-1\>\|int\<1, max\> will always evaluate to false\.$#'
+			identifier: function.impossibleType
+			count: 1
+			path: includes/sharing.php
+
+		-
+			message: '#^Call to function method_exists\(\) with WP_REST_Server and ''get_routes'' will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/sharing.php
+
+		-
+			message: '#^Comparison operation "\>" between int\<1, max\> and 0 is always true\.$#'
+			identifier: greater.alwaysTrue
+			count: 1
+			path: includes/sharing.php
+
+		-
+			message: '#^Elseif condition is always false\.$#'
+			identifier: elseif.alwaysFalse
+			count: 1
+			path: includes/sharing.php
+
+		-
+			message: '#^Instanceof between WP_Comment and WP_Comment will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 4
+			path: includes/sharing.php
+
+		-
+			message: '#^Instanceof between WP_Post and WP_Post will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 2
+			path: includes/sharing.php
+
+		-
+			message: '#^Instanceof between WP_User and WP_User will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: includes/sharing.php
+
+		-
+			message: '#^Left side of && is always true\.$#'
+			identifier: booleanAnd.leftAlwaysTrue
+			count: 1
+			path: includes/sharing.php
+
+		-
+			message: '#^Negated boolean expression is always true\.$#'
+			identifier: booleanNot.alwaysTrue
+			count: 1
+			path: includes/sharing.php
+
+		-
+			message: '#^Parameter \#1 \$array \(non\-empty\-list\<array\<string, mixed\>\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: includes/sharing.php
+
+		-
+			message: '#^Property WP_Post\:\:\$comment_status \(string\) on left side of \?\? is not nullable\.$#'
+			identifier: nullCoalesce.property
+			count: 1
+			path: includes/sharing.php
+
+		-
+			message: '#^Property WP_Post\:\:\$post_content \(string\) on left side of \?\? is not nullable\.$#'
+			identifier: nullCoalesce.property
+			count: 2
+			path: includes/sharing.php
+
+		-
+			message: '#^Property WP_Post\:\:\$post_content_filtered \(string\) on left side of \?\? is not nullable\.$#'
+			identifier: nullCoalesce.property
+			count: 1
+			path: includes/sharing.php
+
+		-
+			message: '#^Property WP_Post\:\:\$post_excerpt \(string\) on left side of \?\? is not nullable\.$#'
+			identifier: nullCoalesce.property
+			count: 2
+			path: includes/sharing.php
+
+		-
+			message: '#^Property WP_Post\:\:\$post_title \(string\) on left side of \?\? is not nullable\.$#'
+			identifier: nullCoalesce.property
+			count: 2
+			path: includes/sharing.php
+
+		-
+			message: '#^Result of \|\| is always true\.$#'
+			identifier: booleanOr.alwaysTrue
+			count: 1
+			path: includes/sharing.php
+
+		-
+			message: '#^Right side of \|\| is always false\.$#'
+			identifier: booleanOr.rightAlwaysFalse
+			count: 2
+			path: includes/sharing.php
+
+		-
+			message: '#^Unreachable statement \- code above always terminates\.$#'
+			identifier: deadCode.unreachable
+			count: 1
+			path: includes/sharing.php
+
+		-
+			message: '#^Call to function is_object\(\) with WP_Admin_Bar will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/switch.php
+
+		-
+			message: '#^Call to function method_exists\(\) with WP_Admin_Bar and ''add_node'' will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/switch.php
+
+		-
+			message: '#^Found usage of constant DOING_AJAX\. Use wp_doing_ajax\(\) instead\.$#'
+			identifier: phpstanWP.wpConstant.fetch
+			count: 1
+			path: includes/switch.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/transfer.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\{blockName\: string\|null, attrs\: array, innerBlocks\: array\<array\>, innerHTML\: string, innerContent\: array\} will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/transfer.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 4
+			path: includes/transfer.php
+
+		-
+			message: '#^Call to function is_wp_error\(\) with int\<min, \-1\>\|int\<1, max\> will always evaluate to false\.$#'
+			identifier: function.impossibleType
+			count: 1
+			path: includes/transfer.php
+
+		-
+			message: '#^Call to function method_exists\(\) with ZipArchive and ''getExternalAttribut…'' will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 2
+			path: includes/transfer.php
+
+		-
+			message: '#^Comparison operation "\<\=" between int\<1, max\> and 0 is always false\.$#'
+			identifier: smallerOrEqual.alwaysFalse
+			count: 1
+			path: includes/transfer.php
+
+		-
+			message: '#^Instanceof between WP_Post and WP_Post will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 2
+			path: includes/transfer.php
+
+		-
+			message: '#^Offset ''error'' on array\{name\: array\<mixed\>, type\: array\<mixed\>, size\: array\<mixed\>, tmp_name\: array\<mixed\>, error\: array\<mixed\>, full_path\?\: array\<mixed\>\}\|array\{name\: non\-empty\-string, type\: string, size\: int\<0, max\>, tmp_name\: non\-empty\-string, error\: 0, full_path\?\: non\-empty\-string\}\|array\{name\: string, type\: string, size\: int\<0, max\>, tmp_name\: string, error\: int\<1, 8\>, full_path\?\: string\} in isset\(\) always exists and is not nullable\.$#'
+			identifier: isset.offset
+			count: 1
+			path: includes/transfer.php
+
+		-
+			message: '#^Offset ''name'' on array\{name\: array\<mixed\>, type\: array\<mixed\>, size\: array\<mixed\>, tmp_name\: array\<mixed\>, error\: array\<mixed\>, full_path\?\: array\<mixed\>\}\|array\{name\: non\-empty\-string, type\: string, size\: int\<0, max\>, tmp_name\: non\-empty\-string, error\: 0, full_path\?\: non\-empty\-string\}\|array\{name\: string, type\: string, size\: int\<0, max\>, tmp_name\: string, error\: int\<1, 8\>, full_path\?\: string\} in isset\(\) always exists and is not nullable\.$#'
+			identifier: isset.offset
+			count: 1
+			path: includes/transfer.php
+
+		-
+			message: '#^Offset ''name'' on array\{name\: string, index\: int, crc\: int, size\: int, mtime\: int, comp_size\: int, comp_method\: int, encryption_method\: int\} in isset\(\) always exists and is not nullable\.$#'
+			identifier: isset.offset
+			count: 1
+			path: includes/transfer.php
+
+		-
+			message: '#^Offset ''size'' on array\{name\: string, index\: int, crc\: int, size\: int, mtime\: int, comp_size\: int, comp_method\: int, encryption_method\: int\} in isset\(\) always exists and is not nullable\.$#'
+			identifier: isset.offset
+			count: 1
+			path: includes/transfer.php
+
+		-
+			message: '#^Offset ''start'' on array\{ordered\: bool, start\: int, items\: array\} in isset\(\) always exists and is not nullable\.$#'
+			identifier: isset.offset
+			count: 1
+			path: includes/transfer.php
+
+		-
+			message: '#^Offset ''text'' on array\{text\: string, checked\: bool\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: includes/transfer.php
+
+		-
+			message: '#^Offset ''tmp_name'' on array\{name\: array\<mixed\>, type\: array\<mixed\>, size\: array\<mixed\>, tmp_name\: array\<mixed\>, error\: array\<mixed\>, full_path\?\: array\<mixed\>\}\|array\{name\: non\-empty\-string, type\: string, size\: int\<0, max\>, tmp_name\: non\-empty\-string, error\: 0, full_path\?\: non\-empty\-string\}\|array\{name\: string, type\: string, size\: int\<0, max\>, tmp_name\: string, error\: int\<1, 8\>, full_path\?\: string\} in isset\(\) always exists and is not nullable\.$#'
+			identifier: isset.offset
+			count: 1
+			path: includes/transfer.php
+
+		-
+			message: '#^Offset ''warnings'' on array\{blocks\: string, blockCount\: int, warnings\: array\<int, array\<string, mixed\>\>\} in isset\(\) always exists and is not nullable\.$#'
+			identifier: isset.offset
+			count: 2
+			path: includes/transfer.php
+
+		-
+			message: '#^Parameter \#1 \$file_array of function media_handle_sideload expects array\<string\>, array\<string, mixed\> given\.$#'
+			identifier: argument.type
+			count: 2
+			path: includes/transfer.php
+
+		-
+			message: '#^Parameter \#1 \$user_id of function wp_mem_transfer_author_name expects int, string given\.$#'
+			identifier: argument.type
+			count: 4
+			path: includes/transfer.php
+
+		-
+			message: '#^Right side of && is always true\.$#'
+			identifier: booleanAnd.rightAlwaysTrue
+			count: 3
+			path: includes/transfer.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between '''' and '''' will always evaluate to false\.$#'
+			identifier: notIdentical.alwaysFalse
+			count: 1
+			path: includes/transfer.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between '''' and non\-empty\-string will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 1
+			path: includes/transfer.php
+
+		-
+			message: '#^Variable \$para_lines in empty\(\) always exists and is not falsy\.$#'
+			identifier: empty.variable
+			count: 1
+			path: includes/transfer.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<int, array\<string, mixed\>\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 2
+			path: includes/tree.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<int, int\|WP_Post\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/tree.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 5
+			path: includes/tree.php
+
+		-
+			message: '#^Call to function is_object\(\) with object will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 2
+			path: includes/tree.php
+
+		-
+			message: '#^Instanceof between WP_Post and WP_Post will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 2
+			path: includes/tree.php
+
+		-
+			message: '#^Property WP_Post\:\:\$post_title \(string\) in isset\(\) is not nullable\.$#'
+			identifier: isset.property
+			count: 1
+			path: includes/tree.php
+
+		-
+			message: '#^Property WP_Post\:\:\$post_type \(string\) in isset\(\) is not nullable\.$#'
+			identifier: isset.property
+			count: 1
+			path: includes/tree.php
+
+		-
+			message: '#^Call to function method_exists\(\) with ''Two_Factor_Core'' and ''get_user_two_factor…'' will always evaluate to false\.$#'
+			identifier: function.impossibleType
+			count: 1
+			path: includes/two-factor.php
+
+		-
+			message: '#^Call to static method get_available_providers_for_user\(\) on an unknown class Two_Factor_Core\.$#'
+			identifier: class.notFound
+			count: 2
+			path: includes/two-factor.php
+
+		-
+			message: '#^Call to static method get_primary_provider_for_user\(\) on an unknown class Two_Factor_Core\.$#'
+			identifier: class.notFound
+			count: 1
+			path: includes/two-factor.php
+
+		-
+			message: '#^Call to static method get_supported_providers_for_user\(\) on an unknown class Two_Factor_Core\.$#'
+			identifier: class.notFound
+			count: 1
+			path: includes/two-factor.php
+
+		-
+			message: '#^Call to static method get_user_two_factor_revalidate_url\(\) on an unknown class Two_Factor_Core\.$#'
+			identifier: class.notFound
+			count: 1
+			path: includes/two-factor.php
+
+		-
+			message: '#^Call to static method is_current_user_session_two_factor\(\) on an unknown class Two_Factor_Core\.$#'
+			identifier: class.notFound
+			count: 3
+			path: includes/two-factor.php
+
+		-
+			message: '#^Call to static method is_user_using_two_factor\(\) on an unknown class Two_Factor_Core\.$#'
+			identifier: class.notFound
+			count: 1
+			path: includes/two-factor.php
+
+		-
+			message: '#^Offset ''status'' on array\{ok\: false, status\: int, code\?\: string, message\?\: string, data\?\: array\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: includes/two-factor.php
+
+		-
+			message: '#^Action callback returns array\{status\: string, pageId\: int, ownerId\: int, inboxSent\: bool, emailSent\: bool\} but should not return anything\.$#'
+			identifier: phpstanWP.hookCallback.actionReturnValue
+			count: 1
+			path: includes/wiki-expiry.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<int, array\<string, array\<string, array\{schedule\: string\|false, args\: array\<mixed\>, interval\?\: int\<0, max\>\}\>\>\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/wiki-expiry.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, array\<string, array\{schedule\: string\|false, args\: array\<mixed\>, interval\?\: int\<0, max\>\}\>\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/wiki-expiry.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\{schedule\: string\|false, args\: array\<mixed\>, interval\?\: int\<0, max\>\} will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/wiki-expiry.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/wiki-expiry.php
+
+		-
+			message: '#^Instanceof between DateTimeZone and DateTimeZone will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: includes/wiki-expiry.php
+
+		-
+			message: '#^Instanceof between WP_Post and WP_Post will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: includes/wiki-expiry.php
+
+		-
+			message: '#^Negated boolean expression is always false\.$#'
+			identifier: booleanNot.alwaysFalse
+			count: 1
+			path: includes/wiki-expiry.php
+
+		-
+			message: '#^Offset ''args'' on array\{schedule\: string\|false, args\: array\<mixed\>, interval\?\: int\<0, max\>\} in isset\(\) always exists and is not nullable\.$#'
+			identifier: isset.offset
+			count: 1
+			path: includes/wiki-expiry.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<mixed\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: includes/wiki-expiry.php
+
+		-
+			message: '#^Right side of && is always true\.$#'
+			identifier: booleanAnd.rightAlwaysTrue
+			count: 1
+			path: includes/wiki-expiry.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between '''' and non\-falsy\-string&numeric\-string will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 1
+			path: includes/wiki-expiry.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<array\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/workspace-admin.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 2
+			path: includes/workspace-admin.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/workspace-admin.php
+
+		-
+			message: '#^Left side of && is always true\.$#'
+			identifier: booleanAnd.leftAlwaysTrue
+			count: 1
+			path: includes/workspace-admin.php
+
+		-
+			message: '#^Offset ''blockers'' does not exist on array\{ok\: false, status\?\: int, code\?\: string, message\?\: string\}\.$#'
+			identifier: offsetAccess.notFound
+			count: 1
+			path: includes/workspace-admin.php
+
+		-
+			message: '#^Offset ''blockers'' on array\{ok\: false, status\?\: int, code\?\: string, message\?\: string\} in empty\(\) does not exist\.$#'
+			identifier: empty.offset
+			count: 1
+			path: includes/workspace-admin.php
+
+		-
+			message: '#^Result of && is always false\.$#'
+			identifier: booleanAnd.alwaysFalse
+			count: 1
+			path: includes/workspace-admin.php
+
+		-
+			message: '#^Anonymous function has an unused use \$compute_depth\.$#'
+			identifier: closure.unusedUse
+			count: 1
+			path: includes/workspace-export.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/workspace-export.php
+
+		-
+			message: '#^Call to function is_array\(\) with list\<string\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/workspace-export.php
+
+		-
+			message: '#^Function wp_mem_workspace_export_csv_cell\(\) never returns null so it can be removed from the return type\.$#'
+			identifier: return.unusedType
+			count: 1
+			path: includes/workspace-export.php
+
+		-
+			message: '#^Instanceof between WP_HTTP_Response and WP_HTTP_Response will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: includes/workspace-export.php
+
+		-
+			message: '#^Instanceof between WP_REST_Request and WP_REST_Request will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: includes/workspace-export.php
+
+		-
+			message: '#^Instanceof between ZipArchive and ZipArchive will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: includes/workspace-export.php
+
+		-
+			message: '#^Offset ''basedir'' on array\{path\: non\-empty\-string, url\: non\-empty\-string, subdir\: string, basedir\: non\-empty\-string, baseurl\: non\-empty\-string, error\: non\-empty\-string\|false\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: includes/workspace-export.php
+
+		-
+			message: '#^Offset ''baseurl'' on array\{path\: non\-empty\-string, url\: non\-empty\-string, subdir\: string, basedir\: non\-empty\-string, baseurl\: non\-empty\-string, error\: non\-empty\-string\|false\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: includes/workspace-export.php
+
+		-
+			message: '#^Right side of && is always true\.$#'
+			identifier: booleanAnd.rightAlwaysTrue
+			count: 2
+			path: includes/workspace-export.php
+
+		-
+			message: '#^Strict comparison using \=\=\= between '''' and lowercase\-string&non\-falsy\-string will always evaluate to false\.$#'
+			identifier: identical.alwaysFalse
+			count: 1
+			path: includes/workspace-export.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: wp-mem.php

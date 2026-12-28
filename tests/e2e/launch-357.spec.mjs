@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { test, expect, fillFreshLogin, openAccountMenu } from './fixtures.mjs';
 import { PDF_BYTES } from './media.mjs';
 
@@ -447,4 +448,162 @@ test('#357 database invitations and share links open the database route for new 
             params: { rest_route: `/wp-mem/v1/databases/${db.id}` },
         })).status()
     ).toBe(403);
+});
+
+test('#357 extra guest capabilities keep Internal pages isolated and mention discovery never enumerates site users (#547, #554)', async ({
+    page,
+    site,
+    server,
+}) => {
+    const sharedId = await site.createPage(
+        'External Brief 547',
+        BLOCK('Granted private brief content 547.'),
+        { status: 'private', comment_status: 'open' }
+    );
+    const internalId = await site.createPage(
+        'Internal Handbook 547',
+        BLOCK('InternalOnlySecret547'),
+        { status: 'private', comment_status: 'open', meta: { _wp_mem_audience: 'internal' } }
+    );
+    const { database: db } = await site.post('/wp-mem/v1/databases', {
+        title: 'Guest Mentions DB 554',
+        visibility: 'private',
+    });
+
+    // Confirm ordinary subscriber (reader) CAN read the Internal page.
+    const reader = await site.login('reader');
+    await site.open(reader, 'read/' + internalId);
+    await expect(reader.locator('article h1')).toHaveText('Internal Handbook 547');
+    await expect(reader.locator('.wm-doc-body')).toContainText('InternalOnlySecret547');
+
+    // Invite a view-only guest to the private page, complete onboarding, and also grant view access on the database.
+    const viewGuestEmail = 'view-guest-547@example.test';
+    await site.open(page, 'read/' + sharedId);
+    const shareDialog = await openShareDialog(page);
+    await shareDialog.getByLabel('Access', { exact: true }).selectOption('view');
+    await shareDialog.getByLabel('Email address').fill(viewGuestEmail);
+    await shareDialog.getByRole('button', { name: 'Invite', exact: true }).click();
+    await expect(shareDialog).toContainText(viewGuestEmail + ' · pending');
+    const viewMail = site.mail().find((m) => m.to === viewGuestEmail && String(m.message).includes('wp_mem_invite='));
+    const viewInviteUrl = extractInviteUrl(viewMail);
+
+    const viewGuest = await site.visitor();
+    await viewGuest.goto(viewInviteUrl);
+    await expect(viewGuest.locator('#wp-mem-guest-form')).toBeVisible();
+    await viewGuest.getByLabel('Your name').fill('View Guest 547');
+    await viewGuest.getByLabel('Choose a password').fill('ViewGuestPass!547');
+    await viewGuest.getByRole('button', { name: 'Create guest account' }).click();
+    await expect(viewGuest.locator('article h1')).toHaveText('External Brief 547');
+
+    // Add upload_files directly to the guest account while keeping the guest marker intact (#547).
+    const viewGuestInfo = JSON.parse(
+        execFileSync(
+            'php',
+            [
+                '-r',
+                `
+                    $_SERVER['HTTP_HOST'] = '127.0.0.1';
+                    $_SERVER['SERVER_PORT'] = 80;
+                    $_SERVER['REQUEST_URI'] = '/';
+                    require getcwd() . '/wordpress/wp-load.php';
+                    $user = get_user_by('email', $argv[1]);
+                    if (!$user) { fwrite(STDERR, "missing guest\\n"); exit(1); }
+                    $user->add_cap('upload_files');
+                    clean_user_cache($user->ID);
+                    echo json_encode([
+                        'id' => (int) $user->ID,
+                        'hasUpload' => user_can($user->ID, 'upload_files'),
+                        'isScopedGuest' => wp_mem_guest_is_scoped_guest($user->ID),
+                    ]);
+                `,
+                viewGuestEmail,
+            ],
+            {
+                cwd: process.env.WP_MEM_E2E_ROOT,
+                env: { ...process.env, WP_MEM_E2E_STATE: server.state },
+                encoding: 'utf8',
+            }
+        )
+    );
+    expect(viewGuestInfo.hasUpload).toBe(true);
+    expect(viewGuestInfo.isScopedGuest).toBe(true);
+
+    // Grant view access on the database so we can verify database mention discovery denial too (#554).
+    await site.post(`/wp-mem/v1/sharing/pages/${db.id}/grants`, {
+        user_id: viewGuestInfo.id,
+        level: 'view',
+    });
+
+    // #547: Guest with upload_files STILL cannot read the ungranted Internal page (workspace, direct URL, or REST).
+    await site.open(viewGuest, 'read/' + internalId);
+    await expect(viewGuest.locator('#wm-content')).not.toContainText('InternalOnlySecret547');
+    await expect(viewGuest.locator('#wm-content')).toContainText(/not available|permission|failed/i);
+
+    const directInternal = await viewGuest.goto('/?page_id=' + internalId);
+    expect(directInternal.status()).toBe(404);
+    await expect(viewGuest.locator('body')).not.toContainText('InternalOnlySecret547');
+
+    // #554: View-only guest gets 403 on /wp/v2/users, /sharing/mentions, /mentions/suggest, and MCP suggest-mentions.
+    await site.open(viewGuest, 'read/' + sharedId);
+    await expect(viewGuest.locator('article h1')).toHaveText('External Brief 547');
+    const viewNonce = await getNonce(viewGuest);
+    for (const [route, extra] of [
+        ['/wp/v2/users', {}],
+        ['/wp-mem/v1/sharing/mentions', { page_id: String(sharedId) }],
+        ['/wp-mem/v1/sharing/mentions', { page_id: String(db.id) }],
+        ['/wp-mem/v1/mentions/suggest', { page_id: String(sharedId), scope: 'comment' }],
+        ['/wp-mem/v1/mentions/suggest', { page_id: String(db.id), scope: 'comment' }],
+        ['/wp-mem/v1/mentions/suggest', {}],
+        ['/wp-abilities/v1/abilities/wp-mem/suggest-mentions/run', { 'input[pageId]': String(sharedId) }],
+        ['/wp-abilities/v1/abilities/wp-mem/suggest-mentions/run', { 'input[pageId]': String(db.id) }],
+    ]) {
+        const res = await viewGuest.request.get('/', {
+            headers: { 'X-WP-Nonce': viewNonce },
+            params: { rest_route: route, ...extra },
+        });
+        expect(res.status(), `Expected 403 for view guest on ${route}`).toBe(403);
+    }
+
+    // #554: Comment-level guest on the granted Internal page uses Discuss @mentions without seeing any other site users.
+    const commentGuestEmail = 'comment-guest-554@example.test';
+    await site.open(page, 'read/' + internalId);
+    const intShareDialog = await openShareDialog(page);
+    await intShareDialog.getByLabel('Access', { exact: true }).selectOption('comment');
+    await intShareDialog.getByLabel('Email address').fill(commentGuestEmail);
+    await intShareDialog.getByRole('button', { name: 'Invite', exact: true }).click();
+    await expect(intShareDialog).toContainText(commentGuestEmail + ' · pending');
+    const commentMail = site.mail().find((m) => m.to === commentGuestEmail && String(m.message).includes('wp_mem_invite='));
+    const commentInviteUrl = extractInviteUrl(commentMail);
+
+    const commentGuest = await site.visitor();
+    await commentGuest.goto(commentInviteUrl);
+    await expect(commentGuest.locator('#wp-mem-guest-form')).toBeVisible();
+    await commentGuest.getByLabel('Your name').fill('Guest Commenter 554');
+    await commentGuest.getByLabel('Choose a password').fill('CommentGuest!554');
+    await commentGuest.getByRole('button', { name: 'Create guest account' }).click();
+    await expect(commentGuest.locator('article h1')).toHaveText('Internal Handbook 547');
+
+    // Open Discuss composer and type "@" — mention menu shows self/page/dates, NEVER admin, editor, or reader.
+    await commentGuest.locator('#wm-page-actions').getByRole('button', { name: /^Discuss/ }).click();
+    const discuss = commentGuest.getByRole('dialog', { name: 'Discuss' });
+    await expect(discuss).toBeVisible();
+    const textbox = discuss.getByRole('textbox', { name: 'Post comment' });
+    await textbox.fill('@');
+    const menu = discuss.getByLabel('Mention suggestions');
+    await expect(menu).toBeVisible();
+    await expect(menu).toContainText('Guest Commenter 554');
+    await expect(menu).toContainText('Internal Handbook 547');
+    await expect(menu).not.toContainText(/\badmin\b/i);
+    await expect(menu).not.toContainText(/\beditor\b/i);
+    await expect(menu).not.toContainText(/\breader\b/i);
+
+    // Direct REST call on granted Internal page confirms self-only people[] and zero other users.
+    const commentNonce = await getNonce(commentGuest);
+    const commentMentionsRes = await commentGuest.request.get('/', {
+        headers: { 'X-WP-Nonce': commentNonce },
+        params: { rest_route: '/wp-mem/v1/sharing/mentions', page_id: String(internalId), scope: 'comment', q: '' },
+    });
+    expect(commentMentionsRes.status()).toBe(200);
+    const commentMentionsData = await commentMentionsRes.json();
+    expect(commentMentionsData.people.map((p) => p.label)).toEqual(['Guest Commenter 554']);
 });

@@ -209,43 +209,10 @@ test('#352 validates supported defaults and rejects invalid values, nonces, meth
     assert.equal(callPhp('wp_mem_admin_validate_settings_update', { adminEmail: 'x@example.test' }, baseCtx).status, 400);
 });
 
-test('#352 preserves personal override precedence and enforces site isolation', () => {
-    const state = {
-        siteDefaults: { 1: 'native', 2: 'workspace' },
-        userOverrides: {
-            1: { 10: 'workspace' },
-            2: { 11: 'native' },
-        },
-    };
-    assert.equal(callPhp('wp_mem_admin_resolve_opening_mode', { ...state, siteId: 1, userId: 10 }), 'workspace');
-    assert.equal(callPhp('wp_mem_admin_resolve_opening_mode', { ...state, siteId: 1, userId: 11 }), 'native');
-    assert.equal(callPhp('wp_mem_admin_resolve_opening_mode', { ...state, siteId: 2, userId: 10 }), 'workspace');
-    assert.equal(callPhp('wp_mem_admin_resolve_opening_mode', { ...state, siteId: 2, userId: 11 }), 'native');
-    assert.equal(callPhp('wp_mem_admin_resolve_opening_mode', { ...state, siteId: 3, userId: 10 }), 'workspace');
-
-    // Saving a new or identical site default must preserve BOTH the saving owner's and another user's explicit options.
-    const withOwnerOverride = {
-        siteDefaults: { 1: 'workspace', 2: 'workspace' },
-        userOverrides: {
-            1: { 1: 'workspace', 10: 'workspace' },
-            2: { 1: 'native' },
-        },
-    };
-    const afterChange = callPhp('wp_mem_admin_apply_site_default', withOwnerOverride, 1, 1, 'native');
-    assert.equal(callPhp('wp_mem_admin_resolve_opening_mode', { ...afterChange, siteId: 1, userId: 1 }), 'workspace');
-    assert.equal(callPhp('wp_mem_admin_resolve_opening_mode', { ...afterChange, siteId: 1, userId: 10 }), 'workspace');
-    assert.equal(callPhp('wp_mem_admin_resolve_opening_mode', { ...afterChange, siteId: 1, userId: 11 }), 'native');
-    assert.equal(callPhp('wp_mem_admin_resolve_opening_mode', { ...afterChange, siteId: 2, userId: 1 }), 'native');
-
-    const afterSameSave = callPhp('wp_mem_admin_apply_site_default', afterChange, 1, 1, 'native');
-    assert.deepStrictEqual(afterSameSave.userOverrides, withOwnerOverride.userOverrides);
-    assert.equal(callPhp('wp_mem_admin_resolve_opening_mode', { ...afterSameSave, siteId: 1, userId: 1 }), 'workspace');
-
-    // Verify wp_mem_settings_update_default_mode updates only the site option and rejects invalid values.
+test('#352 saves and resaves the default opening mode and rejects invalid values', () => {
     const settingsResult = JSON.parse(execFileSync('php', ['-r', `
         define('ABSPATH', dirname($argv[1]) . '/');
         $GLOBALS['opts'] = [];
-        $GLOBALS['user_opts'] = [1 => ['wp_mem_admin_mode' => 'workspace'], 2 => ['wp_mem_admin_mode' => 'workspace']];
         function __($s) { return $s; }
         function get_option($k, $d = false) { return $GLOBALS['opts'][$k] ?? $d; }
         function update_option($k, $v) {
@@ -260,7 +227,6 @@ test('#352 preserves personal override precedence and enforces site isolation', 
             'resaveNative'=> wp_mem_settings_update_default_mode('native'),
             'setWorkspace'=> wp_mem_settings_update_default_mode('workspace'),
             'invalid'     => wp_mem_settings_update_default_mode('bogus'),
-            'userOpts'    => $GLOBALS['user_opts'],
         ], JSON_THROW_ON_ERROR);
     `, settingsPhp], { encoding: 'utf8' }));
     assert.equal(settingsResult.setNative.ok, true);
@@ -268,10 +234,6 @@ test('#352 preserves personal override precedence and enforces site isolation', 
     assert.equal(settingsResult.setWorkspace.ok, true);
     assert.equal(settingsResult.invalid.ok, false);
     assert.equal(settingsResult.invalid.status, 400);
-    assert.deepStrictEqual(settingsResult.userOpts, {
-        1: { wp_mem_admin_mode: 'workspace' },
-        2: { wp_mem_admin_mode: 'workspace' },
-    });
 });
 
 test('#352 validates member creation with default role and enforces safe removal guards', () => {

@@ -816,7 +816,7 @@ function wp_mem_mcp_discussions_suggest_dates( string $query, string $today ): a
 	return $dates;
 }
 
-// 1. Read page discussions (public comments + editor-only private notes and resolution state).
+// Read page discussions (public comments + editor-only private notes and resolution state).
 wp_mem_mcp_register(
 	'get-discussions',
 	array( 63, 64, 65 ),
@@ -846,7 +846,7 @@ wp_mem_mcp_register(
 	)
 );
 
-// 2. Post a public comment or threaded reply (with typed mentions, inbox notifications, and email alerts).
+// Post a public comment or threaded reply (with typed mentions, inbox notifications, and email alerts).
 wp_mem_mcp_register(
 	'add-comment',
 	array( 63, 66, 67, 69 ),
@@ -890,7 +890,7 @@ wp_mem_mcp_register(
 	)
 );
 
-// 3. Open or close public comments on a page (editors only).
+// Open or close public comments on a page (editors only).
 wp_mem_mcp_register(
 	'set-discussion-settings',
 	array( 63 ),
@@ -917,7 +917,7 @@ wp_mem_mcp_register(
 	)
 );
 
-// 4. Create an editor-only private editorial note (optionally anchored to selected text).
+// Create an editor-only private editorial note (optionally anchored to selected text).
 wp_mem_mcp_register(
 	'add-note',
 	array( 64, 66, 67, 69 ),
@@ -984,7 +984,7 @@ wp_mem_mcp_register(
 	)
 );
 
-// 5. Reply to an existing editor-only private editorial note thread.
+// Reply to an existing editor-only private editorial note thread.
 wp_mem_mcp_register(
 	'reply-note',
 	array( 64, 66, 67, 69 ),
@@ -1031,7 +1031,7 @@ wp_mem_mcp_register(
 	)
 );
 
-// 6. Resolve or reopen a private editorial note thread.
+// Resolve or reopen a private editorial note thread.
 wp_mem_mcp_register(
 	'set-note-status',
 	array( 65 ),
@@ -1065,12 +1065,12 @@ wp_mem_mcp_register(
 	)
 );
 
-// 7. Suggest permitted people, pages, and normalized dates for @mentions.
+// Suggest permitted people, pages, and normalized dates for @mentions.
 wp_mem_mcp_register(
 	'suggest-mentions',
 	array( 66 ),
 	'Suggest people, pages, and dates to mention',
-	'Search permitted people, readable workspace pages, and unambiguous ISO dates for @mentions in page blocks or page discussions. Pass pageId to scope people to collaborators who can access that page (also allowing permitted guest commenters/editors without edit_posts). Never leaks email addresses, inaccessible pages, or private database records.',
+	'Search permitted people, readable workspace pages, and unambiguous ISO dates for @mentions in page blocks or page discussions. Pass pageId for a document where you can comment or edit (never databases or view-only pages). Scoped guests never enumerate other workspace users (self-only). Never leaks email addresses, inaccessible pages, or private database records.',
 	'read',
 	array(
 		'query'  => wp_mem_mcp_string( 'Optional search term (with or without leading @) for people, pages, or relative/ISO dates.' ),
@@ -1229,9 +1229,21 @@ wp_mem_mcp_register(
 	static function ( array $input ) {
 		$page_id = isset( $input['pageId'] ) ? (int) $input['pageId'] : 0;
 		$scope   = sanitize_key( (string) ( $input['scope'] ?? 'comment' ) );
+		if ( ! in_array( $scope, array( 'comment', 'note', 'body' ), true ) ) {
+			$scope = 'comment';
+		}
+		if ( function_exists( 'wp_mem_mentions_can_suggest' ) ) {
+			return wp_mem_mentions_can_suggest( $page_id, $scope, get_current_user_id() );
+		}
 		if ( $page_id > 0 ) {
-			$required = ( 'note' === $scope ) ? 'edit' : 'read';
+			if ( ! wp_mem_sharing_get_valid_page( $page_id ) ) {
+				return false;
+			}
+			$required = ( 'comment' === $scope ) ? 'comment' : 'edit';
 			return wp_mem_sharing_can( $page_id, $required, get_current_user_id() );
+		}
+		if ( function_exists( 'wp_mem_guest_is_scoped_guest' ) && wp_mem_guest_is_scoped_guest( get_current_user_id() ) ) {
+			return false;
 		}
 		return current_user_can( 'edit_posts' );
 	},
@@ -1272,7 +1284,7 @@ wp_mem_mcp_register(
 	)
 );
 
-// 8. Insert a typed person, page, or date inline mention into a workspace page block.
+// Insert a typed person, page, or date inline mention into a workspace page block.
 wp_mem_mcp_register(
 	'insert-page-mention',
 	array( 66 ),
@@ -1487,7 +1499,7 @@ wp_mem_mcp_register(
 	)
 );
 
-// 9. Read resolved inline mentions and rendered HTML for a workspace page.
+// Read resolved inline mentions and rendered HTML for a workspace page.
 wp_mem_mcp_register(
 	'get-page-mentions',
 	array( 66 ),
@@ -1522,7 +1534,7 @@ wp_mem_mcp_register(
 	)
 );
 
-// 10. Read the authenticated user's workspace inbox.
+// Read the authenticated user's workspace inbox.
 wp_mem_mcp_register(
 	'get-inbox',
 	array( 67, 68 ),
@@ -1584,7 +1596,7 @@ wp_mem_mcp_register(
 	wp_mem_mcp_discussions_inbox_output_properties()
 );
 
-// 11. Mark one or all readable inbox items as read or unread.
+// Mark one or all readable inbox items as read or unread.
 wp_mem_mcp_register(
 	'mark-inbox-read',
 	array( 68 ),

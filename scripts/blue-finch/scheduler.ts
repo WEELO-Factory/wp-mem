@@ -97,7 +97,7 @@ export function scheduler(db: DatabaseSync, worker: ReturnType<typeof runtime>, 
                 throw Error('Paused or expired visit');
             }
         };
-        let session;
+        let session: Awaited<ReturnType<Open>> | undefined;
         let fallback = 'interrupted';
         try {
             session = await open(slot.actor, () => {

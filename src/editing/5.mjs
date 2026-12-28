@@ -124,7 +124,7 @@ function normalizeAddedBlock(addition, assignedId) {
  * Append structured blocks to an existing document, assigning sequential IDs
  * and consistent default properties per block type.
  */
-export function buildBlockDocument({ existingBlocks = [], nextBlockNumber, additions = [] } = {}) {
+export function buildBlockDocument({ existingBlocks = [], nextBlockNumber, additions = [] } = /** @type {any} */ ({})) {
     const documentBlocks = structuredClone(existingBlocks);
     let blockCounter = Number.isInteger(nextBlockNumber)
         ? nextBlockNumber
@@ -145,7 +145,7 @@ export function buildBlockDocument({ existingBlocks = [], nextBlockNumber, addit
  * Toggle a single checklist item's checked state without modifying neighboring
  * items, item text, or adjacent blocks.
  */
-export function toggleChecklistItem({ blocks = [], blockId, itemId } = {}) {
+export function toggleChecklistItem({ blocks = [], blockId, itemId } = /** @type {any} */ ({})) {
     return structuredClone(blocks).map((block) => {
         if (block.id !== blockId || block.type !== 'checklist' || !Array.isArray(block.items)) {
             return block;
@@ -190,7 +190,7 @@ export function pressEnterInChecklist({
     itemId,
     caretOffset,
     nextBlockId = 'b-next',
-} = {}) {
+} = /** @type {any} */ ({})) {
     const nextBlocks = structuredClone(blocks);
     const blockIdx = nextBlocks.findIndex((b) => b.id === blockId && b.type === 'checklist');
     if (blockIdx === -1) {
@@ -404,11 +404,12 @@ function toStructuredBlock(rawBlock, editable) {
             });
         } else if (rawBlock.innerHtml) {
             const liPattern = /<li\b[^>]*>([\s\S]*?)<\/li>/gi;
-            let liMatch;
-            while ((liMatch = liPattern.exec(rawBlock.innerHtml)) !== null) {
+            let liMatch = liPattern.exec(rawBlock.innerHtml);
+            while (liMatch !== null) {
                 const liContent = liMatch[1];
                 const checked = /\bchecked\b/i.test(liContent);
                 items.push({ text: stripMarkup(liContent), checked });
+                liMatch = liPattern.exec(rawBlock.innerHtml);
             }
         }
         return {
@@ -527,7 +528,7 @@ function toStructuredBlock(rawBlock, editable) {
  * Reopen serialized WordPress block markup containing structured blocks
  * (checklists, callouts, and core blocks) for both editing and reading views.
  */
-export function reopenStructuredDocument({ savedMarkup = '' } = {}) {
+export function reopenStructuredDocument({ savedMarkup = '' } = /** @type {any} */ ({})) {
     const parsed = parseSerializedBlocks(String(savedMarkup ?? ''));
     return {
         editingView: parsed.map((block) => toStructuredBlock(block, true)),

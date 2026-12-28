@@ -49,7 +49,7 @@ export function reconcileTemplateDefaults({
     records,
     viewerId,
     filterAccess = true,
-} = {}) {
+} = /** @type {any} */ ({})) {
     if (!isPlainObject(defaultFields)) {
         return {};
     }
@@ -115,7 +115,7 @@ export function reconcileTemplateDefaults({
     return reconciled;
 }
 
-export function projectEntryTemplate({ template, schema, records, viewerId } = {}) {
+export function projectEntryTemplate({ template, schema, records, viewerId } = /** @type {any} */ ({})) {
     if (!isPlainObject(template)) {
         return null;
     }
@@ -131,7 +131,7 @@ export function projectEntryTemplate({ template, schema, records, viewerId } = {
     return copy;
 }
 
-export function saveEntryTemplate({ templates, template, schema, records, viewerId } = {}) {
+export function saveEntryTemplate({ templates, template, schema, records, viewerId } = /** @type {any} */ ({})) {
     if (!Array.isArray(templates)) {
         return { ok: false, error: 'invalid_templates' };
     }
@@ -173,7 +173,7 @@ export function saveEntryTemplate({ templates, template, schema, records, viewer
             template.defaultFields !== undefined ? cloneValue(template.defaultFields) : existingReconciled;
         if (isPlainObject(schema) && Array.isArray(records) && template.defaultFields !== undefined) {
             const byId = indexRecordsById(records);
-            for (const [field, defRaw] of Object.entries(schema)) {
+            for (const field of Object.keys(schema)) {
                 const def = getSchemaDef(schema, field);
                 if (def?.type !== 'relation') {
                     continue;
@@ -221,11 +221,11 @@ export function createRecordFromTemplate({
     templates,
     templateId,
     recordId,
-    overrides = {},
+    overrides = /** @type {any} */ ({}),
     schema,
     records,
     viewerId,
-} = {}) {
+} = /** @type {any} */ ({})) {
     if (!isNonEmptyString(databaseId)) {
         return { ok: false, error: 'invalid_database_id' };
     }
@@ -291,7 +291,7 @@ export function updateDatabaseRecord({
     body,
     viewerId,
     schema,
-} = {}) {
+} = /** @type {any} */ ({})) {
     if (!Array.isArray(records)) {
         return { ok: false, error: 'invalid_records' };
     }

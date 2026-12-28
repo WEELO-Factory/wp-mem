@@ -882,7 +882,7 @@ function wp_mem_tree_serialize_pages( $documents, $document_ids, $user_id ) {
 }
 
 /**
- * Determine whether a readable page has non-empty authored body content visible to the viewer (#496).
+ * Determine whether a readable page has non-empty authored body content visible to the viewer.
  *
  * Reuses viewer block filtering and the empty-body check from #446 so restricted embeds
  * or empty editor paragraphs never make a blank page look like an authored handbook home.
@@ -915,7 +915,7 @@ function wp_mem_tree_page_has_visible_content( $post, $user_id = 0 ) {
 }
 
 /**
- * Deduplicate and normalize wiki home destination entries while preserving order (#496).
+ * Deduplicate and normalize wiki home destination entries while preserving order.
  *
  * Pure helper safe for isolated CLI unit testing.
  *
