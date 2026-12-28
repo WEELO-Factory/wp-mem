@@ -1,7 +1,27 @@
 {
 	"$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
 	"files": {
-		"includes": ["src/admin/**/*.mjs", "src/admin/**/*.jsx", "src/shared/**/*.mjs"]
+		"includes": [
+			"src/**/*.mjs",
+			"src/**/*.jsx",
+			"src/**/*.js",
+			"scripts/**/*.mjs",
+			"scripts/**/*.jsx",
+			"scripts/**/*.js",
+			"scripts/**/*.ts",
+			"scripts/**/*.mts",
+			"tests/**/*.mjs",
+			"tests/**/*.jsx",
+			"tests/**/*.js",
+			"tests/**/*.ts",
+			"tests/**/*.mts",
+			"!**/node_modules",
+			"!assets/admin/workspace.js",
+			"!assets/admin/dataviews.js",
+			"!assets/admin/dataviews.mjs",
+			"!assets/admin/helpers.js",
+			"!assets/admin/helpers.mjs"
+		]
 	},
 	"formatter": {
 		"enabled": false
@@ -12,6 +32,21 @@
 	"javascript": {
 		"globals": ["wp", "wpMemConfig", "wpMemDataViews"]
 	},
+	"overrides": [
+		{
+			"includes": ["scripts/parity/dashboard.js"],
+			"javascript": {
+				"globals": ["wp", "wpMemConfig", "wpMemDataViews", "data"]
+			},
+			"linter": {
+				"rules": {
+					"suspicious": {
+						"noRedundantUseStrict": "off"
+					}
+				}
+			}
+		}
+	],
 	"linter": {
 		"enabled": true,
 		"domains": {

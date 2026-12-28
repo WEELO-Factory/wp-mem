@@ -94,6 +94,7 @@ export async function saveEditor(page) {
     await expect(confirmation.first()).toBeVisible();
 }
 
+// biome-ignore lint/correctness/noEmptyPattern: Playwright fixture functions must use object destructuring even when no fixtures are needed
 async function serve({}, use, info) {
     const root = process.env.WP_MEM_E2E_ROOT;
     const state = mkdtempSync(join(root, 'test-'));
@@ -117,7 +118,7 @@ async function serve({}, use, info) {
             emulateWordPressCom: () => writeFileSync(join(state, 'wordpress.com'), ''),
             splitPageCreateCapability: () => writeFileSync(join(state, 'split-page-create'), ''),
             denySelfEdit: () => writeFileSync(join(state, 'deny-self-edit'), ''),
-            useClassicEditor: () => writeFileSync(join(state, 'classic-editor'), ''),
+            enableClassicEditor: () => writeFileSync(join(state, 'classic-editor'), ''),
         });
     } finally {
         php.kill();

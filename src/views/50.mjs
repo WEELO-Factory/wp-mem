@@ -309,7 +309,7 @@ function matchesRule(record, rule, viewerId, accessibleTargets) {
     return false;
 }
 
-export function listFieldFilterOperators({ fieldTypes } = {}) {
+export function listFieldFilterOperators({ fieldTypes } = /** @type {any} */ ({})) {
     const requested = Array.isArray(fieldTypes) ? fieldTypes : Object.keys(FIELD_FILTER_OPERATORS);
     const result = {};
     for (const type of requested) {
@@ -321,7 +321,7 @@ export function listFieldFilterOperators({ fieldTypes } = {}) {
     return result;
 }
 
-export function filterDatabaseRecords({ schema, records, filters, viewerId, relatedRecords } = {}) {
+export function filterDatabaseRecords({ schema, records, filters, viewerId, relatedRecords } = /** @type {any} */ ({})) {
     if (!Array.isArray(records)) {
         return { ok: false, error: 'invalid_records' };
     }

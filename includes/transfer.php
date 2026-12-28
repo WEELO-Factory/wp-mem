@@ -639,8 +639,7 @@ function wp_mem_transfer_sanitize_link_url( $url ) {
 	}
 
 	if ( function_exists( 'esc_url' ) ) {
-		$safe = esc_url( $url, array( 'http', 'https', 'mailto' ) );
-		return is_string( $safe ) ? $safe : '';
+		return esc_url( $url, array( 'http', 'https', 'mailto' ) );
 	}
 
 	return $url;

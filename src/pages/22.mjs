@@ -42,7 +42,7 @@ function wouldCreateCycle(pageById, pageId, newParentId) {
     return false;
 }
 
-export function movePage({ pages, redirects = [], pageId, newParentId = null } = {}) {
+export function movePage({ pages, redirects = [], pageId, newParentId = null } = /** @type {any} */ ({})) {
     const pageList = Array.isArray(pages) ? pages.map((page) => structuredClone(page)) : [];
     const pageById = new Map(pageList.map((page) => [page.id, page]));
 
@@ -144,7 +144,7 @@ export function movePage({ pages, redirects = [], pageId, newParentId = null } =
  * Resolve a requested page path against current pages and recorded move redirects
  * without guessing unrelated same-slug pages or disclosing denied targets (#22).
  */
-export function resolvePagePath({ pages = [], redirects = [], path = '', viewer } = {}) {
+export function resolvePagePath({ pages = [], redirects = [], path = '', viewer } = /** @type {any} */ ({})) {
     const requested = normalizePath(path);
     if (!requested || requested === '/') {
         return { ok: false, status: 404, error: 'not_found' };

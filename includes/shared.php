@@ -476,7 +476,7 @@ if ( ! function_exists( 'wp_mem_extract_http_url_host' ) ) {
 
 		$authority = substr( $url, $scheme_pos + 3 );
 		$authority = preg_split( '/[\/?#]/', $authority, 2 );
-		$authority = is_array( $authority ) ? (string) ( $authority[0] ?? '' ) : '';
+		$authority = is_array( $authority ) ? (string) $authority[0] : '';
 		$at        = strrpos( $authority, '@' );
 		if ( false !== $at ) {
 			$authority = substr( $authority, $at + 1 );
@@ -669,7 +669,7 @@ if ( ! function_exists( 'wp_mem_extract_srcset_urls' ) ) {
 				continue;
 			}
 			$parts = preg_split( '/\s+/', $candidate, 2 );
-			$url   = is_array( $parts ) ? trim( (string) ( $parts[0] ?? '' ) ) : '';
+			$url   = is_array( $parts ) ? trim( (string) $parts[0] ) : '';
 			if ( '' !== $url ) {
 				$urls[] = $url;
 			}

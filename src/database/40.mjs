@@ -88,7 +88,7 @@ export function canViewRecord(record, viewerId) {
 /**
  * Adds a new record with structured fields and editable page blocks to a database.
  */
-export function createDatabaseRecord({ database, record, viewerId } = {}) {
+export function createDatabaseRecord({ database, record, viewerId } = /** @type {any} */ ({})) {
     if (!isPlainObject(database)) {
         throw new TypeError('database must be an object.');
     }
@@ -139,7 +139,7 @@ export function updateRecordPage({
     title,
     expectedRevision,
     viewerId,
-} = {}) {
+} = /** @type {any} */ ({})) {
     if (!isPlainObject(database)) {
         throw new TypeError('database must be an object.');
     }
@@ -207,7 +207,7 @@ export function updateRecordPage({
  * Opens a single record as an editable page together with its database identity,
  * checking access even when the viewer identity is missing.
  */
-export function openRecordPage({ database, recordId, viewerId } = {}) {
+export function openRecordPage({ database, recordId, viewerId } = /** @type {any} */ ({})) {
     if (!isPlainObject(database)) {
         return {
             ok: false,

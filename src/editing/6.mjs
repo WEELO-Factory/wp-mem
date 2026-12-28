@@ -183,7 +183,7 @@ function sortMarks(marks) {
  * Apply inline formatting operations (bold, italic, highlight, link, code)
  * to ranges of a paragraph, rejecting unsafe links or invalid ranges atomically.
  */
-export function applyInlineFormats({ text = '', marks = [], operations = [] } = {}) {
+export function applyInlineFormats({ text = '', marks = [], operations = [] } = /** @type {any} */ ({})) {
     const existingMarks = sortMarks(structuredClone(marks));
     const stagedMarks = structuredClone(existingMarks);
 
@@ -290,11 +290,12 @@ export function applyInlineFormats({ text = '', marks = [], operations = [] } = 
 function parseAttributes(attrString) {
     const attrs = {};
     const attrPattern = /([a-zA-Z0-9:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
-    let match;
-    while ((match = attrPattern.exec(attrString)) !== null) {
+    let match = attrPattern.exec(attrString);
+    while (match !== null) {
         const name = match[1].toLowerCase();
         const rawValue = match[2] ?? match[3] ?? match[4] ?? '';
         attrs[name] = decodeHtml(rawValue);
+        match = attrPattern.exec(attrString);
     }
     return attrs;
 }
@@ -302,7 +303,7 @@ function parseAttributes(attrString) {
 /**
  * Parse inline-formatted paragraph HTML back into plain text and range-based marks.
  */
-export function parseInlineParagraph({ html = '' } = {}) {
+export function parseInlineParagraph({ html = '' } = /** @type {any} */ ({})) {
     const source = String(html ?? '');
     const tokenPattern = /(<\/?[a-zA-Z][a-zA-Z0-9]*(?:\s[^>]*)?\/?>)/g;
     const parts = source.split(tokenPattern);

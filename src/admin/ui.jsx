@@ -103,6 +103,9 @@ export function useSubmit() {
 }
 
 // Keep the form mounted on errors so people can correct and retry their input.
+/**
+ * @param {{ title: any, children?: any, submit: any, close: any, save: any, disabled?: any, destructive?: any, size?: any }} props
+ */
 export function FormDialog({ title, children, submit, close, save, disabled, destructive, size }) {
     const { run, busy, error } = useSubmit();
     return (

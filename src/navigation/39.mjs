@@ -1,12 +1,12 @@
 /**
  * Resolve in-product help guidance for a topic and verify every referenced UI control is visible.
  *
- * @param {object} input
- * @param {string} input.topic
+ * @param {object} [input]
+ * @param {string} [input.topic]
  * @param {string[]} [input.visibleControls]
  * @param {Array<{id?: string, topic: string, title: string, docUrl: string, steps?: Array<{instruction: string, control: string}>}>} [input.helpTopics]
  */
-export function resolveHelpGuidance({ topic, visibleControls = [], helpTopics = [] } = {}) {
+export function resolveHelpGuidance({ topic, visibleControls = [], helpTopics = [] } = /** @type {any} */ ({})) {
     const normalizedTopic = typeof topic === 'string' ? topic.trim().toLowerCase() : '';
 
     const matched =

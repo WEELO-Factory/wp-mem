@@ -55,7 +55,9 @@ npm --prefix tests/e2e test
 
 The [browser tests](tests/e2e/README.md#run-locally) exercise the UI in Chromium against disposable WordPress sites. The [REST and MCP suites](docs/wordpress-com-mcp.md#verify-the-integration) check discovery, execution, resulting state and denied access. Report local adapter results separately from any live WordPress.com checks.
 
-See the workflows for [integration, browser and Blue Finch checks](.github/workflows/e2e.yml), [JavaScript lint and type checking](.github/workflows/js-lint.yml) and [PHP lint](.github/workflows/php-lint.yml).
+`composer lint` runs `php -l` on `wp-mem.php`, `includes/`, `scripts/`, and `tests/`, checks `phpcs:ignore` reasons, runs PHPCS, and analyses `wp-mem.php` plus `includes/` with PHPStan Level 5.
+
+See the workflows for [integration, browser and Blue Finch checks](.github/workflows/e2e.yml), [JavaScript lint and type checking](.github/workflows/js-lint.yml) and [PHP lint](.github/workflows/php-lint.yml). Biome lints `src/`, `scripts/` and `tests/`. TypeScript `checkJs` covers `src/**/*.mjs` and `src/admin/*.jsx`.
 
 ## Verify merged work
 

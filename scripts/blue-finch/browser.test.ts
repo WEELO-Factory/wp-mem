@@ -167,7 +167,10 @@ test('offline Chromium verifies before capture, performs a real gesture and stop
         });
     assert.equal(outcome, 'completed');
     assert.equal(captures, 2);
-    await page.evaluate(() => { (window as any).wpMemConfig.userId = 24; });
+    await page.evaluate(() => {
+        const config = (window as unknown as { wpMemConfig: { userId: number } }).wpMemConfig;
+        config.userId = 24;
+    });
     await assert.rejects(browser.capture('jo', new AbortController().signal), /mismatch/);
     assert.equal(captures, 2);
 });
