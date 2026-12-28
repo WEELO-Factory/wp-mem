@@ -187,4 +187,153 @@ record_request( 'GET', "/wp/v2/wp_mem_record/$legacy_id", array(), 403 );
 wp_set_current_user( 1 );
 wp_delete_post( $record_id, true );
 check_record( 0 === (int) $wpdb->get_var( "SELECT COUNT(*) FROM $table WHERE record_id=$record_id" ), 'Permanent deletion left indexed values.' );
+
+// #565, #569, #570, #577: REST replaceFilters=false, unknown presetId, empty filter operands, and relation sort parity.
+$target_db = record_request( 'POST', $base, array( 'title' => 'Sort Targets' ), 201 )['database'];
+$target_a  = record_request( 'POST', "$base/{$target_db['id']}/records", array( 'title' => 'Target A', 'visibility' => 'workspace' ), 201 )['record'];
+$target_b  = record_request( 'POST', "$base/{$target_db['id']}/records", array( 'title' => 'Target B', 'visibility' => 'workspace' ), 201 )['record'];
+$target_p  = record_request( 'POST', "$base/{$target_db['id']}/records", array( 'title' => 'Private Target', 'visibility' => 'private' ), 201 )['record'];
+
+$parity_schema   = wp_mem_databases_default_schema();
+$parity_schema[] = array( 'id' => 'project', 'name' => 'Project', 'type' => 'relation', 'targetDb' => $target_db['id'] );
+$parity_db       = record_request( 'POST', $base, array( 'title' => 'Query Parity DB', 'fields' => $parity_schema ), 201 )['database'];
+$parity_id       = $parity_db['id'];
+$parity_path     = "$base/$parity_id";
+
+$rec_a = record_request( 'POST', "$parity_path/records", array(
+	'title'  => 'Record Empty Notes Zero Priority',
+	'fields' => array( 'status' => 'Done', 'priority' => 0, 'notes' => '', 'due_date' => '', 'project' => array( $target_b['id'] ) ),
+), 201 )['record'];
+$rec_b = record_request( 'POST', "$parity_path/records", array(
+	'title'  => 'Record Hello Notes',
+	'fields' => array( 'status' => 'To do', 'priority' => 5, 'notes' => 'hello', 'due_date' => '2026-12-20', 'project' => array( $target_a['id'] ) ),
+), 201 )['record'];
+$rec_c = record_request( 'POST', "$parity_path/records", array(
+	'title'  => 'Record Private Link',
+	'fields' => array( 'status' => 'Done', 'priority' => null, 'notes' => 'world', 'due_date' => '', 'project' => array( $target_p['id'] ) ),
+), 201 )['record'];
+$rec_d = record_request( 'POST', "$parity_path/records", array(
+	'title'  => 'Record No Link',
+	'fields' => array( 'status' => '', 'priority' => 10, 'notes' => '', 'due_date' => '', 'project' => array() ),
+), 201 )['record'];
+$rec_priv = record_request( 'POST', "$parity_path/records", array(
+	'title'      => 'Hidden Private Record',
+	'visibility' => 'private',
+	'fields'     => array( 'status' => 'Done', 'priority' => 0, 'notes' => '', 'due_date' => '' ),
+), 201 )['record'];
+
+// #565: replaceFilters=false and replaceFilters=0 preserve saved view filters; true/1 replace them; invalid fails 400.
+$done_view = record_request( 'POST', "$parity_path/views", array(
+	'name'    => 'Only Done',
+	'filters' => array( array( 'field' => 'status', 'op' => 'eq', 'value' => 'Done' ) ),
+), 201 )['view'];
+$keep_false = record_request( 'GET', $parity_path, array(
+	'viewId'         => $done_view['id'],
+	'replaceFilters' => 'false',
+	'filters'        => wp_json_encode( array( array( 'field' => 'notes', 'op' => 'contains', 'value' => 'world' ) ) ),
+) );
+check_record( array( $rec_c['id'] ) === array_column( $keep_false['records'], 'id' ), '#565 replaceFilters=false discarded saved view filters.' );
+$keep_zero = record_request( 'GET', $parity_path, array(
+	'viewId'         => $done_view['id'],
+	'replaceFilters' => '0',
+	'filters'        => wp_json_encode( array( array( 'field' => 'status', 'op' => 'eq', 'value' => 'To do' ) ) ),
+) );
+check_record( empty( $keep_zero['records'] ), '#565 replaceFilters=0 discarded saved view filters.' );
+$replace_true = record_request( 'GET', $parity_path, array(
+	'viewId'         => $done_view['id'],
+	'replaceFilters' => 'true',
+	'filters'        => wp_json_encode( array( array( 'field' => 'status', 'op' => 'eq', 'value' => 'To do' ) ) ),
+) );
+check_record( array( $rec_b['id'] ) === array_column( $replace_true['records'], 'id' ), '#565 replaceFilters=true did not replace saved view filters.' );
+$replace_clear = record_request( 'GET', $parity_path, array(
+	'viewId'         => $done_view['id'],
+	'replaceFilters' => 'true',
+) );
+check_record( 5 === $replace_clear['pagination']['total'], '#565 replaceFilters=true without filters did not clear saved view filters.' );
+record_request( 'GET', $parity_path, array( 'viewId' => $done_view['id'], 'replaceFilters' => 'notabool' ), 400 );
+
+// #569: unknown presetId returns 404, invalid returns 422, private preset of another user returns 403, valid works.
+$shared_preset = record_request( 'POST', "$parity_path/presets", array(
+	'name'       => 'Only To do',
+	'visibility' => 'shared',
+	'filters'    => array( array( 'field' => 'status', 'op' => 'eq', 'value' => 'To do' ) ),
+), 201 )['preset'];
+$priv_preset = record_request( 'POST', "$parity_path/presets", array(
+	'name'       => 'Admin Private Preset',
+	'visibility' => 'private',
+	'filters'    => array( array( 'field' => 'status', 'op' => 'eq', 'value' => 'Done' ) ),
+), 201 )['preset'];
+$with_preset = record_request( 'GET', $parity_path, array( 'presetId' => $shared_preset['id'] ) );
+check_record( array( $rec_b['id'] ) === array_column( $with_preset['records'], 'id' ), '#569 valid presetId did not filter records.' );
+$missing_preset = record_request( 'GET', $parity_path, array( 'presetId' => 'preset_does_not_exist' ), 404 );
+check_record( 'wp_mem_preset_not_found' === ( $missing_preset['code'] ?? '' ), '#569 unknown presetId did not return wp_mem_preset_not_found.' );
+record_request( 'GET', $parity_path, array( 'presetId' => '../bad' ), 422 );
+record_request( 'GET', "/wp-mem/v1/transfer/export/database/$parity_id", array(
+	'query' => wp_json_encode( array( 'viewId' => 'view_table', 'presetId' => 'preset_does_not_exist' ) ),
+), 404 );
+wp_set_current_user( $reader );
+record_request( 'GET', $parity_path, array( 'presetId' => $priv_preset['id'] ), 403 );
+record_request( 'GET', $parity_path, array( 'presetId' => 'preset_does_not_exist' ), 404 );
+wp_set_current_user( 1 );
+
+// #570: empty filter operands agree between ready index and metadata fallback, including permissions.
+$empty_cases = array(
+	array( 'priority', 'eq', '', 0 ),
+	array( 'priority', 'neq', '', 0 ),
+	array( 'priority', 'gt', '', 0 ),
+	array( 'priority', 'eq', '0', 2 ),
+	array( 'notes', 'contains', '', 5 ),
+	array( 'notes', 'not_contains', '', 0 ),
+	array( 'notes', 'eq', '', 3 ),
+	array( 'notes', 'neq', '', 2 ),
+	array( 'status', 'eq', '', 1 ),
+	array( 'status', 'neq', '', 4 ),
+	array( 'due_date', 'on', '', 0 ),
+	array( 'due_date', 'after', '', 0 ),
+);
+foreach ( $empty_cases as list( $field, $op, $value, $expected_count ) ) {
+	$rules    = array( compact( 'field', 'op', 'value' ) );
+	$indexed  = wp_mem_index_matches( $parity_id, $parity_db['fields'], $rules, array(), '', $window );
+	$fallback = wp_mem_record_meta_matches( $parity_id, $parity_db['fields'], $rules, array(), '', $window );
+	check_record( $fallback === $indexed && $expected_count === count( $indexed ), "#570 index/fallback mismatch for $field $op empty operand." );
+}
+// Verify REST GET agrees with index ready vs during rebuild, and hides private record from reader.
+wp_set_current_user( $reader );
+$notes_empty_filter = wp_json_encode( array( array( 'field' => 'notes', 'op' => 'contains', 'value' => '' ) ) );
+$reader_ready = record_request( 'GET', $parity_path, array( 'filters' => $notes_empty_filter ) );
+check_record( 4 === $reader_ready['pagination']['total'] && ! in_array( $rec_priv['id'], array_column( $reader_ready['records'], 'id' ), true ), '#570 ready index leaked private record or dropped empty notes.' );
+wp_set_current_user( 1 );
+wp_mem_index_rebuild( $parity_id );
+wp_set_current_user( $reader );
+$reader_fallback = record_request( 'GET', $parity_path, array( 'filters' => $notes_empty_filter ) );
+check_record( array_column( $reader_ready['records'], 'id' ) === array_column( $reader_fallback['records'], 'id' ), '#570 REST index vs fallback disagreed on notes contains empty.' );
+wp_set_current_user( 1 );
+wp_mem_index_batch( $parity_id );
+check_record( wp_mem_index_ready( $parity_id ), '#570 parity index did not finish rebuilding.' );
+
+// #577: relation sort agrees between ready index and metadata fallback, is not a no-op, and hides private targets.
+$rel_sort_asc  = array( array( 'field' => 'project', 'direction' => 'asc' ) );
+$rel_sort_desc = array( array( 'field' => 'project', 'direction' => 'desc' ) );
+$rel_multi     = array( array( 'field' => 'status', 'direction' => 'asc' ), array( 'field' => 'project', 'direction' => 'desc' ) );
+foreach ( array( $rel_sort_asc, $rel_sort_desc, $rel_multi ) as $s ) {
+	$idx = wp_mem_index_matches( $parity_id, $parity_db['fields'], array(), $s, '', $window );
+	$fb  = wp_mem_record_meta_matches( $parity_id, $parity_db['fields'], array(), $s, '', $window );
+	check_record( array_keys( $fb ) === array_keys( $idx ), '#577 indexed relation sort disagreed with fallback.' );
+}
+$admin_asc_ids  = array_column( record_request( 'GET', $parity_path, array( 'sort' => wp_json_encode( $rel_sort_asc ) ) )['records'], 'id' );
+$admin_desc_ids = array_column( record_request( 'GET', $parity_path, array( 'sort' => wp_json_encode( $rel_sort_desc ) ) )['records'], 'id' );
+check_record( $admin_asc_ids !== $admin_desc_ids, '#577 relation sort asc and desc produced identical no-op order.' );
+check_record( array_slice( $admin_asc_ids, -2 ) === array( $rec_d['id'], $rec_priv['id'] ), '#577 empty relations must sort last in asc.' );
+check_record( array_slice( $admin_desc_ids, -2 ) === array( $rec_d['id'], $rec_priv['id'] ), '#577 empty relations must sort last in desc.' );
+
+// Subscriber cannot read Private Target ($target_p), so $rec_c must sort as empty (last) on both index and fallback.
+wp_set_current_user( $reader );
+$reader_rel_idx  = wp_mem_index_matches( $parity_id, $parity_db['fields'], array(), $rel_sort_asc, '', $window );
+$reader_rel_fb   = wp_mem_record_meta_matches( $parity_id, $parity_db['fields'], array(), $rel_sort_asc, '', $window );
+$reader_rel_desc = wp_mem_index_matches( $parity_id, $parity_db['fields'], array(), $rel_sort_desc, '', $window );
+check_record( array_keys( $reader_rel_fb ) === array_keys( $reader_rel_idx ), '#577 reader relation sort disagreed between index and fallback.' );
+check_record( array_slice( array_keys( $reader_rel_idx ), -2 ) === array( $rec_c['id'], $rec_d['id'] ), '#577 hidden private relation target leaked into reader asc sort order.' );
+check_record( array_slice( array_keys( $reader_rel_desc ), -2 ) === array( $rec_c['id'], $rec_d['id'] ), '#577 hidden private relation target leaked into reader desc sort order.' );
+wp_set_current_user( 1 );
+
 echo "Passed record migration, indexes, saved views, layout windows and access checks.\n";
