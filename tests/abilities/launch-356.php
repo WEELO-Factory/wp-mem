@@ -790,7 +790,7 @@ $wpdb->query(
 	$wpdb->prepare(
 		"INSERT IGNORE INTO {$wpdb->options} ( option_name, option_value, autoload ) VALUES ( %s, %s, %s )",
 		$lock_opt,
-		( time() + 30 ) . ':external_active_holder',
+		( time() + 30 ) . ':' . str_repeat( 'a', 32 ),
 		'off'
 	)
 );
@@ -830,7 +830,7 @@ $wpdb->query(
 	$wpdb->prepare(
 		"INSERT IGNORE INTO {$wpdb->options} ( option_name, option_value, autoload ) VALUES ( %s, %s, %s )",
 		$lock_opt,
-		( time() - 30 ) . ':stale_crashed_holder',
+		( time() - 30 ) . ':' . str_repeat( 'b', 32 ),
 		'off'
 	)
 );

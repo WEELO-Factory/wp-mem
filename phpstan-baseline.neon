@@ -1233,7 +1233,7 @@ parameters:
 		-
 			message: '#^Call to function is_array\(\) with array\<string, bool\> will always evaluate to true\.$#'
 			identifier: function.alreadyNarrowedType
-			count: 5
+			count: 2
 			path: includes/roles.php
 
 		-

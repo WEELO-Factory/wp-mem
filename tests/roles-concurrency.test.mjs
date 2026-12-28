@@ -73,84 +73,51 @@ const ROLE_DEFS = {
     },
 };
 
-const MOCK_DB_CLASS = `
-class MockOptionsDb {
-    public string $options = 'wp_options';
-    public array $rows = [];
-    public array $log = [];
-    public bool $simulateCasRace = false;
-    public int $failNextDeletes = 0;
-
-    public function prepare(string $query, ...$args): array {
-        return ['sql' => $query, 'args' => $args];
-    }
-
-    public function query($prepared) {
-        $sql = $prepared['sql'];
-        $args = $prepared['args'];
-        $this->log[] = ['op' => 'query', 'sql' => $sql, 'args' => $args];
-
-        if (str_starts_with($sql, 'INSERT IGNORE INTO wp_options')) {
-            [$name, $value] = $args;
-            if (array_key_exists($name, $this->rows)) {
-                return 0;
-            }
-            $this->rows[$name] = $value;
-            return 1;
-        }
-
-        if (str_starts_with($sql, 'UPDATE wp_options SET option_value = %s WHERE option_name = %s AND option_value = %s')) {
-            [$newValue, $name, $expectedOld] = $args;
-            if ($this->simulateCasRace) {
-                $this->simulateCasRace = false;
-                $this->rows[$name] = '9999999999:peer_won_cas_token';
-                return 0;
-            }
-            if (($this->rows[$name] ?? null) === $expectedOld) {
-                $this->rows[$name] = $newValue;
-                return 1;
-            }
+const TEST_BACKEND_HELPER = `
+$rows = [];
+$simulateCasRace = false;
+wp_mem_lock_set_test_backend([
+    'read' => static function ($key) use (&$rows) {
+        return array_key_exists($key, $rows) ? $rows[$key] : null;
+    },
+    'insert' => static function ($key, $value) use (&$rows) {
+        if (array_key_exists($key, $rows)) {
             return 0;
         }
-
-        if (str_starts_with($sql, 'DELETE FROM wp_options WHERE option_name = %s AND option_value = %s')) {
-            if ($this->failNextDeletes > 0) {
-                $this->failNextDeletes--;
-                return false;
-            }
-            [$name, $expectedValue] = $args;
-            if (($this->rows[$name] ?? null) === $expectedValue) {
-                unset($this->rows[$name]);
-                return 1;
-            }
-            return 0;
+        $rows[$key] = (string) $value;
+        return 1;
+    },
+    'cas' => static function ($key, $expected, $next) use (&$rows, &$simulateCasRace) {
+        if ($simulateCasRace) {
+            $simulateCasRace = false;
+            $rows[$key] = '9999999999:' . str_repeat('c', 32);
+            return false;
         }
-
-        throw new RuntimeException('Unexpected SQL: ' . $sql);
-    }
-
-    public function get_var($prepared) {
-        $sql = $prepared['sql'];
-        $args = $prepared['args'];
-        $this->log[] = ['op' => 'get_var', 'sql' => $sql, 'args' => $args];
-        if (str_starts_with($sql, 'SELECT option_value FROM wp_options WHERE option_name = %s')) {
-            $name = $args[0];
-            return $this->rows[$name] ?? null;
+        if (($rows[$key] ?? null) === $expected) {
+            $rows[$key] = (string) $next;
+            return true;
         }
-        throw new RuntimeException('Unexpected get_var SQL: ' . $sql);
-    }
-}
+        return false;
+    },
+    'delete' => static function ($key, $expected) use (&$rows) {
+        if (($rows[$key] ?? null) === $expected) {
+            unset($rows[$key]);
+            return true;
+        }
+        return false;
+    },
+]);
 `;
 
-test('#553 parses owner-lock leases and classifies capability meta maps accurately', () => {
+test('#553 classifies capability meta maps and per-site lock keys accurately', () => {
     const result = runPhp(
         `
         $defs = $input['defs'];
         echo json_encode([
-            'validLease'      => wp_mem_roles_parse_owner_lock_lease('1800000015:example-lease-id'),
-            'emptyLease'      => wp_mem_roles_parse_owner_lock_lease(''),
-            'shortToken'      => wp_mem_roles_parse_owner_lock_lease('1800000015:short'),
-            'malformed'       => wp_mem_roles_parse_owner_lock_lease('not-a-lease'),
+            'validLease'      => wp_mem_lock_parse_value('1800000015:' . str_repeat('a', 32)),
+            'emptyLease'      => wp_mem_lock_parse_value(''),
+            'shortToken'      => wp_mem_lock_parse_value('1800000015:short'),
+            'malformed'       => wp_mem_lock_parse_value('not-a-lease'),
             'adminOwner'      => wp_mem_roles_caps_map_is_owner(['administrator' => true], $defs),
             'multiRoleOwner'  => wp_mem_roles_caps_map_is_owner(['settings_only' => true, 'user_manager' => true], $defs),
             'deniedAdmin'     => wp_mem_roles_caps_map_is_owner(['administrator' => true, 'promote_users' => false], $defs),
@@ -167,10 +134,12 @@ test('#553 parses owner-lock leases and classifies capability meta maps accurate
         { defs: ROLE_DEFS }
     );
 
-    assert.deepEqual(result.validLease, { expires: 1800000015, token: 'example-lease-id' });
-    assert.equal(result.emptyLease, null);
-    assert.equal(result.shortToken, null);
-    assert.equal(result.malformed, null);
+    assert.equal(result.validLease.format, 'token');
+    assert.equal(result.validLease.expires, 1800000015);
+    assert.equal(result.validLease.token, 'a'.repeat(32));
+    assert.equal(result.emptyLease.format, 'malformed');
+    assert.equal(result.shortToken.format, 'malformed');
+    assert.equal(result.malformed.format, 'malformed');
     assert.equal(result.adminOwner, true);
     assert.equal(result.multiRoleOwner, true);
     assert.equal(result.deniedAdmin, false);
@@ -184,136 +153,158 @@ test('#553 parses owner-lock leases and classifies capability meta maps accurate
     assert.equal(result.optionSite7, 'wp_mem_roles_owner_lock_7');
 });
 
-test('#553 acquires, reenters, releases on exceptions, and refuses contended active owner locks', () => {
+test('#553 enters, nests, releases on exceptions, checks live token ownership, and refuses contended site locks', () => {
     const result = runPhp(
         `
-        ${MOCK_DB_CLASS}
-        $db = new MockOptionsDb();
+        ${TEST_BACKEND_HELPER}
         $now = 1700000000;
-        $sleeps = 0;
         $opts = [
             'ttl' => 15,
-            'max_attempts' => 3,
-            'retry_delay_us' => 1000,
-            'now' => static function () use (&$now): int { return $now; },
-            'sleep' => static function () use (&$sleeps): void { $sleeps++; },
-            'token' => 'holder_token_001',
+            'wait_ms' => 0,
+            'retry_ms' => 1,
+            'now' => $now,
         ];
 
-        // 1. Acquire and reenter within the same process.
-        $outer = wp_mem_roles_acquire_owner_lock(1, $db, $opts);
-        $inner = wp_mem_roles_acquire_owner_lock(1, $db, $opts);
-        $rowWhileHeld = $db->rows['wp_mem_roles_owner_lock_1'] ?? null;
+        // 1. Enter and reenter within the same process using shared includes/locks.php.
+        $outer = wp_mem_roles_enter_owner_lock(1, $opts);
+        $inner = wp_mem_roles_enter_owner_lock(1, $opts);
+        $rowWhileHeld = $rows['wp_mem_roles_owner_lock_1'] ?? null;
 
-        // Releasing inner handle keeps DB lock row intact.
-        wp_mem_roles_release_owner_lock($inner);
-        $rowAfterInnerRelease = $db->rows['wp_mem_roles_owner_lock_1'] ?? null;
+        // Verified write check succeeds only while the request still owns the live token.
+        wp_mem_roles_mark_verified_write(1, 42, true);
+        $verifiedWhileOwned = wp_mem_roles_has_verified_write(1, 42);
 
-        // Releasing outer handle removes DB lock row (even after transient DELETE failure).
-        $db->failNextDeletes = 1;
-        $releasedOuter = wp_mem_roles_release_owner_lock($outer);
-        $rowAfterOuterRelease = $db->rows['wp_mem_roles_owner_lock_1'] ?? null;
+        // Per-site isolation: site 2 can enter its own lock independently of site 1.
+        $site2 = wp_mem_roles_enter_owner_lock(2, $opts);
+        $site2Owned = is_array($site2) && wp_mem_roles_owner_lock_is_live($site2);
+        wp_mem_roles_leave_owner_lock($site2);
 
-        // 2. Active lock held by another process causes bounded busy rejection.
-        $db->rows['wp_mem_roles_owner_lock_1'] = ($now + 10) . ':other_worker_token';
-        $busy = wp_mem_roles_acquire_owner_lock(1, $db, array_merge($opts, ['token' => 'waiter_token_002']));
-        $rowAfterBusy = $db->rows['wp_mem_roles_owner_lock_1'] ?? null;
+        // Balanced nested release: inner release keeps DB lock row intact, outer release deletes it.
+        wp_mem_roles_leave_owner_lock($inner);
+        $rowAfterInnerRelease = $rows['wp_mem_roles_owner_lock_1'] ?? null;
+        $liveAfterInnerRelease = wp_mem_roles_owner_lock_is_live($outer);
+
+        wp_mem_roles_leave_owner_lock($outer);
+        $rowAfterOuterRelease = $rows['wp_mem_roles_owner_lock_1'] ?? null;
+        $verifiedAfterRelease = wp_mem_roles_has_verified_write(1, 42);
+        wp_mem_roles_mark_verified_write(1, 42, false);
+
+        // 2. Active lock held by another worker causes busy rejection without disturbing the row.
+        $peerRow = ($now + 10) . ':' . str_repeat('b', 32);
+        $rows['wp_mem_roles_owner_lock_1'] = $peerRow;
+        $busy = wp_mem_roles_enter_owner_lock(1, $opts);
+        $rowAfterBusy = $rows['wp_mem_roles_owner_lock_1'] ?? null;
 
         // 3. Exception inside wp_mem_roles_with_owner_lock still releases the lock.
-        unset($db->rows['wp_mem_roles_owner_lock_1']);
+        unset($rows['wp_mem_roles_owner_lock_1']);
         $caught = null;
         try {
             wp_mem_roles_with_owner_lock(1, static function () {
                 throw new RuntimeException('boom');
-            }, $db, array_merge($opts, ['token' => 'thrower_token_003']));
+            }, $opts);
         } catch (RuntimeException $e) {
             $caught = $e->getMessage();
         }
-        $rowAfterException = $db->rows['wp_mem_roles_owner_lock_1'] ?? null;
+        $rowAfterException = $rows['wp_mem_roles_owner_lock_1'] ?? null;
+
+        wp_mem_lock_set_test_backend(null);
 
         echo json_encode([
-            'outerReentrant'       => $outer['reentrant'],
-            'innerReentrant'       => $inner['reentrant'],
-            'rowWhileHeld'         => $rowWhileHeld,
-            'rowAfterInnerRelease' => $rowAfterInnerRelease,
-            'releasedOuter'        => $releasedOuter,
-            'rowAfterOuterRelease' => $rowAfterOuterRelease,
-            'busy'                 => $busy,
-            'rowAfterBusy'         => $rowAfterBusy,
-            'sleeps'               => $sleeps,
-            'caught'               => $caught,
-            'rowAfterException'    => $rowAfterException,
+            'outerDepth'            => $outer['depth'] ?? 0,
+            'innerDepth'            => $inner['depth'] ?? 0,
+            'rowWhileHeld'          => is_string($rowWhileHeld) && str_starts_with($rowWhileHeld, '1700000015:'),
+            'verifiedWhileOwned'    => $verifiedWhileOwned,
+            'site2Owned'            => $site2Owned,
+            'rowAfterInnerRelease'  => $rowAfterInnerRelease === $rowWhileHeld,
+            'liveAfterInnerRelease' => $liveAfterInnerRelease,
+            'rowAfterOuterRelease'  => $rowAfterOuterRelease,
+            'verifiedAfterRelease'  => $verifiedAfterRelease,
+            'busy'                  => $busy,
+            'rowAfterBusy'          => $rowAfterBusy === $peerRow,
+            'caught'                => $caught,
+            'rowAfterException'     => $rowAfterException,
         ], JSON_THROW_ON_ERROR);
         `
     );
 
-    assert.equal(result.outerReentrant, false);
-    assert.equal(result.innerReentrant, true);
-    assert.equal(result.rowWhileHeld, '1700000015:holder_token_001');
-    assert.equal(result.rowAfterInnerRelease, '1700000015:holder_token_001');
-    assert.equal(result.releasedOuter, true);
+    assert.equal(result.outerDepth, 1);
+    assert.equal(result.innerDepth, 2);
+    assert.equal(result.rowWhileHeld, true);
+    assert.equal(result.verifiedWhileOwned, true);
+    assert.equal(result.site2Owned, true);
+    assert.equal(result.rowAfterInnerRelease, true);
+    assert.equal(result.liveAfterInnerRelease, true);
     assert.equal(result.rowAfterOuterRelease, null);
+    assert.equal(result.verifiedAfterRelease, false);
     assert.equal(result.busy.allowed, false);
     assert.equal(result.busy.code, 'wp_mem_role_change_busy');
     assert.equal(result.busy.status, 409);
-    assert.equal(result.rowAfterBusy, '1700000010:other_worker_token');
-    assert.equal(result.sleeps, 2);
+    assert.equal(result.rowAfterBusy, true);
     assert.equal(result.caught, 'boom');
     assert.equal(result.rowAfterException, null);
 });
 
-test('#553 takes over expired or corrupt leases via atomic CAS and guards token-checked release', () => {
+test('#553 takes over expired or corrupt leases via canonical CAS and guards token ownership and release', () => {
     const result = runPhp(
         `
-        ${MOCK_DB_CLASS}
-        $db = new MockOptionsDb();
+        ${TEST_BACKEND_HELPER}
         $now = 1700000100;
         $opts = [
             'ttl' => 15,
-            'max_attempts' => 2,
-            'retry_delay_us' => 0,
-            'now' => static function () use (&$now): int { return $now; },
-            'sleep' => static function (): void {},
+            'wait_ms' => 0,
+            'retry_ms' => 1,
+            'now' => $now,
         ];
 
-        // 1. Expired lease is atomically taken over via CAS.
-        $db->rows['wp_mem_roles_owner_lock_1'] = ($now - 5) . ':crashed_worker_001';
-        $takeover = wp_mem_roles_acquire_owner_lock(1, $db, array_merge($opts, ['token' => 'fresh_worker_002']));
-        $rowAfterTakeover = $db->rows['wp_mem_roles_owner_lock_1'] ?? null;
+        // 1. Expired canonical lease (past now - ttl) is atomically taken over via CAS.
+        $rows['wp_mem_roles_owner_lock_1'] = ($now - 20) . ':' . str_repeat('d', 32);
+        $takeover = wp_mem_roles_enter_owner_lock(1, $opts);
+        $rowAfterTakeover = $rows['wp_mem_roles_owner_lock_1'] ?? null;
 
-        // If another peer somehow replaced the DB row after expiry, stale holder release must NOT delete peer row.
-        $db->rows['wp_mem_roles_owner_lock_1'] = ($now + 30) . ':newer_worker_003';
-        wp_mem_roles_release_owner_lock($takeover);
-        $rowAfterStaleRelease = $db->rows['wp_mem_roles_owner_lock_1'] ?? null;
+        // If another peer replaced the DB row, live ownership fails and stale release must NOT delete peer row.
+        $newerPeer = ($now + 30) . ':' . str_repeat('e', 32);
+        $rows['wp_mem_roles_owner_lock_1'] = $newerPeer;
+        $liveAfterTakeover = wp_mem_roles_owner_lock_is_live($takeover);
+        wp_mem_roles_mark_verified_write(1, 9, true);
+        $verifiedAfterSteal = wp_mem_roles_has_verified_write(1, 9);
+        wp_mem_roles_mark_verified_write(1, 9, false);
+        wp_mem_roles_leave_owner_lock($takeover);
+        $rowAfterStaleRelease = $rows['wp_mem_roles_owner_lock_1'] ?? null;
 
         // 2. Lost CAS race during stale takeover fails closed instead of falsely acquiring lock.
-        $db->rows['wp_mem_roles_owner_lock_1'] = ($now - 10) . ':crashed_worker_004';
-        $db->simulateCasRace = true;
-        $lostRace = wp_mem_roles_acquire_owner_lock(1, $db, array_merge($opts, ['token' => 'loser_worker_005']));
-        $rowAfterLostRace = $db->rows['wp_mem_roles_owner_lock_1'] ?? null;
+        $rows['wp_mem_roles_owner_lock_1'] = ($now - 25) . ':' . str_repeat('f', 32);
+        $simulateCasRace = true;
+        $lostRace = wp_mem_roles_enter_owner_lock(1, $opts);
+        $rowAfterLostRace = $rows['wp_mem_roles_owner_lock_1'] ?? null;
 
-        // 3. Corrupt/unparseable lock value is also cleaned up via CAS takeover.
-        $db->rows['wp_mem_roles_owner_lock_1'] = 'corrupt-value';
-        $corruptTakeover = wp_mem_roles_acquire_owner_lock(1, $db, array_merge($opts, ['token' => 'repair_worker_006']));
-        $rowAfterCorrupt = $db->rows['wp_mem_roles_owner_lock_1'] ?? null;
-        wp_mem_roles_release_owner_lock($corruptTakeover);
+        // 3. Corrupt/unparseable lock value is also reclaimed via CAS takeover.
+        $rows['wp_mem_roles_owner_lock_1'] = 'corrupt-value';
+        $corruptTakeover = wp_mem_roles_enter_owner_lock(1, $opts);
+        $rowAfterCorrupt = $rows['wp_mem_roles_owner_lock_1'] ?? null;
+        wp_mem_roles_leave_owner_lock($corruptTakeover);
+
+        wp_mem_lock_set_test_backend(null);
 
         echo json_encode([
-            'rowAfterTakeover'     => $rowAfterTakeover,
-            'rowAfterStaleRelease' => $rowAfterStaleRelease,
+            'takeoverSucceeded'    => is_array($takeover) && str_starts_with((string) $rowAfterTakeover, '1700000115:'),
+            'liveAfterTakeover'    => $liveAfterTakeover,
+            'verifiedAfterSteal'   => $verifiedAfterSteal,
+            'rowAfterStaleRelease' => $rowAfterStaleRelease === $newerPeer,
             'lostRace'             => $lostRace,
-            'rowAfterLostRace'     => $rowAfterLostRace,
-            'rowAfterCorrupt'      => $rowAfterCorrupt,
-            'finalRows'            => array_keys($db->rows),
+            'rowAfterLostRace'     => $rowAfterLostRace === '9999999999:' . str_repeat('c', 32),
+            'corruptSucceeded'     => is_array($corruptTakeover) && str_starts_with((string) $rowAfterCorrupt, '1700000115:'),
+            'finalRows'            => array_keys($rows),
         ], JSON_THROW_ON_ERROR);
         `
     );
 
-    assert.equal(result.rowAfterTakeover, '1700000115:fresh_worker_002');
-    assert.equal(result.rowAfterStaleRelease, '1700000130:newer_worker_003');
+    assert.equal(result.takeoverSucceeded, true);
+    assert.equal(result.liveAfterTakeover, false);
+    assert.equal(result.verifiedAfterSteal, false);
+    assert.equal(result.rowAfterStaleRelease, true);
     assert.equal(result.lostRace.allowed, false);
     assert.equal(result.lostRace.code, 'wp_mem_role_change_busy');
-    assert.equal(result.rowAfterLostRace, '9999999999:peer_won_cas_token');
-    assert.equal(result.rowAfterCorrupt, '1700000115:repair_worker_006');
+    assert.equal(result.rowAfterLostRace, true);
+    assert.equal(result.corruptSucceeded, true);
     assert.deepEqual(result.finalRows, []);
 });

@@ -12,6 +12,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+if ( ! function_exists( 'wp_mem_lock_acquire' ) ) {
+	require_once __DIR__ . '/locks.php';
+}
+
 /**
  * Translate a string when WordPress l10n is loaded, or return it verbatim in CLI tests.
  *
@@ -675,38 +679,18 @@ function wp_mem_roles_owner_lock_option_name( ?int $blog_id = null ): string {
 }
 
 /**
- * Parse a serialized owner-lock lease value (`<expires_unix>:<token>`).
+ * Return process-local state for verified role writes, profile locks, and blocked meta writes.
  *
- * @param mixed $raw Raw option_value stored in wp_options.
- * @return array{expires: int, token: string}|null
- */
-function wp_mem_roles_parse_owner_lock_lease( $raw ): ?array {
-	if ( ! is_string( $raw ) ) {
-		return null;
-	}
-	$raw = trim( $raw );
-	if ( '' === $raw || ! preg_match( '/^(?P<expires>\d+):(?P<token>[A-Za-z0-9_-]{8,128})$/', $raw, $matches ) ) {
-		return null;
-	}
-
-	return array(
-		'expires' => (int) $matches['expires'],
-		'token'   => (string) $matches['token'],
-	);
-}
-
-/**
- * Return process-local state for reentrant owner locks and verified role writes.
+ * Lock lease ownership and reentrant hold depth live in the canonical lock layer
+ * (`includes/locks.php`).
  *
  * @return array<string, mixed>
  */
 function &wp_mem_roles_lock_state(): array {
 	static $state = array(
-		'held'                => array(),
-		'verified'            => array(),
-		'profile_locks'       => array(),
-		'blocked_meta'        => array(),
-		'shutdown_registered' => false,
+		'verified'      => array(),
+		'profile_locks' => array(),
+		'blocked_meta'  => array(),
 	);
 	return $state;
 }
@@ -735,17 +719,27 @@ function wp_mem_roles_mark_verified_write( int $site_id, int $user_id, bool $act
 }
 
 /**
- * Check whether the current process holds the site owner lock and has verified a write for a user.
+ * Check whether the current process still owns the site owner lock and has verified a write for a user.
  *
  * @param int $site_id Site ID.
  * @param int $user_id User ID.
  * @return bool
  */
 function wp_mem_roles_has_verified_write( int $site_id, int $user_id ): bool {
-	$state  = &wp_mem_roles_lock_state();
+	$state = &wp_mem_roles_lock_state();
+	$key   = max( 1, $site_id ) . ':' . max( 0, $user_id );
+	if ( empty( $state['verified'][ $key ] ) ) {
+		return false;
+	}
+	if ( null === wp_mem_lock_test_backend() && function_exists( 'wp_installing' ) && wp_installing() ) {
+		return true;
+	}
 	$option = wp_mem_roles_owner_lock_option_name( $site_id );
-	$key    = max( 1, $site_id ) . ':' . max( 0, $user_id );
-	return ! empty( $state['held'][ $option ] ) && ! empty( $state['verified'][ $key ] );
+	$held   = wp_mem_lock_held_map();
+	if ( ! isset( $held[ $option ]['handle'] ) ) {
+		return false;
+	}
+	return wp_mem_lock_owns( $held[ $option ]['handle'] );
 }
 
 /**
@@ -767,276 +761,124 @@ function wp_mem_roles_lock_busy_error() {
 }
 
 /**
- * Release any owner locks still held by this PHP process during unexpected shutdown.
+ * Build normalized acquisition options for the shared wp_options lock layer.
  *
- * @return void
+ * @param int|null             $blog_id   Optional site ID.
+ * @param array<string, mixed> $overrides Optional overrides (`ttl`, `wait_ms`, `retry_ms`, `retry_delay_us`, `reentrant`, `now`).
+ * @return array<string, mixed>
  */
-function wp_mem_roles_release_all_held_locks(): void {
-	$state = &wp_mem_roles_lock_state();
-	foreach ( array_keys( $state['held'] ) as $option_name ) {
-		$entry = $state['held'][ $option_name ];
-		$state['held'][ $option_name ]['depth'] = 1;
-		wp_mem_roles_release_owner_lock(
-			array(
-				'option' => $option_name,
-				'value'  => $entry['value'],
-				'db'     => $entry['db'] ?? null,
-			)
-		);
-	}
-	$state['profile_locks'] = array();
-	$state['verified']      = array();
-}
-
-/**
- * Acquire the per-site atomic database lease lock for owner-role changes.
- *
- * Uses an atomic UNIQUE(option_name) INSERT IGNORE row in wp_options with
- * bounded wait, compare-and-swap takeover of expired leases, and reentrant
- * reference counting within the same PHP request.
- *
- * @param int|null             $blog_id Optional site ID.
- * @param object|null          $db      Optional wpdb-compatible database adapter (used in unit tests).
- * @param array<string, mixed> $options Optional overrides: ttl, wait_ms, retry_delay_us, now, sleep, token.
- * @return array<string, mixed>|WP_Error Lock handle on success, or busy error on timeout.
- */
-function wp_mem_roles_acquire_owner_lock( ?int $blog_id = null, $db = null, array $options = array() ) {
-	if ( null === $db && function_exists( 'wp_installing' ) && wp_installing() ) {
-		return array(
-			'option' => wp_mem_roles_owner_lock_option_name( $blog_id ),
-			'value'  => '',
-			'noop'   => true,
-		);
-	}
-
-	if ( null === $db ) {
-		global $wpdb;
-		$db = isset( $wpdb ) ? $wpdb : null;
-	}
-
-	if ( ! is_object( $db ) || empty( $db->options ) || ! method_exists( $db, 'prepare' ) || ! method_exists( $db, 'query' ) || ! method_exists( $db, 'get_var' ) ) {
-		return wp_mem_roles_lock_busy_error();
-	}
-
-	$option_name = wp_mem_roles_owner_lock_option_name( $blog_id );
-	$state       = &wp_mem_roles_lock_state();
-
-	if ( isset( $state['held'][ $option_name ] ) ) {
-		$state['held'][ $option_name ]['depth'] = (int) $state['held'][ $option_name ]['depth'] + 1;
-		return array(
-			'option'    => $option_name,
-			'value'     => $state['held'][ $option_name ]['value'],
-			'reentrant' => true,
-			'db'        => $db,
-		);
-	}
-
-	$ttl = isset( $options['ttl'] ) ? (int) $options['ttl'] : 15;
+function wp_mem_roles_owner_lock_options( ?int $blog_id = null, array $overrides = array() ): array {
+	$ttl = isset( $overrides['ttl'] ) ? (int) $overrides['ttl'] : 15;
 	if ( function_exists( 'apply_filters' ) ) {
 		$ttl = (int) apply_filters( 'wp_mem_roles_owner_lock_ttl', $ttl, $blog_id );
 	}
 	$ttl = max( 1, min( 60, $ttl ) );
 
-	$wait_ms = isset( $options['wait_ms'] ) ? (int) $options['wait_ms'] : 4000;
+	$wait_ms = isset( $overrides['wait_ms'] ) ? (int) $overrides['wait_ms'] : 4000;
 	if ( function_exists( 'apply_filters' ) ) {
 		$wait_ms = (int) apply_filters( 'wp_mem_roles_owner_lock_wait_ms', $wait_ms, $blog_id );
 	}
 	$wait_ms = max( 0, min( 15000, $wait_ms ) );
 
-	$retry_delay_us = isset( $options['retry_delay_us'] ) ? (int) $options['retry_delay_us'] : 20000;
-	if ( function_exists( 'apply_filters' ) ) {
-		$retry_delay_us = (int) apply_filters( 'wp_mem_roles_owner_lock_retry_delay_us', $retry_delay_us, $blog_id );
-	}
-	$retry_delay_us = max( 0, min( 250000, $retry_delay_us ) );
-
-	$now_fn   = isset( $options['now'] ) && is_callable( $options['now'] ) ? $options['now'] : static fn (): int => time();
-	$sleep_fn = isset( $options['sleep'] ) && is_callable( $options['sleep'] )
-		? $options['sleep']
-		: static function ( int $delay_us ): void {
-			if ( $delay_us > 0 ) {
-				usleep( $delay_us );
-			}
-		};
-
-	if ( isset( $options['token'] ) && is_string( $options['token'] ) && preg_match( '/^[A-Za-z0-9_-]{8,128}$/', $options['token'] ) ) {
-		$token = $options['token'];
-	} elseif ( function_exists( 'wp_generate_password' ) ) {
-		$token = wp_generate_password( 24, false, false );
+	if ( isset( $overrides['retry_ms'] ) ) {
+		$retry_ms = (int) $overrides['retry_ms'];
 	} else {
-		$token = bin2hex( random_bytes( 12 ) );
+		$retry_delay_us = isset( $overrides['retry_delay_us'] ) ? (int) $overrides['retry_delay_us'] : 20000;
+		if ( function_exists( 'apply_filters' ) ) {
+			$retry_delay_us = (int) apply_filters( 'wp_mem_roles_owner_lock_retry_delay_us', $retry_delay_us, $blog_id );
+		}
+		$retry_ms = (int) round( max( 1000, min( 250000, $retry_delay_us ) ) / 1000 );
+	}
+	$retry_ms = max( 1, min( 250, $retry_ms ) );
+
+	$opts = array(
+		'ttl'       => $ttl,
+		'wait_ms'   => $wait_ms,
+		'retry_ms'  => $retry_ms,
+		'reentrant' => array_key_exists( 'reentrant', $overrides ) ? ! empty( $overrides['reentrant'] ) : true,
+	);
+	if ( isset( $overrides['now'] ) ) {
+		$opts['now'] = (int) $overrides['now'];
 	}
 
-	$max_attempts = isset( $options['max_attempts'] ) ? max( 1, (int) $options['max_attempts'] ) : null;
-	$deadline     = microtime( true ) + ( $wait_ms / 1000.0 );
-	$attempt      = 0;
-
-	// Bind local $wpdb reference so prepared SQL uses standard $wpdb->options table interpolation.
-	$wpdb = $db;
-
-	while ( true ) {
-		++$attempt;
-		$now        = (int) $now_fn();
-		$lock_value = ( $now + $ttl ) . ':' . $token;
-
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic UNIQUE(option_name) lock; WordPress core has no cross-request mutex primitive for role changes.
-		$inserted = $wpdb->query(
-			$wpdb->prepare(
-				"INSERT IGNORE INTO {$wpdb->options} ( option_name, option_value, autoload ) VALUES ( %s, %s, %s )",
-				$option_name,
-				$lock_value,
-				'off'
-			)
-		);
-
-		$acquired = ( 1 === (int) $inserted );
-
-		if ( ! $acquired && false !== $inserted ) {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Read live lock lease directly from database to detect stale leases.
-			$existing = $wpdb->get_var(
-				$wpdb->prepare(
-					"SELECT option_value FROM {$wpdb->options} WHERE option_name = %s LIMIT 1",
-					$option_name
-				)
-			);
-
-			if ( is_string( $existing ) && '' !== $existing ) {
-				$parsed = wp_mem_roles_parse_owner_lock_lease( $existing );
-				if ( null === $parsed || $parsed['expires'] < $now ) {
-					// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic compare-and-swap takeover of an expired owner-role lock lease.
-					$taken    = $wpdb->query(
-						$wpdb->prepare(
-							"UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s",
-							$lock_value,
-							$option_name,
-							$existing
-						)
-					);
-					$acquired = ( 1 === (int) $taken );
-				}
-			}
-		}
-
-		if ( $acquired ) {
-			if ( function_exists( 'wp_cache_delete' ) ) {
-				wp_cache_delete( $option_name, 'options' );
-				wp_cache_delete( 'notoptions', 'options' );
-			}
-			$state['held'][ $option_name ] = array(
-				'value' => $lock_value,
-				'depth' => 1,
-				'db'    => $db,
-			);
-			if ( ! $state['shutdown_registered'] && function_exists( 'register_shutdown_function' ) ) {
-				$state['shutdown_registered'] = true;
-				register_shutdown_function( 'wp_mem_roles_release_all_held_locks' );
-			}
-			return array(
-				'option'    => $option_name,
-				'value'     => $lock_value,
-				'reentrant' => false,
-				'db'        => $db,
-			);
-		}
-
-		if ( null !== $max_attempts ) {
-			if ( $attempt >= $max_attempts ) {
-				break;
-			}
-		} elseif ( microtime( true ) >= $deadline ) {
-			break;
-		}
-
-		$jitter = $retry_delay_us > 0 ? random_int( 0, max( 1, (int) floor( $retry_delay_us / 2 ) ) ) : 0;
-		$sleep_fn( $retry_delay_us + $jitter );
-	}
-
-	return wp_mem_roles_lock_busy_error();
+	return $opts;
 }
 
 /**
- * Release a previously acquired owner-role lock handle using token-checked DELETE.
+ * Enter the per-site owner-role lock backed by the canonical `includes/locks.php` layer.
  *
- * @param mixed $handle Lock handle returned by wp_mem_roles_acquire_owner_lock().
+ * @param int|null             $blog_id   Optional site ID.
+ * @param array<string, mixed> $overrides Optional lock option overrides.
+ * @return array<string, mixed>|WP_Error Lock handle on success, or busy error on timeout.
+ */
+function wp_mem_roles_enter_owner_lock( ?int $blog_id = null, array $overrides = array() ) {
+	$option_name = wp_mem_roles_owner_lock_option_name( $blog_id );
+	if ( null === wp_mem_lock_test_backend() && function_exists( 'wp_installing' ) && wp_installing() ) {
+		return array(
+			'key'  => $option_name,
+			'noop' => true,
+		);
+	}
+
+	$handle = wp_mem_lock_acquire( $option_name, wp_mem_roles_owner_lock_options( $blog_id, $overrides ) );
+	if ( false === $handle ) {
+		return wp_mem_roles_lock_busy_error();
+	}
+
+	return $handle;
+}
+
+/**
+ * Check whether an owner-role lock handle is still owned in storage by this request.
+ *
+ * @param mixed $handle Handle returned by wp_mem_roles_enter_owner_lock().
  * @return bool
  */
-function wp_mem_roles_release_owner_lock( $handle ): bool {
-	if ( ! is_array( $handle ) || empty( $handle['option'] ) ) {
+function wp_mem_roles_owner_lock_is_live( $handle ): bool {
+	if ( ! is_array( $handle ) || empty( $handle['key'] ) ) {
 		return false;
 	}
 	if ( ! empty( $handle['noop'] ) ) {
 		return true;
 	}
+	return wp_mem_lock_owns( $handle );
+}
 
-	$option_name = (string) $handle['option'];
-	$state       = &wp_mem_roles_lock_state();
-	if ( ! isset( $state['held'][ $option_name ] ) ) {
+/**
+ * Leave a previously entered owner-role lock handle using balanced nested release.
+ *
+ * @param mixed $handle Handle returned by wp_mem_roles_enter_owner_lock().
+ * @return bool
+ */
+function wp_mem_roles_leave_owner_lock( $handle ): bool {
+	if ( ! is_array( $handle ) || empty( $handle['key'] ) ) {
 		return false;
 	}
-
-	$depth = (int) $state['held'][ $option_name ]['depth'] - 1;
-	if ( $depth > 0 ) {
-		$state['held'][ $option_name ]['depth'] = $depth;
+	if ( ! empty( $handle['noop'] ) ) {
 		return true;
 	}
-
-	$lock_value = (string) $state['held'][ $option_name ]['value'];
-	$db         = $handle['db'] ?? $state['held'][ $option_name ]['db'] ?? null;
-	unset( $state['held'][ $option_name ] );
-
-	if ( null === $db ) {
-		global $wpdb;
-		$db = isset( $wpdb ) ? $wpdb : null;
-	}
-
-	if ( ! is_object( $db ) || empty( $db->options ) || ! method_exists( $db, 'prepare' ) || ! method_exists( $db, 'query' ) ) {
-		return false;
-	}
-
-	$wpdb    = $db;
-	$deleted = false;
-	for ( $try = 0; $try < 5; $try++ ) {
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Token-checked release ensures a request never deletes another holder's lock lease.
-		$result = $wpdb->query(
-			$wpdb->prepare(
-				"DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s",
-				$option_name,
-				$lock_value
-			)
-		);
-		if ( false !== $result ) {
-			$deleted = true;
-			break;
-		}
-		usleep( 10000 );
-	}
-
-	if ( function_exists( 'wp_cache_delete' ) ) {
-		wp_cache_delete( $option_name, 'options' );
-		wp_cache_delete( 'notoptions', 'options' );
-	}
-
-	return $deleted;
+	wp_mem_lock_release( $handle );
+	return true;
 }
 
 /**
  * Execute a callback while holding the per-site owner-role lock.
  *
- * @param int|null             $blog_id  Optional site ID.
- * @param callable             $callback Critical section callback.
- * @param object|null          $db       Optional wpdb-compatible database adapter.
- * @param array<string, mixed> $options  Optional lock acquisition options.
+ * @param int|null             $blog_id   Optional site ID.
+ * @param callable             $callback  Critical section callback receiving the lock handle.
+ * @param array<string, mixed> $overrides Optional lock option overrides.
  * @return mixed Callback result or lock-busy error.
  */
-function wp_mem_roles_with_owner_lock( ?int $blog_id, callable $callback, $db = null, array $options = array() ) {
-	$handle = wp_mem_roles_acquire_owner_lock( $blog_id, $db, $options );
+function wp_mem_roles_with_owner_lock( ?int $blog_id, callable $callback, array $overrides = array() ) {
+	$handle = wp_mem_roles_enter_owner_lock( $blog_id, $overrides );
 	if ( ( function_exists( 'is_wp_error' ) && is_wp_error( $handle ) ) || ( is_array( $handle ) && isset( $handle['allowed'] ) && false === $handle['allowed'] ) ) {
 		return $handle;
 	}
 
 	try {
-		return $callback();
+		return $callback( $handle );
 	} finally {
-		wp_mem_roles_release_owner_lock( $handle );
+		wp_mem_roles_leave_owner_lock( $handle );
 	}
 }
 
@@ -1077,36 +919,54 @@ function wp_mem_roles_site_owner_ids( ?int $blog_id = null, bool $fresh = false 
 	if ( ! function_exists( 'get_users' ) ) {
 		return array();
 	}
-	$blog_id    = null !== $blog_id ? $blog_id : (int) get_current_blog_id();
-	$query_args = array(
-		'blog_id'    => $blog_id,
-		'capability' => 'manage_options',
-		'orderby'    => 'ID',
-		'order'      => 'ASC',
-	);
-	if ( $fresh ) {
-		$query_args['cache_results'] = false;
-		$query_args['fields']        = 'ID';
-	}
-	$candidates = get_users( $query_args );
-
+	$blog_id   = null !== $blog_id ? $blog_id : (int) get_current_blog_id();
 	$owner_ids = array();
-	foreach ( $candidates as $candidate ) {
-		if ( $fresh ) {
-			$candidate_id = (int) $candidate;
-			$user         = wp_mem_roles_refresh_user( $candidate_id, $blog_id );
-		} else {
-			$user         = $candidate instanceof WP_User ? $candidate : null;
-			$candidate_id = $user instanceof WP_User ? (int) $user->ID : 0;
+
+	if ( $fresh ) {
+		$candidate_ids = get_users(
+			array(
+				'blog_id'       => $blog_id,
+				'capability'    => 'manage_options',
+				'orderby'       => 'ID',
+				'order'         => 'ASC',
+				'cache_results' => false,
+				'fields'        => 'ID',
+			)
+		);
+
+		foreach ( $candidate_ids as $candidate_id ) {
+			$uid  = (int) $candidate_id;
+			$user = wp_mem_roles_refresh_user( $uid, $blog_id );
+			if ( ! ( $user instanceof WP_User ) || $uid <= 0 ) {
+				continue;
+			}
+			if ( ! wp_mem_roles_is_site_member( $uid, $blog_id ) ) {
+				continue;
+			}
+			if ( wp_mem_roles_is_effective_owner( $user ) ) {
+				$owner_ids[] = $uid;
+			}
 		}
-		if ( ! ( $user instanceof WP_User ) || $candidate_id <= 0 ) {
-			continue;
-		}
-		if ( ! wp_mem_roles_is_site_member( $candidate_id, $blog_id ) ) {
-			continue;
-		}
-		if ( wp_mem_roles_is_effective_owner( $user ) ) {
-			$owner_ids[] = $candidate_id;
+	} else {
+		$candidates = get_users(
+			array(
+				'blog_id'    => $blog_id,
+				'capability' => 'manage_options',
+				'orderby'    => 'ID',
+				'order'      => 'ASC',
+			)
+		);
+
+		foreach ( $candidates as $candidate ) {
+			if ( ! ( $candidate instanceof WP_User ) ) {
+				continue;
+			}
+			if ( ! wp_mem_roles_is_site_member( (int) $candidate->ID, $blog_id ) ) {
+				continue;
+			}
+			if ( wp_mem_roles_is_effective_owner( $candidate ) ) {
+				$owner_ids[] = (int) $candidate->ID;
+			}
 		}
 	}
 
@@ -1277,7 +1137,7 @@ function wp_mem_roles_change_user_role( int $target_user_id, string $new_role, ?
 
 	return wp_mem_roles_with_owner_lock(
 		$site_id,
-		static function () use ( $actor_id, $target_user_id, $new_role, $requested_site_id, $site_id ) {
+		static function ( $lock_handle ) use ( $actor_id, $target_user_id, $new_role, $requested_site_id, $site_id ) {
 			$actor  = wp_mem_roles_refresh_user( $actor_id, $site_id );
 			$target = wp_mem_roles_refresh_user( $target_user_id, $site_id );
 
@@ -1311,7 +1171,7 @@ function wp_mem_roles_change_user_role( int $target_user_id, string $new_role, ?
 						'isSuperAdmin'  => $target_is_super,
 						'roles'         => $target instanceof WP_User ? array_values( (array) $target->roles ) : array(),
 						'effectiveCaps' => $target instanceof WP_User ? wp_mem_roles_user_effective_caps( $target ) : array(),
-						'userCaps'      => $target instanceof WP_User && is_array( $target->caps ) ? $target->caps : array(),
+						'userCaps'      => $target instanceof WP_User ? $target->caps : array(),
 					),
 					'targetRole'      => $new_role,
 					'allRoles'        => $all_roles,
@@ -1333,6 +1193,9 @@ function wp_mem_roles_change_user_role( int $target_user_id, string $new_role, ?
 			$changed        = array( $role_slug ) !== $previous_roles;
 
 			if ( $changed ) {
+				if ( ! wp_mem_roles_owner_lock_is_live( $lock_handle ) ) {
+					return wp_mem_roles_lock_busy_error();
+				}
 				// WordPress core role change: updates only site capabilities meta, leaving page grants untouched.
 				wp_mem_roles_mark_verified_write( $site_id, $target_user_id, true );
 				try {
@@ -1421,7 +1284,7 @@ function wp_mem_roles_profile_lock_begin( int $user_id ): void {
 	}
 
 	$state  = &wp_mem_roles_lock_state();
-	$handle = wp_mem_roles_acquire_owner_lock( $site_id );
+	$handle = wp_mem_roles_enter_owner_lock( $site_id );
 	if ( is_wp_error( $handle ) ) {
 		$state['profile_locks'][ $user_id ] = array(
 			'handle' => null,
@@ -1453,7 +1316,7 @@ function wp_mem_roles_profile_lock_end( int $user_id ): void {
 	$entry = $state['profile_locks'][ $user_id ];
 	unset( $state['profile_locks'][ $user_id ] );
 	if ( is_array( $entry['handle'] ?? null ) ) {
-		wp_mem_roles_release_owner_lock( $entry['handle'] );
+		wp_mem_roles_leave_owner_lock( $entry['handle'] );
 	}
 }
 
@@ -1485,10 +1348,18 @@ function wp_mem_roles_protect_last_owner_profile( $errors, bool $update, $user )
 		return;
 	}
 
-	$state = &wp_mem_roles_lock_state();
-	$busy  = $state['profile_locks'][ $target_id ]['busy'] ?? null;
+	$state         = &wp_mem_roles_lock_state();
+	$profile_entry = $state['profile_locks'][ $target_id ] ?? null;
+	$busy          = is_array( $profile_entry ) ? ( $profile_entry['busy'] ?? null ) : null;
 	if ( $busy instanceof WP_Error ) {
 		$errors->add( $busy->get_error_code(), $busy->get_error_message() );
+		return;
+	}
+	if ( is_array( $profile_entry ) && is_array( $profile_entry['handle'] ?? null ) && ! wp_mem_roles_owner_lock_is_live( $profile_entry['handle'] ) ) {
+		$lost = wp_mem_roles_lock_busy_error();
+		if ( is_wp_error( $lost ) ) {
+			$errors->add( $lost->get_error_code(), $lost->get_error_message() );
+		}
 		return;
 	}
 
@@ -1501,7 +1372,7 @@ function wp_mem_roles_protect_last_owner_profile( $errors, bool $update, $user )
 	$next_caps  = wp_mem_roles_resolve_effective_caps(
 		$next_roles,
 		$all_roles,
-		is_array( $existing->caps ) ? $existing->caps : array(),
+		$existing->caps,
 		wp_mem_roles_is_network_super_admin( $target_id )
 	);
 
@@ -1521,7 +1392,7 @@ function wp_mem_roles_protect_last_owner_profile( $errors, bool $update, $user )
 /**
  * Release any profile lock immediately if profile validation failed and edit_user() will not save.
  *
- * @param WP_Error $errors Validation error bag.
+ * @param mixed    $errors Validation error bag.
  * @param bool     $update Whether updating an existing user.
  * @param stdClass $user   Incoming user data.
  * @return void
@@ -1580,7 +1451,7 @@ function wp_mem_roles_protect_last_owner_rest_dispatch( $dispatch_result, $reque
 
 	return wp_mem_roles_with_owner_lock(
 		$site_id,
-		static function () use ( $actor_id, $target_id, $site_id, $is_delete, $request, $handler ) {
+		static function ( $lock_handle ) use ( $actor_id, $target_id, $site_id, $is_delete, $request, $handler ) {
 			$actor  = wp_mem_roles_refresh_user( $actor_id, $site_id );
 			$target = wp_mem_roles_refresh_user( $target_id, $site_id );
 
@@ -1603,7 +1474,7 @@ function wp_mem_roles_protect_last_owner_rest_dispatch( $dispatch_result, $reque
 			}
 
 			$was_owner     = $target instanceof WP_User && wp_mem_roles_is_site_member( $target_id, $site_id ) && wp_mem_roles_is_effective_owner( $target );
-			$previous_caps = $target instanceof WP_User && is_array( $target->caps ) ? $target->caps : null;
+			$previous_caps = $target instanceof WP_User ? $target->caps : null;
 
 			if ( $was_owner ) {
 				if ( $is_delete ) {
@@ -1622,7 +1493,7 @@ function wp_mem_roles_protect_last_owner_rest_dispatch( $dispatch_result, $reque
 					$next_caps  = wp_mem_roles_resolve_effective_caps(
 						$next_roles,
 						$all_roles,
-						is_array( $target->caps ) ? $target->caps : array(),
+						$target->caps,
 						wp_mem_roles_is_network_super_admin( $target_id )
 					);
 
@@ -1639,6 +1510,10 @@ function wp_mem_roles_protect_last_owner_rest_dispatch( $dispatch_result, $reque
 				}
 			}
 
+			if ( ! wp_mem_roles_owner_lock_is_live( $lock_handle ) ) {
+				return wp_mem_roles_lock_busy_error();
+			}
+
 			wp_mem_roles_mark_verified_write( $site_id, $target_id, true );
 			try {
 				$result = call_user_func( $handler['callback'], $request );
@@ -1646,7 +1521,7 @@ function wp_mem_roles_protect_last_owner_rest_dispatch( $dispatch_result, $reque
 				wp_mem_roles_mark_verified_write( $site_id, $target_id, false );
 			}
 
-			if ( $was_owner && ! $is_delete && ! is_wp_error( $result ) && is_array( $previous_caps ) ) {
+			if ( $was_owner && ! $is_delete && ! is_wp_error( $result ) ) {
 				$after_owners = wp_mem_roles_site_owner_ids( $site_id, true );
 				if ( empty( $after_owners ) ) {
 					global $wpdb;
@@ -1719,7 +1594,7 @@ function wp_mem_roles_protect_last_owner_cap_meta_update( $check, int $object_id
 	$state  = &wp_mem_roles_lock_state();
 	$locked = wp_mem_roles_with_owner_lock(
 		$site_id,
-		static function () use ( $object_id, $site_id, $meta_key, $meta_value, $prev_value, $will_be_owner, &$state ) {
+		static function ( $lock_handle ) use ( $object_id, $site_id, $meta_key, $meta_value, $prev_value, $will_be_owner, &$state ) {
 			if ( ! $will_be_owner ) {
 				$target = wp_mem_roles_refresh_user( $object_id, $site_id );
 				if ( $target instanceof WP_User && wp_mem_roles_is_site_member( $object_id, $site_id ) && wp_mem_roles_is_effective_owner( $target ) ) {
@@ -1735,6 +1610,17 @@ function wp_mem_roles_protect_last_owner_cap_meta_update( $check, int $object_id
 						return false;
 					}
 				}
+			}
+
+			if ( ! wp_mem_roles_owner_lock_is_live( $lock_handle ) ) {
+				$state['blocked_meta'][ $object_id ] = true;
+				if ( function_exists( 'clean_user_cache' ) ) {
+					clean_user_cache( $object_id );
+				}
+				if ( function_exists( 'wp_cache_delete' ) ) {
+					wp_cache_delete( $object_id, 'user_meta' );
+				}
+				return false;
 			}
 
 			wp_mem_roles_mark_verified_write( $site_id, $object_id, true );
@@ -1800,7 +1686,7 @@ function wp_mem_roles_protect_last_owner_cap_meta_delete( $check, int $object_id
 
 	$locked = wp_mem_roles_with_owner_lock(
 		$site_id,
-		static function () use ( $object_id, $site_id, $meta_key, $meta_value, $delete_all ) {
+		static function ( $lock_handle ) use ( $object_id, $site_id, $meta_key, $meta_value, $delete_all ) {
 			if ( $delete_all ) {
 				if ( ! empty( wp_mem_roles_site_owner_ids( $site_id, true ) ) ) {
 					return false;
@@ -1813,6 +1699,10 @@ function wp_mem_roles_protect_last_owner_cap_meta_delete( $check, int $object_id
 						return false;
 					}
 				}
+			}
+
+			if ( ! wp_mem_roles_owner_lock_is_live( $lock_handle ) ) {
+				return false;
 			}
 
 			wp_mem_roles_mark_verified_write( $site_id, $object_id, true );
