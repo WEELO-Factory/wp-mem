@@ -210,7 +210,7 @@ try {
 // =========================================================================
 
 $staging_dir = wp_mem_workspace_export_temp_dir();
-mcp_assert( is_string( $staging_dir ) && wp_mem_workspace_export_is_outside_webroot( $staging_dir ), '#559 default workspace export staging dir is strictly outside webroot.' );
+mcp_assert( is_string( $staging_dir ) && wp_mem_is_outside_webroot( $staging_dir ), '#559 default workspace export staging dir is strictly outside webroot.' );
 
 // Pre-existing stranded legacy staging archive under WP_CONTENT_DIR must be purged
 // even when the webroot guard refuses new staging.

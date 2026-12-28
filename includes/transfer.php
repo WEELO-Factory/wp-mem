@@ -6184,40 +6184,6 @@ function wp_mem_transfer_rest_export_page( WP_REST_Request $request ) {
 }
 
 /**
- * Convert a CSV cell value to a string and neutralize spreadsheet formula triggers (#543).
- *
- * Prefixes string values starting with `=`, `+`, `-`, `@`, tab, or carriage return
- * (including after leading ASCII whitespace/control characters, UTF-8 BOM, or NBSP)
- * with a single quote so spreadsheet applications treat them as literal text.
- * Finite numeric PHP values (int/float) remain numeric.
- *
- * @param mixed $cell Scalar or structured cell value.
- * @return string
- */
-function wp_mem_transfer_neutralize_csv_cell( $cell ) {
-	if ( is_bool( $cell ) ) {
-		return $cell ? 'true' : 'false';
-	}
-	if ( null === $cell ) {
-		return '';
-	}
-	if ( is_int( $cell ) || ( is_float( $cell ) && is_finite( $cell ) ) ) {
-		return (string) $cell;
-	}
-	if ( is_array( $cell ) || is_object( $cell ) ) {
-		$str = function_exists( 'wp_json_encode' ) ? (string) wp_json_encode( $cell ) : (string) json_encode( $cell );
-	} else {
-		$str = (string) $cell;
-	}
-
-	if ( '' !== $str && 1 === preg_match( '/^(?:[\t\r]|(?:[\x00-\x20]|\xEF\xBB\xBF|\xC2\xA0)*[=+\-@])/', $str ) ) {
-		$str = "'" . $str;
-	}
-
-	return $str;
-}
-
-/**
  * Format a single RFC 4180 CSV line with spreadsheet formula neutralization.
  *
  * @param array $cells Scalar cell values.
@@ -6226,9 +6192,29 @@ function wp_mem_transfer_neutralize_csv_cell( $cell ) {
 function wp_mem_transfer_format_csv_line( $cells ) {
 	$escaped = array();
 	foreach ( $cells as $cell ) {
-		$str = wp_mem_transfer_neutralize_csv_cell( $cell );
+		if ( is_bool( $cell ) ) {
+			$str = $cell ? 'true' : 'false';
+		} elseif ( null === $cell ) {
+			$str = '';
+		} elseif ( is_int( $cell ) || ( is_float( $cell ) && is_finite( $cell ) ) ) {
+			$str = (string) $cell;
+		} else {
+			if ( is_array( $cell ) || is_object( $cell ) ) {
+				$raw = function_exists( 'wp_json_encode' ) ? (string) wp_json_encode( $cell ) : (string) json_encode( $cell );
+			} else {
+				$raw = (string) $cell;
+			}
 
-		$str = (string) wp_mem_neutralize_csv_cell( $str );
+			$str = (string) wp_mem_neutralize_csv_cell( $raw );
+			if (
+				'' !== $str
+				&& "'" !== $str[0]
+				&& ! is_numeric( trim( $str ) )
+				&& 1 === preg_match( '/^(?:[\t\r]|(?:[\x00-\x20]|\xEF\xBB\xBF|\xC2\xA0)+[=+\-@])/', $str )
+			) {
+				$str = "'" . $str;
+			}
+		}
 
 		if ( preg_match( '/[,"\r\n]/', $str ) ) {
 			$str = '"' . str_replace( '"', '""', $str ) . '"';

@@ -570,15 +570,20 @@ function wp_mem_workspace_export_csv_line( array $cells ): string {
 			$str = (string) $cell;
 		} else {
 			if ( is_array( $cell ) || is_object( $cell ) ) {
-				$str = function_exists( 'wp_json_encode' ) ? (string) wp_json_encode( $cell ) : (string) json_encode( $cell );
+				$raw = function_exists( 'wp_json_encode' ) ? (string) wp_json_encode( $cell ) : (string) json_encode( $cell );
 			} else {
-				$str = (string) $cell;
+				$raw = (string) $cell;
 			}
-			if ( '' !== $str && 1 === preg_match( '/^(?:[\t\r]|(?:[\x00-\x20]|\xEF\xBB\xBF|\xC2\xA0)*[=+\-@])/', $str ) ) {
+			$str = (string) wp_mem_neutralize_csv_cell( $raw );
+			if (
+				'' !== $str
+				&& "'" !== $str[0]
+				&& ! is_numeric( trim( $str ) )
+				&& 1 === preg_match( '/^(?:[\t\r]|(?:[\x00-\x20]|\xEF\xBB\xBF|\xC2\xA0)+[=+\-@])/', $str )
+			) {
 				$str = "'" . $str;
 			}
 		}
-		$str = (string) wp_mem_neutralize_csv_cell( $str );
 		if ( preg_match( '/[,"\r\n]/', $str ) ) {
 			$str = '"' . str_replace( '"', '""', $str ) . '"';
 		}
@@ -772,128 +777,6 @@ function wp_mem_workspace_export_rewrite_html_links(
 // =========================================================================
 
 /**
- * Normalize a filesystem path, resolving symlinks on the deepest existing ancestor
- * so macOS (/var -> /private/var), symlinks into the webroot, and non-existent leaf
- * directories compare reliably.
- *
- * @param string $path Candidate filesystem path.
- * @return string Normalized forward-slash path (empty string on invalid input).
- */
-function wp_mem_workspace_export_normalize_path( string $path ): string {
-	if ( function_exists( 'wp_mem_media_normalize_path' ) ) {
-		return wp_mem_media_normalize_path( $path );
-	}
-
-	$path = trim( $path );
-	if ( '' === $path || false !== strpos( $path, "\0" ) ) {
-		return '';
-	}
-	$replaced = str_replace( '\\', '/', $path );
-	$real     = @realpath( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- open_basedir may warn on paths outside allowed directories; false return is handled.
-	if ( false !== $real ) {
-		return rtrim( str_replace( '\\', '/', $real ), '/' ) ?: '/';
-	}
-
-	$trimmed  = rtrim( $replaced, '/' );
-	$segments = array();
-	$current  = $trimmed;
-	while ( '' !== $current && '/' !== $current && ! preg_match( '/^[A-Za-z]:$/', $current ) ) {
-		$parent = dirname( $current );
-		if ( $parent === $current ) {
-			break;
-		}
-		array_unshift( $segments, basename( $current ) );
-		$current       = $parent;
-		$ancestor_real = @realpath( $current ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- open_basedir may warn when probing ancestor directories; false return is handled.
-		if ( false !== $ancestor_real ) {
-			$base = rtrim( str_replace( '\\', '/', $ancestor_real ), '/' );
-			return $base . '/' . implode( '/', $segments );
-		}
-	}
-
-	return '' !== $trimmed ? $trimmed : '/';
-}
-
-/**
- * Determine whether a candidate export staging path lies strictly outside all
- * web-accessible roots (ABSPATH, WP_CONTENT_DIR, uploads basedir, DOCUMENT_ROOT).
- *
- * @param string        $candidate Candidate directory path.
- * @param string[]|null $roots     Optional explicit webroot list (for unit tests).
- * @return bool
- */
-function wp_mem_workspace_export_is_outside_webroot( string $candidate, ?array $roots = null ): bool {
-	$trimmed = trim( $candidate );
-	if ( '' === $trimmed || false !== strpos( $trimmed, "\0" ) ) {
-		return false;
-	}
-
-	$replaced = str_replace( '\\', '/', $trimmed );
-	if ( ! str_starts_with( $replaced, '/' ) && 1 !== preg_match( '/^[A-Za-z]:\//', $replaced ) ) {
-		return false;
-	}
-
-	if ( function_exists( 'wp_mem_media_is_outside_webroot' ) ) {
-		return wp_mem_media_is_outside_webroot( $candidate, $roots );
-	}
-
-	$raw_segments = explode( '/', $replaced );
-	if ( in_array( '..', $raw_segments, true ) ) {
-		return false;
-	}
-	if ( is_link( $candidate ) ) {
-		return false;
-	}
-
-	$norm = wp_mem_workspace_export_normalize_path( $candidate );
-	if ( '' === $norm || '/' === $norm ) {
-		return false;
-	}
-	$norm_with_slash = rtrim( $norm, '/' ) . '/';
-
-	if ( null === $roots ) {
-		$roots = array();
-		if ( defined( 'ABSPATH' ) && is_string( ABSPATH ) && '' !== ABSPATH ) {
-			$roots[] = ABSPATH;
-		}
-		if ( defined( 'WP_CONTENT_DIR' ) && is_string( WP_CONTENT_DIR ) && '' !== WP_CONTENT_DIR ) {
-			$roots[] = WP_CONTENT_DIR;
-		}
-		if ( function_exists( 'wp_get_upload_dir' ) ) {
-			$uploads = wp_get_upload_dir();
-			if ( is_array( $uploads ) && ! empty( $uploads['basedir'] ) ) {
-				$roots[] = (string) $uploads['basedir'];
-			}
-		} elseif ( function_exists( 'wp_upload_dir' ) ) {
-			$uploads = wp_upload_dir();
-			if ( is_array( $uploads ) && ! empty( $uploads['basedir'] ) ) {
-				$roots[] = (string) $uploads['basedir'];
-			}
-		}
-		if ( ! empty( $_SERVER['DOCUMENT_ROOT'] ) && is_string( $_SERVER['DOCUMENT_ROOT'] ) ) {
-			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Server filesystem path normalized by wp_mem_workspace_export_normalize_path(); wp_unslash() would strip Windows backslashes.
-			$roots[] = $_SERVER['DOCUMENT_ROOT'];
-		}
-	}
-
-	foreach ( $roots as $root ) {
-		if ( ! is_string( $root ) || '' === trim( $root ) ) {
-			continue;
-		}
-		$norm_root = wp_mem_workspace_export_normalize_path( $root );
-		if ( '' === $norm_root || '/' === $norm_root ) {
-			continue;
-		}
-		$root_prefix = rtrim( $norm_root, '/' ) . '/';
-		if ( $norm === $norm_root || str_starts_with( $norm_with_slash, $root_prefix ) ) {
-			return false;
-		}
-	}
-
-	return true;
-}
-
-/**
  * Return the site-scoped staging subdirectory name.
  *
  * @return string
@@ -925,7 +808,46 @@ function wp_mem_workspace_export_resolve_temp_base( ?string $override_base = nul
 		}
 	}
 
-	return is_string( $base ) ? trim( $base ) : '';
+	return trim( $base );
+}
+
+/**
+ * Remove an existing non-symlink directory when it contains no entries.
+ *
+ * @param string $dir Directory path.
+ * @return void
+ */
+function wp_mem_workspace_export_remove_empty_dir( string $dir ): void {
+	if ( is_link( $dir ) || ! is_dir( $dir ) || ! is_writable( $dir ) || ! is_writable( dirname( $dir ) ) ) {
+		return;
+	}
+
+	$remaining = scandir( $dir );
+	if ( is_array( $remaining ) && array() === array_values( array_diff( $remaining, array( '.', '..' ) ) ) ) {
+		rmdir( $dir );
+	}
+}
+
+/**
+ * Validate that a candidate staging directory is neither a symlink nor under a web-accessible root.
+ *
+ * @param string $dir Candidate staging directory path.
+ * @return true|WP_Error
+ */
+function wp_mem_workspace_export_validate_staging_dir( string $dir ) {
+	if ( is_link( $dir ) ) {
+		return new WP_Error( 'wp_mem_export_temp_unsafe', __( 'Export temporary directory cannot be a symbolic link.', 'wp-mem' ), array( 'status' => 500 ) );
+	}
+
+	if ( ! wp_mem_is_outside_webroot( $dir ) ) {
+		return new WP_Error(
+			'wp_mem_export_temp_public',
+			__( 'Refusing to stage private workspace exports inside the web-accessible root. Configure WP_TEMP_DIR outside the webroot.', 'wp-mem' ),
+			array( 'status' => 500 )
+		);
+	}
+
+	return true;
 }
 
 /**
@@ -944,11 +866,11 @@ function wp_mem_workspace_export_legacy_webroot_dirs( ?string $override_base = n
 	}
 
 	if ( null === $override_base || '' === $override_base ) {
-		if ( defined( 'WP_CONTENT_DIR' ) && is_string( WP_CONTENT_DIR ) && '' !== trim( WP_CONTENT_DIR ) ) {
-			$bases[] = WP_CONTENT_DIR;
+		if ( defined( 'WP_CONTENT_DIR' ) && '' !== trim( (string) WP_CONTENT_DIR ) ) {
+			$bases[] = (string) WP_CONTENT_DIR;
 		}
-		if ( defined( 'ABSPATH' ) && is_string( ABSPATH ) && '' !== trim( ABSPATH ) ) {
-			$bases[] = rtrim( ABSPATH, '/\\' ) . '/wp-content';
+		if ( defined( 'ABSPATH' ) && '' !== trim( (string) ABSPATH ) ) {
+			$bases[] = rtrim( (string) ABSPATH, '/\\' ) . '/wp-content';
 		}
 	}
 
@@ -959,10 +881,10 @@ function wp_mem_workspace_export_legacy_webroot_dirs( ?string $override_base = n
 		if ( is_link( $candidate ) || ! is_dir( $candidate ) ) {
 			continue;
 		}
-		if ( wp_mem_workspace_export_is_outside_webroot( $candidate ) ) {
+		if ( wp_mem_is_outside_webroot( $candidate ) ) {
 			continue;
 		}
-		$norm = wp_mem_workspace_export_normalize_path( $candidate );
+		$norm = wp_mem_normalize_filesystem_path( $candidate );
 		if ( '' === $norm || isset( $seen[ $norm ] ) ) {
 			continue;
 		}
@@ -987,7 +909,7 @@ function wp_mem_workspace_export_purge_legacy_webroot_dir( string $dir ): int {
 	if ( basename( rtrim( str_replace( '\\', '/', $dir ), '/' ) ) !== wp_mem_workspace_export_dir_name() ) {
 		return 0;
 	}
-	if ( wp_mem_workspace_export_is_outside_webroot( $dir ) ) {
+	if ( wp_mem_is_outside_webroot( $dir ) ) {
 		return 0;
 	}
 
@@ -1011,10 +933,7 @@ function wp_mem_workspace_export_purge_legacy_webroot_dir( string $dir ): int {
 		}
 	}
 
-	$remaining = scandir( $dir );
-	if ( is_array( $remaining ) && array() === array_values( array_diff( $remaining, array( '.', '..' ) ) ) ) {
-		@rmdir( $dir ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort cleanup of empty legacy webroot staging directory.
-	}
+	wp_mem_workspace_export_remove_empty_dir( $dir );
 
 	return $removed;
 }
@@ -1031,36 +950,21 @@ function wp_mem_workspace_export_temp_dir( ?string $override_base = null ) {
 		return new WP_Error( 'wp_mem_export_temp_unavailable', __( 'Could not resolve a private temporary export directory.', 'wp-mem' ), array( 'status' => 500 ) );
 	}
 
-	$dir = rtrim( $base, '/\\' ) . '/' . wp_mem_workspace_export_dir_name();
-
-	if ( is_link( $dir ) ) {
-		return new WP_Error( 'wp_mem_export_temp_unsafe', __( 'Export temporary directory cannot be a symbolic link.', 'wp-mem' ), array( 'status' => 500 ) );
-	}
-
-	if ( ! wp_mem_workspace_export_is_outside_webroot( $dir ) ) {
-		return new WP_Error(
-			'wp_mem_export_temp_public',
-			__( 'Refusing to stage private workspace exports inside the web-accessible root. Configure WP_TEMP_DIR outside the webroot.', 'wp-mem' ),
-			array( 'status' => 500 )
-		);
+	$dir   = rtrim( $base, '/\\' ) . '/' . wp_mem_workspace_export_dir_name();
+	$valid = wp_mem_workspace_export_validate_staging_dir( $dir );
+	if ( is_wp_error( $valid ) ) {
+		return $valid;
 	}
 
 	if ( ! is_dir( $dir ) ) {
 		if ( ! mkdir( $dir, 0700, true ) && ! is_dir( $dir ) ) {
 			return new WP_Error( 'wp_mem_export_temp_unavailable', __( 'Could not create private temporary export directory.', 'wp-mem' ), array( 'status' => 500 ) );
 		}
-	}
-
-	if ( is_link( $dir ) ) {
-		return new WP_Error( 'wp_mem_export_temp_unsafe', __( 'Export temporary directory cannot be a symbolic link.', 'wp-mem' ), array( 'status' => 500 ) );
-	}
-
-	if ( ! wp_mem_workspace_export_is_outside_webroot( $dir ) ) {
-		return new WP_Error(
-			'wp_mem_export_temp_public',
-			__( 'Refusing to stage private workspace exports inside the web-accessible root. Configure WP_TEMP_DIR outside the webroot.', 'wp-mem' ),
-			array( 'status' => 500 )
-		);
+		clearstatcache( true, $dir );
+		$recheck = wp_mem_workspace_export_validate_staging_dir( $dir );
+		if ( is_wp_error( $recheck ) ) {
+			return $recheck;
+		}
 	}
 
 	// Enforce owner-only directory permissions (0700).
@@ -1182,10 +1086,7 @@ function wp_mem_workspace_export_delete_files( string $export_id, ?string $overr
 			}
 		}
 		if ( $target['legacy'] ) {
-			$remaining = scandir( $dir );
-			if ( is_array( $remaining ) && array() === array_values( array_diff( $remaining, array( '.', '..' ) ) ) ) {
-				@rmdir( $dir ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort cleanup of empty legacy webroot staging directory.
-			}
+			wp_mem_workspace_export_remove_empty_dir( $dir );
 		}
 	}
 	return $deleted;
@@ -1242,10 +1143,7 @@ function wp_mem_workspace_export_delete_legacy_owned( string $export_id, int $us
 			}
 		}
 
-		$remaining = scandir( $legacy_dir );
-		if ( is_array( $remaining ) && array() === array_values( array_diff( $remaining, array( '.', '..' ) ) ) ) {
-			@rmdir( $legacy_dir ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort cleanup of empty legacy webroot staging directory.
-		}
+		wp_mem_workspace_export_remove_empty_dir( $legacy_dir );
 	}
 
 	return $deleted;
