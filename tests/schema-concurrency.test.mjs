@@ -157,6 +157,14 @@ test('#571 and #572 PHP schema CAS allows a single winner, avoids double bumps, 
                     ['id' => 'rel20', 'name' => 'Rel20', 'type' => 'relation', 'options' => [], 'default' => [], 'targetDb' => 20, 'reciprocalName' => 'B20'],
                 ], 10);
 
+                // Target lock guard rejects any writable target missing from the acquired lock map.
+                $missingTargetLock = wp_mem_databases_target_updates_locked($plan['target_updates'], [10 => ['lock' => 'l10', 'token' => 't10'], 20 => ['lock' => 'l20', 'token' => 't20']]);
+                $allTargetsLocked  = wp_mem_databases_target_updates_locked($plan['target_updates'], [20 => ['lock' => 'l20', 'token' => 't20'], 30 => ['lock' => 'l30', 'token' => 't30']]);
+
+                // Rollback must never overwrite a newer concurrent schema commit.
+                $laterCommit = wp_mem_schema_commit(10, 6, [['id' => 'notes', 'name' => 'Notes', 'type' => 'text', 'options' => [], 'default' => ''], ['id' => 'newer', 'name' => 'Newer', 'type' => 'text', 'options' => [], 'default' => '']]);
+                $staleRollbackApplied = wp_mem_schema_rollback_entry($first);
+
                 echo json_encode([
                     'firstOk' => !is_wp_error($first) && $first['next_version'] === 6,
                     'secondCode' => is_wp_error($second) ? $second->get_error_code() : null,
@@ -173,6 +181,10 @@ test('#571 and #572 PHP schema CAS allows a single winner, avoids double bumps, 
                     'unauthLockCode' => is_wp_error($unauthLock) ? $unauthLock->get_error_code() : null,
                     'unauthLockStatus' => is_wp_error($unauthLock) ? ($unauthLock->get_error_data()['status'] ?? 0) : 0,
                     'sortedLocks' => $sortedLocks,
+                    'missingTargetLock' => $missingTargetLock,
+                    'allTargetsLocked' => $allTargetsLocked,
+                    'laterCommitOk' => !is_wp_error($laterCommit) && $laterCommit['next_version'] === 7,
+                    'staleRollbackApplied' => $staleRollbackApplied,
                 ]);
             `,
             databasesPhp,
@@ -184,8 +196,8 @@ test('#571 and #572 PHP schema CAS allows a single winner, avoids double bumps, 
         firstOk: true,
         secondCode: 'stale_schema',
         secondStatus: 409,
-        db10Version: 6,
-        db10Fields: ['notes', 'alpha'],
+        db10Version: 7,
+        db10Fields: ['notes', 'newer'],
         rebuiltDb10: true,
         commitConflictCode: 'stale_schema',
         commitConflictStatus: 409,
@@ -196,5 +208,9 @@ test('#571 and #572 PHP schema CAS allows a single winner, avoids double bumps, 
         unauthLockCode: 'wp_mem_reciprocal_forbidden',
         unauthLockStatus: 403,
         sortedLocks: [20, 30],
+        missingTargetLock: false,
+        allTargetsLocked: true,
+        laterCommitOk: true,
+        staleRollbackApplied: false,
     });
 });

@@ -112,6 +112,13 @@ try {
 		),
 		409
 	);
+	// Metadata-only title PATCH while schema lock is held also serializes and returns 409.
+	$busy_title_only = wp_mem_mcp_request(
+		'PATCH',
+		'/databases/' . $lock_a_id,
+		array( 'title' => 'Should Not Race Title While Locked' )
+	);
+	mcp_assert( is_wp_error( $busy_title_only ) && 'stale_schema' === $busy_title_only->get_error_code() && 409 === (int) ( $busy_title_only->get_error_data()['status'] ?? 0 ), '#571 Title-only PATCH must serialize with schema lock and return 409 while held.' );
 	// Subscriber still receives 403 even while the lock is held.
 	wp_set_current_user( 3 );
 	$sub_locked = wp_mem_mcp_request(
@@ -309,4 +316,43 @@ mcp_assert(
 	&& in_array( 'cost_center', $db_b_v4_ids, true )
 	&& in_array( 'linked_alphas', $db_b_v4_ids, true ),
 	'#572 Reciprocal update must preserve all concurrent target fields and advance target schemaVersion cleanly.'
+);
+
+// Failed wp_update_post() during a title + schema + reciprocal PATCH must not commit source or target schema changes.
+$fail_post_filter = static fn() => true;
+$abort_fields     = $paired_a['fields'];
+$abort_fields[]   = array(
+	'id'             => 'aborted_gamma_link',
+	'name'           => 'Aborted Gamma Link',
+	'type'           => 'relation',
+	'targetDb'       => $lock_c_id,
+	'reciprocalName' => 'Aborted Backlink',
+);
+add_filter( 'wp_insert_post_empty_content', $fail_post_filter, 99 );
+try {
+	$abort_res = wp_mem_mcp_request(
+		'PATCH',
+		'/databases/' . $lock_a_id,
+		array(
+			'title'         => 'Aborted Rename',
+			'schemaVersion' => 4,
+			'fields'        => $abort_fields,
+		)
+	);
+} finally {
+	remove_filter( 'wp_insert_post_empty_content', $fail_post_filter, 99 );
+}
+mcp_assert( is_wp_error( $abort_res ), '#571 Failed wp_update_post must return WP_Error.' );
+$lock_a_after_abort = mcp_call( 'get-database', array( 'databaseId' => $lock_a_id ) )['database'];
+$lock_c_after_abort = mcp_call( 'get-database', array( 'databaseId' => $lock_c_id ) )['database'];
+mcp_assert(
+	4 === (int) $lock_a_after_abort['schemaVersion']
+	&& 'Schema Lock Alpha Renamed' === $lock_a_after_abort['title']
+	&& ! in_array( 'aborted_gamma_link', array_column( $lock_a_after_abort['fields'], 'id' ), true ),
+	'#571 Failed wp_update_post must leave source title, schema, and schemaVersion untouched.'
+);
+mcp_assert(
+	1 === (int) $lock_c_after_abort['schemaVersion']
+	&& ! in_array( 'aborted_backlink', array_column( $lock_c_after_abort['fields'], 'id' ), true ),
+	'#572 Failed wp_update_post must leave reciprocal target schema and schemaVersion untouched.'
 );

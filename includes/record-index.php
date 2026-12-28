@@ -138,7 +138,7 @@ function wp_mem_schema_version_cas( $db_id, $expected_version ) {
  * @param int $db_id        Database post ID.
  * @param int $from_version Version written by the aborted commit.
  * @param int $to_version   Prior version to restore.
- * @return void
+ * @return bool True when the version still matched $from_version and was rolled back.
  */
 function wp_mem_schema_version_rollback( $db_id, $from_version, $to_version ) {
 	global $wpdb;
@@ -146,11 +146,11 @@ function wp_mem_schema_version_rollback( $db_id, $from_version, $to_version ) {
 	$from_version = (int) $from_version;
 	$to_version   = max( 1, (int) $to_version );
 	if ( $db_id <= 0 || $from_version < 1 ) {
-		return;
+		return false;
 	}
 	if ( is_object( $wpdb ) && ! empty( $wpdb->postmeta ) && method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'query' ) ) {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Conditional rollback of aborted CAS version bump.
-		$wpdb->query(
+		$updated = $wpdb->query(
 			$wpdb->prepare(
 				"UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE post_id = %d AND meta_key = '_wp_mem_db_schema_version' AND meta_value = %s",
 				(string) $to_version,
@@ -161,11 +161,13 @@ function wp_mem_schema_version_rollback( $db_id, $from_version, $to_version ) {
 		if ( function_exists( 'wp_cache_delete' ) ) {
 			wp_cache_delete( $db_id, 'post_meta' );
 		}
-		return;
+		return 1 === (int) $updated;
 	}
 	if ( wp_mem_schema_version( $db_id ) === $from_version ) {
 		update_post_meta( $db_id, '_wp_mem_db_schema_version', $to_version );
+		return true;
 	}
+	return false;
 }
 
 /**
@@ -228,13 +230,22 @@ function wp_mem_schema_commit( $db_id, $expected_version, $next_schema, $conflic
 /**
  * Roll back a committed schema entry returned by wp_mem_schema_commit().
  *
+ * Conditionally rolls back _wp_mem_db_schema_version first; if another writer
+ * already advanced past next_version, aborts without overwriting the newer schema.
+ *
  * @param array<string, mixed> $entry Commit metadata returned by wp_mem_schema_commit().
- * @return void
+ * @return bool True when the rollback applied, false when skipped due to a newer version.
  */
 function wp_mem_schema_rollback_entry( array $entry ) {
 	$db_id = (int) ( $entry['db_id'] ?? 0 );
 	if ( $db_id <= 0 ) {
-		return;
+		return false;
+	}
+	if ( ! empty( $entry['next_version'] ) && ! empty( $entry['prev_version'] ) ) {
+		$rolled_back = wp_mem_schema_version_rollback( $db_id, (int) $entry['next_version'], (int) $entry['prev_version'] );
+		if ( ! $rolled_back ) {
+			return false;
+		}
 	}
 	$GLOBALS['wp_mem_schema_version_cas_active'][ $db_id ] = true;
 	try {
@@ -246,9 +257,7 @@ function wp_mem_schema_rollback_entry( array $entry ) {
 	} finally {
 		unset( $GLOBALS['wp_mem_schema_version_cas_active'][ $db_id ] );
 	}
-	if ( ! empty( $entry['next_version'] ) && ! empty( $entry['prev_version'] ) ) {
-		wp_mem_schema_version_rollback( $db_id, (int) $entry['next_version'], (int) $entry['prev_version'] );
-	}
+	return true;
 }
 
 function wp_mem_index_installed() {
