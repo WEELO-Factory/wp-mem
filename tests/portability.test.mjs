@@ -1269,12 +1269,31 @@ test('#412 WordPress importer isolates identically named rows across databases, 
 
 test('#70 (#558) WordPress ZIP importer infers single-referrer asset ownership, forces private storage for unowned assets, avoids public parent fallback, and fails closed when private storage is unavailable', () => {
     const entries = [
-        { path: 'Notes.md', content: '# Notes\n\n![Secret](secret.png)\n' },
+        {
+            path: 'Notes.md',
+            content: [
+                '# Notes',
+                '',
+                '![Secret](secret.png)',
+                '',
+                '![Angle](<my secret.png>)',
+                '',
+                '![Parens](diagram(1).png)',
+                '',
+                '![Fig [1]](bracketed.png)',
+                '',
+                '[![Badge](badge.png)](https://example.com)',
+            ].join('\n'),
+        },
         { path: 'PageA.md', content: '# Page A\n\n![Shared](shared.png)\n' },
         { path: 'PageB.md', content: '# Page B\n\n![Shared](shared.png)\n' },
         { path: 'Tasks.csv', content: 'Task,Status\nFix bug,Open\n' },
         { path: 'Tasks/Fix bug.md', content: '# Fix bug\n\nStatus: Open\n\n![Shot](../bug.png)\n' },
         { path: 'secret.png', base64: UNIT_PNG_B64 },
+        { path: 'my secret.png', base64: UNIT_PNG_B64 },
+        { path: 'diagram(1).png', base64: UNIT_PNG_B64 },
+        { path: 'bracketed.png', base64: UNIT_PNG_B64 },
+        { path: 'badge.png', base64: UNIT_PNG_B64 },
         { path: 'shared.png', base64: UNIT_PNG_B64 },
         { path: 'orphan.png', base64: UNIT_PNG_B64 },
         { path: 'bug.png', base64: UNIT_PNG_B64 },
@@ -1397,8 +1416,10 @@ test('#70 (#558) WordPress ZIP importer infers single-referrer asset ownership, 
 
     const pages0 = Object.fromEntries(out.res0.pages.map((p) => [p.path, p.id]));
     const assets0 = Object.fromEntries(out.res0.assets.map((a) => [a.path, a]));
-    assert.equal(out.res0.assets.length, 4);
-    assert.equal(out.atts0[assets0['secret.png'].id].parent, pages0['Notes.md']);
+    assert.equal(out.res0.assets.length, 8);
+    for (const ownedPath of ['secret.png', 'my secret.png', 'diagram(1).png', 'bracketed.png', 'badge.png']) {
+        assert.equal(out.atts0[assets0[ownedPath].id].parent, pages0['Notes.md'], `${ownedPath} must attach to Notes.md`);
+    }
     assert.equal(out.atts0[assets0['bug.png'].id].parent, out.firstRecordId);
     assert.equal(out.atts0[assets0['shared.png'].id].parent, 0);
     assert.equal(out.atts0[assets0['orphan.png'].id].parent, 0);
@@ -1409,22 +1430,22 @@ test('#70 (#558) WordPress ZIP importer infers single-referrer asset ownership, 
     assert.equal(out.calls0.every((c) => c.needs_private === true), true);
     assert.equal(out.calls0.filter((c) => c.parent_id === 0 && c.force_private === true).length, 2);
 
-    // Public parentId must not receive unowned assets; all 4 remain private.
-    assert.equal(out.resPub.assets.length, 4);
+    // Public parentId must not receive unowned assets; all 8 remain private.
+    assert.equal(out.resPub.assets.length, 8);
     assert.equal(out.callsPub.every((c) => c.needs_private === true), true);
     assert.equal(out.callsPub.some((c) => c.parent_id === out.publicParent), false);
     for (const asset of out.resPub.assets) {
         assert.match(asset.url, /\?wp_mem_media=\d+$/);
     }
 
-    // Private parentId owns the unreferenced/multi-referenced assets and keeps all 4 private.
+    // Private parentId owns the unreferenced/multi-referenced assets and keeps all 8 private.
     assert.equal(out.callsPriv.filter((c) => c.parent_id === out.privateParent).length, 2);
     assert.equal(out.callsPriv.every((c) => c.needs_private === true), true);
 
     // Fail-closed when private storage is unavailable: zero attachments created, warnings reported.
     assert.equal(out.resFail.assets.length, 0);
     assert.deepStrictEqual(out.attsFail, []);
-    assert.equal(out.resFail.warnings.filter((w) => w.code === 'asset_upload_failed').length, 4);
+    assert.equal(out.resFail.warnings.filter((w) => w.code === 'asset_upload_failed').length, 8);
 
     // WordPress.com hosted mode keeps force_private false and warns once.
     assert.equal(out.callsWpcom.every((c) => c.force_private === false && c.needs_private === false), true);

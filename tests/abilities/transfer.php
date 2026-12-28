@@ -518,7 +518,7 @@ $sec_zip_b64 = $build_zip_b64(
 	array(
 		array(
 			'path'    => 'Notes.md',
-			'content' => "# C:\\notes\n\nPath is C:\\notes and inline `C:\\notes\\file.txt`.\n\n- [ ] Check C:\\notes\\draft\n\n![Secret](secret.png)\n",
+			'content' => "# C:\\notes\n\nPath is C:\\notes and inline `C:\\notes\\file.txt`.\n\n- [ ] Check C:\\notes\\draft\n\n![Secret](secret.png)\n\n![Angle [1]](<angle(1) secret.png>)\n",
 		),
 		array(
 			'path'    => 'SharedA.md',
@@ -538,6 +538,10 @@ $sec_zip_b64 = $build_zip_b64(
 		),
 		array(
 			'path'    => 'secret.png',
+			'content' => $tiny_png,
+		),
+		array(
+			'path'    => 'angle(1) secret.png',
 			'content' => $tiny_png,
 		),
 		array(
@@ -562,7 +566,7 @@ $sec_import = mcp_call(
 		'contentBase64' => $sec_zip_b64,
 	)
 );
-mcp_assert( 4 === count( $sec_import['assets'] ), '#558 all four root-level ZIP assets sideload cleanly.' );
+mcp_assert( 5 === count( $sec_import['assets'] ), '#558 all five root-level ZIP assets sideload cleanly.' );
 
 $sec_pages  = array_column( $sec_import['pages'], null, 'path' );
 $sec_assets = array_column( $sec_import['assets'], null, 'path' );
@@ -584,16 +588,18 @@ mcp_assert( str_contains( (string) $bug_rec_post->post_content, 'C:\\notes\\row.
 
 // #558: Ownership and private storage checks on root-level assets (single-referrer, record-referrer, multi-referrer, unreferenced).
 $secret_att_id = (int) $sec_assets['secret.png']['id'];
+$angle_att_id  = (int) $sec_assets['angle(1) secret.png']['id'];
 $bug_att_id    = (int) $sec_assets['bug.png']['id'];
 $shared_att_id = (int) $sec_assets['shared.png']['id'];
 $orphan_att_id = (int) $sec_assets['orphan.png']['id'];
 
 mcp_assert( $notes_id === (int) get_post( $secret_att_id )->post_parent, '#558 single-referrer root asset attaches to Notes.md.' );
+mcp_assert( $notes_id === (int) get_post( $angle_att_id )->post_parent, '#558 angle-bracket/parenthesized/nested-label root asset attaches to Notes.md.' );
 mcp_assert( $bug_rec_id === (int) get_post( $bug_att_id )->post_parent, '#558 single-referrer record asset attaches to wp_mem_record.' );
 mcp_assert( 0 === (int) get_post( $shared_att_id )->post_parent, '#558 multi-referrer root asset stays unattached.' );
 mcp_assert( 0 === (int) get_post( $orphan_att_id )->post_parent, '#558 unreferenced root asset stays unattached.' );
 
-foreach ( array( 'secret.png', 'bug.png', 'shared.png', 'orphan.png' ) as $asset_key ) {
+foreach ( array( 'secret.png', 'angle(1) secret.png', 'bug.png', 'shared.png', 'orphan.png' ) as $asset_key ) {
 	$att_id  = (int) $sec_assets[ $asset_key ]['id'];
 	$att_url = (string) $sec_assets[ $asset_key ]['url'];
 	mcp_assert( str_contains( $att_url, 'wp_mem_media=' . $att_id ), "#558 {$asset_key} returns protected media URL." );

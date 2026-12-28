@@ -1521,10 +1521,11 @@ function wp_mem_transfer_parse_notion_row_markdown( $markdown, $csv_columns ) {
  * Extract Markdown link and image target URLs while ignoring fenced code blocks
  * and inline code spans, matching wp_mem_transfer_markdown_to_blocks().
  *
- * @param string $markdown Markdown text.
+ * @param string $markdown    Markdown text.
+ * @param bool   $allow_links Whether to extract `[label](url)` links (false inside link labels).
  * @return string[]
  */
-function wp_mem_transfer_extract_markdown_targets( $markdown ) {
+function wp_mem_transfer_extract_markdown_targets( $markdown, $allow_links = true ) {
 	$normalized = str_replace( array( "\r\n", "\r" ), "\n", (string) $markdown );
 	$lines      = explode( "\n", $normalized );
 	$total      = count( $lines );
@@ -1544,12 +1545,52 @@ function wp_mem_transfer_extract_markdown_targets( $markdown ) {
 			continue;
 		}
 
-		// Strip inline code spans before matching links/images so examples stay literal.
-		$line = preg_replace( '/`[^`]+`/', '', $lines[ $i ] );
-		if ( preg_match_all( '/!?\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/', (string) $line, $matches ) ) {
-			foreach ( $matches[1] as $target ) {
-				$targets[] = $target;
+		$line = $lines[ $i ];
+		$len  = strlen( $line );
+		$pos  = 0;
+		while ( $pos < $len ) {
+			$ch = $line[ $pos ];
+			if ( '\\' === $ch && $pos + 1 < $len ) {
+				$pos += 2;
+				continue;
 			}
+			if ( '`' === $ch ) {
+				$ticks = strspn( $line, '`', $pos );
+				$scan  = $pos + $ticks;
+				$found = -1;
+				while ( $scan < $len ) {
+					$next = strpos( $line, '`', $scan );
+					if ( false === $next ) {
+						break;
+					}
+					$close_ticks = strspn( $line, '`', $next );
+					if ( $close_ticks === $ticks ) {
+						$found = $next;
+						break;
+					}
+					$scan = $next + $close_ticks;
+				}
+				$pos = ( $found >= 0 ) ? ( $found + $ticks ) : ( $pos + $ticks );
+				continue;
+			}
+
+			$is_image = ( '!' === $ch && $pos + 1 < $len && '[' === $line[ $pos + 1 ] );
+			if ( $is_image || ( $allow_links && '[' === $ch ) ) {
+				$bracket = $is_image ? $pos + 1 : $pos;
+				$parsed  = wp_mem_transfer_md_parse_link_at( $line, $bracket );
+				if ( null !== $parsed && ( $is_image || '' !== $parsed['label'] ) ) {
+					$targets[] = $parsed['url'];
+					if ( ! $is_image && false !== strpos( $parsed['label'], '![' ) ) {
+						foreach ( wp_mem_transfer_extract_markdown_targets( $parsed['label'], false ) as $nested_target ) {
+							$targets[] = $nested_target;
+						}
+					}
+					$pos = $parsed['end'];
+					continue;
+				}
+			}
+
+			$pos++;
 		}
 		$i++;
 	}
