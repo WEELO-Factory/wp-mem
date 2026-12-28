@@ -25,9 +25,9 @@ class WP_Mem_Test_Wpdb {
     public function get_results($q) {
         [$post_id, $meta_key] = $q['args'];
         $rows = [];
-        foreach ($GLOBALS['postmeta_db'] as $row) {
+        foreach ($GLOBALS['postmeta_db'] as $index => $row) {
             if ((int) $row['post_id'] === (int) $post_id && $row['meta_key'] === $meta_key) {
-                $rows[] = (object) ['meta_value' => $row['meta_value']];
+                $rows[] = (object) ['meta_id' => $index + 1, 'meta_value' => $row['meta_value']];
             }
         }
         return $rows;
@@ -59,10 +59,10 @@ class WP_Mem_Test_Wpdb {
             return 0;
         }
         if (str_starts_with($sql, 'UPDATE') && str_contains($sql, 'postmeta')) {
-            [$next, $post_id, $meta_key, $expected] = $args;
+            [$next, $meta_id, $expected_hex] = $args;
             $updated = 0;
-            foreach ($GLOBALS['postmeta_db'] as &$row) {
-                if ((int) $row['post_id'] === (int) $post_id && $row['meta_key'] === $meta_key && $row['meta_value'] === (string) $expected) {
+            foreach ($GLOBALS['postmeta_db'] as $index => &$row) {
+                if (($index + 1) === (int) $meta_id && strtoupper(bin2hex((string) $row['meta_value'])) === (string) $expected_hex) {
                     $row['meta_value'] = (string) $next;
                     $updated++;
                 }
@@ -100,8 +100,8 @@ $first = wp_mem_lock_acquire('alpha', ['ttl' => 10, 'now' => 100]);
 $busy = wp_mem_lock_acquire('alpha', ['ttl' => 10, 'now' => 105]);
 $renewed = wp_mem_lock_renew($first, ['ttl' => 10, 'now' => 105]);
 $stillBusy = wp_mem_lock_acquire('alpha', ['ttl' => 10, 'now' => 110]);
-$stolen = wp_mem_lock_acquire('alpha', ['ttl' => 10, 'now' => 116]);
-$staleRenew = is_array($renewed) ? wp_mem_lock_renew($renewed, ['ttl' => 10, 'now' => 116]) : false;
+$stolen = wp_mem_lock_acquire('alpha', ['ttl' => 10, 'now' => 126]);
+$staleRenew = is_array($renewed) ? wp_mem_lock_renew($renewed, ['ttl' => 10, 'now' => 126]) : false;
 if (is_array($renewed)) {
     wp_mem_lock_release($renewed);
 }
@@ -120,18 +120,30 @@ $malformed = wp_mem_lock_acquire('alpha', ['ttl' => 10, 'now' => 200]);
 if (is_array($malformed)) {
     wp_mem_lock_release($malformed);
 }
+$GLOBALS['options_db']['alpha'] = '200';
+$numericBusy = wp_mem_lock_acquire('alpha', ['ttl' => 10, 'now' => 200]);
+$GLOBALS['options_db']['alpha'] = '189';
+$numericStale = wp_mem_lock_acquire('alpha', ['ttl' => 10, 'now' => 200]);
+if (is_array($numericStale)) {
+    wp_mem_lock_release($numericStale);
+}
+$GLOBALS['options_db']['alpha'] = '195:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+$legacyBusy = wp_mem_lock_acquire('alpha', ['ttl' => 10, 'now' => 200]);
 
 echo json_encode([
     'acquired' => is_array($first) && str_starts_with($first['value'], '110:'),
     'busy' => $busy === false,
     'renewed' => is_array($renewed) && $renewed['value'] !== $first['value'] && str_starts_with($renewed['value'], '115:'),
     'stillBusy' => $stillBusy === false,
-    'stolen' => is_array($stolen) && str_starts_with($stolen['value'], '126:'),
+    'stolen' => is_array($stolen) && str_starts_with($stolen['value'], '136:'),
     'staleRenew' => $staleRenew === false,
     'winnerOwns' => $winnerOwns === true,
     'zeroReclaimed' => is_array($zero),
     'malformedReclaimed' => is_array($malformed),
-    'released' => ($GLOBALS['options_db']['alpha'] ?? '') === '',
+    'numericBusy' => $numericBusy === false,
+    'numericStale' => is_array($numericStale),
+    'legacyBusy' => $legacyBusy === false,
+    'released' => ($GLOBALS['options_db']['alpha'] ?? '') === '195:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
 ]);
 `);
 
@@ -145,6 +157,9 @@ echo json_encode([
         winnerOwns: true,
         zeroReclaimed: true,
         malformedReclaimed: true,
+        numericBusy: true,
+        numericStale: true,
+        legacyBusy: true,
         released: true,
     });
 });
@@ -207,6 +222,8 @@ $stale = wp_mem_meta_cas_int(7, '_rev', 1, 3);
 $blobInit = wp_mem_meta_cas_blob(8, '_blob', null, 'one');
 $blobCas = wp_mem_meta_cas_blob(8, '_blob', 'one', 'two');
 $blobStale = wp_mem_meta_cas_blob(8, '_blob', 'one', 'three');
+$blobCase = wp_mem_meta_cas_blob(8, '_blob', 'TWO', 'four');
+$noop = wp_mem_meta_cas_blob(8, '_blob', 'two', 'two');
 
 $GLOBALS['postmeta_db'][] = ['post_id' => 9, 'meta_key' => '_dup', 'meta_value' => 'a'];
 $GLOBALS['postmeta_db'][] = ['post_id' => 9, 'meta_key' => '_dup', 'meta_value' => 'a'];
@@ -222,6 +239,8 @@ echo json_encode([
     'blobInit' => $blobInit === true,
     'blobCas' => $blobCas === true,
     'blobStale' => $blobStale === false,
+    'blobCase' => $blobCase === false,
+    'noop' => $noop === true,
     'dupRowsRejected' => $dupRows === false,
 ]);
 `);
@@ -236,6 +255,8 @@ echo json_encode([
         blobInit: true,
         blobCas: true,
         blobStale: true,
+        blobCase: true,
+        noop: true,
         dupRowsRejected: true,
     });
 });

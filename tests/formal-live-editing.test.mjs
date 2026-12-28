@@ -398,9 +398,9 @@ test('#472 PHP live writer lock uses atomic CAS on expired locks, verifies owner
 
             // 2. Active owner can atomically renew its lease; stolen holder cannot renew or release winner lock.
             $renewedFirst = wp_mem_lock_renew($first, ['ttl' => 60, 'now' => 1000]);
-            $winner = wp_mem_lock_acquire($lock, ['ttl' => 60, 'now' => 1061]);
+            $winner = wp_mem_lock_acquire($lock, ['ttl' => 60, 'now' => 1121]);
             $firstStillOwns = wp_mem_lock_owns($renewedFirst);
-            $firstRenewAfterSteal = wp_mem_lock_renew($renewedFirst, ['ttl' => 60, 'now' => 1062]);
+            $firstRenewAfterSteal = wp_mem_lock_renew($renewedFirst, ['ttl' => 60, 'now' => 1122]);
             $winnerOwns = wp_mem_lock_owns($winner);
             wp_mem_lock_release($renewedFirst); // Must be a no-op!
             $winnerOwnsAfterStaleRelease = wp_mem_lock_owns($winner);
@@ -428,7 +428,7 @@ test('#472 PHP live writer lock uses atomic CAS on expired locks, verifies owner
                 'firstAcquired' => is_array($first) && str_starts_with($first['value'], '1060:'),
                 'renewedSameSecond' => is_array($renewedFirst) && str_starts_with($renewedFirst['value'], '1060:') && $renewedFirst['value'] !== $first['value'],
                 'contenderFreshBlocked' => $contenderFresh === false,
-                'winnerStoleExpired' => is_array($winner) && str_starts_with($winner['value'], '1121:') && $winner['value'] !== $renewedFirst['value'],
+                'winnerStoleExpired' => is_array($winner) && str_starts_with($winner['value'], '1181:') && $winner['value'] !== $renewedFirst['value'],
                 'firstLostOwnership' => $firstStillOwns === false,
                 'firstRenewAfterStealBlocked' => $firstRenewAfterSteal === false,
                 'winnerOwns' => $winnerOwns === true,

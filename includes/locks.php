@@ -230,51 +230,87 @@ function wp_mem_lock_delete_row( $key, $expected ) {
 /**
  * Parse a stored lock option value.
  *
- * Canonical values are `<expires_unix>:<32-hex>`. Any other value, including
- * legacy timestamps, empty strings, and timestamp `0`, is malformed and
- * immediately reclaimable.
+ * Canonical values are `<expires_unix>:<32-hex>`. Legacy live-edit rows used
+ * `<acquired_unix>:<32-hex>` or a bare Unix timestamp. Empty strings, timestamp
+ * `0`, and other unparseable values are malformed.
  *
  * @param mixed $value Stored option value.
- * @return array{expires: int, token: string, canonical: bool}
+ * @return array{expires: int, acquired: int, token: string, format: string}
  */
 function wp_mem_lock_parse_value( $value ) {
+	if ( is_int( $value ) || is_float( $value ) ) {
+		$value = (string) (int) $value;
+	}
 	if ( ! is_string( $value ) || '' === $value ) {
 		return array(
-			'expires'    => 0,
-			'token'      => '',
-			'canonical'  => false,
+			'expires'  => 0,
+			'acquired' => 0,
+			'token'    => '',
+			'format'   => 'malformed',
 		);
 	}
 
-	if ( ! preg_match( '/^(\d+):([a-f0-9]{32})$/D', $value, $matches ) ) {
+	if ( preg_match( '/^(\d+):([a-f0-9]{32})$/D', $value, $matches ) ) {
+		$stamp = (int) $matches[1];
 		return array(
-			'expires'    => 0,
-			'token'      => '',
-			'canonical'  => false,
+			'expires'  => $stamp,
+			'acquired' => $stamp,
+			'token'    => $matches[2],
+			'format'   => $stamp > 0 ? 'token' : 'malformed',
 		);
 	}
 
-	$expires = (int) $matches[1];
+	if ( preg_match( '/^\d+$/D', $value ) ) {
+		$stamp = (int) $value;
+		return array(
+			'expires'  => $stamp,
+			'acquired' => $stamp,
+			'token'    => '',
+			'format'   => $stamp > 0 ? 'legacy_numeric' : 'malformed',
+		);
+	}
+
 	return array(
-		'expires'   => $expires,
-		'token'     => $matches[2],
-		'canonical' => $expires > 0,
+		'expires'  => 0,
+		'acquired' => 0,
+		'token'    => '',
+		'format'   => 'malformed',
 	);
 }
 
 /**
  * Whether a stored lock row can be taken over at `$now`.
  *
+ * Canonical leases expire at the stored timestamp. Legacy acquired timestamps
+ * remain held until that time plus `$ttl`. Because the two token formats share
+ * the same shape, a timestamp still inside the legacy TTL window is treated as
+ * held so an upgrade cannot steal a live writer. Malformed rows, including
+ * timestamp `0`, are immediately reclaimable.
+ *
  * @param string $value Stored option value.
  * @param int    $now   Current Unix timestamp.
+ * @param int    $ttl   Lease TTL in seconds.
  * @return bool
  */
-function wp_mem_lock_is_reclaimable( $value, $now ) {
+function wp_mem_lock_is_reclaimable( $value, $now, $ttl = 60 ) {
 	$parsed = wp_mem_lock_parse_value( $value );
-	if ( ! $parsed['canonical'] ) {
+	$now    = (int) $now;
+	$ttl    = max( 1, (int) $ttl );
+
+	if ( 'malformed' === $parsed['format'] ) {
 		return true;
 	}
-	return $parsed['expires'] < (int) $now;
+
+	if ( 'legacy_numeric' === $parsed['format'] ) {
+		return $parsed['acquired'] < ( $now - $ttl );
+	}
+
+	if ( $parsed['expires'] >= $now ) {
+		return false;
+	}
+
+	// Same `timestamp:token` shape as the previous acquired-time locks.
+	return $parsed['acquired'] < ( $now - $ttl );
 }
 
 /**
@@ -426,7 +462,7 @@ function wp_mem_lock_try_acquire( $key, array $opts ) {
 	if ( ! is_string( $existing ) ) {
 		return false;
 	}
-	if ( '' !== $existing && ! wp_mem_lock_is_reclaimable( $existing, $opts['now'] ) ) {
+	if ( '' !== $existing && ! wp_mem_lock_is_reclaimable( $existing, $opts['now'], $opts['ttl'] ) ) {
 		return false;
 	}
 	if ( '' === $existing ) {

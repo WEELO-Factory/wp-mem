@@ -92,7 +92,24 @@ function wp_mem_meta_cas_read_rows( $post_id, $meta_key ) {
 	$backend = wp_mem_meta_cas_test_backend();
 	if ( is_array( $backend ) && isset( $backend['read'] ) && is_callable( $backend['read'] ) ) {
 		$rows = call_user_func( $backend['read'], (int) $post_id, (string) $meta_key );
-		return is_array( $rows ) ? array_values( $rows ) : array();
+		if ( ! is_array( $rows ) ) {
+			return null;
+		}
+		$normalized = array();
+		foreach ( array_values( $rows ) as $index => $row ) {
+			if ( is_array( $row ) && isset( $row['meta_value'] ) ) {
+				$normalized[] = array(
+					'meta_id'    => isset( $row['meta_id'] ) ? (int) $row['meta_id'] : ( $index + 1 ),
+					'meta_value' => (string) $row['meta_value'],
+				);
+			} else {
+				$normalized[] = array(
+					'meta_id'    => $index + 1,
+					'meta_value' => (string) $row,
+				);
+			}
+		}
+		return $normalized;
 	}
 
 	if ( ! wp_mem_meta_cas_wpdb_ready() ) {
@@ -103,26 +120,32 @@ function wp_mem_meta_cas_read_rows( $post_id, $meta_key ) {
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- CAS must observe committed rows, including duplicates.
 	$results = $wpdb->get_results(
 		$wpdb->prepare(
-			"SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s",
+			"SELECT meta_id, meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s",
 			(int) $post_id,
 			(string) $meta_key
 		)
 	);
 
-	if ( ! is_array( $results ) ) {
-		return array();
+	if ( ! is_array( $results ) || ( isset( $wpdb->last_error ) && '' !== (string) $wpdb->last_error ) ) {
+		return null;
 	}
 
-	$values = array();
+	$rows = array();
 	foreach ( $results as $row ) {
-		if ( is_object( $row ) && isset( $row->meta_value ) ) {
-			$values[] = (string) $row->meta_value;
-		} elseif ( is_array( $row ) && isset( $row['meta_value'] ) ) {
-			$values[] = (string) $row['meta_value'];
+		if ( is_object( $row ) && isset( $row->meta_id, $row->meta_value ) ) {
+			$rows[] = array(
+				'meta_id'    => (int) $row->meta_id,
+				'meta_value' => (string) $row->meta_value,
+			);
+		} elseif ( is_array( $row ) && isset( $row['meta_id'], $row['meta_value'] ) ) {
+			$rows[] = array(
+				'meta_id'    => (int) $row['meta_id'],
+				'meta_value' => (string) $row['meta_value'],
+			);
 		}
 	}
 
-	return $values;
+	return $rows;
 }
 
 /**
@@ -165,32 +188,45 @@ function wp_mem_meta_cas_insert_row( $post_id, $meta_key, $value ) {
  * @param string $meta_key Meta key.
  * @param string $expected Exact current raw meta value.
  * @param string $next     Replacement raw meta value.
+ * @param int    $meta_id  Exact row ID to update.
  * @return bool
  */
-function wp_mem_meta_cas_update_row( $post_id, $meta_key, $expected, $next ) {
+function wp_mem_meta_cas_update_row( $post_id, $meta_key, $expected, $next, $meta_id = 0 ) {
 	$backend = wp_mem_meta_cas_test_backend();
 	if ( is_array( $backend ) && isset( $backend['cas'] ) && is_callable( $backend['cas'] ) ) {
 		return (bool) call_user_func( $backend['cas'], (int) $post_id, (string) $meta_key, (string) $expected, (string) $next );
 	}
 
-	if ( ! wp_mem_meta_cas_wpdb_ready() ) {
+	if ( ! wp_mem_meta_cas_wpdb_ready() || (int) $meta_id <= 0 ) {
 		return false;
 	}
 
+	if ( (string) $expected === (string) $next ) {
+		return true;
+	}
+
 	global $wpdb;
-	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Conditional meta_value compare-and-swap.
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Byte-exact compare-and-swap on one meta_id.
 	$updated = $wpdb->query(
 		$wpdb->prepare(
-			"UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE post_id = %d AND meta_key = %s AND meta_value = %s",
+			"UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE meta_id = %d AND HEX(meta_value) = %s",
 			(string) $next,
-			(int) $post_id,
-			(string) $meta_key,
-			(string) $expected
+			(int) $meta_id,
+			strtoupper( bin2hex( (string) $expected ) )
 		)
 	);
 	wp_mem_meta_cas_forget_cache( $post_id );
 
-	return 1 === (int) $updated;
+	if ( 1 === (int) $updated ) {
+		return true;
+	}
+
+	// MySQL reports 0 changed rows when the stored value is already `$next`.
+	$fresh = wp_mem_meta_cas_read_rows( $post_id, $meta_key );
+	return is_array( $fresh )
+		&& 1 === count( $fresh )
+		&& (int) $fresh[0]['meta_id'] === (int) $meta_id
+		&& (string) $fresh[0]['meta_value'] === (string) $next;
 }
 
 /**
@@ -228,10 +264,10 @@ function wp_mem_meta_cas_blob( $post_id, $meta_key, $expected, $next ) {
 	}
 
 	if ( 1 === count( $rows ) ) {
-		if ( null === $expected ) {
+		if ( null === $expected || (string) $rows[0]['meta_value'] !== (string) $expected ) {
 			return false;
 		}
-		return wp_mem_meta_cas_update_row( $post_id, $meta_key, (string) $expected, $next );
+		return wp_mem_meta_cas_update_row( $post_id, $meta_key, (string) $expected, $next, (int) $rows[0]['meta_id'] );
 	}
 
 	if ( null !== $expected ) {
@@ -278,9 +314,9 @@ function wp_mem_meta_cas_int( $post_id, $meta_key, $expected, $next ) {
 	if ( null === $rows || 1 !== count( $rows ) ) {
 		return false;
 	}
-	if ( (string) $rows[0] !== (string) (int) $expected ) {
+	if ( (string) $rows[0]['meta_value'] !== (string) (int) $expected ) {
 		return false;
 	}
 
-	return wp_mem_meta_cas_blob( $post_id, $meta_key, (string) $rows[0], $next_blob );
+	return wp_mem_meta_cas_blob( $post_id, $meta_key, (string) $rows[0]['meta_value'], $next_blob );
 }
