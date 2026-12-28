@@ -435,3 +435,38 @@ $admin_rest = $rest_call( 'GET', '/wp/v2/comments' );
 $admin_ids  = array_map( 'intval', array_column( $admin_rest->get_data(), 'id' ) );
 mcp_assert( in_array( $priv_db_rec_comment, $admin_ids, true ) && in_array( $priv_db_priv_rec_comment, $admin_ids, true ), '#557 admin REST collection includes all readable record comments.' );
 mcp_assert( $rest_total( $admin_rest ) >= count( $admin_ids ), '#557 admin X-WP-Total stays consistent with visible comments.' );
+
+// Legacy page records must enter the exclusion list even when the viewer cannot list the pages.
+$legacy_ids      = array();
+$legacy_comments = array();
+foreach ( array( 'private', 'draft', 'trash' ) as $legacy_status ) {
+	$legacy_id = wp_insert_post(
+		array(
+			'post_type'   => 'page',
+			'post_status' => $legacy_status,
+			'post_title'  => 'Legacy record ' . $legacy_status,
+			'post_author' => 1,
+			'meta_input'  => array( '_wp_mem_db' => $priv_db_id ),
+		)
+	);
+	mcp_assert( $legacy_id > 0 && $legacy_status === get_post_status( $legacy_id ), '#556 created legacy ' . $legacy_status . ' page.' );
+	$legacy_ids[]      = $legacy_id;
+	$legacy_comments[] = wp_insert_comment(
+		array(
+			'comment_post_ID'  => $legacy_id,
+			'comment_content'  => 'Legacy ' . $legacy_status . ' discussion',
+			'comment_approved' => 1,
+		)
+	);
+}
+mcp_assert( 3 === count( array_filter( $legacy_comments ) ), '#556 created comments on all three hidden records.' );
+foreach ( array( 0 => $guest_rest_total, 3 => $sub_rest_total ) as $viewer => $baseline_total ) {
+	wp_set_current_user( $viewer );
+	mcp_assert( ! array_diff( $legacy_ids, wp_mem_record_commented_post_ids() ), '#556 discovery includes private, draft and trashed legacy pages for viewer ' . $viewer );
+	$recent_ids = get_comments( array( 'status' => 'approve', 'fields' => 'ids' ) );
+	mcp_assert( in_array( $public_comment, array_map( 'intval', $recent_ids ), true ) && ! array_intersect( $legacy_comments, $recent_ids ), '#556 unscoped comments exclude hidden legacy records for viewer ' . $viewer );
+	$collection = $rest_call( 'GET', '/wp/v2/comments' );
+	mcp_assert( 200 === $collection->get_status() && ! array_intersect( $legacy_comments, array_column( $collection->get_data(), 'id' ) ), '#557 REST excludes hidden legacy comments for viewer ' . $viewer );
+	mcp_assert( $baseline_total === $rest_total( $collection ), '#557 hidden legacy comments leave X-WP-Total unchanged for viewer ' . $viewer );
+}
+wp_set_current_user( 1 );
