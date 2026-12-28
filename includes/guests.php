@@ -1506,7 +1506,7 @@ function wp_mem_guests_filter_config( $config ) {
  * Find candidate document IDs that currently have stored grants or invitations.
  *
  * Uses existing postmeta directly in bounded batches and scopes non-administrators
- * to their own authored documents (#561).
+ * to their own authored documents.
  *
  * @param int $page_id   Optional single page ID filter.
  * @param int $caller_id Optional caller user ID (defaults to current user).

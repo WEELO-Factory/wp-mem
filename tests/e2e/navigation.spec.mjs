@@ -3493,7 +3493,7 @@ test('#36 keeps subscriber search, tree, wiki, inbox, and capture matches permis
         content: 'Visible comment561readable discussion.',
     });
 
-    const internalId = await site.createPage(
+    await site.createPage(
         'Internal 561 Update',
         '<p>Member token561readable notes.</p>',
         { status: 'private', meta: { _wp_mem_audience: 'internal' } }

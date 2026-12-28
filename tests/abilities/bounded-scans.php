@@ -482,3 +482,116 @@ try {
 	remove_filter( 'wp_mem_guests_candidate_batch_size', $cap_batch, 99 );
 	remove_filter( 'wp_mem_guests_candidate_max_batches', $cap_max, 99 );
 }
+
+// 6. > 5,000 wp_mem_shared_pages overflow fallback: exact boundary vs ID beyond cutoff + denied/stale IDs.
+$sub_saved_shared   = get_user_option( 'wp_mem_shared_pages', 3 );
+$guest_saved_shared = get_user_option( 'wp_mem_shared_pages', $guest_id );
+
+try {
+	// 6a. Exact WP_MEM_WORKSPACE_SHARED_IDS_LIMIT (500) boundary for Subscriber: 497 stale IDs + 3 authorized IDs still uses SQL IN().
+	$shared_limit = (int) WP_MEM_WORKSPACE_SHARED_IDS_LIMIT;
+	$sub_real_ids = array( $shared_private_id, $wiki_shared_leaf, $shared_db_id );
+	$sub_exact    = array_merge( range( 900001, 900000 + $shared_limit - count( $sub_real_ids ) ), $sub_real_ids );
+	mcp_assert( $shared_limit === count( array_unique( $sub_exact ) ), '#561 constructed exact shared-ID cap distinct entries for subscriber' );
+	update_user_option( 3, 'wp_mem_shared_pages', $sub_exact );
+
+	wp_set_current_user( 3 );
+	list( $sub_exact_search, $sub_exact_stats ) = $measure_scan(
+		static fn() => mcp_call( 'search-workspace', array( 'q' => 'token561shared', 'limit' => 25 ) )
+	);
+	$sub_exact_result_ids = array_map( static fn( $r ) => (int) ( $r['objectId'] ?? 0 ), $sub_exact_search['results'] ?? array() );
+	mcp_assert( in_array( $shared_private_id, $sub_exact_result_ids, true ), '#561 exact shared-ID boundary finds authorized shared page' );
+	mcp_assert( empty( array_intersect( $private_page_ids, array_keys( $sub_exact_stats->post_ids ) ) ), '#561 exact shared-ID boundary still narrows SQL and skips unshared private pages' );
+
+	// 6b. > 5,000 overflow for Subscriber: 5,001 stale/denied IDs precede the real authorized IDs beyond the cutoff.
+	$sub_overflow = array_merge(
+		array( $private_page_ids[0], $hidden_rec_id, $wiki_hidden_leaf ),
+		range( 910001, 914998 ),
+		$sub_real_ids
+	);
+	mcp_assert( count( array_unique( $sub_overflow ) ) > 5000, '#561 constructed >5,000 distinct shared IDs with real IDs past cutoff' );
+	update_user_option( 3, 'wp_mem_shared_pages', $sub_overflow );
+
+	$sub_ov_search = mcp_call( 'search-workspace', array( 'limit' => 50 ) );
+	$sub_ov_ids    = array_map( static fn( $r ) => (int) ( $r['objectId'] ?? 0 ), $sub_ov_search['results'] ?? array() );
+	mcp_assert( in_array( $shared_private_id, $sub_ov_ids, true ), '#561 subscriber search finds authorized page past 5,000-ID cutoff' );
+	mcp_assert( in_array( $shared_rec_id, $sub_ov_ids, true ), '#561 subscriber search finds workspace record in DB granted past 5,000-ID cutoff' );
+	mcp_assert( empty( array_intersect( $private_page_ids, $sub_ov_ids ) ), '#561 subscriber overflow fallback never exposes denied/stale private pages' );
+	mcp_assert( ! in_array( $hidden_rec_id, $sub_ov_ids, true ), '#561 subscriber overflow fallback never exposes private records' );
+
+	$sub_ov_tree     = mcp_call( 'get-tree', array() );
+	$sub_ov_tree_ids = array_map( static fn( $p ) => (int) $p['id'], $sub_ov_tree['pages'] ?? array() );
+	mcp_assert( in_array( $shared_private_id, $sub_ov_tree_ids, true ), '#561 subscriber tree includes authorized page past 5,000-ID cutoff' );
+	mcp_assert( empty( array_intersect( $private_page_ids, $sub_ov_tree_ids ) ), '#561 subscriber tree overflow fallback never exposes denied private pages' );
+
+	$sub_ov_wiki     = mcp_call( 'get-wiki-index', array( 'rootPageId' => $wiki_home_id ) );
+	$sub_ov_wiki_ids = array_map( static fn( $item ) => (int) $item['id'], $sub_ov_wiki['items'] ?? array() );
+	mcp_assert( in_array( $wiki_shared_leaf, $sub_ov_wiki_ids, true ), '#561 subscriber wiki Home finds shared leaf past 5,000-ID cutoff under private folder' );
+	mcp_assert( ! in_array( $wiki_hidden_leaf, $sub_ov_wiki_ids, true ) && ! in_array( $wiki_private_folder, $sub_ov_wiki_ids, true ), '#561 subscriber wiki overflow fallback never exposes hidden wiki pages' );
+
+	$sub_ov_matches     = mcp_call( 'find-capture-matches', array( 'kind' => 'note', 'title' => 'Granted 561 Memo' ) );
+	$sub_ov_match_ids   = array_map( static fn( $m ) => (int) $m['id'], $sub_ov_matches['matches'] ?? array() );
+	mcp_assert( in_array( $shared_private_id, $sub_ov_match_ids, true ), '#561 subscriber capture matches finds authorized page past 5,000-ID cutoff' );
+	mcp_assert( empty( array_intersect( $private_page_ids, $sub_ov_match_ids ) ), '#561 subscriber capture matches overflow fallback excludes denied pages' );
+
+	// Verify scan limits remain strictly enforced even during >5,000 overflow fallback.
+	add_filter( 'wp_mem_workspace_posts_batch_size', $cap_batch, 99 );
+	add_filter( 'wp_mem_workspace_posts_max_batches', $cap_max, 99 );
+	try {
+		list( , $sub_ov_capped ) = $measure_scan( static fn() => mcp_call( 'get-tree', array() ) );
+		mcp_assert( 0 === $sub_ov_capped->unbounded_queries, '#561 subscriber overflow fallback still executes zero -1 queries' );
+		mcp_assert( count( $sub_ov_capped->post_ids ) <= 8, '#561 subscriber overflow fallback strictly obeys bounded scan cap' );
+	} finally {
+		remove_filter( 'wp_mem_workspace_posts_batch_size', $cap_batch, 99 );
+		remove_filter( 'wp_mem_workspace_posts_max_batches', $cap_max, 99 );
+	}
+
+	// 6c. > 5,000 overflow for Scoped Guest: authorized ID past cutoff is found while public/internal/private/record items remain hidden.
+	wp_set_current_user( 1 );
+	mcp_call( 'grant-page-access', array( 'pageId' => $wiki_home_id, 'userId' => $guest_id, 'level' => 'view' ) );
+	mcp_call( 'grant-page-access', array( 'pageId' => $wiki_shared_leaf, 'userId' => $guest_id, 'level' => 'view' ) );
+
+	$guest_overflow = array_merge(
+		array( $public_page_id, $internal_page_id, $private_page_ids[0], $shared_rec_id, $hidden_rec_id, $wiki_public_child, $wiki_hidden_leaf ),
+		range( 920001, 924995 ),
+		array( $shared_private_id, $wiki_home_id, $wiki_shared_leaf )
+	);
+	mcp_assert( count( array_unique( $guest_overflow ) ) > 5000, '#561 constructed >5,000 distinct shared IDs for scoped guest with real IDs past cutoff' );
+	update_user_option( $guest_id, 'wp_mem_shared_pages', $guest_overflow );
+
+	wp_set_current_user( $guest_id );
+	$guest_ov_search = mcp_call( 'search-workspace', array( 'limit' => 50 ) );
+	$guest_ov_ids    = array_map( static fn( $r ) => (int) ( $r['objectId'] ?? 0 ), $guest_ov_search['results'] ?? array() );
+	sort( $guest_ov_ids );
+	$expected_guest_ids = array( $shared_private_id, $wiki_home_id, $wiki_shared_leaf );
+	sort( $expected_guest_ids );
+	mcp_assert( $expected_guest_ids === $guest_ov_ids, '#561 scoped guest overflow fallback returns only authorized IDs past cutoff and exposes no other pages or records' );
+
+	$guest_ov_tree     = mcp_call( 'get-tree', array() );
+	$guest_ov_tree_ids = array_map( static fn( $p ) => (int) $p['id'], $guest_ov_tree['pages'] ?? array() );
+	sort( $guest_ov_tree_ids );
+	mcp_assert( $expected_guest_ids === $guest_ov_tree_ids, '#561 scoped guest tree overflow fallback never broadens visibility to public/internal/private/stale IDs' );
+
+	$guest_ov_wiki     = mcp_call( 'get-wiki-index', array( 'rootPageId' => $wiki_home_id ) );
+	$guest_ov_wiki_ids = array_map( static fn( $item ) => (int) $item['id'], $guest_ov_wiki['items'] ?? array() );
+	mcp_assert( array( $wiki_shared_leaf ) === $guest_ov_wiki_ids, '#561 scoped guest wiki Home overflow fallback returns only granted leaf past cutoff and hides unshared public/private pages' );
+
+	add_filter( 'wp_mem_workspace_posts_batch_size', $cap_batch, 99 );
+	add_filter( 'wp_mem_workspace_posts_max_batches', $cap_max, 99 );
+	try {
+		list( , $guest_ov_tree_capped ) = $measure_scan( static fn() => mcp_call( 'get-tree', array() ) );
+		mcp_assert( 0 === $guest_ov_tree_capped->unbounded_queries, '#561 scoped guest tree overflow fallback executes zero -1 queries' );
+		mcp_assert( count( $guest_ov_tree_capped->post_ids ) <= 8, '#561 scoped guest tree overflow fallback strictly obeys bounded scan cap' );
+
+		list( , $guest_ov_search_capped ) = $measure_scan( static fn() => mcp_call( 'search-workspace', array( 'limit' => 25 ) ) );
+		mcp_assert( 0 === $guest_ov_search_capped->unbounded_queries, '#561 scoped guest search overflow fallback executes zero -1 queries' );
+		// Search scans at most 8 documents + at most 8 databases on empty recovery (never the 100+ workspace rows).
+		mcp_assert( count( $guest_ov_search_capped->post_ids ) <= 16, '#561 scoped guest search overflow fallback strictly obeys bounded scan cap' );
+	} finally {
+		remove_filter( 'wp_mem_workspace_posts_batch_size', $cap_batch, 99 );
+		remove_filter( 'wp_mem_workspace_posts_max_batches', $cap_max, 99 );
+	}
+} finally {
+	update_user_option( 3, 'wp_mem_shared_pages', is_array( $sub_saved_shared ) ? $sub_saved_shared : array() );
+	update_user_option( $guest_id, 'wp_mem_shared_pages', is_array( $guest_saved_shared ) ? $guest_saved_shared : array() );
+}

@@ -1030,7 +1030,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		 * Collect non-trashed descendant pages of a page, stopping at nested explicit wiki homes.
 		 *
 		 * Walks top-down by post_parent__in in bounded batches under WordPress so moves never
-		 * perform an unbounded full-table scan (#561).
+		 * perform an unbounded full-table scan.
 		 *
 		 * @param int $root_id Starting page ID.
 		 * @return WP_Post[]
@@ -1674,7 +1674,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		}
 
 		/**
-		 * Collect bounded candidate member pages for a wiki index (#561).
+		 * Collect bounded candidate member pages for a wiki index.
 		 *
 		 * Walks top-down from $root_id using visibility-narrowed post_parent__in batches so
 		 * unrelated or unreadable pages across the site are never scanned. In Home view, also
@@ -1683,7 +1683,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		 * @param int  $root_id   Wiki root/home page ID.
 		 * @param int  $user_id   Viewer user ID (0 when logged out).
 		 * @param bool $inventory True for inventory views requiring a readable ancestor chain.
-		 * @return WP_Post[]
+		 * @return array<int, int|WP_Post>
 		 */
 		private static function collect_index_candidate_pages( $root_id, $user_id, $inventory ) {
 			$root_id  = absint( $root_id );
@@ -1702,8 +1702,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 					),
 					'no_found_rows'  => true,
 				);
-				$posts = get_posts( $fallback_args );
-				return is_array( $posts ) ? $posts : array();
+				return get_posts( $fallback_args );
 			}
 
 			$batch_size  = defined( 'WP_MEM_WORKSPACE_POSTS_BATCH_SIZE' ) ? (int) WP_MEM_WORKSPACE_POSTS_BATCH_SIZE : 250;
@@ -1775,50 +1774,32 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 
 			// Home view also inspects directly shared pages under its own bounded budget so
 			// neither a large handbook nor unrelated/stale shared grants can starve the other.
+			// When the shared-pages index exceeds the IN() cap, fall back to a bounded
+			// non-root page scan filtered by authoritative PHP access and ancestry checks.
 			if ( ! $inventory && $user_id > 0 && function_exists( 'wp_mem_workspace_user_shared_ids' ) ) {
 				$posts_table      = $GLOBALS['wpdb']->posts;
 				$shared_remaining = $total_budget;
 				$shared_frontier  = array();
-				$shared_ids       = array_values(
-					array_diff(
-						wp_mem_workspace_user_shared_ids( $user_id ),
-						array_keys( $collected ),
-						array( $root_id )
-					)
-				);
-				foreach ( array_chunk( $shared_ids, 100 ) as $id_chunk ) {
-					if ( $shared_remaining <= 0 ) {
-						break;
-					}
-					$shared_batch = wp_mem_workspace_posts(
-						array(
-							'post_type'              => 'page',
-							'post__in'               => $id_chunk,
-							'post_status'            => array( 'publish', 'private', 'draft', 'pending', 'future' ),
-							'orderby'                => array(
-								'menu_order' => 'ASC',
-								'title'      => 'ASC',
-								'ID'         => 'ASC',
-							),
-							'no_found_rows'          => true,
-							'update_post_term_cache' => false,
-						),
-						array(
-							'scope_for_user' => false,
-							'extra_where'    => " AND {$posts_table}.post_parent > 0",
-							'max_rows'       => $shared_remaining,
-						)
-					);
-					foreach ( $shared_batch as $candidate ) {
+				$shared_truncated = false;
+				$raw_shared_ids   = wp_mem_workspace_user_shared_ids( $user_id, null, $shared_truncated );
+
+				$consume_shared_candidates = static function ( $batch ) use ( $root_id, $user_id, &$shared_remaining, &$collected, &$visited_parents, &$shared_frontier ) {
+					foreach ( $batch as $candidate ) {
 						if ( ! $candidate instanceof WP_Post ) {
 							continue;
 						}
 						--$shared_remaining;
 						$cid = (int) $candidate->ID;
 						if ( $cid === $root_id || isset( $collected[ $cid ] ) ) {
+							if ( $shared_remaining <= 0 ) {
+								break;
+							}
 							continue;
 						}
 						if ( function_exists( 'wp_mem_tree_is_record' ) && wp_mem_tree_is_record( $cid ) ) {
+							if ( $shared_remaining <= 0 ) {
+								break;
+							}
 							continue;
 						}
 						if ( ! self::can_read_page( $candidate, $user_id ) || ! self::page_reaches_index_root( $candidate, $root_id ) ) {
@@ -1835,6 +1816,61 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 						if ( $shared_remaining <= 0 ) {
 							break;
 						}
+					}
+				};
+
+				if ( $shared_truncated ) {
+					$fallback_batch = wp_mem_workspace_posts(
+						array(
+							'post_type'              => 'page',
+							'post_status'            => array( 'publish', 'private', 'draft', 'pending', 'future' ),
+							'orderby'                => array(
+								'menu_order' => 'ASC',
+								'title'      => 'ASC',
+								'ID'         => 'ASC',
+							),
+							'no_found_rows'          => true,
+							'update_post_term_cache' => false,
+						),
+						array(
+							'scope_for_user' => false,
+							'extra_where'    => " AND {$posts_table}.post_parent > 0",
+							'max_rows'       => $shared_remaining,
+						)
+					);
+					$consume_shared_candidates( $fallback_batch );
+				} else {
+					$shared_ids = array_values(
+						array_diff(
+							$raw_shared_ids,
+							array_keys( $collected ),
+							array( $root_id )
+						)
+					);
+					foreach ( array_chunk( $shared_ids, 100 ) as $id_chunk ) {
+						if ( $shared_remaining <= 0 ) {
+							break;
+						}
+						$shared_batch = wp_mem_workspace_posts(
+							array(
+								'post_type'              => 'page',
+								'post__in'               => $id_chunk,
+								'post_status'            => array( 'publish', 'private', 'draft', 'pending', 'future' ),
+								'orderby'                => array(
+									'menu_order' => 'ASC',
+									'title'      => 'ASC',
+									'ID'         => 'ASC',
+								),
+								'no_found_rows'          => true,
+								'update_post_term_cache' => false,
+							),
+							array(
+								'scope_for_user' => false,
+								'extra_where'    => " AND {$posts_table}.post_parent > 0",
+								'max_rows'       => $shared_remaining,
+							)
+						);
+						$consume_shared_candidates( $shared_batch );
 					}
 				}
 				if ( ! empty( $shared_frontier ) && $shared_remaining > 0 ) {

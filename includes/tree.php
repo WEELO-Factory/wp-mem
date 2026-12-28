@@ -27,6 +27,9 @@ if ( ! defined( 'WP_MEM_WORKSPACE_POSTS_BATCH_SIZE' ) ) {
 if ( ! defined( 'WP_MEM_WORKSPACE_POSTS_MAX_BATCHES' ) ) {
 	define( 'WP_MEM_WORKSPACE_POSTS_MAX_BATCHES', 20 );
 }
+if ( ! defined( 'WP_MEM_WORKSPACE_SHARED_IDS_LIMIT' ) ) {
+	define( 'WP_MEM_WORKSPACE_SHARED_IDS_LIMIT', 500 );
+}
 
 if ( function_exists( 'add_action' ) ) {
 	add_action( 'rest_api_init', 'wp_mem_tree_register_routes' );
@@ -383,13 +386,18 @@ function wp_mem_tree_page_title( $post ) {
  *
  * Used strictly to narrow SQL candidate queries; callers still re-verify object
  * access with wp_mem_tree_can_read_page() / wp_mem_sharing_can() on every result.
+ * When more than $limit distinct positive IDs exist, sets $truncated to true so
+ * callers can fall back to the bounded candidate scan instead of emitting an
+ * incomplete SQL IN() clause.
  *
- * @param int $user_id WordPress user ID.
- * @param int $limit   Hard cap on IDs embedded in a SQL IN() clause.
+ * @param int      $user_id   WordPress user ID.
+ * @param int|null $limit     Hard cap on distinct positive IDs (defaults to WP_MEM_WORKSPACE_SHARED_IDS_LIMIT).
+ * @param bool     $truncated Optional output flag set to true when distinct positive IDs exceed $limit.
  * @return int[]
  */
-function wp_mem_workspace_user_shared_ids( $user_id, $limit = 5000 ) {
-	$user_id = (int) $user_id;
+function wp_mem_workspace_user_shared_ids( $user_id, $limit = null, &$truncated = false ) {
+	$truncated = false;
+	$user_id   = (int) $user_id;
 	if ( $user_id <= 0 || ! function_exists( 'get_user_option' ) ) {
 		return array();
 	}
@@ -399,19 +407,27 @@ function wp_mem_workspace_user_shared_ids( $user_id, $limit = 5000 ) {
 		return array();
 	}
 
-	$limit = max( 1, (int) $limit );
-	$ids   = array();
-	$seen  = array();
+	$resolved_limit = null !== $limit
+		? (int) $limit
+		: ( defined( 'WP_MEM_WORKSPACE_SHARED_IDS_LIMIT' ) ? (int) WP_MEM_WORKSPACE_SHARED_IDS_LIMIT : 500 );
+	if ( null === $limit && function_exists( 'apply_filters' ) ) {
+		$resolved_limit = (int) apply_filters( 'wp_mem_workspace_shared_ids_limit', $resolved_limit, $user_id );
+	}
+	$resolved_limit = max( 1, $resolved_limit );
+
+	$ids  = array();
+	$seen = array();
 	foreach ( $raw as $value ) {
 		$id = (int) $value;
 		if ( $id <= 0 || isset( $seen[ $id ] ) ) {
 			continue;
 		}
-		$seen[ $id ] = true;
-		$ids[]       = $id;
-		if ( count( $ids ) >= $limit ) {
+		if ( count( $ids ) >= $resolved_limit ) {
+			$truncated = true;
 			break;
 		}
+		$seen[ $id ] = true;
+		$ids[]       = $id;
 	}
 
 	return $ids;
@@ -422,12 +438,13 @@ function wp_mem_workspace_user_shared_ids( $user_id, $limit = 5000 ) {
  * a viewer could potentially read (public, internal, authored, or explicitly shared).
  *
  * Returns an empty string for privileged editors/administrators who may read all
- * non-public statuses across the requested post types, or when post types are outside
- * the known workspace set. PHP callers still enforce full per-object authorization.
+ * non-public statuses across the requested post types, when the shared-pages index
+ * exceeds the SQL IN() cap (falling back to the bounded scan plus authoritative PHP
+ * per-object checks), or when post types are outside the known workspace set.
  *
- * @param int                         $user_id    Viewer user ID (0 for logged-out).
- * @param string|string[]             $post_types Requested post type(s).
- * @param array<string, string>|null  $tables     Optional table names ('posts', 'postmeta') for tests.
+ * @param int                        $user_id    Viewer user ID (0 for logged-out).
+ * @param mixed                      $post_types Requested post type(s).
+ * @param array<string, string>|null $tables     Optional table names ('posts', 'postmeta') for tests.
  * @return string SQL fragment beginning with ' AND (...)' or empty string.
  */
 function wp_mem_workspace_posts_visibility_where( $user_id, $post_types, $tables = null ) {
@@ -470,8 +487,12 @@ function wp_mem_workspace_posts_visibility_where( $user_id, $post_types, $tables
 
 	$is_scoped_guest = function_exists( 'wp_mem_guest_is_scoped_guest' ) && wp_mem_guest_is_scoped_guest( $user_id );
 	if ( $is_scoped_guest ) {
-		$shared_ids = wp_mem_workspace_user_shared_ids( $user_id );
-		$clauses    = array( "{$posts_table}.post_author = {$user_id}" );
+		$shared_truncated = false;
+		$shared_ids       = wp_mem_workspace_user_shared_ids( $user_id, null, $shared_truncated );
+		if ( $shared_truncated ) {
+			return '';
+		}
+		$clauses = array( "{$posts_table}.post_author = {$user_id}" );
 		if ( ! empty( $shared_ids ) ) {
 			$id_list   = implode( ',', $shared_ids );
 			$clauses[] = "{$posts_table}.ID IN ({$id_list})";
@@ -506,7 +527,11 @@ function wp_mem_workspace_posts_visibility_where( $user_id, $post_types, $tables
 		return '';
 	}
 
-	$shared_ids     = wp_mem_workspace_user_shared_ids( $user_id );
+	$shared_truncated = false;
+	$shared_ids       = wp_mem_workspace_user_shared_ids( $user_id, null, $shared_truncated );
+	if ( $shared_truncated ) {
+		return '';
+	}
 	$id_list        = ! empty( $shared_ids ) ? implode( ',', $shared_ids ) : '';
 	$is_blog_member = ! function_exists( 'is_user_member_of_blog' ) || is_user_member_of_blog( $user_id );
 	$internal_sql   = "EXISTS (SELECT 1 FROM {$postmeta_table} wp_mem_aud WHERE wp_mem_aud.post_id = {$posts_table}.ID AND wp_mem_aud.meta_key = '_wp_mem_audience' AND wp_mem_aud.meta_value = 'internal')";
@@ -576,7 +601,7 @@ function wp_mem_workspace_posts_visibility_where( $user_id, $post_types, $tables
  *
  * @param array<string, mixed> $args        get_posts() arguments.
  * @param string               $extra_where Optional SQL WHERE fragment.
- * @return mixed
+ * @return array<int, int|WP_Post>
  */
 function wp_mem_workspace_posts_fetch_batch( array $args, $extra_where = '' ) {
 	if ( '' === $extra_where || ! function_exists( 'add_filter' ) || ! function_exists( 'remove_filter' ) ) {
@@ -603,11 +628,11 @@ function wp_mem_workspace_posts_fetch_batch( array $args, $extra_where = '' ) {
 
 /**
  * Iterate workspace posts in bounded, deterministic batches, narrowing SQL to
- * candidates a low-privilege user may read before PHP re-verifies each object (#561).
+ * candidates a low-privilege user may read before PHP re-verifies each object.
  *
  * @param array<string, mixed> $args    get_posts() arguments.
  * @param array<string, mixed> $options Optional scan controls (batch_size, max_batches, max_rows, user_id, scope_for_user, extra_where, state).
- * @return Generator<int, WP_Post>
+ * @return Generator<int, int|WP_Post>
  */
 function wp_mem_workspace_posts( $args, $options = array() ) {
 	$default_batch_size  = defined( 'WP_MEM_WORKSPACE_POSTS_BATCH_SIZE' ) ? (int) WP_MEM_WORKSPACE_POSTS_BATCH_SIZE : 250;

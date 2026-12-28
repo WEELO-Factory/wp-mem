@@ -800,14 +800,14 @@ function wp_mem_commands_format_dates( $gmt_datetime, $local_dt ) {
 }
 
 /**
- * Iterate approved comments in bounded batches before applying per-page and discussion permissions (#561).
+ * Iterate approved comments in bounded batches before applying per-page and discussion permissions.
  *
  * When $extra_args['post__in'] is supplied, scopes the SQL query to those document IDs
  * (and skips querying altogether when explicitly empty).
  *
  * @param array<string, mixed> $extra_args Additional WP_Comment_Query arguments (e.g. post__in).
  * @param array<string, mixed> $options    Optional scan controls (batch_size, max_batches, state).
- * @return Generator<int, WP_Comment>
+ * @return Generator<int, int|WP_Comment>
  */
 function wp_mem_commands_search_comments( array $extra_args = array(), array $options = array() ) {
 	$default_batch_size  = defined( 'WP_MEM_SEARCH_COMMENTS_BATCH_SIZE' ) ? (int) WP_MEM_SEARCH_COMMENTS_BATCH_SIZE : 250;
@@ -1240,7 +1240,7 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ) {
 	$include_comments         = ( 'all' === $type || 'comment' === $type );
 	$collect_comment_results  = $include_comments && ( '' !== $query || 'comment' === $type || $author > 0 || '' !== $from || '' !== $to );
 
-	// Always scan readable workspace document types within the bounded scan cap so authorized authors remain discoverable across type filters (#36, #561).
+	// Always scan readable workspace document types within the bounded scan cap so authorized authors remain discoverable across type filters (#36).
 	$post_scan_state = new stdClass();
 	$page_query      = wp_mem_workspace_posts(
 		array(
@@ -1401,7 +1401,7 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ) {
 	}
 
 	// Scan approved comments on readable pages so comment-only authors stay discoverable
-	// on initial search and across type switches, while never leaking restricted notes/pages (#36, #561).
+	// on initial search and across type switches, while never leaking restricted notes/pages (#36).
 	$comment_scan_args = array();
 	$skip_comments     = false;
 	if ( empty( $post_scan_state->truncated ) ) {

@@ -104,6 +104,91 @@ test('#561 wp_mem_workspace_posts_visibility_where narrows SQL by role, guest sc
 	assert.equal(result.customFilter, '');
 });
 
+test('#561 wp_mem_workspace_user_shared_ids exact limit boundary keeps SQL IN() and overflow (>limit and >5,000) falls back cleanly', () => {
+	const result = runPhp(
+		`
+		define('ABSPATH', dirname($argv[1]) . '/');
+		class WP_Post { public $ID; public $post_type = 'page'; public $post_status = 'publish'; public $post_author = 1; }
+		$GLOBALS['test_caps'] = [
+			3 => ['read' => true],
+			4 => ['read' => true],
+		];
+		$GLOBALS['test_guests'] = [4 => true];
+		$GLOBALS['test_shared'] = [];
+		function user_can($uid, $cap) { return !empty($GLOBALS['test_caps'][(int)$uid][$cap]); }
+		function wp_mem_guest_is_scoped_guest($uid) { return !empty($GLOBALS['test_guests'][(int)$uid]); }
+		function get_user_option($key, $uid) { return $key === 'wp_mem_shared_pages' ? ($GLOBALS['test_shared'][(int)$uid] ?? []) : false; }
+		function is_user_member_of_blog($uid) { return true; }
+		function apply_filters($tag, $value) { return $value; }
+
+		require $argv[1];
+		$tables = ['posts' => 'wp_posts', 'postmeta' => 'wp_postmeta'];
+		$limit = WP_MEM_WORKSPACE_SHARED_IDS_LIMIT;
+
+		// Exact limit distinct positive IDs mixed with duplicates and non-positive values must NOT truncate.
+		$exact = array_merge([0, -9, 'bad'], range(10001, 10000 + $limit), [10001, 10000 + $limit, 0]);
+		$GLOBALS['test_shared'][3] = $exact;
+		$GLOBALS['test_shared'][4] = $exact;
+
+		$truncExactSub = true;
+		$idsExactSub = wp_mem_workspace_user_shared_ids(3, null, $truncExactSub);
+		$whereExactSub = wp_mem_workspace_posts_visibility_where(3, ['page', 'wp_mem_record'], $tables);
+		$whereExactGuest = wp_mem_workspace_posts_visibility_where(4, ['page', 'wp_mem_record'], $tables);
+
+		// limit + 1 distinct positive IDs must flag truncation and fall back to ''.
+		$overOne = array_merge($exact, [999999]);
+		$GLOBALS['test_shared'][3] = $overOne;
+		$GLOBALS['test_shared'][4] = $overOne;
+
+		$truncOverOneSub = false;
+		$idsOverOneSub = wp_mem_workspace_user_shared_ids(3, null, $truncOverOneSub);
+		$whereOverOneSub = wp_mem_workspace_posts_visibility_where(3, ['page', 'wp_mem_record'], $tables);
+		$whereOverOneGuest = wp_mem_workspace_posts_visibility_where(4, ['page', 'wp_mem_record'], $tables);
+
+		// > 5,000 distinct positive IDs must also flag truncation and fall back cleanly.
+		$overFiveK = array_merge(range(20001, 25000), [888888]);
+		$GLOBALS['test_shared'][3] = $overFiveK;
+		$GLOBALS['test_shared'][4] = $overFiveK;
+
+		$truncOver5k = false;
+		wp_mem_workspace_user_shared_ids(3, null, $truncOver5k);
+		$whereOver5kSub = wp_mem_workspace_posts_visibility_where(3, ['page', 'wp_mem_record'], $tables);
+		$whereOver5kGuest = wp_mem_workspace_posts_visibility_where(4, ['page', 'wp_mem_record'], $tables);
+
+		echo json_encode([
+			'limit' => $limit,
+			'exactCount' => count($idsExactSub),
+			'truncExactSub' => $truncExactSub,
+			'exactSubHasIn' => str_contains($whereExactSub, 'wp_posts.ID IN (10001,') && str_contains($whereExactSub, ',' . (10000 + $limit) . ')'),
+			'exactGuestHasIn' => str_contains($whereExactGuest, 'wp_posts.ID IN (10001,') && str_contains($whereExactGuest, ',' . (10000 + $limit) . ')'),
+			'overOneCount' => count($idsOverOneSub),
+			'truncOverOneSub' => $truncOverOneSub,
+			'whereOverOneSub' => $whereOverOneSub,
+			'whereOverOneGuest' => $whereOverOneGuest,
+			'truncOver5k' => $truncOver5k,
+			'whereOver5kSub' => $whereOver5kSub,
+			'whereOver5kGuest' => $whereOver5kGuest,
+		], JSON_THROW_ON_ERROR);
+		`,
+		[treePhp]
+	);
+
+	assert.equal(result.limit, 500);
+	assert.equal(result.exactCount, 500);
+	assert.equal(result.truncExactSub, false);
+	assert.equal(result.exactSubHasIn, true);
+	assert.equal(result.exactGuestHasIn, true);
+
+	assert.equal(result.overOneCount, 500);
+	assert.equal(result.truncOverOneSub, true);
+	assert.equal(result.whereOverOneSub, '');
+	assert.equal(result.whereOverOneGuest, '');
+
+	assert.equal(result.truncOver5k, true);
+	assert.equal(result.whereOver5kSub, '');
+	assert.equal(result.whereOver5kGuest, '');
+});
+
 test('#561 wp_mem_workspace_posts caps batches and max_rows with constant page size and removes posts_where on early break', () => {
 	const result = runPhp(
 		`
