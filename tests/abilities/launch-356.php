@@ -799,29 +799,24 @@ add_filter( 'wp_mem_roles_owner_lock_wait_ms', $short_wait );
 try {
 	mcp_denied( 'change-member-role', array( 'userId' => 2, 'role' => 'editor' ), 409 );
 
-	// Non-owner role changes and new user creation must NOT block on or be silently dropped by a busy owner lock.
+	// Non-owner profile saves also acquire the owner lock and surface an explicit validation error
+	// instead of silently succeeding with a discarded role write when the lock is busy.
+	do_action( 'edit_user_profile_update', 3 );
+	$busy_profile_errors = new WP_Error();
+	$busy_profile_user   = (object) array( 'ID' => 3, 'role' => 'editor' );
+	do_action_ref_array( 'user_profile_update_errors', array( &$busy_profile_errors, true, &$busy_profile_user ) );
+	mcp_assert( in_array( 'wp_mem_role_change_busy', $busy_profile_errors->get_error_codes(), true ), 'Non-owner profile update surfaces wp_mem_role_change_busy when owner lock is contended' );
+
+	// Direct unserialized capability writes also fail closed while the owner lock is busy so a
+	// stale non-owner write cannot race a concurrent promotion + demotion and leave zero owners.
 	( new WP_User( 3 ) )->set_role( 'author' );
 	$reader_under_busy = wp_mem_roles_refresh_user( 3 );
-	mcp_assert( $reader_under_busy instanceof WP_User && array( 'author' ) === array_values( (array) $reader_under_busy->roles ), 'Non-owner set_role() succeeds while owner lock is busy' );
-	( new WP_User( 3 ) )->set_role( 'subscriber' );
-
-	$new_sub_id = wp_insert_user(
-		array(
-			'user_login'   => 'sub_during_busy_553',
-			'display_name' => 'Sub During Busy 553',
-			'user_email'   => 'sub_during_busy_553@example.test',
-			'user_pass'    => 'Pass123456!',
-			'role'         => 'subscriber',
-		)
-	);
-	mcp_assert( is_int( $new_sub_id ) && $new_sub_id > 0, 'New non-owner user creation succeeds while owner lock is busy' );
-	$new_sub_user = wp_mem_roles_refresh_user( $new_sub_id );
-	mcp_assert( $new_sub_user instanceof WP_User && array( 'subscriber' ) === array_values( (array) $new_sub_user->roles ), 'New non-owner user keeps subscriber role while owner lock is busy' );
+	mcp_assert( $reader_under_busy instanceof WP_User && array( 'subscriber' ) === array_values( (array) $reader_under_busy->roles ), 'Direct set_role() fails closed while owner lock is contended' );
 } finally {
 	remove_filter( 'wp_mem_roles_owner_lock_wait_ms', $short_wait );
 	$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s", $lock_opt ) );
 }
-mcp_assert( array( 1, 2 ) === wp_mem_roles_site_owner_ids( null, true ), 'Contended active lock fails closed for owner changes without modifying owner roles' );
+mcp_assert( array( 1, 2 ) === wp_mem_roles_site_owner_ids( null, true ), 'Contended active lock fails closed without modifying roles' );
 
 // Expired lock lease is atomically taken over via CAS so valid demotion succeeds.
 $wpdb->query(
