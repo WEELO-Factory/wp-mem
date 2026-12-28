@@ -1093,19 +1093,7 @@ parameters:
 			path: includes/login.php
 
 		-
-			message: '#^Call to function is_array\(\) with array\{path\: non\-empty\-string, url\: non\-empty\-string, subdir\: string, basedir\: non\-empty\-string, baseurl\: non\-empty\-string, error\: non\-empty\-string\|false\} will always evaluate to true\.$#'
-			identifier: function.alreadyNarrowedType
-			count: 1
-			path: includes/media.php
-
-		-
 			message: '#^Call to function is_array\(\) with array\{width\?\: int\<1, max\>, height\?\: int\<1, max\>, file\?\: non\-empty\-string, filesize\?\: int\<0, max\>, original_image\?\: non\-empty\-string, source_image\?\: non\-empty\-string, sizes\: array\<non\-empty\-string, array\{file\: non\-empty\-string, width\: int\<1, max\>, height\: int\<1, max\>, mime\-type\: non\-empty\-string, filesize\?\: int\<0, max\>, \.\.\.\}\>, image_meta\?\: array\{aperture\: int\|numeric\-string, credit\: string, camera\: string, caption\: string, created_timestamp\: int\|numeric\-string, copyright\: string, focal_length\: int\|numeric\-string, iso\: int\|numeric\-string, \.\.\.\}, \.\.\.\} will always evaluate to true\.$#'
-			identifier: function.alreadyNarrowedType
-			count: 1
-			path: includes/media.php
-
-		-
-			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
 			identifier: function.alreadyNarrowedType
 			count: 1
 			path: includes/media.php
@@ -1137,7 +1125,7 @@ parameters:
 		-
 			message: '#^Right side of && is always true\.$#'
 			identifier: booleanAnd.rightAlwaysTrue
-			count: 3
+			count: 1
 			path: includes/media.php
 
 		-
@@ -1307,6 +1295,24 @@ parameters:
 			identifier: notIdentical.alwaysTrue
 			count: 1
 			path: includes/roles.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\{path\: non\-empty\-string, url\: non\-empty\-string, subdir\: string, basedir\: non\-empty\-string, baseurl\: non\-empty\-string, error\: non\-empty\-string\|false\} will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 2
+			path: includes/shared.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/shared.php
+
+		-
+			message: '#^Right side of && is always true\.$#'
+			identifier: booleanAnd.rightAlwaysTrue
+			count: 2
+			path: includes/shared.php
 
 		-
 			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
