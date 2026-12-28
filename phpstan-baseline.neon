@@ -511,9 +511,15 @@ parameters:
 			path: includes/databases.php
 
 		-
+			message: '#^Call to function is_array\(\) with array\<int, WP_Post\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/document.php
+
+		-
 			message: '#^Instanceof between WP_Post and WP_Post will always evaluate to true\.$#'
 			identifier: instanceof.alwaysTrue
-			count: 1
+			count: 3
 			path: includes/document.php
 
 		-
