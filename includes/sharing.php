@@ -4565,8 +4565,10 @@ function wp_mem_sharing_rest_mentions( WP_REST_Request $request ) {
 		$scope = 'comment';
 	}
 
-	$required_level = ( 'note' === $scope ) ? 'edit' : 'read';
-	if ( $page_id <= 0 || ! wp_mem_sharing_can( $page_id, $required_level, $user_id ) ) {
+	$caller_allowed = function_exists( 'wp_mem_mentions_can_suggest' )
+		? ( $page_id > 0 && wp_mem_mentions_can_suggest( $page_id, $scope, $user_id ) )
+		: ( $page_id > 0 && null !== wp_mem_sharing_get_valid_page( $page_id ) && wp_mem_sharing_can( $page_id, ( 'comment' === $scope ? 'comment' : 'edit' ), $user_id ) );
+	if ( ! $caller_allowed ) {
 		return wp_mem_sharing_forbidden();
 	}
 
@@ -4576,36 +4578,54 @@ function wp_mem_sharing_rest_mentions( WP_REST_Request $request ) {
 	$q          = trim( sanitize_text_field( $raw_no_at ) );
 	$q_lower    = strtolower( $q );
 
-	// 1. People eligible for this discussion scope (editors only for private notes, readable collaborators otherwise).
-	$people = array();
-	$users  = get_users(
-		array(
-			'number'  => 40,
-			'orderby' => 'display_name',
-			'order'   => 'ASC',
-		)
-	);
-	foreach ( $users as $u ) {
-		if ( ! ( $u instanceof WP_User ) ) {
-			continue;
+	// 1. People eligible for this discussion scope (self-only for scoped guests, editors for private notes, readable collaborators otherwise).
+	$people          = array();
+	$is_scoped_guest = function_exists( 'wp_mem_guest_is_scoped_guest' ) && wp_mem_guest_is_scoped_guest( $user_id );
+	if ( $is_scoped_guest ) {
+		$self_person = function_exists( 'wp_mem_mentions_self_only_person' )
+			? wp_mem_mentions_self_only_person( $user_id, $q )
+			: null;
+		if ( null !== $self_person ) {
+			$people[] = array(
+				'type'   => 'person',
+				'id'     => $self_person['id'],
+				'label'  => $self_person['label'],
+				'handle' => $self_person['handle'],
+			);
 		}
-		if ( $page_id > 0 && ! wp_mem_sharing_can( $page_id, $required_level, $u->ID ) ) {
-			continue;
-		}
-		$label    = function_exists( 'wp_mem_mentions_safe_user_label' ) ? wp_mem_mentions_safe_user_label( $u ) : $u->display_name;
-		$handle   = function_exists( 'wp_mem_mentions_safe_user_handle' ) ? wp_mem_mentions_safe_user_handle( $u ) : $u->user_nicename;
-		$haystack = strtolower( $label . ' ' . $handle );
-		if ( '' !== $q_lower && false === strpos( $haystack, $q_lower ) ) {
-			continue;
-		}
-		$people[] = array(
-			'type'   => 'person',
-			'id'     => (int) $u->ID,
-			'label'  => $label,
-			'handle' => $handle,
+	} else {
+		$candidate_level = function_exists( 'wp_mem_mentions_required_candidate_level' )
+			? wp_mem_mentions_required_candidate_level( $scope )
+			: ( ( 'note' === $scope ) ? 'edit' : 'read' );
+		$users           = get_users(
+			array(
+				'number'  => 40,
+				'orderby' => 'display_name',
+				'order'   => 'ASC',
+			)
 		);
-		if ( count( $people ) >= 8 ) {
-			break;
+		foreach ( $users as $u ) {
+			if ( ! ( $u instanceof WP_User ) ) {
+				continue;
+			}
+			if ( $page_id > 0 && ! wp_mem_sharing_can( $page_id, $candidate_level, $u->ID ) ) {
+				continue;
+			}
+			$label    = function_exists( 'wp_mem_mentions_safe_user_label' ) ? wp_mem_mentions_safe_user_label( $u ) : $u->display_name;
+			$handle   = function_exists( 'wp_mem_mentions_safe_user_handle' ) ? wp_mem_mentions_safe_user_handle( $u ) : $u->user_nicename;
+			$haystack = strtolower( $label . ' ' . $handle );
+			if ( '' !== $q_lower && false === strpos( $haystack, $q_lower ) ) {
+				continue;
+			}
+			$people[] = array(
+				'type'   => 'person',
+				'id'     => (int) $u->ID,
+				'label'  => $label,
+				'handle' => $handle,
+			);
+			if ( count( $people ) >= 8 ) {
+				break;
+			}
 		}
 	}
 
