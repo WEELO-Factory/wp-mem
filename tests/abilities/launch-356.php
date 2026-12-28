@@ -799,13 +799,20 @@ add_filter( 'wp_mem_roles_owner_lock_wait_ms', $short_wait );
 try {
 	mcp_denied( 'change-member-role', array( 'userId' => 2, 'role' => 'editor' ), 409 );
 
-	// Non-owner profile saves also acquire the owner lock and surface an explicit validation error
+	// Unchanged-role profile saves (e.g. email/password/display-name edits) are not rejected when the lock is busy.
+	do_action( 'edit_user_profile_update', 3 );
+	$unchanged_profile_errors = new WP_Error();
+	$unchanged_profile_user   = (object) array( 'ID' => 3, 'role' => 'subscriber' );
+	do_action_ref_array( 'user_profile_update_errors', array( &$unchanged_profile_errors, true, &$unchanged_profile_user ) );
+	mcp_assert( ! $unchanged_profile_errors->has_errors(), 'Profile save with unchanged role succeeds even while owner lock is contended' );
+
+	// Role-changing non-owner profile saves acquire the owner lock and surface an explicit validation error
 	// instead of silently succeeding with a discarded role write when the lock is busy.
 	do_action( 'edit_user_profile_update', 3 );
 	$busy_profile_errors = new WP_Error();
 	$busy_profile_user   = (object) array( 'ID' => 3, 'role' => 'editor' );
 	do_action_ref_array( 'user_profile_update_errors', array( &$busy_profile_errors, true, &$busy_profile_user ) );
-	mcp_assert( in_array( 'wp_mem_role_change_busy', $busy_profile_errors->get_error_codes(), true ), 'Non-owner profile update surfaces wp_mem_role_change_busy when owner lock is contended' );
+	mcp_assert( in_array( 'wp_mem_role_change_busy', $busy_profile_errors->get_error_codes(), true ), 'Role-changing non-owner profile update surfaces wp_mem_role_change_busy when owner lock is contended' );
 
 	// Direct unserialized capability writes also fail closed while the owner lock is busy so a
 	// stale non-owner write cannot race a concurrent promotion + demotion and leave zero owners.

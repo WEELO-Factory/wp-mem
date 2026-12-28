@@ -1474,20 +1474,29 @@ function wp_mem_roles_protect_last_owner_profile( $errors, bool $update, $user )
 
 	$target_id = (int) $user->ID;
 	$site_id   = (int) get_current_blog_id();
-	$state     = &wp_mem_roles_lock_state();
-	$busy      = $state['profile_locks'][ $target_id ]['busy'] ?? null;
+	$existing  = wp_mem_roles_refresh_user( $target_id, $site_id );
+	$next_role = (string) $user->role;
+
+	// WordPress user-edit.php submits the current role even when only email, password, or
+	// display name changed; WP_User::set_role() is a no-op when the single role is unchanged.
+	if ( $existing instanceof WP_User && 1 === count( (array) $existing->roles ) && current( $existing->roles ) === $next_role ) {
+		wp_mem_roles_profile_lock_end( $target_id );
+		return;
+	}
+
+	$state = &wp_mem_roles_lock_state();
+	$busy  = $state['profile_locks'][ $target_id ]['busy'] ?? null;
 	if ( $busy instanceof WP_Error ) {
 		$errors->add( $busy->get_error_code(), $busy->get_error_message() );
 		return;
 	}
 
-	$existing = wp_mem_roles_refresh_user( $target_id, $site_id );
 	if ( ! ( $existing instanceof WP_User ) || ! wp_mem_roles_is_site_member( $target_id, $site_id ) || ! wp_mem_roles_is_effective_owner( $existing ) ) {
 		return;
 	}
 
 	$all_roles  = wp_mem_roles_all_role_definitions();
-	$next_roles = '' !== (string) $user->role ? array( (string) $user->role ) : array();
+	$next_roles = '' !== $next_role ? array( $next_role ) : array();
 	$next_caps  = wp_mem_roles_resolve_effective_caps(
 		$next_roles,
 		$all_roles,
