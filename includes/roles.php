@@ -1479,8 +1479,9 @@ function wp_mem_roles_protect_last_owner_profile( $errors, bool $update, $user )
 
 	// WordPress user-edit.php submits the current role even when only email, password, or
 	// display name changed; WP_User::set_role() is a no-op when the single role is unchanged.
+	// Keep any acquired profile lock until profile_update (or error release) so a concurrent
+	// role change cannot interleave before wp_update_user() finishes.
 	if ( $existing instanceof WP_User && 1 === count( (array) $existing->roles ) && current( $existing->roles ) === $next_role ) {
-		wp_mem_roles_profile_lock_end( $target_id );
 		return;
 	}
 
