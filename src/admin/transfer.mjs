@@ -4,6 +4,10 @@
  * Pure exports are Node-safe (no top-level DOM/window reads).
  */
 
+import { isSafeUrl } from '../shared/url.mjs';
+
+export { triggerFileDownload } from './download.mjs';
+
 export const MAX_TEXT_BYTES = 2 * 1024 * 1024;
 export const MAX_ZIP_BYTES = 20 * 1024 * 1024;
 export const CSV_FIELD_TYPES = ['text', 'number', 'date', 'boolean'];
@@ -463,14 +467,14 @@ export function sanitizePreviewFragment(html) {
 			const clean = document.createElement(tag.toLowerCase());
 			if (tag === 'A') {
 				const href = (child.getAttribute('href') || '').trim();
-				if (/^(https?:|mailto:|\/|#)/i.test(href)) {
+				if (isSafeUrl(href, { allowEmpty: false, allowTel: false })) {
 					clean.setAttribute('href', href);
 					clean.setAttribute('rel', 'noopener noreferrer');
 					clean.setAttribute('target', '_blank');
 				}
 			} else if (tag === 'IMG') {
 				const src = (child.getAttribute('src') || '').trim();
-				if (/^(https?:|\/)/i.test(src)) {
+				if (isSafeUrl(src, { allowEmpty: false, allowTel: false })) {
 					clean.setAttribute('src', src);
 				}
 				clean.setAttribute('alt', child.getAttribute('alt') || '');
@@ -491,17 +495,4 @@ export function sanitizePreviewFragment(html) {
 		frag.appendChild(walk(wrapper));
 	}
 	return frag;
-}
-
-export function triggerFileDownload(filename, mimeType, content) {
-	const blob = new Blob([content], { type: mimeType || 'text/plain; charset=utf-8' });
-	const url = URL.createObjectURL(blob);
-	const link = document.createElement('a');
-	link.href = url;
-	link.download = filename;
-	link.style.display = 'none';
-	document.body.appendChild(link);
-	link.click();
-	link.remove();
-	setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

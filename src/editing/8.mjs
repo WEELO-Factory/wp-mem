@@ -77,7 +77,7 @@ function matchMarkdownTransform(block) {
  * Transform a paragraph block when its leading text matches a Markdown block
  * shortcut followed by a space, recording the prior block state for undo.
  */
-export function applyMarkdownShortcut({ blocks = [], activeBlockId, history = [] } = {}) {
+export function applyMarkdownShortcut({ blocks = [], activeBlockId, history = [] } = /** @type {any} */ ({})) {
     const nextBlocks = structuredClone(blocks);
     const nextHistory = structuredClone(history);
     const activeIndex = nextBlocks.findIndex((block) => block.id === activeBlockId);
@@ -116,7 +116,7 @@ export function applyMarkdownShortcut({ blocks = [], activeBlockId, history = []
 /**
  * Revert the most recent Markdown block transformation recorded in history.
  */
-export function undoLastTransform({ blocks = [], history = [] } = {}) {
+export function undoLastTransform({ blocks = [], history = [] } = /** @type {any} */ ({})) {
     const nextBlocks = structuredClone(blocks);
     const nextHistory = structuredClone(history);
 

@@ -50,13 +50,13 @@ function matchesFilters(item, filters) {
 /**
  * Extend workspace search with author, date range, and content-type facet filters.
  *
- * @param {object} input
- * @param {string} input.viewerId
+ * @param {object} [input]
+ * @param {string} [input.viewerId]
  * @param {string} [input.query]
  * @param {{authorId?: string|null, dateRange?: {from?: string|null, to?: string|null}|null, types?: string[]}} [input.filters]
- * @param {Array<object>} [input.items]
+ * @param {Array<Record<string, any>>} [input.items]
  */
-export function searchWorkspace({ viewerId, query = '', filters = null, items = [] } = {}) {
+export function searchWorkspace({ viewerId, query = '', filters = null, items = [] } = /** @type {any} */ ({})) {
     const filteredItems = Array.isArray(items)
         ? items.filter((item) => Boolean(item) && matchesFilters(item, filters))
         : [];

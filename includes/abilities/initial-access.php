@@ -1,6 +1,6 @@
 <?php
 /**
- * WordPress Abilities API operations for predictable initial access on new pages (#354).
+ * WordPress Abilities API operations for predictable initial access on new pages.
  *
  * Loaded solely during wp_abilities_api_init by includes/abilities.php.
  *
@@ -190,7 +190,7 @@ function wp_mem_mcp_initial_access_can_preview( array $input ) {
 	return true;
 }
 
-// 1. Inspect a parent page's configured initial-access policy and effective preview.
+// Inspect a parent page's configured initial-access policy and effective preview.
 wp_mem_mcp_register(
 	'get-initial-access-policy',
 	array( 354 ),
@@ -206,7 +206,7 @@ wp_mem_mcp_register(
 	wp_mem_mcp_initial_access_page_output_schema()
 );
 
-// 2. Set or update a parent page's initial-access policy for future child pages.
+// Set or update a parent page's initial-access policy for future child pages.
 wp_mem_mcp_register(
 	'set-initial-access-policy',
 	array( 354 ),
@@ -253,7 +253,7 @@ wp_mem_mcp_register(
 	wp_mem_mcp_initial_access_page_output_schema()
 );
 
-// 3. Clear a parent page's initial-access policy.
+// Clear a parent page's initial-access policy.
 wp_mem_mcp_register(
 	'clear-initial-access-policy',
 	array( 354 ),
@@ -269,7 +269,7 @@ wp_mem_mcp_register(
 	wp_mem_mcp_initial_access_page_output_schema()
 );
 
-// 4. Preview effective initial access before creating a new page at a target location.
+// Preview effective initial access before creating a new page at a target location.
 wp_mem_mcp_register(
 	'preview-initial-access',
 	array( 354 ),

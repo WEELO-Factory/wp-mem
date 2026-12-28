@@ -15,7 +15,7 @@ function compareSiblingPages(a, b) {
     return String(a.id).localeCompare(String(b.id));
 }
 
-export function buildPageTree({ pages, viewer } = {}) {
+export function buildPageTree({ pages, viewer } = /** @type {any} */ ({})) {
     const pageList = Array.isArray(pages) ? pages : [];
 
     const activePages = pageList.filter((page) => {

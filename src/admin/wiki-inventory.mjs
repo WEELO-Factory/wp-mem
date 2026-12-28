@@ -1,5 +1,5 @@
 /**
- * Pure state, query, and formatting helpers for wiki All pages and Pages I own views (#497).
+ * Pure state, query, and formatting helpers for wiki All pages and Pages I own views.
  * Safe to import in Node unit tests without a DOM.
  */
 
@@ -373,7 +373,7 @@ export function nextWikiInventoryState(currentRaw, incoming = {}) {
 
 /**
  * Reconcile client wikiState.page against the server-clamped pagination.page so
- * DataViews and persisted back-navigation history never retain a stale page number (#497).
+ * DataViews and persisted back-navigation history never retain a stale page number.
  *
  * @param {WikiViewState} state
  * @param {Record<string, any> | null | undefined} data
@@ -489,7 +489,7 @@ export function wikiOwnerChoices(index) {
 }
 
 /**
- * Consume readable wiki homes from the shared get_readable_homes() interface (#492).
+ * Consume readable wiki homes from the shared get_readable_homes() interface.
  *
  * @param {Record<string, any> | null | undefined} index
  * @returns {Array<{ id: number, title: string }>}

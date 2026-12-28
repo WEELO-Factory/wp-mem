@@ -1,6 +1,6 @@
 <?php
 /**
- * Workspace-wide guest access inventory and scoped/bulk revocation (#358).
+ * Workspace-wide guest access inventory and scoped/bulk revocation.
  *
  * Reads and updates the existing per-page sharing meta (`_wp_mem_sharing_grants`,
  * `_wp_mem_sharing_invites`, `wp_mem_sharing_invite_index`, and user option
@@ -120,7 +120,7 @@ function wp_mem_guests_default_title( $post_type, $translate = false ) {
 }
 
 /**
- * Allowed workspace object post types across review, removal, and verification (#358).
+ * Allowed workspace object post types across review, removal, and verification.
  *
  * Includes all supported shareable types: pages, posts, database records, and databases.
  *

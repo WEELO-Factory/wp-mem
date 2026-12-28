@@ -84,6 +84,9 @@ const destinations = {
     roles: Roles,
 };
 
+/**
+ * @param {{ item: any, recent?: any, emptyDraft?: any }} props
+ */
 function PageRowLabel({ item, recent, emptyDraft }) {
     const { title, suffix } = pageRowParts(item, { recent, emptyDraft });
     return (
@@ -94,11 +97,9 @@ function PageRowLabel({ item, recent, emptyDraft }) {
     );
 }
 
-const adminIcons = document.getElementById('wp-mem-admin-icons');
-
 function adminIcon(name) {
     const id = 'wp-mem-icon-' + name;
-    if (!adminIcons?.getElementById(id)) return <Dashicon icon={name} aria-hidden="true" />;
+    if (!document.getElementById(id)) return <Dashicon icon={name} aria-hidden="true" />;
     return <SVG viewBox="0 0 24 24"><use href={'#' + id} /></SVG>;
 }
 
@@ -106,6 +107,9 @@ function itemIcon(postType) {
     return adminIcon(itemIconName(postType));
 }
 
+/**
+ * @param {{ item: any, postType?: any, recent?: any, [key: string]: any }} props
+ */
 function SidebarItem({ item, postType = item.postType, recent, ...props }) {
     // Through WordPress 7.1, Button treats a single element as an icon-only button.
     return (
@@ -306,7 +310,7 @@ class WorkspaceSidebar extends Component {
     }
 
     componentDidUpdate(_prevProps, _prevState, key) {
-        wikiShortcutFocusTarget(this.nav.current, key)?.focus({ preventScroll: true });
+        /** @type {HTMLElement | null} */ (wikiShortcutFocusTarget(this.nav.current, key))?.focus({ preventScroll: true });
     }
 
     render() {
@@ -342,7 +346,10 @@ function WikiShortcut({ item, dismiss }) {
     );
 }
 
-function Navigation({ dismiss }) {
+/**
+ * @param {{ dismiss?: any }} [props]
+ */
+function Navigation({ dismiss } = {}) {
     const { app, route, tree, collections, unread, open, current, toggleBranch, setPin, treeBusy } = useWorkspace();
     const admin = adminCapabilities(app.config);
     const { active } = frameState({
@@ -1068,10 +1075,13 @@ export async function boot(root, config, apiFetch) {
     // WordPress rendered for this account, including a non-clickable 2FA status.
     app.nativeForm = switchEl?.querySelector('#wp-mem-native-form')?.id;
     app.accountLinks = Object.fromEntries(
-        Array.from(switchEl?.querySelectorAll('[data-wm-account-link]') || [], (item) => [
-            item.dataset.wmAccountLink,
-            { label: item.textContent, href: item.href, status: item.dataset.wmTwoFactorStatus },
-        ])
+        Array.from(switchEl?.querySelectorAll('[data-wm-account-link]') || [], (item) => {
+            const link = /** @type {HTMLAnchorElement} */ (item);
+            return [
+                link.dataset.wmAccountLink,
+                { label: link.textContent, href: link.href, status: link.dataset.wmTwoFactorStatus },
+            ];
+        })
     );
     const renderer = createRoot(root);
     await new Promise((resolve, reject) =>

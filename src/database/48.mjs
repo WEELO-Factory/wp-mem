@@ -10,7 +10,7 @@ function isPlainObject(value) {
  * (never falling back to publication dates). Records without a valid date in that field
  * are excluded from day cells and listed in `undatedIds`.
  */
-export function buildCalendarMonth({ dateField, year, month, records = [], viewerId } = {}) {
+export function buildCalendarMonth({ dateField, year, month, records = [], viewerId } = /** @type {any} */ ({})) {
     if (typeof dateField !== 'string' || dateField.length === 0) {
         throw new TypeError('dateField must be a non-empty string.');
     }
@@ -83,7 +83,7 @@ export function rescheduleCalendarRecord({
     newDate,
     permissions,
     viewerId,
-} = {}) {
+} = /** @type {any} */ ({})) {
     const clonedRecords = Array.isArray(records) ? structuredClone(records) : [];
 
     if (permissions !== undefined && !canEditDatabase({ permissions }, viewerId)) {

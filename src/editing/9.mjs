@@ -14,7 +14,7 @@ function resolveNextBlockId(blocks, providedId) {
  * Execute individual block menu actions (duplicate, copy, paste, move, delete)
  * immutably without altering unrelated blocks or clipboard state unexpectedly.
  */
-export function runBlockAction({ blocks = [], clipboard = null, nextBlockId, action } = {}) {
+export function runBlockAction({ blocks = [], clipboard = null, nextBlockId, action } = /** @type {any} */ ({})) {
     const nextBlocks = structuredClone(blocks);
     let nextClipboard = clipboard === null || clipboard === undefined ? null : structuredClone(clipboard);
 

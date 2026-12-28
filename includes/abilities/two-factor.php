@@ -1,6 +1,6 @@
 <?php
 /**
- * WordPress Abilities API operations for optional second-factor sign-in (#349).
+ * WordPress Abilities API operations for optional second-factor sign-in.
  *
  * Lets an authenticated agent inspect the connected user's own two-factor
  * status and initiate the protected browser self-service flow without

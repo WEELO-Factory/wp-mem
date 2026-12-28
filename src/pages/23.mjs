@@ -100,7 +100,7 @@ function nextAvailablePageId(pages) {
     return maxId + 1;
 }
 
-export function duplicatePage({ pages, sourcePageId, newPageId, actor, now } = {}) {
+export function duplicatePage({ pages, sourcePageId, newPageId, actor, now } = /** @type {any} */ ({})) {
     const pageList = Array.isArray(pages) ? pages : [];
     const sourcePage = pageList.find((page) => page.id === sourcePageId);
     if (!sourcePage) {
