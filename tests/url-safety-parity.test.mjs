@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { extractSrcsetUrls, isSafeLinkUrl, isSafeUrl } from '../src/shared/url.mjs';
+
+const sharedPhp = fileURLToPath(new URL('../includes/shared.php', import.meta.url));
+
+/**
+ * Shared PHP/JS URL-safety fixture (#601).
+ *
+ * @type {Array<{ url: string, allowEmpty?: boolean, allowTel?: boolean, expected: boolean }>}
+ */
+const FIXTURES = [
+	{ url: '/docs/guide', expected: true },
+	{ url: './relative', expected: true },
+	{ url: '../up', expected: true },
+	{ url: '#section', expected: true },
+	{ url: '?page_id=12', expected: true },
+	{ url: 'https://example.com/path', expected: true },
+	{ url: 'http://example.com', expected: true },
+	{ url: 'mailto:editor@example.com', expected: true },
+	{ url: 'tel:+15551212', allowTel: false, expected: false },
+	{ url: 'tel:+15551212', allowTel: true, expected: true },
+	{ url: '', allowEmpty: false, expected: false },
+	{ url: '', allowEmpty: true, expected: true },
+	{ url: 'https://', expected: false },
+	{ url: 'https:///evil.com', expected: false },
+	{ url: 'http:evil.com', expected: false },
+	{ url: 'https://\\evil.com', expected: false },
+	{ url: '/&#47;evil.com', expected: false },
+	{ url: '/&#92;evil.com', expected: false },
+	{ url: 'javascript:alert(1)', expected: false },
+	{ url: 'java\u007fscript:alert(1)', expected: false },
+	{ url: 'foo bar:baz', expected: false },
+	{ url: 'https://[invalid', expected: false },
+	{ url: '//evil.com', expected: false },
+	{ url: 'data:text/html,hi', expected: false },
+];
+
+function runPhp(cases) {
+	const code = `
+		define('ABSPATH', dirname($argv[1]) . '/');
+		require $argv[1];
+		$cases = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
+		$out = array();
+		foreach ($cases as $case) {
+			$policy = array(
+				'allow_empty' => ! empty($case['allowEmpty']),
+				'allow_tel' => ! empty($case['allowTel']),
+			);
+			$out[] = wp_mem_is_safe_url((string) $case['url'], $policy);
+		}
+		echo json_encode($out, JSON_THROW_ON_ERROR);
+	`;
+	const raw = execFileSync('php', ['-r', code, sharedPhp], {
+		input: JSON.stringify(cases),
+		encoding: 'utf8',
+	});
+	return JSON.parse(raw);
+}
+
+test('#601 PHP and JS URL safety validators agree on the shared fixture', () => {
+	const phpResults = runPhp(FIXTURES);
+	assert.equal(phpResults.length, FIXTURES.length);
+
+	for (let i = 0; i < FIXTURES.length; i += 1) {
+		const fixture = FIXTURES[i];
+		const policy = {
+			allowEmpty: fixture.allowEmpty === true,
+			allowTel: fixture.allowTel === true,
+		};
+		const js = isSafeUrl(fixture.url, policy);
+		const php = phpResults[i];
+		assert.equal(
+			js,
+			fixture.expected,
+			`JS verdict mismatch for ${JSON.stringify(fixture)}`
+		);
+		assert.equal(
+			php,
+			fixture.expected,
+			`PHP verdict mismatch for ${JSON.stringify(fixture)}`
+		);
+		assert.equal(js, php, `PHP/JS divergence for ${JSON.stringify(fixture)}`);
+	}
+});
+
+test('#601 isSafeLinkUrl allows tel by default and extractSrcsetUrls splits candidates', () => {
+	assert.equal(isSafeLinkUrl('tel:+15551212'), true);
+	assert.equal(isSafeUrl('tel:+15551212'), false);
+	assert.deepEqual(extractSrcsetUrls('a.png 1x, /b.png 2x'), ['a.png', '/b.png']);
+
+	const phpSrcset = execFileSync(
+		'php',
+		[
+			'-r',
+			`
+			define('ABSPATH', dirname($argv[1]) . '/');
+			require $argv[1];
+			echo json_encode(wp_mem_extract_srcset_urls($argv[2]), JSON_THROW_ON_ERROR);
+			`,
+			sharedPhp,
+			'a.png 1x, /b.png 2x',
+		],
+		{ encoding: 'utf8' }
+	);
+	assert.deepEqual(JSON.parse(phpSrcset), ['a.png', '/b.png']);
+});

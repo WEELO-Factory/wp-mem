@@ -3,7 +3,7 @@
   "private": true,
   "scripts": {
     "build": "node build.mjs",
-    "lint": "cd ../.. && biome lint --error-on-warnings src/admin",
+    "lint": "cd ../.. && biome lint --error-on-warnings src/admin src/shared",
     "typecheck": "tsc -p ../../tsconfig.json"
   },
   "devDependencies": {

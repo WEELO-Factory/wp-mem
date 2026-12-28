@@ -650,3 +650,75 @@ test('#470 prevents duplicate definitions of extracted shared helpers across src
 		);
 	}
 });
+
+test('#601 forbids duplicate URL and srcset safety validators outside the canonical modules', () => {
+	const canonicalJs = 'src/shared/url.mjs';
+	const canonicalPhp = 'includes/shared.php';
+	const jsDecl = /(?:\bfunction\s+(isSafeUrl|isSafeLinkUrl)\s*\()/g;
+	const phpDecl = /function\s+(\w*(?:is_safe_url|extract_srcset_urls))\s*\(/g;
+
+	const jsFiles = [
+		...listSourceFiles(join(REPO_ROOT, 'src')),
+		...listSourceFiles(join(REPO_ROOT, 'assets')),
+	].filter((file) => {
+		const rel = relative(REPO_ROOT, file);
+		return ![
+			'assets/admin/workspace.js',
+			'assets/admin/dataviews.js',
+			'assets/admin/helpers.js',
+			'assets/admin/helpers.mjs',
+		].includes(rel);
+	});
+
+	const jsFound = [];
+	for (const file of jsFiles) {
+		const relPath = relative(REPO_ROOT, file);
+		const content = readFileSync(file, 'utf8');
+		for (const match of content.matchAll(jsDecl)) {
+			jsFound.push(`${relPath}:${match[1]}`);
+		}
+	}
+
+	assert.deepEqual(
+		jsFound.filter((entry) => !entry.startsWith(`${canonicalJs}:`)).sort(),
+		[],
+		`Duplicate JS URL validators found: ${jsFound.join(', ')}`
+	);
+	assert.ok(
+		jsFound.includes(`${canonicalJs}:isSafeUrl`) && jsFound.includes(`${canonicalJs}:isSafeLinkUrl`),
+		'Canonical JS URL helpers must live in src/shared/url.mjs'
+	);
+
+	const phpFiles = [];
+	const walkPhp = (dir) => {
+		for (const entry of readdirSync(dir, { withFileTypes: true })) {
+			const full = join(dir, entry.name);
+			if (entry.isDirectory()) {
+				walkPhp(full);
+			} else if (entry.name.endsWith('.php')) {
+				phpFiles.push(full);
+			}
+		}
+	};
+	walkPhp(join(REPO_ROOT, 'includes'));
+
+	const phpFound = [];
+	for (const file of phpFiles) {
+		const relPath = relative(REPO_ROOT, file);
+		const content = readFileSync(file, 'utf8');
+		for (const match of content.matchAll(phpDecl)) {
+			phpFound.push(`${relPath}:${match[1]}`);
+		}
+	}
+
+	assert.deepEqual(
+		phpFound.filter((entry) => !entry.startsWith(`${canonicalPhp}:`)).sort(),
+		[],
+		`Duplicate PHP URL/srcset validators found: ${phpFound.join(', ')}`
+	);
+	assert.ok(
+		phpFound.includes(`${canonicalPhp}:wp_mem_is_safe_url`) &&
+			phpFound.includes(`${canonicalPhp}:wp_mem_extract_srcset_urls`),
+		'Canonical PHP URL helpers must live in includes/shared.php'
+	);
+});

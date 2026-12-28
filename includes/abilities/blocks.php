@@ -23,6 +23,8 @@
 
 defined( 'ABSPATH' ) || exit;
 
+require_once dirname( __DIR__ ) . '/shared.php';
+
 /**
  * Return the workspace block catalog with slash command aliases and transform metadata.
  *
@@ -850,36 +852,8 @@ function wp_mem_mcp_blocks_validate_url( string $raw_url ) {
 	if ( '' === $url ) {
 		return new WP_Error( 'wp_mem_unsafe_url', __( 'Link URL cannot be empty.', 'wp-mem' ), array( 'status' => 400 ) );
 	}
-	if ( preg_match( '/[\x00-\x1F\x7F]/', $url ) ) {
-		return new WP_Error( 'wp_mem_unsafe_url', __( 'Link URL contains invalid control characters.', 'wp-mem' ), array( 'status' => 400 ) );
-	}
-
-	// Inspect decoded form with whitespace stripped so obfuscated schemes like java&#x09;script: are rejected.
-	$decoded_probe = preg_replace( '/\s+/', '', html_entity_decode( $url, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
-	if ( preg_match( '/^(?:javascript|data|vbscript|file):/i', (string) $decoded_probe ) ) {
-		return new WP_Error( 'wp_mem_unsafe_url', __( 'Unsafe URL scheme is not allowed.', 'wp-mem' ), array( 'status' => 400 ) );
-	}
-
-	if ( str_starts_with( $url, '#' ) ) {
-		return $url;
-	}
-	if ( str_starts_with( $url, '/' ) ) {
-		if ( str_starts_with( $url, '//' ) ) {
-			return new WP_Error( 'wp_mem_unsafe_url', __( 'Protocol-relative URLs are not allowed.', 'wp-mem' ), array( 'status' => 400 ) );
-		}
-		return $url;
-	}
-
-	$scheme = wp_parse_url( $url, PHP_URL_SCHEME );
-	if ( ! is_string( $scheme ) || ! in_array( strtolower( $scheme ), array( 'http', 'https', 'mailto', 'tel' ), true ) ) {
-		return new WP_Error( 'wp_mem_unsafe_url', __( 'Only http, https, mailto, tel, or relative workspace URLs are allowed.', 'wp-mem' ), array( 'status' => 400 ) );
-	}
-
-	if ( in_array( strtolower( $scheme ), array( 'http', 'https' ), true ) ) {
-		$host = wp_parse_url( $url, PHP_URL_HOST );
-		if ( ! is_string( $host ) || '' === trim( $host ) ) {
-			return new WP_Error( 'wp_mem_unsafe_url', __( 'HTTP(S) link URL must include a valid host.', 'wp-mem' ), array( 'status' => 400 ) );
-		}
+	if ( ! wp_mem_is_safe_url( $url, array( 'allow_empty' => false, 'allow_tel' => true ) ) ) {
+		return new WP_Error( 'wp_mem_unsafe_url', __( 'Link URL is not valid.', 'wp-mem' ), array( 'status' => 400 ) );
 	}
 
 	$sanitized = esc_url_raw( $url, array( 'http', 'https', 'mailto', 'tel' ) );

@@ -11,5 +11,5 @@
 		"strict": false,
 		"skipLibCheck": true
 	},
-	"include": ["src/admin/*.mjs"]
+	"include": ["src/admin/*.mjs", "src/shared/*.mjs"]
 }

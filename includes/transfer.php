@@ -10,6 +10,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/shared.php';
+
 if ( ! defined( 'WP_MEM_TRANSFER_MAX_TEXT_BYTES' ) ) {
 	define( 'WP_MEM_TRANSFER_MAX_TEXT_BYTES', 2 * 1024 * 1024 ); // 2 MB
 }
@@ -632,24 +634,16 @@ function wp_mem_transfer_clean_title( $name ) {
  */
 function wp_mem_transfer_sanitize_link_url( $url ) {
 	$url = trim( (string) $url );
-	if ( '' === $url ) {
+	if ( ! wp_mem_is_safe_url( $url, array( 'allow_empty' => false, 'allow_tel' => false ) ) ) {
 		return '';
 	}
 
-	if ( 0 === strpos( $url, '#' ) || 0 === strpos( $url, '/' ) ) {
-		return esc_url( $url );
+	if ( function_exists( 'esc_url' ) ) {
+		$safe = esc_url( $url, array( 'http', 'https', 'mailto' ) );
+		return is_string( $safe ) ? $safe : '';
 	}
 
-	$scheme = wp_parse_url( $url, PHP_URL_SCHEME );
-	if ( null === $scheme || '' === $scheme ) {
-		return esc_url( $url );
-	}
-
-	if ( in_array( strtolower( $scheme ), array( 'http', 'https', 'mailto' ), true ) ) {
-		return esc_url( $url, array( 'http', 'https', 'mailto' ) );
-	}
-
-	return '';
+	return $url;
 }
 
 /**
