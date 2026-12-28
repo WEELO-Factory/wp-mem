@@ -1111,86 +1111,52 @@ echo json_encode( compact( 'case_multi', 'case_fresh_source' ) );
     });
 });
 
-test('#575 standalone omitted revision uses single CAS path and integrates cleanly with #594 boundary validation', () => {
+test('#575 record updates validate the client revision and reject an intervening write under the lock', () => {
     const result = runPhp(`
 seed_db( 10, 'DB A', array(
     array( 'id' => 'notes', 'name' => 'Notes', 'type' => 'text', 'options' => array(), 'default' => '' ),
 ) );
-seed_record( 90, 10, 'Standalone Record', array( 'notes' => 'start' ), 1 );
+seed_record( 90, 10, 'Record', array( 'notes' => 'start' ), 1 );
 
-// 1. Standalone main caller omitting revision succeeds via single CAS (1 -> 2).
-$standalone_ok = wp_mem_databases_rest_update_record( new WP_REST_Request(
-    array( 'id' => 10, 'recordId' => 90 ),
-    array( 'fields' => array( 'notes' => 'standalone edit' ) )
-) );
-
-// 2. Standalone omitted-revision caller still rejects concurrent mid-flight edit with 409 (no blind increment clobber).
-$raced_omitted = false;
-$winner_omitted = null;
-$GLOBALS['on_before_lock'] = function ( $name ) use ( &$raced_omitted, &$winner_omitted ) {
-    if ( ! $raced_omitted && 'wp_mem_rec_lock_90' === $name ) {
-        $raced_omitted = true;
-        $winner_omitted = wp_mem_databases_rest_update_record( new WP_REST_Request(
-            array( 'id' => 10, 'recordId' => 90 ),
-            array( 'revision' => 2, 'fields' => array( 'notes' => 'explicit winner' ) )
-        ) );
-    }
-};
-$loser_omitted = wp_mem_databases_rest_update_record( new WP_REST_Request(
-    array( 'id' => 10, 'recordId' => 90 ),
-    array( 'fields' => array( 'notes' => 'omitted loser' ) )
-) );
-$GLOBALS['on_before_lock'] = null;
-
-// 3. Simulated #594 REST boundary check ahead of wp_mem_databases_rest_update_record():
-// validates positive integer revision (422 revision_required / invalid_revision), then delegates to #590 CAS (409 / 200).
-$validate_594_boundary = static function ( WP_REST_Request $req ) {
-    $params = $req->get_json_params();
-    if ( ! array_key_exists( 'revision', $params ) || null === $params['revision'] || '' === $params['revision'] ) {
-        return new WP_Error( 'revision_required', 'Provide the current revision when updating a record.', array( 'status' => 422 ) );
-    }
-    $raw = $params['revision'];
-    $valid = ( is_int( $raw ) && $raw >= 1 ) || ( is_string( $raw ) && preg_match( '/^[1-9][0-9]*$/', trim( $raw ) ) );
-    if ( ! $valid ) {
-        return new WP_Error( 'invalid_revision', 'revision must be a positive integer.', array( 'status' => 422 ) );
-    }
-    $params['revision'] = (int) $raw;
-    return wp_mem_databases_rest_update_record( new WP_REST_Request( $req->get_url_params(), $params ) );
+$update = static function ( $params, $notes ) {
+    $params['fields'] = array( 'notes' => $notes );
+    $response = wp_mem_databases_rest_update_record( new WP_REST_Request(
+        array( 'id' => 10, 'recordId' => 90 ), $params
+    ) );
+    return is_wp_error( $response )
+        ? array( $response->get_error_code(), $response->get_error_data()['status'] )
+        : array( $response->get_status(), $response->get_data()['record']['revision'] );
 };
 
-$res_missing = $validate_594_boundary( new WP_REST_Request( array( 'id' => 10, 'recordId' => 90 ), array( 'fields' => array( 'notes' => 'missing' ) ) ) );
-$res_zero    = $validate_594_boundary( new WP_REST_Request( array( 'id' => 10, 'recordId' => 90 ), array( 'revision' => 0, 'fields' => array( 'notes' => 'zero' ) ) ) );
-$res_alpha   = $validate_594_boundary( new WP_REST_Request( array( 'id' => 10, 'recordId' => 90 ), array( 'revision' => 'abc', 'fields' => array( 'notes' => 'alpha' ) ) ) );
-$res_stale   = $validate_594_boundary( new WP_REST_Request( array( 'id' => 10, 'recordId' => 90 ), array( 'revision' => 2, 'fields' => array( 'notes' => 'stale' ) ) ) );
-$res_valid   = $validate_594_boundary( new WP_REST_Request( array( 'id' => 10, 'recordId' => 90 ), array( 'revision' => 3, 'fields' => array( 'notes' => 'valid with 594' ) ) ) );
+$out = array(
+    'missing' => $update( array(), 'missing' ),
+    'zero' => $update( array( 'revision' => 0 ), 'zero' ),
+    'alpha' => $update( array( 'revision' => 'abc' ), 'alpha' ),
+    'unchanged' => array( wp_mem_record_get_revision( 90, true ), get_post_meta( 90, '_wp_mem_fields', true )['notes'] ),
+    'valid' => $update( array( 'revision' => '1' ), 'first edit' ),
+    'stale' => $update( array( 'revision' => 1 ), 'stale' ),
+);
 
-echo json_encode( array(
-    'standalone_ok_status' => $standalone_ok->get_status(),
-    'standalone_ok_rev' => $standalone_ok->get_data()['record']['revision'],
-    'winner_omitted_status' => $winner_omitted->get_status(),
-    'loser_omitted_code' => is_wp_error( $loser_omitted ) ? $loser_omitted->get_error_code() : null,
-    'loser_omitted_status' => is_wp_error( $loser_omitted ) ? $loser_omitted->get_error_data()['status'] : 200,
-    'missing' => array( $res_missing->get_error_code(), $res_missing->get_error_data()['status'] ),
-    'zero' => array( $res_zero->get_error_code(), $res_zero->get_error_data()['status'] ),
-    'alpha' => array( $res_alpha->get_error_code(), $res_alpha->get_error_data()['status'] ),
-    'stale' => array( $res_stale->get_error_code(), $res_stale->get_error_data()['status'] ),
-    'valid_status' => $res_valid->get_status(),
-    'valid_rev' => $res_valid->get_data()['record']['revision'],
-    'final_notes' => get_post_meta( 90, '_wp_mem_fields', true )['notes'],
-) );
+// Both requests pass validation. The first one to acquire the lock wins.
+$GLOBALS['on_before_lock'] = function ( $name ) use ( &$out, $update ) {
+    if ( 'wp_mem_rec_lock_90' === $name ) {
+        $GLOBALS['on_before_lock'] = null;
+        $out['winner'] = $update( array( 'revision' => 2 ), 'winner' );
+    }
+};
+$out['loser'] = $update( array( 'revision' => '2' ), 'loser' );
+$out['final'] = array( wp_mem_record_get_revision( 90, true ), get_post_meta( 90, '_wp_mem_fields', true )['notes'] );
+echo json_encode( $out );
 `);
     assert.deepEqual(result, {
-        standalone_ok_status: 200,
-        standalone_ok_rev: 2,
-        winner_omitted_status: 200,
-        loser_omitted_code: 'wp_mem_revision_conflict',
-        loser_omitted_status: 409,
         missing: ['revision_required', 422],
         zero: ['invalid_revision', 422],
         alpha: ['invalid_revision', 422],
+        unchanged: [1, 'start'],
+        valid: [200, 2],
         stale: ['wp_mem_revision_conflict', 409],
-        valid_status: 200,
-        valid_rev: 4,
-        final_notes: 'valid with 594',
+        winner: [200, 3],
+        loser: ['wp_mem_revision_conflict', 409],
+        final: [3, 'winner'],
     });
 });

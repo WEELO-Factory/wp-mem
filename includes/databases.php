@@ -5731,7 +5731,7 @@ function wp_mem_databases_rest_update_record( WP_REST_Request $request ) {
 	$params = $request->get_json_params();
 	$params = is_array( $params ) ? $params : $request->get_params();
 	// Require a valid positive integer revision at the REST boundary.
-	$validated_revision = wp_mem_databases_require_version_token(
+	$expected_revision = wp_mem_databases_require_version_token(
 		$params,
 		'revision',
 		'revision_required',
@@ -5739,8 +5739,8 @@ function wp_mem_databases_rest_update_record( WP_REST_Request $request ) {
 		'invalid_revision',
 		__( 'revision must be a positive integer.', 'wp-mem' )
 	);
-	if ( is_wp_error( $validated_revision ) ) {
-		return $validated_revision;
+	if ( is_wp_error( $expected_revision ) ) {
+		return $expected_revision;
 	}
 
 	$prior_record = wp_mem_databases_format_record( $post, $db->ID, $schema, false );
@@ -5763,14 +5763,10 @@ function wp_mem_databases_rest_update_record( WP_REST_Request $request ) {
 		);
 	};
 
-	// Optimistic revision pre-check (#40). Anchor omitted revisions to the fresh snapshot so
-	// all updates flow through one unified CAS path without a separate blind-increment branch.
-	$current_rev       = function_exists( 'wp_mem_record_get_revision' )
+	// Check the validated client revision now and claim the same revision under the lock.
+	$current_rev = function_exists( 'wp_mem_record_get_revision' )
 		? wp_mem_record_get_revision( $record_id, true )
 		: (int) $prior_record['revision'];
-	$expected_revision = isset( $params['revision'] ) && is_numeric( $params['revision'] )
-		? (int) $params['revision']
-		: $current_rev;
 	if ( $expected_revision !== $current_rev ) {
 		return $build_revision_conflict();
 	}
