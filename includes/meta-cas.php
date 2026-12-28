@@ -1,0 +1,286 @@
+<?php
+/**
+ * Canonical wp_postmeta compare-and-swap helpers.
+ *
+ * WordPress core `update_post_meta()` overwrites without comparing the previous
+ * value, and `add_post_meta( ..., true )` uses a non-atomic `SELECT COUNT(*)`
+ * plus `INSERT`. `wp_postmeta` also has no unique index on `(post_id, meta_key)`,
+ * so concurrent first writes can create duplicate rows. These helpers CAS an
+ * existing row with a conditional SQL `UPDATE` and serialize first-write
+ * initialization through `includes/locks.php`.
+ *
+ * @package wp-mem
+ */
+
+defined( 'ABSPATH' ) || exit;
+
+if ( ! function_exists( 'wp_mem_lock_acquire' ) ) {
+	require_once __DIR__ . '/locks.php';
+}
+
+/**
+ * Return the optional unit-test postmeta backend.
+ *
+ * @return array<string, callable>|null
+ */
+function wp_mem_meta_cas_test_backend() {
+	if ( isset( $GLOBALS['wp_mem_meta_cas_test_backend'] ) && is_array( $GLOBALS['wp_mem_meta_cas_test_backend'] ) ) {
+		return $GLOBALS['wp_mem_meta_cas_test_backend'];
+	}
+	return null;
+}
+
+/**
+ * Install or clear the unit-test postmeta CAS backend.
+ *
+ * @param array<string, callable>|null $backend Backend callbacks, or null to clear.
+ * @return void
+ */
+function wp_mem_meta_cas_set_test_backend( $backend ) {
+	if ( null === $backend ) {
+		unset( $GLOBALS['wp_mem_meta_cas_test_backend'] );
+		return;
+	}
+	$GLOBALS['wp_mem_meta_cas_test_backend'] = $backend;
+}
+
+/**
+ * Whether `$wpdb` can run postmeta CAS statements.
+ *
+ * @return bool
+ */
+function wp_mem_meta_cas_wpdb_ready() {
+	global $wpdb;
+	return is_object( $wpdb )
+		&& ! empty( $wpdb->postmeta )
+		&& method_exists( $wpdb, 'prepare' )
+		&& method_exists( $wpdb, 'query' )
+		&& method_exists( $wpdb, 'get_results' );
+}
+
+/**
+ * Build the per-row first-write lock key.
+ *
+ * @param int    $post_id  Post ID.
+ * @param string $meta_key Meta key.
+ * @return string
+ */
+function wp_mem_meta_cas_lock_key( $post_id, $meta_key ) {
+	return 'wp_mem_meta_cas_' . (int) $post_id . '_' . md5( (string) $meta_key );
+}
+
+/**
+ * Forget cached post meta after a direct write.
+ *
+ * @param int $post_id Post ID.
+ * @return void
+ */
+function wp_mem_meta_cas_forget_cache( $post_id ) {
+	if ( function_exists( 'wp_cache_delete' ) ) {
+		wp_cache_delete( (int) $post_id, 'post_meta' );
+	}
+}
+
+/**
+ * Read every stored row for one post meta key.
+ *
+ * @param int    $post_id  Post ID.
+ * @param string $meta_key Meta key.
+ * @return array<int, string>|null List of raw meta values, or null on failure.
+ */
+function wp_mem_meta_cas_read_rows( $post_id, $meta_key ) {
+	$backend = wp_mem_meta_cas_test_backend();
+	if ( is_array( $backend ) && isset( $backend['read'] ) && is_callable( $backend['read'] ) ) {
+		$rows = call_user_func( $backend['read'], (int) $post_id, (string) $meta_key );
+		return is_array( $rows ) ? array_values( $rows ) : array();
+	}
+
+	if ( ! wp_mem_meta_cas_wpdb_ready() ) {
+		return null;
+	}
+
+	global $wpdb;
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- CAS must observe committed rows, including duplicates.
+	$results = $wpdb->get_results(
+		$wpdb->prepare(
+			"SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s",
+			(int) $post_id,
+			(string) $meta_key
+		)
+	);
+
+	if ( ! is_array( $results ) ) {
+		return array();
+	}
+
+	$values = array();
+	foreach ( $results as $row ) {
+		if ( is_object( $row ) && isset( $row->meta_value ) ) {
+			$values[] = (string) $row->meta_value;
+		} elseif ( is_array( $row ) && isset( $row['meta_value'] ) ) {
+			$values[] = (string) $row['meta_value'];
+		}
+	}
+
+	return $values;
+}
+
+/**
+ * Insert the first postmeta row for a key.
+ *
+ * @param int    $post_id  Post ID.
+ * @param string $meta_key Meta key.
+ * @param string $value    Raw meta value.
+ * @return bool
+ */
+function wp_mem_meta_cas_insert_row( $post_id, $meta_key, $value ) {
+	$backend = wp_mem_meta_cas_test_backend();
+	if ( is_array( $backend ) && isset( $backend['insert'] ) && is_callable( $backend['insert'] ) ) {
+		return (bool) call_user_func( $backend['insert'], (int) $post_id, (string) $meta_key, (string) $value );
+	}
+
+	if ( ! wp_mem_meta_cas_wpdb_ready() ) {
+		return false;
+	}
+
+	global $wpdb;
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- First-write insert is serialized by the canonical option lock.
+	$inserted = $wpdb->query(
+		$wpdb->prepare(
+			"INSERT INTO {$wpdb->postmeta} ( post_id, meta_key, meta_value ) VALUES ( %d, %s, %s )",
+			(int) $post_id,
+			(string) $meta_key,
+			(string) $value
+		)
+	);
+	wp_mem_meta_cas_forget_cache( $post_id );
+
+	return 1 === (int) $inserted;
+}
+
+/**
+ * Compare-and-swap one existing postmeta row.
+ *
+ * @param int    $post_id  Post ID.
+ * @param string $meta_key Meta key.
+ * @param string $expected Exact current raw meta value.
+ * @param string $next     Replacement raw meta value.
+ * @return bool
+ */
+function wp_mem_meta_cas_update_row( $post_id, $meta_key, $expected, $next ) {
+	$backend = wp_mem_meta_cas_test_backend();
+	if ( is_array( $backend ) && isset( $backend['cas'] ) && is_callable( $backend['cas'] ) ) {
+		return (bool) call_user_func( $backend['cas'], (int) $post_id, (string) $meta_key, (string) $expected, (string) $next );
+	}
+
+	if ( ! wp_mem_meta_cas_wpdb_ready() ) {
+		return false;
+	}
+
+	global $wpdb;
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Conditional meta_value compare-and-swap.
+	$updated = $wpdb->query(
+		$wpdb->prepare(
+			"UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE post_id = %d AND meta_key = %s AND meta_value = %s",
+			(string) $next,
+			(int) $post_id,
+			(string) $meta_key,
+			(string) $expected
+		)
+	);
+	wp_mem_meta_cas_forget_cache( $post_id );
+
+	return 1 === (int) $updated;
+}
+
+/**
+ * Compare-and-swap a raw postmeta blob.
+ *
+ * Pass `null` as `$expected` to mean the row must be absent. First writes take
+ * the canonical option lock so two concurrent initializers cannot insert
+ * duplicate `wp_postmeta` rows.
+ *
+ * @param int         $post_id  Post ID.
+ * @param string      $meta_key Meta key.
+ * @param string|null $expected Expected raw value, or null when the row must be absent.
+ * @param string      $next     Replacement raw value.
+ * @return bool
+ */
+function wp_mem_meta_cas_blob( $post_id, $meta_key, $expected, $next ) {
+	$post_id  = (int) $post_id;
+	$meta_key = (string) $meta_key;
+	$next     = (string) $next;
+
+	if ( $post_id <= 0 || '' === $meta_key ) {
+		return false;
+	}
+
+	if ( ! wp_mem_meta_cas_test_backend() && ! wp_mem_meta_cas_wpdb_ready() ) {
+		return false;
+	}
+
+	$rows = wp_mem_meta_cas_read_rows( $post_id, $meta_key );
+	if ( null === $rows ) {
+		return false;
+	}
+	if ( count( $rows ) > 1 ) {
+		return false;
+	}
+
+	if ( 1 === count( $rows ) ) {
+		if ( null === $expected ) {
+			return false;
+		}
+		return wp_mem_meta_cas_update_row( $post_id, $meta_key, (string) $expected, $next );
+	}
+
+	if ( null !== $expected ) {
+		return false;
+	}
+
+	$lock_key = wp_mem_meta_cas_lock_key( $post_id, $meta_key );
+	$result   = wp_mem_with_lock(
+		$lock_key,
+		static function () use ( $post_id, $meta_key, $next ) {
+			$fresh = wp_mem_meta_cas_read_rows( $post_id, $meta_key );
+			if ( null === $fresh || count( $fresh ) > 0 ) {
+				return false;
+			}
+			return wp_mem_meta_cas_insert_row( $post_id, $meta_key, $next );
+		},
+		array(
+			'ttl'     => 15,
+			'wait_ms' => 250,
+		)
+	);
+
+	return true === $result;
+}
+
+/**
+ * Compare-and-swap an integer postmeta value.
+ *
+ * Pass `null` as `$expected` to initialize a missing row.
+ *
+ * @param int      $post_id  Post ID.
+ * @param string   $meta_key Meta key.
+ * @param int|null $expected Expected integer, or null when the row must be absent.
+ * @param int      $next     Replacement integer.
+ * @return bool
+ */
+function wp_mem_meta_cas_int( $post_id, $meta_key, $expected, $next ) {
+	$next_blob = (string) (int) $next;
+	if ( null === $expected ) {
+		return wp_mem_meta_cas_blob( $post_id, $meta_key, null, $next_blob );
+	}
+
+	$rows = wp_mem_meta_cas_read_rows( (int) $post_id, (string) $meta_key );
+	if ( null === $rows || 1 !== count( $rows ) ) {
+		return false;
+	}
+	if ( (string) $rows[0] !== (string) (int) $expected ) {
+		return false;
+	}
+
+	return wp_mem_meta_cas_blob( $post_id, $meta_key, (string) $rows[0], $next_blob );
+}

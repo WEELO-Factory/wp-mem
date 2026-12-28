@@ -1,0 +1,241 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+
+function runLockPhp(body) {
+    const script = `
+define('ABSPATH', ${JSON.stringify(ROOT + '/')});
+function add_action() {}
+function wp_cache_delete($k, $g = '') {}
+
+$GLOBALS['options_db'] = [];
+$GLOBALS['postmeta_db'] = [];
+
+class WP_Mem_Test_Wpdb {
+    public $options = 'wp_options';
+    public $postmeta = 'wp_postmeta';
+    public function prepare($sql, ...$args) { return ['sql' => $sql, 'args' => $args]; }
+    public function get_var($q) {
+        $name = $q['args'][0];
+        return $GLOBALS['options_db'][$name] ?? null;
+    }
+    public function get_results($q) {
+        [$post_id, $meta_key] = $q['args'];
+        $rows = [];
+        foreach ($GLOBALS['postmeta_db'] as $row) {
+            if ((int) $row['post_id'] === (int) $post_id && $row['meta_key'] === $meta_key) {
+                $rows[] = (object) ['meta_value' => $row['meta_value']];
+            }
+        }
+        return $rows;
+    }
+    public function query($q) {
+        $sql = $q['sql'];
+        $args = $q['args'];
+        if (str_contains($sql, 'INSERT IGNORE INTO')) {
+            [$name, $value] = $args;
+            if (isset($GLOBALS['options_db'][$name])) return 0;
+            $GLOBALS['options_db'][$name] = (string) $value;
+            return 1;
+        }
+        if (str_contains($sql, 'INSERT INTO') && str_contains($sql, 'postmeta')) {
+            [$post_id, $meta_key, $value] = $args;
+            $GLOBALS['postmeta_db'][] = [
+                'post_id' => (int) $post_id,
+                'meta_key' => $meta_key,
+                'meta_value' => (string) $value,
+            ];
+            return 1;
+        }
+        if (str_starts_with($sql, 'UPDATE') && str_contains($sql, 'options')) {
+            [$next, $name, $expected] = $args;
+            if (($GLOBALS['options_db'][$name] ?? null) === $expected) {
+                $GLOBALS['options_db'][$name] = (string) $next;
+                return 1;
+            }
+            return 0;
+        }
+        if (str_starts_with($sql, 'UPDATE') && str_contains($sql, 'postmeta')) {
+            [$next, $post_id, $meta_key, $expected] = $args;
+            $updated = 0;
+            foreach ($GLOBALS['postmeta_db'] as &$row) {
+                if ((int) $row['post_id'] === (int) $post_id && $row['meta_key'] === $meta_key && $row['meta_value'] === (string) $expected) {
+                    $row['meta_value'] = (string) $next;
+                    $updated++;
+                }
+            }
+            unset($row);
+            return $updated;
+        }
+        if (str_starts_with($sql, 'DELETE')) {
+            [$name, $expected] = $args;
+            if (($GLOBALS['options_db'][$name] ?? null) === $expected) {
+                unset($GLOBALS['options_db'][$name]);
+                return 1;
+            }
+            return 0;
+        }
+        return 0;
+    }
+}
+
+require ${JSON.stringify(ROOT + '/includes/locks.php')};
+require ${JSON.stringify(ROOT + '/includes/meta-cas.php')};
+
+${body}
+`;
+    const out = execFileSync('php', ['-r', script], { encoding: 'utf8' });
+    return JSON.parse(out);
+}
+
+test('#600 canonical lock acquire, renew, release, TTL reclaim, and malformed rows', () => {
+    const result = runLockPhp(`
+$wpdb = new WP_Mem_Test_Wpdb();
+$GLOBALS['wpdb'] = $wpdb;
+
+$first = wp_mem_lock_acquire('alpha', ['ttl' => 10, 'now' => 100]);
+$busy = wp_mem_lock_acquire('alpha', ['ttl' => 10, 'now' => 105]);
+$renewed = wp_mem_lock_renew($first, ['ttl' => 10, 'now' => 105]);
+$stillBusy = wp_mem_lock_acquire('alpha', ['ttl' => 10, 'now' => 110]);
+$stolen = wp_mem_lock_acquire('alpha', ['ttl' => 10, 'now' => 116]);
+$staleRenew = is_array($renewed) ? wp_mem_lock_renew($renewed, ['ttl' => 10, 'now' => 116]) : false;
+if (is_array($renewed)) {
+    wp_mem_lock_release($renewed);
+}
+$winnerOwns = is_array($stolen) ? wp_mem_lock_owns($stolen) : false;
+if (is_array($stolen)) {
+    wp_mem_lock_release($stolen);
+}
+
+$GLOBALS['options_db']['alpha'] = '0:ffffffffffffffffffffffffffffffff';
+$zero = wp_mem_lock_acquire('alpha', ['ttl' => 10, 'now' => 200]);
+if (is_array($zero)) {
+    wp_mem_lock_release($zero);
+}
+$GLOBALS['options_db']['alpha'] = 'not-a-lock';
+$malformed = wp_mem_lock_acquire('alpha', ['ttl' => 10, 'now' => 200]);
+if (is_array($malformed)) {
+    wp_mem_lock_release($malformed);
+}
+
+echo json_encode([
+    'acquired' => is_array($first) && str_starts_with($first['value'], '110:'),
+    'busy' => $busy === false,
+    'renewed' => is_array($renewed) && $renewed['value'] !== $first['value'] && str_starts_with($renewed['value'], '115:'),
+    'stillBusy' => $stillBusy === false,
+    'stolen' => is_array($stolen) && str_starts_with($stolen['value'], '126:'),
+    'staleRenew' => $staleRenew === false,
+    'winnerOwns' => $winnerOwns === true,
+    'zeroReclaimed' => is_array($zero),
+    'malformedReclaimed' => is_array($malformed),
+    'released' => ($GLOBALS['options_db']['alpha'] ?? '') === '',
+]);
+`);
+
+    assert.deepEqual(result, {
+        acquired: true,
+        busy: true,
+        renewed: true,
+        stillBusy: true,
+        stolen: true,
+        staleRenew: true,
+        winnerOwns: true,
+        zeroReclaimed: true,
+        malformedReclaimed: true,
+        released: true,
+    });
+});
+
+test('#600 reentrant acquire keeps the outer lock, multi-key order is sorted, and missing wpdb fails closed', () => {
+    const result = runLockPhp(`
+$wpdb = new WP_Mem_Test_Wpdb();
+$GLOBALS['wpdb'] = $wpdb;
+
+$outer = wp_mem_lock_acquire('page', ['ttl' => 30, 'now' => 50, 'reentrant' => true]);
+$inner = wp_mem_lock_acquire('page', ['ttl' => 30, 'now' => 50, 'reentrant' => true]);
+wp_mem_lock_release($inner);
+$outerStillOwns = wp_mem_lock_owns($outer);
+$depthAfterInner = $outerStillOwns ? 1 : 0;
+$rowAfterInner = $GLOBALS['options_db']['page'] ?? '';
+wp_mem_lock_release($outer);
+
+$order = [];
+$with = wp_mem_with_lock(['zeta', 'alpha', 'mu'], function () use (&$order) {
+    $order = array_keys($GLOBALS['options_db']);
+    sort($order);
+    return 'ok';
+}, ['ttl' => 10, 'now' => 9]);
+
+unset($GLOBALS['wpdb']);
+$closed = wp_mem_lock_acquire('alpha', ['ttl' => 10, 'now' => 1]);
+
+echo json_encode([
+    'reentered' => is_array($inner) && $inner['depth'] === 2,
+    'outerStillOwns' => $outerStillOwns === true,
+    'rowKept' => $rowAfterInner !== '',
+    'released' => ($GLOBALS['options_db']['page'] ?? '') === '',
+    'with' => $with === 'ok',
+    'sorted' => $order === ['alpha', 'mu', 'zeta'],
+    'locksCleared' => $GLOBALS['options_db'] === [],
+    'failClosed' => $closed === false,
+    'depthAfterInner' => $depthAfterInner,
+]);
+`);
+
+    assert.equal(result.reentered, true);
+    assert.equal(result.outerStillOwns, true);
+    assert.equal(result.rowKept, true);
+    assert.equal(result.released, true);
+    assert.equal(result.with, true);
+    assert.equal(result.sorted, true);
+    assert.equal(result.locksCleared, true);
+    assert.equal(result.failClosed, true);
+});
+
+test('#600 postmeta CAS updates matching rows and serializes first writes', () => {
+    const result = runLockPhp(`
+$wpdb = new WP_Mem_Test_Wpdb();
+$GLOBALS['wpdb'] = $wpdb;
+
+$init = wp_mem_meta_cas_int(7, '_rev', null, 1);
+$dup = wp_mem_meta_cas_int(7, '_rev', null, 1);
+$cas = wp_mem_meta_cas_int(7, '_rev', 1, 2);
+$stale = wp_mem_meta_cas_int(7, '_rev', 1, 3);
+$blobInit = wp_mem_meta_cas_blob(8, '_blob', null, 'one');
+$blobCas = wp_mem_meta_cas_blob(8, '_blob', 'one', 'two');
+$blobStale = wp_mem_meta_cas_blob(8, '_blob', 'one', 'three');
+
+$GLOBALS['postmeta_db'][] = ['post_id' => 9, 'meta_key' => '_dup', 'meta_value' => 'a'];
+$GLOBALS['postmeta_db'][] = ['post_id' => 9, 'meta_key' => '_dup', 'meta_value' => 'a'];
+$dupRows = wp_mem_meta_cas_blob(9, '_dup', 'a', 'b');
+
+echo json_encode([
+    'init' => $init === true,
+    'dup' => $dup === false,
+    'cas' => $cas === true,
+    'stale' => $stale === false,
+    'rev' => $GLOBALS['postmeta_db'][0]['meta_value'] ?? '',
+    'revRows' => count(array_filter($GLOBALS['postmeta_db'], fn($row) => (int) $row['post_id'] === 7)),
+    'blobInit' => $blobInit === true,
+    'blobCas' => $blobCas === true,
+    'blobStale' => $blobStale === false,
+    'dupRowsRejected' => $dupRows === false,
+]);
+`);
+
+    assert.deepEqual(result, {
+        init: true,
+        dup: true,
+        cas: true,
+        stale: true,
+        rev: '2',
+        revRows: 1,
+        blobInit: true,
+        blobCas: true,
+        blobStale: true,
+        dupRowsRejected: true,
+    });
+});

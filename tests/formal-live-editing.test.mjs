@@ -388,28 +388,29 @@ test('#472 PHP live writer lock uses atomic CAS on expired locks, verifies owner
                 return $data['ID'];
             }
 
+            require dirname($argv[1]) . '/locks.php';
             require $argv[1];
 
             $lock = 'wp_mem_live_lock_9';
             // 1. Fresh lock cannot be stolen.
-            $first = wp_mem_live_acquire_lock($lock, 1000, 60);
-            $contenderFresh = wp_mem_live_acquire_lock($lock, 1030, 60);
+            $first = wp_mem_lock_acquire($lock, ['ttl' => 60, 'now' => 1000]);
+            $contenderFresh = wp_mem_lock_acquire($lock, ['ttl' => 60, 'now' => 1030]);
 
             // 2. Active owner can atomically renew its lease; stolen holder cannot renew or release winner lock.
-            $renewedFirst = wp_mem_live_renew_lock($lock, $first, 1000);
-            $winner = wp_mem_live_acquire_lock($lock, 1061, 60);
-            $firstStillOwns = wp_mem_live_owns_lock($lock, $renewedFirst);
-            $firstRenewAfterSteal = wp_mem_live_renew_lock($lock, $renewedFirst, 1062);
-            $winnerOwns = wp_mem_live_owns_lock($lock, $winner);
-            wp_mem_live_release_lock($lock, $renewedFirst); // Must be a no-op!
-            $winnerOwnsAfterStaleRelease = wp_mem_live_owns_lock($lock, $winner);
-            wp_mem_live_release_lock($lock, $winner);
-            $emptyAfterWinnerRelease = wp_mem_live_read_lock_value($lock);
+            $renewedFirst = wp_mem_lock_renew($first, ['ttl' => 60, 'now' => 1000]);
+            $winner = wp_mem_lock_acquire($lock, ['ttl' => 60, 'now' => 1061]);
+            $firstStillOwns = wp_mem_lock_owns($renewedFirst);
+            $firstRenewAfterSteal = wp_mem_lock_renew($renewedFirst, ['ttl' => 60, 'now' => 1062]);
+            $winnerOwns = wp_mem_lock_owns($winner);
+            wp_mem_lock_release($renewedFirst); // Must be a no-op!
+            $winnerOwnsAfterStaleRelease = wp_mem_lock_owns($winner);
+            wp_mem_lock_release($winner);
+            $emptyAfterWinnerRelease = wp_mem_lock_read_value($lock);
 
             // 3. Legacy numeric stale timestamp is also safely CAS-replaced.
             $GLOBALS['options_db'][$lock] = '100';
-            $legacySteal = wp_mem_live_acquire_lock($lock, 200, 60);
-            wp_mem_live_release_lock($lock, $legacySteal);
+            $legacySteal = wp_mem_lock_acquire($lock, ['ttl' => 60, 'now' => 200]);
+            wp_mem_lock_release($legacySteal);
 
             // 4. Normal session write cleanly initializes _wp_mem_live_acks without an empty string entry.
             $req = new class([
@@ -424,16 +425,16 @@ test('#472 PHP live writer lock uses atomic CAS on expired locks, verifies owner
             $res = wp_mem_live_session($req);
 
             echo json_encode([
-                'firstAcquired' => is_string($first) && str_starts_with($first, '1000:'),
-                'renewedSameSecond' => is_string($renewedFirst) && str_starts_with($renewedFirst, '1000:') && $renewedFirst !== $first,
+                'firstAcquired' => is_array($first) && str_starts_with($first['value'], '1060:'),
+                'renewedSameSecond' => is_array($renewedFirst) && str_starts_with($renewedFirst['value'], '1060:') && $renewedFirst['value'] !== $first['value'],
                 'contenderFreshBlocked' => $contenderFresh === false,
-                'winnerStoleExpired' => is_string($winner) && str_starts_with($winner, '1061:') && $winner !== $renewedFirst,
+                'winnerStoleExpired' => is_array($winner) && str_starts_with($winner['value'], '1121:') && $winner['value'] !== $renewedFirst['value'],
                 'firstLostOwnership' => $firstStillOwns === false,
                 'firstRenewAfterStealBlocked' => $firstRenewAfterSteal === false,
                 'winnerOwns' => $winnerOwns === true,
                 'winnerSurvivesStaleRelease' => $winnerOwnsAfterStaleRelease === true,
                 'emptyAfterWinnerRelease' => $emptyAfterWinnerRelease === '',
-                'legacyStealOk' => is_string($legacySteal) && str_starts_with($legacySteal, '200:'),
+                'legacyStealOk' => is_array($legacySteal) && str_starts_with($legacySteal['value'], '260:'),
                 'sessionAccepted' => $res['accepted'] === true,
                 'acks' => $GLOBALS['meta'][9]['_wp_mem_live_acks'],
             ]);
