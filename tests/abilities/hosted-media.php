@@ -139,6 +139,45 @@ foreach ( array_values( $priv_rest['idMap']['attachments'] ?? array() ) as $aid 
 	}
 }
 
+// #562 failed-migration fail-closed on skip/update reuse: an existing public attachment matching an explicitly
+// private snapshot entry must NOT be reused, reparented, or mapped into content when migration fails.
+$reuse_up  = wp_upload_bits( 'hosted-reuse-562.png', null, base64_decode( $image['contentBase64'] ) );
+$reuse_att = wp_insert_attachment(
+	array(
+		'post_mime_type' => 'image/png',
+		'post_title'     => 'Hosted Public Reuse 562',
+		'post_status'    => 'inherit',
+		'post_author'    => 1,
+	),
+	$reuse_up['file']
+);
+update_post_meta( $reuse_att, '_wp_mem_restore_source', $priv_val['entriesDigest'] . ':att:' . (int) $bkp_att['id'] );
+foreach ( array( 'skip', 'update' ) as $reuse_mode ) {
+	$reuse_val  = mcp_call( 'validate-workspace-backup', array( 'archiveBase64' => $priv_snap_b64, 'duplicateHandling' => $reuse_mode ) );
+	$reuse_rest = mcp_call(
+		'restore-workspace-backup',
+		array(
+			'archiveBase64'     => $priv_snap_b64,
+			'confirm'           => true,
+			'confirmationToken' => $reuse_val['confirmationToken'],
+			'duplicateHandling' => $reuse_mode,
+		)
+	);
+	mcp_assert( 'partial' === $reuse_rest['status'], "#562 $reuse_mode must fail closed when existing public attachment cannot migrate to private storage" );
+	mcp_assert(
+		in_array( 'wp_mem_private_media_migration_failed', array_column( (array) ( $reuse_rest['partialFailures'] ?? array() ), 'code' ), true ),
+		"#562 $reuse_mode must report wp_mem_private_media_migration_failed"
+	);
+	mcp_assert( ! isset( $reuse_rest['idMap']['attachments'][ (int) $bkp_att['id'] ] ), "#562 $reuse_mode must not map unmigrated public attachment into idMap" );
+	mcp_assert( 0 === (int) get_post( $reuse_att )->post_parent, "#562 $reuse_mode must not reparent unmigrated public attachment onto private page" );
+	foreach ( array_values( $reuse_rest['idMap']['pages'] ?? array() ) as $pid ) {
+		if ( (int) $pid !== $page_id ) {
+			wp_delete_post( (int) $pid, true );
+		}
+	}
+}
+wp_delete_attachment( $reuse_att, true );
+
 $path = wp_tempnam( 'hosted.zip' );
 $zip  = new ZipArchive();
 mcp_assert( true === $zip->open( $path, ZipArchive::CREATE ), 'Create a ZIP fixture' );

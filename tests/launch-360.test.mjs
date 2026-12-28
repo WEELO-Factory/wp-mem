@@ -796,9 +796,12 @@ function runBackupPhp(scenario, payload = {}) {
                 ]);
                 $privUp  = wp_upload_bits('secret-doc.png', null, $pngBytes);
                 $privAtt = wp_insert_attachment(['post_title' => 'Private Image', 'post_mime_type' => 'image/png', 'post_author' => 1, 'post_parent' => $privPage], $privUp['file']);
-                // Pre-existing serialized meta on source must be omitted when creating snapshots (#563).
+                // Pre-existing serialized meta on source must be omitted when creating snapshots (#563),
+                // while ordinary colon/brace metadata prose must be preserved.
                 update_post_meta($privPage, 'preexisting_serialized', 'O:8:"stdClass":0:{}');
                 update_post_meta($privPage, 'safe_label', 'Note: normal value');
+                update_post_meta($privPage, 'prose_brace', 'a:1:{draft}');
+                update_post_meta($privPage, 'prose_revision', 'O:2: draft; revised');
 
                 $created = wp_mem_backup_create_snapshot(['storePrivate' => false, 'includeArchiveBase64' => true]);
                 $baseZip = $tmpRoot . '/base-562.zip';
@@ -883,6 +886,10 @@ function runBackupPhp(scenario, payload = {}) {
                     'plainText'       => wp_mem_backup_is_serialized_string('core-ops'),
                     'urlText'         => wp_mem_backup_is_serialized_string('https://example.test/page'),
                     'colonLabel'      => wp_mem_backup_is_serialized_string('a: normal label'),
+                    'proseBrace'      => wp_mem_backup_is_serialized_string('a:1:{draft}'),
+                    'proseRevision'   => wp_mem_backup_is_serialized_string('O:2: draft; revised'),
+                    'proseBoolPrefix' => wp_mem_backup_is_serialized_string('b:1; revised'),
+                    'badStrLen'       => wp_mem_backup_is_serialized_string('s:99:"short";'),
                     'safeNested'      => wp_mem_backup_contains_serialized_string([['key' => 'faq', 'label' => 'FAQs']]),
                 ];
 
@@ -999,7 +1006,10 @@ function runBackupPhp(scenario, payload = {}) {
                 $titleAfterValidUpdate = get_post($restoredPubId)->post_title;
 
                 $output = [
-                    'sourceOmittedSerialized' => !isset($privDocInZip['meta']['preexisting_serialized']) && ($privDocInZip['meta']['safe_label'] ?? '') === 'Note: normal value',
+                    'sourceOmittedSerialized' => !isset($privDocInZip['meta']['preexisting_serialized'])
+                        && ($privDocInZip['meta']['safe_label'] ?? '') === 'Note: normal value'
+                        && ($privDocInZip['meta']['prose_brace'] ?? '') === 'a:1:{draft}'
+                        && ($privDocInZip['meta']['prose_revision'] ?? '') === 'O:2: draft; revised',
                     'privacyHelpers'          => $privacyHelpers,
                     'hasPrivacyWarning'       => $hasPrivacyWarning,
                     'failClosedStatus'        => $res562FailClosed['status'],
@@ -1342,6 +1352,10 @@ test('#360 enforces attachment privacy defaults (#562), rejects serialized meta 
         plainText: false,
         urlText: false,
         colonLabel: false,
+        proseBrace: false,
+        proseRevision: false,
+        proseBoolPrefix: false,
+        badStrLen: false,
         safeNested: false,
     });
     assert.equal(result.doc563ValCode, 'wp_mem_unsafe_meta_value');

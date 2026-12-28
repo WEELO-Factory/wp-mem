@@ -749,10 +749,11 @@ function wp_mem_backup_get_status(): array {
 }
 
 /**
- * Detect whether a string looks like a PHP serialized payload (including C:, E:,
- * S:, signed lengths, trailing bytes and whitespace-padded forms).
+ * Detect whether a string is a valid PHP serialized payload (including C:, E:,
+ * S:, signed lengths and whitespace-padded forms) while avoiding false
+ * positives on ordinary metadata prose such as "a:1:{draft}" or "O:2: draft; revised".
  *
- * Works both with and without WordPress core's is_serialized() loaded.
+ * Works both with and without WordPress bootstrapped.
  *
  * @param string $value Candidate string value.
  * @return bool
@@ -765,9 +766,6 @@ function wp_mem_backup_is_serialized_string( string $value ): bool {
 	if ( '' === $trimmed ) {
 		return false;
 	}
-	if ( function_exists( 'is_serialized' ) && ( is_serialized( $value, false ) || is_serialized( $trimmed, false ) ) ) {
-		return true;
-	}
 	if ( 'N;' === $trimmed ) {
 		return true;
 	}
@@ -776,21 +774,25 @@ function wp_mem_backup_is_serialized_string( string $value ): bool {
 	}
 	switch ( $trimmed[0] ) {
 		case 'b':
-			return 1 === preg_match( '/^b:[01];/', $trimmed );
+			return 1 === preg_match( '/^b:[01];$/', $trimmed );
 		case 'i':
-			return 1 === preg_match( '/^i:[+-]?\d+;/', $trimmed );
+			return 1 === preg_match( '/^i:[+-]?\d+;$/', $trimmed );
 		case 'd':
-			return 1 === preg_match( '/^d:(?:[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|INF|-INF|NAN);/', $trimmed );
+			return 1 === preg_match( '/^d:(?:[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|INF|-INF|NAN);$/', $trimmed );
 		case 's':
+			if ( 1 !== preg_match( '/^s:(\d+):"(.*)";$/s', $trimmed, $m ) ) {
+				return false;
+			}
+			return strlen( $m[2] ) === (int) $m[1];
 		case 'S':
-			return 1 === preg_match( '/^[sS]:[+-]?\d+:".*";/s', $trimmed );
+			return 1 === preg_match( '/^S:\d+:".*";$/s', $trimmed );
 		case 'a':
-			return 1 === preg_match( '/^a:[+-]?\d+:\{.*\}/s', $trimmed );
+			return 1 === preg_match( '/^a:(?:0:\{\}|[+-]?[1-9]\d*:\{(?:i:[+-]?\d+;|[sS]:\d+:").*\})$/s', $trimmed );
 		case 'O':
 		case 'C':
-			return 1 === preg_match( '/^[OC]:[+-]?\d+:"[^"]*":[+-]?\d+:\{.*\}/s', $trimmed );
+			return 1 === preg_match( '/^[OC]:[+-]?\d+:"[^"]+":[+-]?\d+:\{.*\}/s', $trimmed );
 		case 'E':
-			return 1 === preg_match( '/^E:[+-]?\d+:"[^"]+";/', $trimmed );
+			return 1 === preg_match( '/^E:[+-]?\d+:"[^"]+";$/', $trimmed );
 		default:
 			return false;
 	}
@@ -3660,8 +3662,33 @@ function wp_mem_backup_restore_archive_file( string $zip_path, array $options = 
 			break;
 		}
 
-		$source_key  = $digest . ':att:' . $old_id;
-		$existing_id = 'duplicate' !== $duplicate_handling ? wp_mem_backup_find_restored_post( $source_key, 'attachment' ) : 0;
+		$source_key      = $digest . ':att:' . $old_id;
+		$existing_id     = 'duplicate' !== $duplicate_handling ? wp_mem_backup_find_restored_post( $source_key, 'attachment' ) : 0;
+		$restore_private = wp_mem_backup_attachment_requires_private_storage( $att, $data );
+
+		// Never reuse an existing public attachment for an entry that must be private
+		// unless it is already privately stored or migrates cleanly into private storage.
+		if ( $existing_id > 0 && $restore_private ) {
+			$already_private = function_exists( 'wp_mem_media_is_private_stored' ) && wp_mem_media_is_private_stored( $existing_id );
+			if ( ! $already_private ) {
+				$existing_post = get_post( $existing_id );
+				$migrated      = ( $existing_post instanceof WP_Post && function_exists( 'wp_mem_media_migrate_attachment_to_private' ) )
+					? wp_mem_media_migrate_attachment_to_private( $existing_post )
+					: array( 'migrated' => false );
+				if ( empty( $migrated['migrated'] ) || ! function_exists( 'wp_mem_media_is_private_stored' ) || ! wp_mem_media_is_private_stored( $existing_id ) ) {
+					$partial_errors[] = array(
+						'phase'    => 'attachments',
+						'sourceId' => $old_id,
+						'code'     => 'wp_mem_private_media_migration_failed',
+						'message'  => sprintf( 'Existing attachment #%d could not be migrated into protected private storage; refused to reuse public attachment.', $existing_id ),
+					);
+					continue;
+				}
+				if ( ! empty( $migrated['oldUrl'] ) && ! empty( $migrated['newUrl'] ) ) {
+					$url_map[ (string) $migrated['oldUrl'] ] = (string) $migrated['newUrl'];
+				}
+			}
+		}
 
 		if ( $existing_id > 0 && 'skip' === $duplicate_handling ) {
 			$att_map[ $old_id ] = $existing_id;
@@ -3706,7 +3733,6 @@ function wp_mem_backup_restore_archive_file( string $zip_path, array $options = 
 			continue;
 		}
 
-		$restore_private = wp_mem_backup_attachment_requires_private_storage( $att, $data );
 		$do_restore_att  = static function () use ( $fname, $bytes, $mime, $att, $resolve_author ) {
 			$uploaded = wp_upload_bits( $fname, null, $bytes );
 			if ( ! is_array( $uploaded ) || ! empty( $uploaded['error'] ) || empty( $uploaded['file'] ) ) {
@@ -4362,28 +4388,21 @@ function wp_mem_backup_restore_archive_file( string $zip_path, array $options = 
 		if ( ! is_array( $att ) || empty( $att['id'] ) || ! isset( $att_map[ (int) $att['id'] ] ) ) {
 			continue;
 		}
-		$new_att_id = (int) $att_map[ (int) $att['id'] ];
+		$old_att_id = (int) $att['id'];
+		$new_att_id = (int) $att_map[ $old_att_id ];
 		$old_parent = (int) ( $att['parentId'] ?? 0 );
 		$new_parent = ( $old_parent > 0 && isset( $post_map[ $old_parent ] ) ) ? (int) $post_map[ $old_parent ] : 0;
-		if ( $new_parent > 0 ) {
-			wp_update_post(
-				array(
-					'ID'          => $new_att_id,
-					'post_parent' => $new_parent,
-				)
-			);
-		}
 
-		// Defense in depth: ensure attachments parented to non-public objects (or marked private)
-		// are stored privately before comments and document content URLs are remapped.
+		// Defense in depth: verify or migrate into protected private storage BEFORE reparenting
+		// and before comments or document content URLs are remapped. Fail closed on failure.
 		$needs_private = wp_mem_backup_attachment_requires_private_storage( $att, $data )
 			|| ( $new_parent > 0 && function_exists( 'wp_mem_media_parent_requires_private_storage' ) && wp_mem_media_parent_requires_private_storage( $new_parent ) );
-		if ( $needs_private && function_exists( 'wp_mem_media_is_private_stored' ) && ! wp_mem_media_is_private_stored( $new_att_id ) ) {
+		if ( $needs_private && ( ! function_exists( 'wp_mem_media_is_private_stored' ) || ! wp_mem_media_is_private_stored( $new_att_id ) ) ) {
 			$att_post = get_post( $new_att_id );
 			$migrated = ( $att_post instanceof WP_Post && function_exists( 'wp_mem_media_migrate_attachment_to_private' ) )
 				? wp_mem_media_migrate_attachment_to_private( $att_post )
 				: array( 'migrated' => false );
-			if ( ! empty( $migrated['migrated'] ) && ! empty( $migrated['newUrl'] ) ) {
+			if ( ! empty( $migrated['migrated'] ) && ! empty( $migrated['newUrl'] ) && function_exists( 'wp_mem_media_is_private_stored' ) && wp_mem_media_is_private_stored( $new_att_id ) ) {
 				if ( ! empty( $migrated['oldUrl'] ) ) {
 					$url_map[ (string) $migrated['oldUrl'] ] = (string) $migrated['newUrl'];
 				}
@@ -4392,13 +4411,27 @@ function wp_mem_backup_restore_archive_file( string $zip_path, array $options = 
 				}
 				$maps['urls'] = $url_map;
 			} else {
+				unset( $att_map[ $old_att_id ], $maps['attachments'][ $old_att_id ] );
+				if ( ! empty( $att['originalUrl'] ) ) {
+					unset( $url_map[ (string) $att['originalUrl'] ], $maps['urls'][ (string) $att['originalUrl'] ] );
+				}
 				$partial_errors[] = array(
 					'phase'    => 'attachments',
-					'sourceId' => (int) $att['id'],
+					'sourceId' => $old_att_id,
 					'code'     => 'wp_mem_private_media_migration_failed',
-					'message'  => sprintf( 'Attachment #%d could not be migrated into protected private storage after reparenting.', $new_att_id ),
+					'message'  => sprintf( 'Attachment #%d could not be migrated into protected private storage; skipped reparenting and URL remapping.', $new_att_id ),
 				);
+				continue;
 			}
+		}
+
+		if ( $new_parent > 0 ) {
+			wp_update_post(
+				array(
+					'ID'          => $new_att_id,
+					'post_parent' => $new_parent,
+				)
+			);
 		}
 	}
 
