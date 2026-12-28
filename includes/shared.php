@@ -386,6 +386,25 @@ if ( ! function_exists( 'wp_mem_shared_build_help_topics' ) ) {
 	}
 }
 
+if ( ! function_exists( 'wp_mem_url_is_valid_utf8' ) ) {
+	/**
+	 * Detect whether a candidate URL is valid UTF-8.
+	 *
+	 * Unicode whitespace stripping uses `/u` regular expressions, which fail on
+	 * invalid byte sequences. Reject those inputs instead of skipping the checks.
+	 *
+	 * @param string $value Candidate string.
+	 * @return bool
+	 */
+	function wp_mem_url_is_valid_utf8( $value ): bool {
+		if ( function_exists( 'mb_check_encoding' ) ) {
+			return mb_check_encoding( $value, 'UTF-8' );
+		}
+
+		return 1 === preg_match( '//u', $value );
+	}
+}
+
 if ( ! function_exists( 'wp_mem_url_has_control_chars' ) ) {
 	/**
 	 * Detect ASCII control characters, including DEL (0x7F), in a candidate URL.
@@ -564,12 +583,15 @@ if ( ! function_exists( 'wp_mem_is_safe_url' ) ) {
 		$allow_empty = ! empty( $policy['allow_empty'] );
 		$allow_tel   = ! empty( $policy['allow_tel'] );
 
-		if ( ! is_string( $url ) ) {
+		if ( ! is_string( $url ) || ! wp_mem_url_is_valid_utf8( $url ) ) {
 			return false;
 		}
 
 		$trimmed = preg_replace( '/^\s+|\s+$/u', '', $url );
-		$value   = is_string( $trimmed ) ? $trimmed : trim( $url );
+		if ( ! is_string( $trimmed ) ) {
+			return false;
+		}
+		$value = $trimmed;
 		if ( '' === $value ) {
 			return $allow_empty;
 		}
@@ -579,11 +601,15 @@ if ( ! function_exists( 'wp_mem_is_safe_url' ) ) {
 		}
 
 		$decoded = wp_mem_decode_url_entities( $value );
-		if ( wp_mem_url_has_control_chars( $decoded ) || str_contains( $decoded, '\\' ) ) {
+		if ( ! wp_mem_url_is_valid_utf8( $decoded ) || wp_mem_url_has_control_chars( $decoded ) || str_contains( $decoded, '\\' ) ) {
 			return false;
 		}
 
-		$probe = strtolower( preg_replace( '/\s+/u', '', $decoded ) ?? '' );
+		$stripped = preg_replace( '/\s+/u', '', $decoded );
+		if ( ! is_string( $stripped ) ) {
+			return false;
+		}
+		$probe = strtolower( $stripped );
 		if ( 1 === preg_match( '/^(?:javascript|data|vbscript|file):/', $probe ) ) {
 			return false;
 		}

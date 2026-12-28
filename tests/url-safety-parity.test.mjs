@@ -102,6 +102,36 @@ test('#601 PHP and JS URL safety validators agree on the shared fixture', () => 
 	}
 });
 
+test('#601 PHP rejects invalid UTF-8 URLs that hide obfuscated javascript schemes', () => {
+	const phpSafe = execFileSync(
+		'php',
+		[
+			'-r',
+			`
+			define('ABSPATH', dirname($argv[1]) . '/');
+			require $argv[1];
+			$cases = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
+			$out = array();
+			foreach ($cases as $b64) {
+				$out[] = wp_mem_is_safe_url(base64_decode($b64), array('allow_empty' => false, 'allow_tel' => false));
+			}
+			echo json_encode($out, JSON_THROW_ON_ERROR);
+			`,
+			sharedPhp,
+		],
+		{
+			encoding: 'utf8',
+			input: JSON.stringify([
+				Buffer.from('javascript\u00a0:alert(1)', 'utf8').toString('base64'),
+				Buffer.concat([Buffer.from('javascript\u00a0:alert(1)', 'utf8'), Buffer.from([0xff])]).toString('base64'),
+				Buffer.concat([Buffer.from('java\u00a0script:alert(1)', 'utf8'), Buffer.from([0xff])]).toString('base64'),
+				Buffer.concat([Buffer.from('/docs/guide', 'utf8'), Buffer.from([0xff])]).toString('base64'),
+			]),
+		}
+	);
+	assert.deepEqual(JSON.parse(phpSafe), [false, false, false, false]);
+});
+
 test('#601 isSafeLinkUrl allows tel by default and extractSrcsetUrls splits candidates', () => {
 	assert.equal(isSafeLinkUrl('tel:+15551212'), true);
 	assert.equal(isSafeUrl('tel:+15551212'), false);
