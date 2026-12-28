@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
@@ -50,6 +50,72 @@ function listPhpFiles(dir) {
 		}
 	}
 	return results;
+}
+
+const COMPILED_JS_BUNDLES = new Set([
+	'assets/admin/workspace.js',
+	'assets/admin/dataviews.js',
+	'assets/admin/helpers.js',
+	'assets/admin/helpers.mjs',
+]);
+
+const JS_URL_HELPER_NAMES = ['isSafeUrl', 'isSafeLinkUrl', 'extractSrcsetUrls'];
+
+function jsNamedHelperDeclPattern(name) {
+	return new RegExp(
+		`(?:\\bfunction\\s+${name}\\s*\\(|\\b(?:const|let|var)\\s+${name}\\s*=\\s*(?:async\\s*)?(?:function\\b|\\(|[A-Za-z_$][\\w$]*\\s*=>))`,
+		'g'
+	);
+}
+
+function collectJsUrlHelperDecls(root) {
+	const files = [];
+	const srcDir = join(root, 'src');
+	const assetsDir = join(root, 'assets');
+	if (existsSync(srcDir)) {
+		files.push(...listSourceFiles(srcDir));
+	}
+	if (existsSync(assetsDir)) {
+		files.push(...listSourceFiles(assetsDir));
+	}
+
+	const found = [];
+	for (const file of files) {
+		const relPath = relative(root, file);
+		if (COMPILED_JS_BUNDLES.has(relPath)) {
+			continue;
+		}
+		const content = readFileSync(file, 'utf8');
+		for (const name of JS_URL_HELPER_NAMES) {
+			const matches = content.match(jsNamedHelperDeclPattern(name));
+			if (matches) {
+				for (let i = 0; i < matches.length; i += 1) {
+					found.push(`${relPath}:${name}`);
+				}
+			}
+		}
+	}
+	return found;
+}
+
+function assertCanonicalJsUrlHelpers(root) {
+	const canonicalJs = 'src/shared/url.mjs';
+	const jsFound = collectJsUrlHelperDecls(root);
+	assert.deepEqual(
+		jsFound.filter((entry) => !entry.startsWith(`${canonicalJs}:`)).sort(),
+		[],
+		`Duplicate JS URL validators found: ${jsFound.join(', ')}`
+	);
+	assert.ok(
+		JS_URL_HELPER_NAMES.every((name) => jsFound.includes(`${canonicalJs}:${name}`)),
+		'Canonical JS URL helpers must live in src/shared/url.mjs'
+	);
+}
+
+function writeFixtureFile(root, relPath, contents) {
+	const full = join(root, relPath);
+	mkdirSync(dirname(full), { recursive: true });
+	writeFileSync(full, contents);
 }
 
 function extractPhpFunctionBody(content, name) {
@@ -701,42 +767,10 @@ test('#470 prevents duplicate definitions of extracted shared helpers across src
 });
 
 test('#601 forbids duplicate URL and srcset safety validators outside the canonical modules', () => {
-	const canonicalJs = 'src/shared/url.mjs';
 	const canonicalPhp = 'includes/shared.php';
-	const jsDecl = /(?:\bfunction\s+(isSafeUrl|isSafeLinkUrl)\s*\()/g;
 	const phpDecl = /function\s+(\w*(?:is_safe_url|extract_srcset_urls))\s*\(/g;
 
-	const jsFiles = [
-		...listSourceFiles(join(REPO_ROOT, 'src')),
-		...listSourceFiles(join(REPO_ROOT, 'assets')),
-	].filter((file) => {
-		const rel = relative(REPO_ROOT, file);
-		return ![
-			'assets/admin/workspace.js',
-			'assets/admin/dataviews.js',
-			'assets/admin/helpers.js',
-			'assets/admin/helpers.mjs',
-		].includes(rel);
-	});
-
-	const jsFound = [];
-	for (const file of jsFiles) {
-		const relPath = relative(REPO_ROOT, file);
-		const content = readFileSync(file, 'utf8');
-		for (const match of content.matchAll(jsDecl)) {
-			jsFound.push(`${relPath}:${match[1]}`);
-		}
-	}
-
-	assert.deepEqual(
-		jsFound.filter((entry) => !entry.startsWith(`${canonicalJs}:`)).sort(),
-		[],
-		`Duplicate JS URL validators found: ${jsFound.join(', ')}`
-	);
-	assert.ok(
-		jsFound.includes(`${canonicalJs}:isSafeUrl`) && jsFound.includes(`${canonicalJs}:isSafeLinkUrl`),
-		'Canonical JS URL helpers must live in src/shared/url.mjs'
-	);
+	assertCanonicalJsUrlHelpers(REPO_ROOT);
 
 	const phpFiles = [];
 	const walkPhp = (dir) => {
@@ -770,6 +804,70 @@ test('#601 forbids duplicate URL and srcset safety validators outside the canoni
 			phpFound.includes(`${canonicalPhp}:wp_mem_extract_srcset_urls`),
 		'Canonical PHP URL helpers must live in includes/shared.php'
 	);
+});
+
+test('#601 JS duplicate-helper guard rejects copied extractSrcsetUrls and variable-bound URL validators', () => {
+	const canonicalSource = [
+		'export function isSafeUrl(rawUrl, policy = {}) {',
+		'\treturn Boolean(rawUrl);',
+		'}',
+		'export function isSafeLinkUrl(rawUrl, policy = {}) {',
+		'\treturn Boolean(rawUrl);',
+		'}',
+		'export function extractSrcsetUrls(srcset) {',
+		'\treturn [];',
+		'}',
+		'',
+	].join('\n');
+
+	const probes = [
+		{
+			path: 'src/admin/qa-copy.mjs',
+			source: 'export function extractSrcsetUrls(srcset) {\n\treturn [];\n}\n',
+		},
+		{
+			path: 'src/portability/qa-copy.mjs',
+			source: 'export function extractSrcsetUrls(srcset) {\n\treturn [];\n}\n',
+		},
+		{
+			path: 'src/admin/qa-copy.mjs',
+			source: 'export const extractSrcsetUrls = (srcset) => [];\n',
+		},
+		{
+			path: 'src/admin/qa-url.mjs',
+			source: 'export const isSafeUrl = (rawUrl, policy = {}) => true;\n',
+		},
+		{
+			path: 'src/admin/qa-url.mjs',
+			source: 'export const isSafeUrl = function (rawUrl, policy = {}) {\n\treturn true;\n};\n',
+		},
+		{
+			path: 'src/admin/qa-url.mjs',
+			source: 'export function isSafeLinkUrl(rawUrl, policy = {}) {\n\treturn true;\n}\n',
+		},
+		{
+			path: 'src/portability/qa-url.mjs',
+			source: 'export const isSafeLinkUrl = (rawUrl, policy = {}) => true;\n',
+		},
+	];
+
+	for (const probe of probes) {
+		const root = mkdtempSync(join(tmpdir(), 'wpmem-601-dup-'));
+		try {
+			writeFixtureFile(root, 'src/shared/url.mjs', canonicalSource);
+			writeFixtureFile(root, probe.path, probe.source);
+			assert.throws(
+				() => assertCanonicalJsUrlHelpers(root),
+				(error) =>
+					error instanceof assert.AssertionError &&
+					String(error.message).includes('Duplicate JS URL validators found:') &&
+					String(error.message).includes(probe.path),
+				`Expected the JS duplicate-helper guard to reject ${probe.path}`
+			);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	}
 });
 
 test('#602 wp_mem_is_outside_webroot rejects unsafe paths and distinguishes inside vs outside webroot', () => {
