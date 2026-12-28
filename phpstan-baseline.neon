@@ -429,7 +429,7 @@ parameters:
 		-
 			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
 			identifier: function.alreadyNarrowedType
-			count: 2
+			count: 3
 			path: includes/commands.php
 
 		-
@@ -643,7 +643,7 @@ parameters:
 			path: includes/features/24.php
 
 		-
-			message: '#^Parameter \#1 \$array \(list\<array\{id\: int\<0, max\>, title\: string, url\: string, status\: non\-empty\-string, visibility\: mixed, type\: ''post'', subtype\: ''page'', completionLabel\: string\}\>\) of array_values is already a list, call has no effect\.$#'
+			message: '#^Parameter \#1 \$array \(list\<array\{id\: int\<0, max\>, title\: string, url\: string, status\: non\-empty\-string, visibility\: mixed, type\: ''post'', subtype\: non\-empty\-string, completionLabel\: string\}\>\) of array_values is already a list, call has no effect\.$#'
 			identifier: arrayValues.list
 			count: 1
 			path: includes/features/24.php
@@ -679,9 +679,21 @@ parameters:
 			path: includes/features/25.php
 
 		-
+			message: '#^Call to function is_array\(\) with array\<string\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/features/25.php
+
+		-
 			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
 			identifier: function.alreadyNarrowedType
 			count: 3
+			path: includes/features/25.php
+
+		-
+			message: '#^Call to function method_exists\(\) with WP_Rewrite and ''using_index…'' will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
 			path: includes/features/25.php
 
 		-
@@ -693,6 +705,12 @@ parameters:
 		-
 			message: '#^Parameter \#2 \$callback of function array_filter expects \(callable\(string\)\: bool\)\|null, ''strlen'' given\.$#'
 			identifier: argument.type
+			count: 1
+			path: includes/features/25.php
+
+		-
+			message: '#^Property WP_Rewrite\:\:\$index \(string\) on left side of \?\? is not nullable\.$#'
+			identifier: nullCoalesce.property
 			count: 1
 			path: includes/features/25.php
 
@@ -841,6 +859,12 @@ parameters:
 			path: includes/features/65.php
 
 		-
+			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: includes/features/66.php
+
+		-
 			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
 			identifier: function.alreadyNarrowedType
 			count: 3
@@ -849,6 +873,12 @@ parameters:
 		-
 			message: '#^Instanceof between WP_Post and WP_Post will always evaluate to true\.$#'
 			identifier: instanceof.alwaysTrue
+			count: 1
+			path: includes/features/66.php
+
+		-
+			message: '#^Property WP_Post\:\:\$post_author \(''''\|decimal\-int\-string\) does not accept int\.$#'
+			identifier: assign.propertyType
 			count: 1
 			path: includes/features/66.php
 
