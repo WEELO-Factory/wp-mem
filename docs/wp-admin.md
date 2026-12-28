@@ -109,6 +109,8 @@ The workspace uses the host’s `wp.element` and `wp.components`. The settings t
 
 WordPress 7.2 maps legacy menu icon names to SVGs when it renders wp-admin. The workspace uses the same registry and renders each SVG once for reuse across rows. Earlier versions use the corresponding Dashicons. Home cards let the core `MenuItem` label shrink below its default minimum width so the title leaves room for the icon.
 
+Search uses the core `MenuItem` info slot for excerpts. Its fixed button height lets wrapped text spill into adjacent rows. Only results with excerpts grow to fit their content. The excerpt aligns with the title and can wrap long links inside the button so core hover and focus styles cover the whole result.
+
 The site name and toolbar share a CSS grid row on desktop. Separate WordPress `Flex` containers cannot synchronize their heights when the toolbar wraps. Subgrid keeps the two headers aligned while the divider stays inside the main column.
 
 The page hierarchy, embedded editor, board lanes and calendar grid need their own layout. Keep those rules in `assets/admin/frame.css` and use WordPress design tokens where available. See [Databases](databases.md) for DataViews, DataForm and support for earlier WordPress releases.

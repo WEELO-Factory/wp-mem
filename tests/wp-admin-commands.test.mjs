@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { createWorkspace, normalizeDiscussionTarget, parseDiscussionLinkParams, parseRoute } from '../src/admin/boot.mjs';
@@ -62,6 +63,17 @@ test('#35 marks empty drafts without mistaking media, embeds or dynamic blocks f
         echo json_encode(array_map(fn($case) => wp_mem_commands_is_empty_draft($case[0], $case[1]), $cases));
     `, fileURLToPath(new URL('../includes/commands.php', import.meta.url))], { input: JSON.stringify(cases) });
     assert.deepEqual(JSON.parse(result), cases.map(([, , empty]) => empty));
+});
+
+test('#614 search buttons grow with their excerpts and align wrapped text to the title', () => {
+    const css = readFileSync(new URL('../assets/admin/frame.css', import.meta.url), 'utf8');
+    const result = css.match(/^\.components-button\.wm-search-item:has\(\.components-menu-item__info\)\s*\{([^{}]+)/m)?.[1];
+    assert.ok(result, 'Only resize search results with an excerpt');
+    assert.match(result, /height:\s*auto/);
+    const excerpt = css.match(/^\.wm-search-item \.components-menu-item__info\s*\{([^{}]+)/m)?.[1];
+    assert.ok(excerpt);
+    assert.match(excerpt, /text-align:\s*start/);
+    assert.match(excerpt, /overflow-wrap:\s*anywhere/);
 });
 
 test('#35 search results format sharing status consistently with Recently visited while preserving empty-draft markers (#454)', () => {
