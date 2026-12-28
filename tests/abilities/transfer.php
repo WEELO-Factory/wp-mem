@@ -510,6 +510,186 @@ mcp_assert( $notes_a_id !== $notes_b_id, 'Same-name siblings receive distinct pa
 mcp_assert( str_contains( $index_body, '#/read/' . $notes_a_id ) && str_contains( $index_body, '#/read/' . $notes_b_id ), 'Links resolve to each distinct same-name sibling.' );
 mcp_assert( str_contains( $index_body, 'https://wordpress.org/documentation/' ), 'External URLs remain unchanged.' );
 
+// #558 & #566: Root-level ZIP assets stay in protected private storage (never public uploads),
+// infer single-referrer ownership, never fall back to a public parent, fail closed when private
+// storage is unavailable, and ZIP page/record titles and block content preserve backslashes.
+wp_set_current_user( 1 );
+$sec_zip_b64 = $build_zip_b64(
+	array(
+		array(
+			'path'    => 'Notes.md',
+			'content' => "# C:\\notes\n\nPath is C:\\notes and inline `C:\\notes\\file.txt`.\n\n- [ ] Check C:\\notes\\draft\n\n![Secret](secret.png)\n\n![Angle [1]](<angle(1) secret.png>)\n",
+		),
+		array(
+			'path'    => 'SharedA.md',
+			'content' => "# Shared A\n\n![Shared](shared.png)\n",
+		),
+		array(
+			'path'    => 'SharedB.md',
+			'content' => "# Shared B\n\n![Shared](shared.png)\n",
+		),
+		array(
+			'path'    => 'Tracker.csv',
+			'content' => "Task,Status\nCheck C:\\notes,Open\n",
+		),
+		array(
+			'path'    => 'Tracker/Check Cnotes.md',
+			'content' => "# Check C:\\notes\n\nStatus: Open\n\nInspect C:\\notes\\row.txt and ![Bug](../bug.png)\n",
+		),
+		array(
+			'path'    => 'secret.png',
+			'content' => $tiny_png,
+		),
+		array(
+			'path'    => 'angle(1) secret.png',
+			'content' => $tiny_png,
+		),
+		array(
+			'path'    => 'shared.png',
+			'content' => $tiny_png,
+		),
+		array(
+			'path'    => 'orphan.png',
+			'content' => $tiny_png,
+		),
+		array(
+			'path'    => 'bug.png',
+			'content' => $tiny_png,
+		),
+	)
+);
+
+$sec_import = mcp_call(
+	'import-content',
+	array(
+		'filename'      => 'private-root-assets.zip',
+		'contentBase64' => $sec_zip_b64,
+	)
+);
+mcp_assert( 5 === count( $sec_import['assets'] ), '#558 all five root-level ZIP assets sideload cleanly.' );
+
+$sec_pages  = array_column( $sec_import['pages'], null, 'path' );
+$sec_assets = array_column( $sec_import['assets'], null, 'path' );
+$notes_id   = (int) $sec_pages['Notes.md']['id'];
+$tracker_id = (int) $sec_import['databases'][0]['id'];
+$tracker_db = mcp_call( 'get-database', array( 'databaseId' => $tracker_id ) );
+$bug_rec_id = (int) $tracker_db['records'][0]['id'];
+
+// #566: Backslashes survive wp_insert_post() and wp_update_post() for pages, checklists, and records.
+$notes_post = get_post( $notes_id );
+mcp_assert( $notes_post instanceof WP_Post && 'C:\\notes' === $notes_post->post_title, '#566 ZIP page title preserves backslashes.' );
+mcp_assert( str_contains( (string) $notes_post->post_content, 'Path is C:\\notes' ), '#566 ZIP page paragraph preserves backslashes.' );
+mcp_assert( str_contains( (string) $notes_post->post_content, '<code>C:\\notes\\file.txt</code>' ), '#566 ZIP inline code preserves backslashes.' );
+$notes_doc = mcp_call( 'get-document', array( 'pageId' => $notes_id ) );
+mcp_assert( 'C:\\notes' === $notes_doc['title'] && str_contains( (string) $notes_doc['html'], 'C:\\notes\\draft' ), '#566 get-document exposes preserved backslashes in title and checklist.' );
+$bug_rec_post = get_post( $bug_rec_id );
+mcp_assert( $bug_rec_post instanceof WP_Post && 'Check C:\\notes' === $bug_rec_post->post_title, '#566 ZIP database record title preserves backslashes.' );
+mcp_assert( str_contains( (string) $bug_rec_post->post_content, 'C:\\notes\\row.txt' ), '#566 ZIP record companion Markdown preserves backslashes.' );
+
+// #558: Ownership and private storage checks on root-level assets (single-referrer, record-referrer, multi-referrer, unreferenced).
+$secret_att_id = (int) $sec_assets['secret.png']['id'];
+$angle_att_id  = (int) $sec_assets['angle(1) secret.png']['id'];
+$bug_att_id    = (int) $sec_assets['bug.png']['id'];
+$shared_att_id = (int) $sec_assets['shared.png']['id'];
+$orphan_att_id = (int) $sec_assets['orphan.png']['id'];
+
+mcp_assert( $notes_id === (int) get_post( $secret_att_id )->post_parent, '#558 single-referrer root asset attaches to Notes.md.' );
+mcp_assert( $notes_id === (int) get_post( $angle_att_id )->post_parent, '#558 angle-bracket/parenthesized/nested-label root asset attaches to Notes.md.' );
+mcp_assert( $bug_rec_id === (int) get_post( $bug_att_id )->post_parent, '#558 single-referrer record asset attaches to wp_mem_record.' );
+mcp_assert( 0 === (int) get_post( $shared_att_id )->post_parent, '#558 multi-referrer root asset stays unattached.' );
+mcp_assert( 0 === (int) get_post( $orphan_att_id )->post_parent, '#558 unreferenced root asset stays unattached.' );
+
+foreach ( array( 'secret.png', 'angle(1) secret.png', 'bug.png', 'shared.png', 'orphan.png' ) as $asset_key ) {
+	$att_id  = (int) $sec_assets[ $asset_key ]['id'];
+	$att_url = (string) $sec_assets[ $asset_key ]['url'];
+	mcp_assert( str_contains( $att_url, 'wp_mem_media=' . $att_id ), "#558 {$asset_key} returns protected media URL." );
+	mcp_assert( ! str_contains( $att_url, '/wp-content/uploads/' ), "#558 {$asset_key} never returns public uploads URL." );
+	mcp_assert( wp_mem_media_is_private_stored( $att_id ), "#558 {$asset_key} bytes are stored in private media storage." );
+	$anon_delivery = wp_mem_media_prepare_delivery( $att_id, array( 'userId' => 0 ) );
+	mcp_assert( empty( $anon_delivery['ok'] ) && 401 === (int) $anon_delivery['status'], "#558 signed-out request to {$asset_key} is denied with 401." );
+	$sub_delivery = wp_mem_media_prepare_delivery( $att_id, array( 'userId' => 3 ) );
+	mcp_assert( empty( $sub_delivery['ok'] ) && 403 === (int) $sub_delivery['status'], "#558 unauthorized subscriber request to {$asset_key} is denied with 403." );
+	$owner_delivery = wp_mem_media_prepare_delivery( $att_id, array( 'userId' => 1 ) );
+	mcp_assert( ! empty( $owner_delivery['ok'] ) && 200 === (int) $owner_delivery['status'], "#558 importing user can read {$asset_key} with 200." );
+	$media_meta = mcp_call( 'get-media', array( 'attachmentId' => $att_id ) );
+	mcp_assert( 'protected' === $media_meta['storage'] && ! empty( $media_meta['isPrivate'] ) && empty( $media_meta['publiclyRetrievable'] ), "#558 get-media reports protected storage for {$asset_key}." );
+}
+
+// Subscriber cannot inspect protected ZIP assets via get-media, and sharing Notes.md grants
+// read delivery for secret.png (owned by Notes.md) without exposing orphan.png.
+wp_set_current_user( 3 );
+mcp_denied( 'get-media', array( 'attachmentId' => $secret_att_id ), 403 );
+mcp_denied( 'get-media', array( 'attachmentId' => $orphan_att_id ), 403 );
+wp_set_current_user( 1 );
+$notes_share_link = mcp_call( 'create-share-link', array( 'pageId' => $notes_id, 'level' => 'view' ) );
+parse_str( (string) wp_parse_url( (string) $notes_share_link['url'], PHP_URL_QUERY ), $notes_share_query );
+wp_set_current_user( 3 );
+mcp_call( 'redeem-share-token', array( 'type' => 'link', 'token' => (string) ( $notes_share_query['wp_mem_share'] ?? '' ), 'pageId' => $notes_id ) );
+$shared_secret_delivery = wp_mem_media_prepare_delivery( $secret_att_id, array( 'userId' => 3 ) );
+$shared_orphan_delivery = wp_mem_media_prepare_delivery( $orphan_att_id, array( 'userId' => 3 ) );
+mcp_assert( ! empty( $shared_secret_delivery['ok'] ) && 200 === (int) $shared_secret_delivery['status'], '#558 shared page viewer can load asset owned by Notes.md.' );
+mcp_assert( empty( $shared_orphan_delivery['ok'] ) && 403 === (int) $shared_orphan_delivery['status'], '#558 unowned orphan.png stays forbidden to shared page viewer.' );
+wp_set_current_user( 1 );
+
+// #558: Importing under a published public parentId must still keep root/unowned ZIP assets private.
+$public_import_parent = wp_insert_post(
+	array(
+		'post_type'     => 'page',
+		'post_title'    => 'Public ZIP Destination',
+		'post_status'   => 'publish',
+		'wp_mem_public' => true,
+		'post_author'   => 1,
+	)
+);
+mcp_assert( 'publish' === get_post_status( $public_import_parent ), '#558 public parent fixture must actually be published.' );
+$pub_parent_import = mcp_call(
+	'import-content',
+	array(
+		'filename'      => 'public-parent-assets.zip',
+		'contentBase64' => $sec_zip_b64,
+		'parentId'      => $public_import_parent,
+	)
+);
+$pub_parent_assets = array_column( $pub_parent_import['assets'], null, 'path' );
+foreach ( array( 'secret.png', 'orphan.png' ) as $asset_key ) {
+	$att_id = (int) $pub_parent_assets[ $asset_key ]['id'];
+	mcp_assert( $public_import_parent !== (int) get_post( $att_id )->post_parent, "#558 {$asset_key} must not attach to a public parentId." );
+	mcp_assert( wp_mem_media_is_private_stored( $att_id ), "#558 {$asset_key} under public parentId remains privately stored." );
+	$anon = wp_mem_media_prepare_delivery( $att_id, array( 'userId' => 0 ) );
+	mcp_assert( empty( $anon['ok'] ) && 401 === (int) $anon['status'], "#558 {$asset_key} under public parentId denies signed-out access." );
+}
+
+// #558: Self-hosted ZIP import fails closed (never falls back to public uploads) when private storage is unavailable.
+$orphan_only_b64 = $build_zip_b64(
+	array(
+		array( 'path' => 'Notes.md', 'content' => "# Notes\n\n![Orphan](secret-fail.png)\n" ),
+		array( 'path' => 'secret-fail.png', 'content' => $tiny_png ),
+		array( 'path' => 'unreferenced-fail.png', 'content' => $tiny_png ),
+	)
+);
+$uploads_dir = wp_get_upload_dir();
+add_filter( 'wp_mem_private_media_dir', '__return_empty_string', 999 );
+try {
+	$fail_closed_import = mcp_call(
+		'import-content',
+		array(
+			'filename'      => 'fail-closed.zip',
+			'contentBase64' => $orphan_only_b64,
+		)
+	);
+} finally {
+	remove_filter( 'wp_mem_private_media_dir', '__return_empty_string', 999 );
+}
+mcp_assert( empty( $fail_closed_import['assets'] ), '#558 unavailable private storage fails closed with zero sideloaded ZIP assets.' );
+mcp_assert(
+	2 === count( array_filter( $fail_closed_import['warnings'], static fn( $w ) => 'asset_upload_failed' === ( $w['code'] ?? '' ) ) ),
+	'#558 unavailable private storage reports asset_upload_failed for both owned and unowned ZIP assets.'
+);
+$public_files_after = ! empty( $uploads_dir['path'] ) && is_dir( $uploads_dir['path'] )
+	? glob( $uploads_dir['path'] . '/*fail*.png' )
+	: array();
+mcp_assert( empty( $public_files_after ), '#558 fail-closed ZIP import writes zero bytes into public uploads.' );
+
 // Subscriber cannot preview or import Atlas ZIP.
 wp_set_current_user( 3 );
 mcp_denied( 'preview-import', array( 'filename' => 'atlas.zip', 'contentBase64' => $atlas_zip_b64 ), 403 );
