@@ -288,6 +288,46 @@ $GLOBALS['wpdb'] = $raceDb;
 $race = wp_mem_meta_cas_blob(11, '_race', null, 'mine');
 $raceRows = array_values(array_filter($GLOBALS['postmeta_db'], fn($row) => (int) $row['post_id'] === 11));
 
+$winDb = new class extends WP_Mem_Test_Wpdb {
+    public function query($q) {
+        $result = parent::query($q);
+        $sql = $q['sql'];
+        if (str_contains($sql, 'INSERT INTO') && str_contains($sql, 'postmeta') && empty($GLOBALS['win_seeded'])) {
+            $GLOBALS['win_seeded'] = true;
+            $GLOBALS['postmeta_db'][] = [
+                'meta_id' => $this->insert_id + 1,
+                'post_id' => 12,
+                'meta_key' => '_win',
+                'meta_value' => 'late',
+            ];
+        }
+        return $result;
+    }
+};
+$GLOBALS['wpdb'] = $winDb;
+$win = wp_mem_meta_cas_blob(12, '_win', null, 'first');
+$winRows = array_values(array_filter($GLOBALS['postmeta_db'], fn($row) => (int) $row['post_id'] === 12));
+
+$backendRows = [];
+$GLOBALS['wpdb'] = new WP_Mem_Test_Wpdb();
+$GLOBALS['wpdb']->insert_id = 99;
+wp_mem_meta_cas_set_test_backend([
+    'read' => function ($post_id, $meta_key) use (&$backendRows) {
+        return array_values(array_filter($backendRows, fn($row) => (int) $row['post_id'] === (int) $post_id && $row['meta_key'] === $meta_key));
+    },
+    'insert' => function ($post_id, $meta_key, $value) use (&$backendRows) {
+        $backendRows[] = ['meta_id' => count($backendRows) + 1, 'post_id' => (int) $post_id, 'meta_key' => $meta_key, 'meta_value' => $value];
+        return true;
+    },
+    'delete' => function ($post_id, $meta_key, $meta_id) use (&$backendRows) {
+        $backendRows = array_values(array_filter($backendRows, fn($row) => (int) $row['meta_id'] !== (int) $meta_id));
+        return true;
+    },
+    'cas' => function () { return false; },
+]);
+$backendInit = wp_mem_meta_cas_blob(13, '_backend', null, 'stored');
+wp_mem_meta_cas_set_test_backend(null);
+
 echo json_encode([
     'init' => $init === true,
     'dup' => $dup === false,
@@ -311,6 +351,11 @@ echo json_encode([
     'raceRejected' => $race === false,
     'raceRowCount' => count($raceRows),
     'raceValue' => $raceRows[0]['meta_value'] ?? null,
+    'winAccepted' => $win === true,
+    'winRowCount' => count($winRows),
+    'winValue' => $winRows[0]['meta_value'] ?? null,
+    'backendInit' => $backendInit === true,
+    'backendValue' => $backendRows[0]['meta_value'] ?? null,
 ]);
 `);
 
@@ -337,5 +382,10 @@ echo json_encode([
         raceRejected: true,
         raceRowCount: 1,
         raceValue: 'other',
+        winAccepted: true,
+        winRowCount: 1,
+        winValue: 'first',
+        backendInit: true,
+        backendValue: 'stored',
     });
 });

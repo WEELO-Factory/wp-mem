@@ -190,6 +190,11 @@ function wp_mem_meta_cas_insert_row( $post_id, $meta_key, $value ) {
  * @return bool
  */
 function wp_mem_meta_cas_delete_row( $post_id, $meta_key, $meta_id ) {
+	$backend = wp_mem_meta_cas_test_backend();
+	if ( is_array( $backend ) && isset( $backend['delete'] ) && is_callable( $backend['delete'] ) ) {
+		return (bool) call_user_func( $backend['delete'], (int) $post_id, (string) $meta_key, (int) $meta_id );
+	}
+
 	if ( ! wp_mem_meta_cas_wpdb_ready() || (int) $meta_id <= 0 ) {
 		return false;
 	}
@@ -229,9 +234,26 @@ function wp_mem_meta_cas_confirm_first_write( $post_id, $meta_key, $next, $meta_
 		$winner_id = min( $winner_id, (int) $row['meta_id'] );
 	}
 
+	$ours = false;
+	foreach ( $rows as $row ) {
+		if ( (int) $row['meta_id'] === (int) $meta_id ) {
+			$ours = true;
+			break;
+		}
+	}
+	if ( ! $ours ) {
+		return false;
+	}
+
 	if ( (int) $meta_id !== $winner_id ) {
 		wp_mem_meta_cas_delete_row( $post_id, $meta_key, $meta_id );
 		return false;
+	}
+
+	foreach ( $rows as $row ) {
+		if ( (int) $row['meta_id'] !== (int) $meta_id ) {
+			wp_mem_meta_cas_delete_row( $post_id, $meta_key, (int) $row['meta_id'] );
+		}
 	}
 
 	$fresh = wp_mem_meta_cas_read_rows( $post_id, $meta_key );
@@ -367,14 +389,20 @@ function wp_mem_meta_cas_blob( $post_id, $meta_key, $expected, $next ) {
 			return false;
 		}
 
-		global $wpdb;
-		$meta_id = ( is_object( $wpdb ) && isset( $wpdb->insert_id ) ) ? (int) $wpdb->insert_id : 0;
+		$backend = wp_mem_meta_cas_test_backend();
+		$meta_id = 0;
+		if ( ! ( is_array( $backend ) && isset( $backend['insert'] ) && is_callable( $backend['insert'] ) ) ) {
+			global $wpdb;
+			$meta_id = ( is_object( $wpdb ) && isset( $wpdb->insert_id ) ) ? (int) $wpdb->insert_id : 0;
+		}
 		if ( $meta_id <= 0 ) {
 			$written = wp_mem_meta_cas_read_rows( $post_id, $meta_key );
-			if ( ! is_array( $written ) || 1 !== count( $written ) ) {
+			if ( ! is_array( $written ) || empty( $written ) ) {
 				return false;
 			}
-			$meta_id = (int) $written[0]['meta_id'];
+			foreach ( $written as $row ) {
+				$meta_id = max( $meta_id, (int) $row['meta_id'] );
+			}
 		}
 
 		return wp_mem_meta_cas_confirm_first_write( $post_id, $meta_key, $next, $meta_id );
