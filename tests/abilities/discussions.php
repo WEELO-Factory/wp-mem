@@ -211,6 +211,194 @@ try {
 // No impersonation or arbitrary extra params accepted.
 wp_set_current_user( 3 );
 mcp_denied( 'add-comment', array( 'pageId' => $launch_page, 'content' => 'Spoof attempt', 'userId' => 1 ), 400 );
+
+// #579 Regression: toggling discussion settings as a user without unfiltered_html
+// preserves stored block HTML, fires native WordPress hooks, and restores KSES afterwards.
+wp_set_current_user( 1 );
+$kses_markup_579 = '<!-- wp:html --><iframe src="https://example.test/embed" title="Quarterly chart"></iframe><!-- /wp:html -->' . "\n\n"
+	. '<!-- wp:paragraph {"note":"a\\\\b"} --><p>Keep stored HTML intact.</p><!-- /wp:paragraph -->';
+$kses_excerpt_579 = '<iframe src="https://example.test/excerpt" title="Excerpt frame"></iframe>';
+$kses_page_579    = wp_insert_post(
+	wp_slash(
+		array(
+			'post_type'      => 'page',
+			'post_title'     => 'KSES Safe Discussion Page 579',
+			'post_content'   => $kses_markup_579,
+			'post_excerpt'   => $kses_excerpt_579,
+			'post_status'    => 'private',
+			'post_author'    => 1,
+			'comment_status' => 'closed',
+		)
+	),
+	true
+);
+mcp_assert( is_int( $kses_page_579 ) && $kses_page_579 > 0, '#579 created private page with KSES-sensitive HTML block.' );
+$page_579_before         = get_post( $kses_page_579 );
+$page_579_content_before = (string) $page_579_before->post_content;
+$page_579_excerpt_before = (string) $page_579_before->post_excerpt;
+mcp_assert( str_contains( $page_579_content_before, '<iframe src="https://example.test/embed"' ), '#579 fixture stores admin-authored iframe markup.' );
+mcp_assert( ! user_can( 3, 'unfiltered_html' ), '#579 subscriber lacks unfiltered_html.' );
+
+// Scoped editor (subscriber with page-scoped edit grant) toggles comments open and closed.
+// Also trigger an unrelated nested post save inside wp_insert_post_empty_content to confirm
+// KSES stays registered throughout and only the target status-only write preserves stored HTML.
+$edit_grant_579         = $grant_page_access( $kses_page_579, 3, 'edit' );
+$hooks_579              = array();
+$kses_in_empty_hook     = null;
+$kses_in_save_hook      = null;
+$nested_unrelated_id    = 0;
+$nested_save_triggered  = false;
+$on_empty_nested_579    = static function ( $maybe_empty, $postarr ) use ( $kses_page_579, &$kses_in_empty_hook, &$nested_unrelated_id, &$nested_save_triggered ) {
+	if ( ! $nested_save_triggered && (int) ( $postarr['ID'] ?? 0 ) === $kses_page_579 ) {
+		$nested_save_triggered = true;
+		$kses_in_empty_hook    = ( false !== has_filter( 'content_save_pre', 'wp_filter_post_kses' ) );
+		$nested_unrelated_id   = (int) wp_insert_post(
+			wp_slash(
+				array(
+					'post_type'    => 'page',
+					'post_title'   => 'Nested Unrelated Save 579',
+					'post_content' => '<iframe src="https://example.test/nested-strip"></iframe><p>Nested safe text</p>',
+					'post_status'  => 'draft',
+					'post_author'  => 3,
+				)
+			),
+			true
+		);
+	}
+	return $maybe_empty;
+};
+$on_updated_579 = static function ( $post_id ) use ( $kses_page_579, &$hooks_579 ) {
+	if ( (int) $post_id === $kses_page_579 ) {
+		$hooks_579[] = 'post_updated';
+	}
+};
+$on_save_579 = static function ( $post_id ) use ( $kses_page_579, &$hooks_579, &$kses_in_save_hook ) {
+	if ( (int) $post_id === $kses_page_579 ) {
+		$hooks_579[]       = 'save_post_page';
+		$kses_in_save_hook = ( false !== has_filter( 'content_save_pre', 'wp_filter_post_kses' ) );
+	}
+};
+$on_after_579 = static function ( $post_id ) use ( $kses_page_579, &$hooks_579 ) {
+	if ( (int) $post_id === $kses_page_579 ) {
+		$hooks_579[] = 'wp_after_insert_post';
+	}
+};
+add_filter( 'wp_insert_post_empty_content', $on_empty_nested_579, 5, 2 );
+add_action( 'post_updated', $on_updated_579 );
+add_action( 'save_post_page', $on_save_579 );
+add_action( 'wp_after_insert_post', $on_after_579 );
+try {
+	wp_set_current_user( 3 );
+	$opened_579 = mcp_call( 'set-discussion-settings', array( 'pageId' => $kses_page_579, 'commentsOpen' => true ) );
+	mcp_assert( true === ( $opened_579['commentsOpen'] ?? false ), '#579 scoped editor opens comments.' );
+	clean_post_cache( $kses_page_579 );
+	$after_open_579 = get_post( $kses_page_579 );
+	mcp_assert( $page_579_content_before === (string) $after_open_579->post_content, '#579 opening comments preserves stored block HTML verbatim.' );
+	mcp_assert( $page_579_excerpt_before === (string) $after_open_579->post_excerpt, '#579 opening comments preserves stored excerpt verbatim.' );
+	mcp_assert( array( 'post_updated', 'save_post_page', 'wp_after_insert_post' ) === $hooks_579, '#579 native WordPress post-update hooks fire.' );
+	mcp_assert( true === $nested_save_triggered && $nested_unrelated_id > 0, '#579 nested unrelated save executed during wp_insert_post_empty_content.' );
+	mcp_assert( true === $kses_in_empty_hook, '#579 KSES filters remain registered during wp_insert_post_empty_content.' );
+	mcp_assert( ! str_contains( (string) get_post( $nested_unrelated_id )->post_content, '<iframe' ) && str_contains( (string) get_post( $nested_unrelated_id )->post_content, '<p>Nested safe text</p>' ), '#579 unrelated nested save still goes through normal KSES sanitization.' );
+	mcp_assert( true === $kses_in_save_hook, '#579 KSES filters remain registered when save_post hooks run.' );
+	mcp_assert( false !== has_filter( 'content_save_pre', 'wp_filter_post_kses' ), '#579 KSES content filter remains active after toggling.' );
+
+	// First update on a fresh page may create an initial revision; verify any stored revision also preserved HTML verbatim.
+	$revs_after_open_579 = array_values( wp_get_post_revisions( $kses_page_579 ) );
+	mcp_assert( count( $revs_after_open_579 ) >= 1, '#579 initial revision created on first update of fresh page.' );
+	mcp_assert( $page_579_content_before === (string) $revs_after_open_579[0]->post_content, '#579 stored revision preserves block HTML verbatim.' );
+	mcp_assert( $page_579_excerpt_before === (string) $revs_after_open_579[0]->post_excerpt, '#579 stored revision preserves excerpt verbatim.' );
+
+	$closed_579 = mcp_call( 'set-discussion-settings', array( 'pageId' => $kses_page_579, 'commentsOpen' => false ) );
+	mcp_assert( false === ( $closed_579['commentsOpen'] ?? true ), '#579 scoped editor closes comments.' );
+	clean_post_cache( $kses_page_579 );
+	mcp_assert( $page_579_content_before === (string) get_post( $kses_page_579 )->post_content, '#579 closing comments preserves stored block HTML verbatim.' );
+	mcp_assert( count( $revs_after_open_579 ) === count( wp_get_post_revisions( $kses_page_579 ) ), '#579 subsequent comment toggle creates no spurious revision.' );
+
+	// Untitled page whose stored content is pure KSES-stripped markup still toggles without empty_content error.
+	wp_set_current_user( 1 );
+	$untitled_frame_579 = wp_insert_post(
+		wp_slash(
+			array(
+				'post_type'      => 'page',
+				'post_title'     => '',
+				'post_content'   => '<iframe src="https://example.test/untitled-frame" title="Untitled"></iframe>',
+				'post_excerpt'   => '',
+				'post_status'    => 'private',
+				'post_author'    => 1,
+				'comment_status' => 'closed',
+			)
+		),
+		true
+	);
+	mcp_assert( is_int( $untitled_frame_579 ) && $untitled_frame_579 > 0, '#579 created untitled pure-iframe fixture.' );
+	$untitled_before_579 = (string) get_post( $untitled_frame_579 )->post_content;
+	$grant_page_access( $untitled_frame_579, 3, 'edit' );
+	wp_set_current_user( 3 );
+	$untitled_opened_579 = mcp_call( 'set-discussion-settings', array( 'pageId' => $untitled_frame_579, 'commentsOpen' => true ) );
+	clean_post_cache( $untitled_frame_579 );
+	mcp_assert( true === ( $untitled_opened_579['commentsOpen'] ?? false ) && $untitled_before_579 === (string) get_post( $untitled_frame_579 )->post_content, '#579 untitled pure-iframe page toggles comments without empty_content failure.' );
+
+	// Subsequent ordinary content update by the same non-unfiltered_html user still goes through KSES.
+	$probe_post_579 = wp_insert_post(
+		wp_slash(
+			array(
+				'post_type'    => 'page',
+				'post_title'   => 'KSES Restoration Probe 579',
+				'post_content' => '<iframe src="https://example.test/should-strip"></iframe><p>Safe text</p>',
+				'post_status'  => 'draft',
+				'post_author'  => 3,
+			)
+		),
+		true
+	);
+	mcp_assert( is_int( $probe_post_579 ) && $probe_post_579 > 0, '#579 created KSES restoration probe.' );
+	mcp_assert( ! str_contains( (string) get_post( $probe_post_579 )->post_content, '<iframe' ), '#579 KSES still filters subsequent non-toggle writes.' );
+} finally {
+	remove_filter( 'wp_insert_post_empty_content', $on_empty_nested_579, 5 );
+	remove_action( 'post_updated', $on_updated_579 );
+	remove_action( 'save_post_page', $on_save_579 );
+	remove_action( 'wp_after_insert_post', $on_after_579 );
+}
+
+// Revoking the edit grant restores 403 denial without touching discussion status or content.
+$revoke_page_grant( $kses_page_579, $edit_grant_579 );
+wp_set_current_user( 3 );
+mcp_denied( 'set-discussion-settings', array( 'pageId' => $kses_page_579, 'commentsOpen' => true ), 403 );
+clean_post_cache( $kses_page_579 );
+mcp_assert( ! comments_open( $kses_page_579 ) && $page_579_content_before === (string) get_post( $kses_page_579 )->post_content, '#579 denied toggle leaves discussion closed and HTML unchanged.' );
+
+// Author role (without unfiltered_html) owning a post toggles discussion settings cleanly.
+wp_set_current_user( 1 );
+$author_579 = (int) wp_insert_user(
+	array(
+		'user_login' => 'author_disc_579',
+		'user_email' => 'author-disc-579@example.test',
+		'user_pass'  => 'AuthorDisc579Pass!',
+		'role'       => 'author',
+	)
+);
+mcp_assert( $author_579 > 0 && ! user_can( $author_579, 'unfiltered_html' ), '#579 created author user without unfiltered_html.' );
+$author_post_579 = wp_insert_post(
+	wp_slash(
+		array(
+			'post_type'      => 'post',
+			'post_title'     => 'Author Discussion Post 579',
+			'post_content'   => $kses_markup_579,
+			'post_status'    => 'private',
+			'post_author'    => $author_579,
+			'comment_status' => 'closed',
+		)
+	),
+	true
+);
+$author_post_before_579 = (string) get_post( $author_post_579 )->post_content;
+wp_set_current_user( $author_579 );
+$author_opened_579 = mcp_call( 'set-discussion-settings', array( 'pageId' => $author_post_579, 'commentsOpen' => true ) );
+mcp_assert( true === ( $author_opened_579['commentsOpen'] ?? false ), '#579 author opens comments on owned post.' );
+clean_post_cache( $author_post_579 );
+mcp_assert( $author_post_before_579 === (string) get_post( $author_post_579 )->post_content, '#579 author discussion toggle preserves stored HTML verbatim.' );
+wp_set_current_user( 1 );
+
 mcp_feature( 63 );
 
 // =========================================================================

@@ -797,3 +797,189 @@ test('#48 calendar month normalization, view deletion fallback and history trans
         month: '2027-01',
     });
 });
+
+test('#50 PHP replaceFilters flag, preset lookup, empty-operand predicate parity, and relation sort (#565, #569, #570, #577)', () => {
+    const recordQueryPhp = fileURLToPath(new URL('../includes/record-query.php', import.meta.url));
+    const output = execFileSync(
+        'php',
+        [
+            '-r',
+            `
+                define('ABSPATH', dirname($argv[1]) . '/');
+                function add_action() {}
+                function __( $text ) { return $text; }
+                function sanitize_key( $s ) { return preg_replace('/[^a-z0-9_\\-]/', '', strtolower((string) $s)); }
+                function sanitize_text_field( $s ) { return trim((string) $s); }
+                function get_current_user_id() { return $GLOBALS['test_uid']; }
+                function get_post_meta( $id, $key, $single = false ) { return $GLOBALS['test_meta'][$id][$key] ?? ''; }
+                class WP_Error {
+                    public $code; public $message; public $data;
+                    public function __construct($c, $m, $d = []) { $this->code = $c; $this->message = $m; $this->data = $d; }
+                }
+                function is_wp_error($v) { return $v instanceof WP_Error; }
+                class FakeWpdb {
+                    public $prefix = 'wp_';
+                    public function esc_like( $text ) { return addcslashes( (string) $text, '_%\\\\' ); }
+                    public function prepare( $query, ...$args ) {
+                        if ( count( $args ) === 1 && is_array( $args[0] ) ) { $args = $args[0]; }
+                        $i = 0;
+                        return preg_replace_callback('/%(?:\\.\\d+f|s|d|f|i)/', function($m) use ($args, &$i) {
+                            $v = $args[$i++] ?? '';
+                            if (str_ends_with($m[0], 'f')) return sprintf($m[0], (float) $v);
+                            if ($m[0] === '%d') return (string) (int) $v;
+                            if ($m[0] === '%i') return '\`' . $v . '\`';
+                            return "'" . addslashes((string) $v) . "'";
+                        }, $query);
+                    }
+                }
+                $GLOBALS['wpdb'] = new FakeWpdb();
+                $GLOBALS['test_uid'] = 2;
+                $GLOBALS['test_meta'] = [
+                    10 => [
+                        '_wp_mem_db_presets' => [
+                            ['id' => 'preset_shared', 'name' => 'Shared', 'visibility' => 'shared', 'ownerId' => 1, 'filters' => [['field' => 'status', 'op' => 'eq', 'value' => 'Done']]],
+                            ['id' => 'preset_priv', 'name' => 'Admin Private', 'visibility' => 'private', 'ownerId' => 1, 'filters' => [['field' => 'status', 'op' => 'eq', 'value' => 'To do']]],
+                            ['id' => 'preset_mine', 'name' => 'My Private', 'visibility' => 'private', 'ownerId' => 2, 'filters' => [['field' => 'status', 'op' => 'eq', 'value' => 'Review']]],
+                        ],
+                    ],
+                ];
+                require $argv[1];
+                require $argv[2];
+
+                $schema = [
+                    ['id' => 'status', 'name' => 'Status', 'type' => 'status', 'options' => ['To do', 'Review', 'Done']],
+                    ['id' => 'priority', 'name' => 'Priority', 'type' => 'number', 'options' => []],
+                    ['id' => 'notes', 'name' => 'Notes', 'type' => 'text', 'options' => []],
+                    ['id' => 'due_date', 'name' => 'Due date', 'type' => 'date', 'options' => []],
+                    ['id' => 'approved', 'name' => 'Approved', 'type' => 'boolean', 'options' => []],
+                    ['id' => 'project', 'name' => 'Project', 'type' => 'relation', 'targetDb' => 99],
+                ];
+                $map = wp_mem_databases_schema_map($schema);
+
+                // #565 bool flag parsing
+                $bools = [
+                    'strFalse' => wp_mem_databases_parse_bool_flag('false'),
+                    'strFALSE' => wp_mem_databases_parse_bool_flag('FALSE'),
+                    'strZero' => wp_mem_databases_parse_bool_flag('0'),
+                    'empty' => wp_mem_databases_parse_bool_flag(''),
+                    'null' => wp_mem_databases_parse_bool_flag(null),
+                    'boolFalse' => wp_mem_databases_parse_bool_flag(false),
+                    'strTrue' => wp_mem_databases_parse_bool_flag('true'),
+                    'strOne' => wp_mem_databases_parse_bool_flag('1'),
+                    'boolTrue' => wp_mem_databases_parse_bool_flag(true),
+                ];
+
+                // #569 preset lookup
+                $presetEmpty = wp_mem_databases_resolve_requested_preset(10, $schema, '');
+                $presetInvalid = wp_mem_databases_resolve_requested_preset(10, $schema, '../bad');
+                $presetUnknown = wp_mem_databases_resolve_requested_preset(10, $schema, 'preset_does_not_exist');
+                $presetForbidden = wp_mem_databases_resolve_requested_preset(10, $schema, 'preset_priv');
+                $presetShared = wp_mem_databases_resolve_requested_preset(10, $schema, 'preset_shared');
+                $presetMine = wp_mem_databases_resolve_requested_preset(10, $schema, 'preset_mine');
+
+                // #570 empty operand predicates & PHP fallback parity
+                $recEmpty = ['fields' => ['status' => '', 'priority' => null, 'notes' => '', 'due_date' => '', 'approved' => null]];
+                $recZero  = ['fields' => ['status' => 'Done', 'priority' => 0, 'notes' => 'hello', 'due_date' => '2026-12-16', 'approved' => false]];
+                $predicates = [
+                    'numEqEmpty' => wp_mem_index_predicate(['field' => 'priority', 'op' => 'eq', 'value' => ''], 'number'),
+                    'numNeqEmpty' => wp_mem_index_predicate(['field' => 'priority', 'op' => 'neq', 'value' => ''], 'number'),
+                    'textContainsEmpty' => wp_mem_index_predicate(['field' => 'notes', 'op' => 'contains', 'value' => ''], 'text'),
+                    'textNotContainsEmpty' => wp_mem_index_predicate(['field' => 'notes', 'op' => 'not_contains', 'value' => ''], 'text'),
+                    'textEqEmptyIsNotExists' => str_starts_with(wp_mem_index_predicate(['field' => 'notes', 'op' => 'eq', 'value' => ''], 'text'), 'NOT EXISTS (') && !str_contains(wp_mem_index_predicate(['field' => 'notes', 'op' => 'eq', 'value' => ''], 'text'), 'LOWER('),
+                    'textNeqEmptyIsExists' => str_starts_with(wp_mem_index_predicate(['field' => 'notes', 'op' => 'neq', 'value' => ''], 'text'), 'EXISTS (') && !str_contains(wp_mem_index_predicate(['field' => 'notes', 'op' => 'neq', 'value' => ''], 'text'), 'LOWER('),
+                    'statusEqEmptyIsNotExists' => str_starts_with(wp_mem_index_predicate(['field' => 'status', 'op' => 'eq', 'value' => ''], 'status'), 'NOT EXISTS (') && !str_contains(wp_mem_index_predicate(['field' => 'status', 'op' => 'eq', 'value' => ''], 'status'), 'text_value'),
+                    'statusNeqEmptyIsExists' => str_starts_with(wp_mem_index_predicate(['field' => 'status', 'op' => 'neq', 'value' => ''], 'status'), 'EXISTS (') && !str_contains(wp_mem_index_predicate(['field' => 'status', 'op' => 'neq', 'value' => ''], 'status'), 'text_value'),
+                    'dateAfterEmpty' => wp_mem_index_predicate(['field' => 'due_date', 'op' => 'after', 'value' => ''], 'date'),
+                    'boolEqEmpty' => wp_mem_index_predicate(['field' => 'approved', 'op' => 'eq', 'value' => ''], 'boolean'),
+                ];
+                $phpFallback = [
+                    'numEqEmptyOnZero' => wp_mem_databases_matches_filter($recZero, ['field' => 'priority', 'op' => 'eq', 'value' => ''], $map, 1),
+                    'textContainsEmptyOnEmpty' => wp_mem_databases_matches_filter($recEmpty, ['field' => 'notes', 'op' => 'contains', 'value' => ''], $map, 1),
+                    'textContainsEmptyOnHello' => wp_mem_databases_matches_filter($recZero, ['field' => 'notes', 'op' => 'contains', 'value' => ''], $map, 1),
+                    'textNotContainsEmptyOnEmpty' => wp_mem_databases_matches_filter($recEmpty, ['field' => 'notes', 'op' => 'not_contains', 'value' => ''], $map, 1),
+                    'textEqEmptyOnEmpty' => wp_mem_databases_matches_filter($recEmpty, ['field' => 'notes', 'op' => 'eq', 'value' => ''], $map, 1),
+                    'textEqEmptyOnHello' => wp_mem_databases_matches_filter($recZero, ['field' => 'notes', 'op' => 'eq', 'value' => ''], $map, 1),
+                    'dateAfterEmptyOnDated' => wp_mem_databases_matches_filter($recZero, ['field' => 'due_date', 'op' => 'after', 'value' => ''], $map, 1),
+                    'statusInEmptyOnEmpty' => wp_mem_databases_matches_filter($recEmpty, ['field' => 'status', 'op' => 'in', 'value' => ''], $map, 1),
+                    'statusNotInEmptyOnEmpty' => wp_mem_databases_matches_filter($recEmpty, ['field' => 'status', 'op' => 'not_in', 'value' => ''], $map, 1),
+                ];
+
+                // #577 shared relation sort comparator
+                $recordsAsc = [
+                    ['id' => 1, 'fields' => ['project' => [], 'priority' => 1]],
+                    ['id' => 2, 'fields' => ['project' => [30], 'priority' => 2]],
+                    ['id' => 3, 'fields' => ['project' => [10], 'priority' => 3]],
+                    ['id' => 4, 'fields' => ['project' => [20], 'priority' => 1]],
+                ];
+                $recordsDesc = $recordsAsc;
+                wp_mem_databases_sort_records($recordsAsc, [['field' => 'project', 'direction' => 'asc']], $map);
+                wp_mem_databases_sort_records($recordsDesc, [['field' => 'project', 'direction' => 'desc']], $map);
+
+                echo json_encode([
+                    'bools' => $bools,
+                    'presets' => [
+                        'empty' => $presetEmpty,
+                        'invalid' => [$presetInvalid->code, $presetInvalid->data['status']],
+                        'unknown' => [$presetUnknown->code, $presetUnknown->data['status']],
+                        'forbidden' => [$presetForbidden->code, $presetForbidden->data['status']],
+                        'sharedId' => $presetShared['id'],
+                        'mineId' => $presetMine['id'],
+                    ],
+                    'predicates' => $predicates,
+                    'phpFallback' => $phpFallback,
+                    'relSortAsc' => array_column($recordsAsc, 'id'),
+                    'relSortDesc' => array_column($recordsDesc, 'id'),
+                ]);
+            `,
+            databasesPhp,
+            recordQueryPhp,
+        ],
+        { encoding: 'utf8' }
+    );
+    assert.deepEqual(JSON.parse(output), {
+        bools: {
+            strFalse: false,
+            strFALSE: false,
+            strZero: false,
+            empty: false,
+            null: false,
+            boolFalse: false,
+            strTrue: true,
+            strOne: true,
+            boolTrue: true,
+        },
+        presets: {
+            empty: null,
+            invalid: ['invalid_preset_id', 422],
+            unknown: ['wp_mem_preset_not_found', 404],
+            forbidden: ['wp_mem_preset_forbidden', 403],
+            sharedId: 'preset_shared',
+            mineId: 'preset_mine',
+        },
+        predicates: {
+            numEqEmpty: '0=1',
+            numNeqEmpty: '0=1',
+            textContainsEmpty: '1=1',
+            textNotContainsEmpty: '0=1',
+            textEqEmptyIsNotExists: true,
+            textNeqEmptyIsExists: true,
+            statusEqEmptyIsNotExists: true,
+            statusNeqEmptyIsExists: true,
+            dateAfterEmpty: '0=1',
+            boolEqEmpty: '0=1',
+        },
+        phpFallback: {
+            numEqEmptyOnZero: false,
+            textContainsEmptyOnEmpty: true,
+            textContainsEmptyOnHello: true,
+            textNotContainsEmptyOnEmpty: false,
+            textEqEmptyOnEmpty: true,
+            textEqEmptyOnHello: false,
+            dateAfterEmptyOnDated: false,
+            statusInEmptyOnEmpty: false,
+            statusNotInEmptyOnEmpty: true,
+        },
+        relSortAsc: [3, 4, 2, 1],
+        relSortDesc: [2, 4, 3, 1],
+    });
+});

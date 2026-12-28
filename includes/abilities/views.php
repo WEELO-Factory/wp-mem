@@ -445,32 +445,8 @@ function wp_mem_mcp_views_check_view_read( WP_Post $db, string $view_id ) {
  * @return array<string, mixed>|WP_Error
  */
 function wp_mem_mcp_views_check_preset_read( WP_Post $db, string $preset_id ) {
-	if ( ! wp_mem_mcp_views_is_safe_id( $preset_id ) ) {
-		return new WP_Error(
-			'invalid_preset_id',
-			__( 'Invalid preset identifier.', 'wp-mem' ),
-			array( 'status' => 422 )
-		);
-	}
 	$schema = wp_mem_databases_get_schema( $db->ID );
-	foreach ( wp_mem_databases_get_all_presets( $db->ID ) as $preset ) {
-		if ( ! is_array( $preset ) || (string) ( $preset['id'] ?? '' ) !== $preset_id ) {
-			continue;
-		}
-		if ( 'private' === (string) ( $preset['visibility'] ?? 'shared' ) && (int) ( $preset['ownerId'] ?? 0 ) !== get_current_user_id() ) {
-			return new WP_Error(
-				'wp_mem_preset_forbidden',
-				__( 'You do not have access to this private preset.', 'wp-mem' ),
-				array( 'status' => 403 )
-			);
-		}
-		return wp_mem_databases_format_preset( $preset, $schema );
-	}
-	return new WP_Error(
-		'wp_mem_preset_not_found',
-		__( 'Quick filter preset not found in this database.', 'wp-mem' ),
-		array( 'status' => 404 )
-	);
+	return wp_mem_databases_resolve_requested_preset( (int) $db->ID, $schema, $preset_id );
 }
 
 /**
