@@ -88,13 +88,24 @@
 			}
 		}
 
-		var includesPages = subtypes.length === 0 || subtypes.indexOf( 'any' ) !== -1 || subtypes.indexOf( 'page' ) !== -1;
-		if ( ! includesPages ) {
+		var workspaceSubtypes = [];
+		if ( subtypes.length === 0 || subtypes.indexOf( 'any' ) !== -1 ) {
+			workspaceSubtypes = [ 'page', 'post' ];
+		} else {
+			if ( subtypes.indexOf( 'page' ) !== -1 ) {
+				workspaceSubtypes.push( 'page' );
+			}
+			if ( subtypes.indexOf( 'post' ) !== -1 ) {
+				workspaceSubtypes.push( 'post' );
+			}
+		}
+
+		if ( workspaceSubtypes.length === 0 ) {
 			return null;
 		}
 
-		var pagesOnly = subtypes.length > 0 && subtypes.every( function ( s ) {
-			return s === 'page';
+		var workspaceOnly = subtypes.length > 0 && subtypes.every( function ( s ) {
+			return s === 'page' || s === 'post';
 		} );
 
 		var perPageRaw = Number( params.get( 'per_page' ) || 20 );
@@ -105,7 +116,8 @@
 			perPage: Number.isFinite( perPageRaw ) && perPageRaw > 0 ? Math.min( 50, Math.floor( perPageRaw ) ) : 20,
 			page: Number.isFinite( pageRaw ) && pageRaw > 0 ? Math.floor( pageRaw ) : 1,
 			excludeIds: parseExcludeIds( params ),
-			pagesOnly: pagesOnly,
+			workspaceOnly: workspaceOnly,
+			workspaceSubtypes: workspaceSubtypes,
 		};
 	}
 
@@ -143,12 +155,13 @@
 	function mapWorkspacePages( response ) {
 		var pages = response && Array.isArray( response.pages ) ? response.pages : [];
 		return pages.map( function ( item ) {
+			var subtype = item && item.subtype === 'post' ? 'post' : 'page';
 			return {
 				id: Number( item.id ),
 				title: String( item.title || '' ),
 				url: String( item.url || '' ),
 				type: 'post',
-				subtype: 'page',
+				subtype: subtype,
 				wpMemCompletionLabel: String( item.completionLabel || item.title || '' ),
 				wpMemStatus: String( item.status || '' ),
 				wpMemVisibility: String( item.visibility || '' ),
@@ -156,7 +169,17 @@
 		} );
 	}
 
-	function filterValidCoreItems( items, excludeMap, keepPages ) {
+	function buildSubtypeLookup( subtypes ) {
+		var map = {};
+		if ( Array.isArray( subtypes ) ) {
+			for ( var i = 0; i < subtypes.length; i += 1 ) {
+				map[ String( subtypes[ i ] ) ] = true;
+			}
+		}
+		return map;
+	}
+
+	function filterValidCoreItems( items, excludeMap, dropSubtypes ) {
 		var list = Array.isArray( items ) ? items : [];
 		var out = [];
 		var seen = {};
@@ -169,7 +192,8 @@
 			if ( idKey && excludeMap[ idKey ] ) {
 				continue;
 			}
-			if ( ! keepPages && entry.subtype === 'page' ) {
+			var entrySubtype = String( entry.subtype || '' );
+			if ( dropSubtypes && entrySubtype && dropSubtypes[ entrySubtype ] ) {
 				continue;
 			}
 			var dedupKey = String( entry.subtype || entry.type || 'post' ) + ':' + idKey;
@@ -193,7 +217,7 @@
 			return pages.slice( 0, limit );
 		}
 
-		// Interleave workspace pages and non-page core results so neither group
+		// Interleave workspace items and non-workspace core results so neither group
 		// crowds out the other within perPage.
 		var merged = [];
 		var pageIdx = 0;
@@ -211,34 +235,47 @@
 		return merged;
 	}
 
-	function combineMixedResults( workspaceOutcome, coreItems, perPage, excludeIds ) {
+	function combineMixedResults( workspaceOutcome, coreItems, perPage, excludeIds, requestedSubtypes ) {
 		var excludeMap = buildExcludeLookup( excludeIds );
 
 		// When the workspace lookup failed (e.g. 5xx or network error), preserve core's
-		// safe public results (including public pages) rather than dropping them.
+		// safe public results rather than dropping them.
 		if ( workspaceOutcome.status === 'failed' ) {
-			return filterValidCoreItems( coreItems, excludeMap, true ).slice( 0, perPage );
+			return filterValidCoreItems( coreItems, excludeMap, null ).slice( 0, perPage );
 		}
 
 		// When the workspace lookup succeeded (authoritative, including empty results due to
 		// password locks or permissions) or explicitly denied access (401/403), workspace
-		// read checks remain authoritative for pages while non-page items stay intact.
-		var pages = [];
-		var seenPages = {};
+		// read checks remain authoritative for its covered subtypes while other items stay intact.
+		var items = [];
+		var seenItems = {};
+		var authoritativeSubtypes =
+			workspaceOutcome.status === 'ok' && Array.isArray( workspaceOutcome.subtypes )
+				? workspaceOutcome.subtypes.slice()
+				: workspaceOutcome.status === 'denied' && Array.isArray( requestedSubtypes )
+					? requestedSubtypes.slice()
+					: [ 'page' ];
+
 		if ( workspaceOutcome.status === 'ok' && Array.isArray( workspaceOutcome.items ) ) {
 			for ( var i = 0; i < workspaceOutcome.items.length; i += 1 ) {
 				var item = workspaceOutcome.items[ i ];
-				var key = String( item && item.id ? item.id : '' );
-				if ( ! key || excludeMap[ key ] || seenPages[ key ] ) {
+				var idStr = String( item && item.id ? item.id : '' );
+				var subtype = item && item.subtype === 'post' ? 'post' : 'page';
+				var key = subtype + ':' + idStr;
+				if ( ! idStr || excludeMap[ idStr ] || seenItems[ key ] ) {
 					continue;
 				}
-				seenPages[ key ] = true;
-				pages.push( item );
+				seenItems[ key ] = true;
+				items.push( item );
+				if ( authoritativeSubtypes.indexOf( subtype ) === -1 ) {
+					authoritativeSubtypes.push( subtype );
+				}
 			}
 		}
 
-		var nonPages = filterValidCoreItems( coreItems, excludeMap, false );
-		return mergeBalancedResults( pages, nonPages, perPage );
+		var dropMap = buildSubtypeLookup( authoritativeSubtypes );
+		var otherCore = filterValidCoreItems( coreItems, excludeMap, dropMap );
+		return mergeBalancedResults( items, otherCore, perPage );
 	}
 
 	apiFetch.use( function ( options, next ) {
@@ -260,6 +297,9 @@
 		if ( sourceId > 0 ) {
 			queryArgs.source_id = sourceId;
 		}
+		if ( parsed.workspaceSubtypes.length === 1 ) {
+			queryArgs.subtype = parsed.workspaceSubtypes[ 0 ];
+		}
 
 		var workspaceOptions = {
 			path: addQueryArgs( '/wp-mem/v1/link-targets', queryArgs ),
@@ -278,11 +318,13 @@
 					return {
 						status: 'failed',
 						items: [],
+						subtypes: null,
 					};
 				}
 				return {
 					status: 'ok',
 					items: mapWorkspacePages( response ),
+					subtypes: Array.isArray( response.subtypes ) ? response.subtypes : null,
 				};
 			} )
 			.catch( function ( error ) {
@@ -293,15 +335,17 @@
 					return {
 						status: 'denied',
 						items: [],
+						subtypes: null,
 					};
 				}
 				return {
 					status: 'failed',
 					items: [],
+					subtypes: null,
 				};
 			} );
 
-		if ( parsed.pagesOnly ) {
+		if ( parsed.workspaceOnly ) {
 			return workspaceRequest.then( function ( outcome ) {
 				var excludeMap = buildExcludeLookup( parsed.excludeIds );
 				if ( outcome.status === 'ok' ) {
@@ -314,13 +358,13 @@
 				if ( outcome.status === 'denied' ) {
 					return [];
 				}
-				// Transport/server failure: preserve safe core public page results.
+				// Transport/server failure: preserve safe core public results.
 				return Promise.resolve()
 					.then( function () {
 						return next( options );
 					} )
 					.then( function ( coreItems ) {
-						return filterValidCoreItems( coreItems, excludeMap, true ).slice( 0, parsed.perPage );
+						return filterValidCoreItems( coreItems, excludeMap, null ).slice( 0, parsed.perPage );
 					} )
 					.catch( function ( error ) {
 						if ( isAbortError( error, signal ) ) {
@@ -343,7 +387,7 @@
 			} );
 
 		return Promise.all( [ workspaceRequest, coreRequest ] ).then( function ( results ) {
-			return combineMixedResults( results[ 0 ], results[ 1 ], parsed.perPage, parsed.excludeIds );
+			return combineMixedResults( results[ 0 ], results[ 1 ], parsed.perPage, parsed.excludeIds, parsed.workspaceSubtypes );
 		} );
 	} );
 
@@ -373,13 +417,13 @@
 						return base;
 					},
 					getOptionCompletion: function ( item ) {
-						if ( item && item.subtype === 'page' && item.id ) {
+						if ( item && ( item.subtype === 'page' || item.subtype === 'post' ) && item.id ) {
 							var label = item.wpMemCompletionLabel || item.title || '';
 							return createElement(
 								'a',
 								{
 									href: item.url,
-									'data-type': 'page',
+									'data-type': item.subtype,
 									'data-id': String( item.id ),
 								},
 								label

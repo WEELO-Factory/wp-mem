@@ -341,7 +341,7 @@ function wp_mem_mcp_blocks_get_readable_target_page( int $target_id ): ?WP_Post 
 		return wp_mem_feature_24_get_readable_target_page( $target_id );
 	}
 	$post = wp_mem_mcp_blocks_get_post( $target_id );
-	if ( ! $post || 'page' !== $post->post_type ) {
+	if ( ! $post || ! in_array( $post->post_type, array( 'page', 'post' ), true ) ) {
 		return null;
 	}
 	if ( in_array( $post->post_status, array( 'trash', 'auto-draft', 'inherit' ), true ) ) {
@@ -1370,7 +1370,7 @@ function wp_mem_mcp_blocks_structured_attrs( array $block ): array {
 							}
 						}
 
-						if ( ( $target_id > 0 || 'page' === ( $c_attrs['type'] ?? '' ) ) && function_exists( 'wp_mem_feature_25_resolve_reference' ) ) {
+						if ( ( $target_id > 0 || in_array( $c_attrs['type'] ?? '', array( 'page', 'post' ), true ) ) && function_exists( 'wp_mem_feature_25_resolve_reference' ) ) {
 							$resolved = wp_mem_feature_25_resolve_reference(
 								$target_id,
 								$saved_label,
@@ -2224,8 +2224,9 @@ function wp_mem_mcp_blocks_reference( WP_Post $target ): array {
 	if ( 'publish' === $target->post_status && empty( $target->post_password ) ) {
 		return array( 'url' => (string) get_permalink( $target ), 'label' => wp_mem_document_safe_title( $target ) );
 	}
+	$id_param = 'post' === $target->post_type ? 'p' : 'page_id';
 	return array(
-		'url'   => add_query_arg( 'page_id', (int) $target->ID, home_url( '/' ) ),
+		'url'   => add_query_arg( $id_param, (int) $target->ID, home_url( '/' ) ),
 		'label' => __( 'Restricted page', 'wp-mem' ),
 	);
 }
@@ -2233,7 +2234,7 @@ function wp_mem_mcp_blocks_reference( WP_Post $target ): array {
 /**
  * Build a standalone core/navigation + core/navigation-link page reference block.
  *
- * @param WP_Post $target Readable target page.
+ * @param WP_Post $target Readable target page or post.
  * @param string  $url    Destination safe to include in a document.
  * @param string  $label  Display label.
  * @return array<string, mixed>
@@ -2241,7 +2242,7 @@ function wp_mem_mcp_blocks_reference( WP_Post $target ): array {
 function wp_mem_mcp_blocks_build_page_link( WP_Post $target, string $url, string $label, bool $is_default_label = false ): array {
 	$attrs = array(
 		'label' => $label,
-		'type'  => 'page',
+		'type'  => in_array( $target->post_type, array( 'page', 'post' ), true ) ? $target->post_type : 'page',
 		'id'    => (int) $target->ID,
 		'url'   => $url,
 		'kind'  => 'post-type',
@@ -4675,7 +4676,7 @@ function wp_mem_mcp_blocks_exec_search_link_targets( array $input ): array {
 	$exclude = isset( $input['excludePageId'] ) ? absint( $input['excludePageId'] ) : 0;
 
 	$args = array(
-		'post_type'              => 'page',
+		'post_type'              => array( 'page', 'post' ),
 		'post_status'            => array( 'publish', 'private', 'draft', 'pending', 'future' ),
 		'posts_per_page'         => 100,
 		'orderby'                => 'title',

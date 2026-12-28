@@ -717,7 +717,7 @@ if ( ! function_exists( 'wp_mem_mentions_render_resolved_html' ) ) {
 					}
 
 					$page = absint( $id ) ? get_post( absint( $id ) ) : null;
-					if ( ! $page || ! is_post_publicly_viewable( $page ) || post_password_required( $page ) ) {
+					if ( ! $page || ! wp_mem_mentions_can_read_page( $page, 0 ) ) {
 						return esc_html__( 'Restricted page', 'wp-mem' );
 					}
 					return sprintf( '<a href="%s">%s</a>', esc_url( get_permalink( $page ) ), esc_html( get_the_title( $page ) ) );
@@ -796,6 +796,8 @@ if ( ! function_exists( 'wp_mem_mentions_filter_render_block' ) ) {
 	/**
 	 * Filter rendered blocks on display to resolve mentions for the current reader.
 	 *
+	 * Rendered HTML is always viewer-specific, including on REST requests with context=edit.
+	 *
 	 * @param string $block_content Rendered block HTML.
 	 * @return string Filtered block HTML.
 	 */
@@ -803,11 +805,117 @@ if ( ! function_exists( 'wp_mem_mentions_filter_render_block' ) ) {
 		if ( is_admin() ) {
 			return $block_content;
 		}
-		if ( defined( 'REST_REQUEST' ) && REST_REQUEST && isset( $_GET['context'] ) && 'edit' === $_GET['context'] ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only REST context check; REST API enforces request authentication.
-			return $block_content;
-		}
 
 		return wp_mem_mentions_render_resolved_html( $block_content );
+	}
+}
+
+if ( ! function_exists( 'wp_mem_mentions_filter_content' ) ) {
+	/**
+	 * Filter rendered content (including classic content and wp_trim_excerpt() when do_blocks is unhooked)
+	 * so inline mentions are always masked for the current viewer.
+	 *
+	 * @param string $content Rendered post content.
+	 * @return string Filtered post content.
+	 */
+	function wp_mem_mentions_filter_content( $content ) {
+		if ( is_admin() ) {
+			return $content;
+		}
+
+		return wp_mem_mentions_render_resolved_html( $content );
+	}
+}
+
+if ( ! function_exists( 'wp_mem_mentions_filter_excerpt' ) ) {
+	/**
+	 * Filter manual or generated excerpts so inline mentions are masked for the current viewer.
+	 *
+	 * @param string $excerpt Post excerpt.
+	 * @return string Filtered excerpt.
+	 */
+	function wp_mem_mentions_filter_excerpt( $excerpt ) {
+		return wp_mem_mentions_render_resolved_html( $excerpt );
+	}
+}
+
+if ( ! function_exists( 'wp_mem_mentions_protect_saved_mentions' ) ) {
+	/**
+	 * Mask stored inline page-mention fallback labels when saving a wider-audience document
+	 * so restricted titles are not persisted in post_content or matched by core SQL search.
+	 *
+	 * Authorized viewers still receive the target's live title at render time via
+	 * wp_mem_mentions_render_resolved_html().
+	 *
+	 * @param array<string, mixed> $data    Slashed post data about to be written.
+	 * @param array<string, mixed> $postarr Raw post array.
+	 * @return array<string, mixed>
+	 */
+	function wp_mem_mentions_protect_saved_mentions( $data, $postarr ) {
+		if ( ! is_array( $data ) || ! isset( $data['post_type'], $data['post_content'] ) ) {
+			return $data;
+		}
+
+		$allowed_types = defined( 'WP_MEM_DOCUMENT_TYPES' ) ? WP_MEM_DOCUMENT_TYPES : array( 'page', 'post', 'wp_mem_record' );
+		if ( ! in_array( $data['post_type'], $allowed_types, true ) ) {
+			return $data;
+		}
+		if ( isset( $data['post_status'] ) && in_array( $data['post_status'], array( 'trash', 'auto-draft', 'inherit' ), true ) ) {
+			return $data;
+		}
+
+		$raw_content = (string) $data['post_content'];
+		if ( false === strpos( $raw_content, 'data-wp-mem-mention-kind' ) ) {
+			return $data;
+		}
+
+		$content           = function_exists( 'wp_unslash' ) ? wp_unslash( $raw_content ) : $raw_content;
+		$post_id           = isset( $postarr['ID'] ) ? absint( $postarr['ID'] ) : 0;
+		$audience_override = isset( $postarr['meta_input']['_wp_mem_audience'] ) && is_string( $postarr['meta_input']['_wp_mem_audience'] )
+			? sanitize_key( $postarr['meta_input']['_wp_mem_audience'] )
+			: '';
+
+		$source_snapshot                = new WP_Post( new stdClass() );
+		$source_snapshot->ID            = $post_id;
+		$source_snapshot->post_type     = (string) $data['post_type'];
+		$source_snapshot->post_status   = (string) ( $data['post_status'] ?? 'draft' );
+		$source_snapshot->post_password = (string) ( $data['post_password'] ?? '' );
+		$source_snapshot->post_author   = (int) ( $data['post_author'] ?? ( function_exists( 'get_current_user_id' ) ? get_current_user_id() : 0 ) );
+
+		$pattern = '/<(span)\b([^>]*\bdata-wp-mem-mention-kind\s*=\s*(?:"page"|\'page\')[^>]*)>(.*?)<\/\1>/is';
+		$updated = preg_replace_callback(
+			$pattern,
+			static function ( $matches ) use ( $source_snapshot, $audience_override ) {
+				$attrs     = wp_mem_mentions_parse_attributes( $matches[2] );
+				$target_id = isset( $attrs['data-wp-mem-mention-id'] ) ? absint( $attrs['data-wp-mem-mention-id'] ) : 0;
+				$target    = $target_id > 0 && function_exists( 'get_post' ) ? get_post( $target_id ) : null;
+
+				if ( $target instanceof WP_Post ) {
+					$is_record = 'wp_mem_record' === $target->post_type
+						|| ( function_exists( 'wp_mem_feature_24_is_record' ) && wp_mem_feature_24_is_record( $target ) );
+					if ( ! $is_record && 'publish' === $target->post_status && empty( $target->post_password ) ) {
+						return $matches[0];
+					}
+					$wider = function_exists( 'wp_mem_feature_24_source_has_wider_audience' )
+						? wp_mem_feature_24_source_has_wider_audience( $source_snapshot, $target, $audience_override )
+						: true;
+					if ( ! $wider ) {
+						return $matches[0];
+					}
+				} elseif ( 'publish' !== $source_snapshot->post_status && 'internal' !== $audience_override ) {
+					return $matches[0];
+				}
+
+				return '<' . $matches[1] . $matches[2] . '>' . esc_html__( 'Restricted page', 'wp-mem' ) . '</' . $matches[1] . '>';
+			},
+			$content
+		);
+
+		if ( is_string( $updated ) && $updated !== $content ) {
+			$data['post_content'] = function_exists( 'wp_slash' ) ? wp_slash( $updated ) : $updated;
+		}
+
+		return $data;
 	}
 }
 
@@ -1058,4 +1166,7 @@ add_action( 'rest_api_init', 'wp_mem_mentions_register_rest_routes' );
 add_action( 'enqueue_block_editor_assets', 'wp_mem_mentions_enqueue_editor_assets' );
 add_action( 'wp_enqueue_scripts', 'wp_mem_mentions_enqueue_frontend_assets' );
 add_action( 'save_post', 'wp_mem_mentions_on_save_post', 25, 3 );
+add_filter( 'wp_insert_post_data', 'wp_mem_mentions_protect_saved_mentions', 25, 2 );
 add_filter( 'render_block', 'wp_mem_mentions_filter_render_block', 20 );
+add_filter( 'the_content', 'wp_mem_mentions_filter_content', 20 );
+add_filter( 'get_the_excerpt', 'wp_mem_mentions_filter_excerpt', 20 );
