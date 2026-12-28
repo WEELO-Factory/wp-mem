@@ -19,9 +19,10 @@ defined( 'ABSPATH' ) || exit;
 /**
  * Return the request-local held-lock map.
  *
- * Each entry is `[ 'token' => string, 'depth' => int, 'handle' => array ]`.
+ * Each entry is `[ 'token' => string, 'hold' => string, 'depth' => int, 'handle' => array ]`.
+ * `hold` stays stable across renewal so an outer handle can still release.
  *
- * @return array<string, array{token: string, depth: int, handle: array<string, mixed>}>
+ * @return array<string, array{token: string, hold: string, depth: int, handle: array<string, mixed>}>
  */
 function &wp_mem_lock_held_map() {
 	static $held = array();
@@ -350,22 +351,39 @@ function wp_mem_lock_normalize_opts( array $opts ) {
  * Build a lock handle array.
  *
  * @param string $key     Lock option name.
- * @param string $token   Ownership token.
+ * @param string $token   Current ownership token.
  * @param string $value   Canonical stored value.
  * @param int    $expires Lease expiry Unix timestamp.
  * @param int    $ttl     Lease TTL in seconds.
  * @param int    $depth   Reentrant hold depth.
- * @return array{key: string, token: string, value: string, expires: int, ttl: int, depth: int}
+ * @param string $hold    Stable hold ID for this acquisition.
+ * @return array{key: string, token: string, hold: string, value: string, expires: int, ttl: int, depth: int}
  */
-function wp_mem_lock_make_handle( $key, $token, $value, $expires, $ttl, $depth ) {
+function wp_mem_lock_make_handle( $key, $token, $value, $expires, $ttl, $depth, $hold = '' ) {
+	$token = (string) $token;
+	$hold  = '' !== (string) $hold ? (string) $hold : $token;
 	return array(
 		'key'     => (string) $key,
-		'token'   => (string) $token,
+		'token'   => $token,
+		'hold'    => $hold,
 		'value'   => (string) $value,
 		'expires' => (int) $expires,
 		'ttl'     => (int) $ttl,
 		'depth'   => (int) $depth,
 	);
+}
+
+/**
+ * Stable hold ID for a lock handle.
+ *
+ * @param array<string, mixed> $handle Lock handle.
+ * @return string
+ */
+function wp_mem_lock_handle_hold( array $handle ) {
+	if ( ! empty( $handle['hold'] ) ) {
+		return (string) $handle['hold'];
+	}
+	return ! empty( $handle['token'] ) ? (string) $handle['token'] : '';
 }
 
 /**
@@ -447,9 +465,10 @@ function wp_mem_lock_try_acquire( $key, array $opts ) {
 	$fresh    = wp_mem_lock_fresh_value( $opts['now'], $opts['ttl'] );
 	$inserted = wp_mem_lock_insert_row( $key, $fresh['value'] );
 	if ( 1 === $inserted ) {
-		$handle       = wp_mem_lock_make_handle( $key, $fresh['token'], $fresh['value'], $fresh['expires'], $opts['ttl'], 1 );
+		$handle       = wp_mem_lock_make_handle( $key, $fresh['token'], $fresh['value'], $fresh['expires'], $opts['ttl'], 1, $fresh['token'] );
 		$held[ $key ] = array(
 			'token'  => $fresh['token'],
+			'hold'   => $fresh['token'],
 			'depth'  => 1,
 			'handle' => $handle,
 		);
@@ -476,9 +495,10 @@ function wp_mem_lock_try_acquire( $key, array $opts ) {
 		return false;
 	}
 
-	$handle       = wp_mem_lock_make_handle( $key, $fresh['token'], $fresh['value'], $fresh['expires'], $opts['ttl'], 1 );
+	$handle       = wp_mem_lock_make_handle( $key, $fresh['token'], $fresh['value'], $fresh['expires'], $opts['ttl'], 1, $fresh['token'] );
 	$held[ $key ] = array(
 		'token'  => $fresh['token'],
+		'hold'   => $fresh['token'],
 		'depth'  => 1,
 		'handle' => $handle,
 	);
@@ -570,9 +590,11 @@ function wp_mem_lock_renew( array $handle, array $opts = array() ) {
 	}
 
 	$depth        = isset( $held[ $key ]['depth'] ) ? (int) $held[ $key ]['depth'] : 1;
-	$next         = wp_mem_lock_make_handle( $key, $fresh['token'], $fresh['value'], $fresh['expires'], $ttl, $depth );
+	$hold         = isset( $held[ $key ]['hold'] ) ? (string) $held[ $key ]['hold'] : wp_mem_lock_handle_hold( $handle );
+	$next         = wp_mem_lock_make_handle( $key, $fresh['token'], $fresh['value'], $fresh['expires'], $ttl, $depth, $hold );
 	$held[ $key ] = array(
 		'token'  => $fresh['token'],
+		'hold'   => $hold,
 		'depth'  => $depth,
 		'handle' => $next,
 	);
@@ -583,8 +605,9 @@ function wp_mem_lock_renew( array $handle, array $opts = array() ) {
 /**
  * Release a held lock, decrementing reentrant depth first.
  *
- * Inner releases never delete the outer hold. A stale handle whose token no
- * longer matches the stored row is a no-op.
+ * Inner releases never delete the outer hold. Renewal rotates the fencing
+ * token but keeps the hold ID, so an outer handle can still release. A handle
+ * from a lost or re-acquired hold is a no-op.
  *
  * @param array<string, mixed> $handle Lock handle from `wp_mem_lock_acquire()`.
  * @return void
@@ -598,7 +621,8 @@ function wp_mem_lock_release( array $handle ) {
 	$held = &wp_mem_lock_held_map();
 
 	if ( isset( $held[ $key ] ) ) {
-		if ( ! empty( $handle['token'] ) && $held[ $key ]['token'] !== (string) $handle['token'] ) {
+		$handle_hold = wp_mem_lock_handle_hold( $handle );
+		if ( '' !== $handle_hold && $held[ $key ]['hold'] !== $handle_hold ) {
 			return;
 		}
 		if ( $held[ $key ]['depth'] > 1 ) {
