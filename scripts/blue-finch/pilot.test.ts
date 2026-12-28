@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -12,7 +12,13 @@ import { modelClient, observer } from './models.ts';
 import { budget } from './budget.ts';
 import type { Ticket, Tracker } from './github.ts';
 
-test('a scheduled offline Chromium visit reaches the observer, one issue and verified Backlog placement', async t => {
+test('a scheduled offline Chromium visit reaches the observer, one issue and verified Backlog placement',
+    t => exerciseVisit(t));
+
+test('#526 a manual Chromium visit with a 601-character goal still files its finding',
+    t => exerciseVisit(t, 'Check the draft. '.repeat(35) + 'Retry.'));
+
+async function exerciseVisit(t: TestContext, manualGoal?: string) {
     const dir = mkdtempSync(join(tmpdir(), 'blue-finch-pilot-'));
     const db = new DatabaseSync(join(dir, 'pilot.sqlite'));
     t.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
@@ -70,15 +76,17 @@ test('a scheduled offline Chromium visit reaches the observer, one issue and ver
         return { browser, build: 'mock', close: () => context.close() };
     }, () => Date.parse('2026-12-18T00:55:00Z'));
     plan.setEnabled(true);
+    if (manualGoal) plan.request('jo', manualGoal);
     await plan.tick();
-    await plan.tick();
+    if (!manualGoal) await plan.tick();
     assert.deepEqual(seen, ['gpt-6.2-sol', 'gpt-6.2-sol', 'gpt-6.3-astra']);
     assert.deepEqual(worker.journal('jo'), ['A private journal entry']);
     assert.deepEqual(worker.journal('mina'), []);
     assert.equal(tickets.length, 1);
+    if (manualGoal) assert.ok(tickets[0].body.includes(manualGoal));
     assert.doesNotMatch(tickets[0].body, /journal entry/);
     assert.equal(plan.status().reports[0].stage, 'backlog');
     assert.equal(status, 'backlog');
     assert.equal(plan.status().budget.held, 0);
     assert.ok(plan.status().budget.spent > 0);
-});
+}

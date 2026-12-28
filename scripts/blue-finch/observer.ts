@@ -42,10 +42,11 @@ export function marker(key: string) {
 }
 
 export function report(f: Finding, latest: Visit, prior: Visit[]) {
-    const fields = [f.title, ...f.steps, f.expected, f.observed, f.impact, latest.goal];
+    const fields = [f.title, ...f.steps, f.expected, f.observed, f.impact];
     if (f.kind === 'private' || !/^[a-z][a-z0-9-]{2,79}$/.test(f.symptom) ||
         !f.steps.length || f.steps.length > 25 || f.title.length > 150 ||
-        fields.some(s => !s.trim() || s.length > 600 || !safeText(s) ||
+        fields.some(s => s.length > 600) ||
+        [...fields, latest.goal].some(s => !s.trim() || !safeText(s) ||
             /[\\\x60\[\]#]|\b(?:bfw|guest)\.invalid\b/i.test(s))) return null;
 
     const references = [];

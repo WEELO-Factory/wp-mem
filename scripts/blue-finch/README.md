@@ -43,7 +43,8 @@ Use `~/bin/blue-finch` in the logged-in macOS user session.
 | Command | Effect |
 | --- | --- |
 | `status` | Read the heartbeat, last completed visit, holds, local schedules, spending reservations, pending reviews and issue placements. |
-| `doctor` | Check the account map, dedicated model keys, repository access, filing mode and the organization's Backlog option. Reads provider metadata only. |
+| `doctor` | Check the current roster, dedicated model keys, repository access, filing mode and the organization's Backlog option. Before the company run, this checks the original four accounts. Reads provider metadata only. |
+| `doctor company` | Run the same checks for all twelve accounts before starting the company run. Neither form of `doctor` creates or updates the ledger. |
 | `probe` | While paused, reopen each current profile, sign in if necessary and verify its identity, role and viewport. Discard screenshots locally. |
 | `probe company` | Check all twelve identities and their access to the same Email database without creating messages or using paid models. |
 | `pilot` | Start a single 24-hour trial after preflight. The cutoff and cost baseline survive restarts. A nearby in-shift visit may start early and counts as its original slot. |
@@ -62,7 +63,7 @@ Use `~/bin/blue-finch` in the logged-in macOS user session.
 
 For an [organization-wide Anthropic key](https://platform.claude.com/docs/en/manage-claude/api-keys), put the selected workspace ID in `~/Library/Application Support/Blue Finch/anthropic-workspace` with mode 0600. Both Claude model checks and generation use this billing selection. A workspace-scoped key can omit the file.
 
-Run `doctor` and the relevant `probe` before activation. **The pilot, week, company and resume commands permit real work on Blue Finch, paid API calls and GitHub writes.** Pausing or resuming preserves the original deadline. Each window can start only once. Jo starts with a replay-access question. In the follow-up week, the team maintains shared knowledge and prepares an instructor brief. Colleagues discover handoffs in wp-mem. Only that person's last six notes accompany a visit.
+Run `doctor` and `probe` before the original trials. Use `doctor company` and `probe company` to prepare all twelve profiles. **The pilot, week, company and resume commands permit real work on Blue Finch, paid API calls and GitHub writes.** Pausing or resuming preserves the original deadline. Each window can start only once. Jo starts with a replay-access question. In the follow-up week, the team maintains shared knowledge and prepares an instructor brief. Colleagues discover handoffs in wp-mem. Only that person's last six notes accompany a visit.
 
 ## Spending and recovery
 

@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempDisposableSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { companyTime, schedule, companyDays, deliveryFor } from './company.ts';
 import { budget, startPilot, pilotWindow } from './budget.ts';
+import { original } from './calendar.ts';
 import { people, team } from './models.ts';
 import { visitSchema, safeText } from './visit.ts';
 import { checkAccounts } from './profile.ts';
@@ -17,6 +22,43 @@ import { journalData } from './journal.ts';
 
 const day = 86400000;
 const start = Date.parse('2027-03-01T22:17:43Z');
+
+test('#526 standalone doctor checks the current roster without writing a ledger', () => {
+    using fixture = mkdtempDisposableSync(join(tmpdir(), 'blue-finch-doctor-'));
+    const home = join(fixture.path, 'Library', 'Application Support', 'Blue Finch');
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(home, 'site-origin'), 'https://workshop.example.invalid', { mode: 0o600 });
+    function enroll(roster: readonly string[]) {
+        const accounts = Object.fromEntries(roster.map((p, i) =>
+            [p, { id: i + 1, login: p, email: p + '@example.invalid' }]));
+        writeFileSync(join(home, 'accounts.json'), JSON.stringify(accounts));
+    }
+    function check(expected: 'OK' | 'FAIL', ...args: string[]) {
+        // Deny writes and subprocesses, including Keychain and GitHub. Only
+        // inspect the enrollment result, independent of those other checks.
+        const run = spawnSync(process.execPath, ['--permission', '--allow-fs-read=*',
+            join(import.meta.dirname, 'cli.ts'), 'doctor', ...args], { encoding: 'utf8', env: { HOME: fixture.path } });
+        assert.match(run.stdout + run.stderr, new RegExp('^' + expected + ' Enrolled accounts\\b', 'm'));
+    }
+    const file = join(home, 'observer.sqlite');
+    enroll(original.slice(1));
+    check('FAIL');
+    enroll(original);
+    check('OK');
+    assert.ok(!existsSync(file));
+    check('FAIL', 'company');
+    using db = new DatabaseSync(file);
+    check('OK');
+    budget(db);
+    startPilot(db, start, 1);
+    check('OK');
+    startPilot(db, start + day, 7);
+    check('OK');
+    startPilot(db, start + 8 * day, companyDays);
+    check('FAIL');
+    enroll(people);
+    check('OK');
+});
 
 test('#526 twelve distinct people and independent logins, including one GM and two managers', () => {
     const reports = (name: string | null) => people.filter(p => team[p].reportsTo === name);
