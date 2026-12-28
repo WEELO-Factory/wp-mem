@@ -1799,4 +1799,62 @@ try {
 	}
 }
 
+// Verify PATHINFO index permalinks (/index.php/%year%/%monthnum%/%day%/%postname%/) mask private posts
+// and CPT URLs (?post_type=book&name=... or /books/<slug>/) sharing a post slug are never misclassified as posts.
+wp_set_current_user( 1 );
+global $wp_rewrite;
+$prev_permalink_structure = get_option( 'permalink_structure' );
+$priv_post_obj_548        = get_post( $priv_post_548 );
+$priv_post_slug_548       = (string) $priv_post_obj_548->post_name;
+register_post_type(
+	'wp_mem_test_book',
+	array(
+		'public'  => true,
+		'rewrite' => array( 'slug' => 'books' ),
+	)
+);
+$wp_rewrite->set_permalink_structure( '/index.php/%year%/%monthnum%/%day%/%postname%/' );
+add_rewrite_rule( '^index\.php/catalog/([^/]+)/?$', 'index.php?post_type=wp_mem_test_book&name=$matches[1]', 'top' );
+$wp_rewrite->flush_rules( false );
+try {
+	$index_post_url  = (string) get_permalink( $priv_post_548 );
+	$cpt_pretty_url  = home_url( '/index.php/books/' . $priv_post_slug_548 . '/' );
+	$cpt_catalog_url = home_url( '/index.php/catalog/' . $priv_post_slug_548 . '/' );
+	$cpt_query_url   = add_query_arg(
+		array(
+			'post_type' => 'wp_mem_test_book',
+			'name'      => $priv_post_slug_548,
+		),
+		home_url( '/' )
+	);
+
+	wp_set_current_user( 3 );
+	$resolved_index = wp_mem_feature_25_resolve_url_to_page_info( $index_post_url );
+	mcp_assert( ! empty( $resolved_index['is_internal_page'] ) && (int) $resolved_index['page_id'] === (int) $priv_post_548, '#548 PATHINFO index permalink resolves private post for unauthorized viewer' );
+
+	$resolved_cpt_pretty = wp_mem_feature_25_resolve_url_to_page_info( $cpt_pretty_url );
+	mcp_assert( empty( $resolved_cpt_pretty['is_internal_page'] ), '#548 CPT pretty permalink sharing a private post slug is not misclassified as a post' );
+
+	$resolved_cpt_catalog = wp_mem_feature_25_resolve_url_to_page_info( $cpt_catalog_url );
+	mcp_assert( empty( $resolved_cpt_catalog['is_internal_page'] ), '#548 CPT post_type+name rewrite rule sharing a private post slug is not misclassified as a post' );
+
+	$resolved_cpt_query = wp_mem_feature_25_resolve_url_to_page_info( $cpt_query_url );
+	mcp_assert( empty( $resolved_cpt_query['is_internal_page'] ), '#548 CPT ?post_type=&name= query sharing a private post slug is not misclassified as a post' );
+
+	$mixed_html_548 = sprintf(
+		'<p><a href="%1$s">Staff only post 548</a> | <a href="%2$s">Book Catalog Entry</a> | <a href="%3$s">Book Query Entry</a></p>',
+		esc_url( $index_post_url ),
+		esc_url( $cpt_pretty_url ),
+		esc_url( $cpt_query_url )
+	);
+	$masked_548 = wp_mem_feature_24_resolve_inline_links_html( $mixed_html_548 );
+	mcp_assert( ! str_contains( $masked_548, 'Staff only post 548' ) && str_contains( $masked_548, 'Restricted page' ), '#548 index-permalink private post link is masked for subscriber' );
+	mcp_assert( str_contains( $masked_548, 'Book Catalog Entry</a>' ) && str_contains( $masked_548, esc_url( $cpt_pretty_url ) ), '#548 CPT pretty link stays intact' );
+	mcp_assert( str_contains( $masked_548, 'Book Query Entry</a>' ), '#548 CPT query link stays intact' );
+} finally {
+	unregister_post_type( 'wp_mem_test_book' );
+	$wp_rewrite->set_permalink_structure( (string) $prev_permalink_structure );
+	$wp_rewrite->flush_rules( false );
+}
+
 wp_set_current_user( 1 );
