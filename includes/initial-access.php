@@ -1,6 +1,6 @@
 <?php
 /**
- * Predictable initial access policies for newly created child pages (#354).
+ * Predictable initial access policies for newly created child pages.
  *
  * Extends WordPress draft and private defaults with an explicit, per-parent
  * location policy. Policies apply only once at new-page creation time, never

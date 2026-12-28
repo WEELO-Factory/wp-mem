@@ -561,6 +561,42 @@ check(
     },
 );
 
+check(
+    6,
+    'applyInlineFormats',
+    'Rejects ASCII DEL (0x7F) control characters in link hrefs while preserving existing marks (#550).',
+    {
+        text: 'Open Payroll link.',
+        marks: [{ type: 'bold', start: 0, end: 4 }],
+        operations: [{ type: 'link', start: 5, end: 12, href: '/docs/pay\u007froll' }],
+    },
+    {
+        ok: false,
+        error: 'invalid_link_url',
+        text: 'Open Payroll link.',
+        html: '<strong>Open</strong> Payroll link.',
+        marks: [{ type: 'bold', start: 0, end: 4 }],
+    },
+);
+
+check(
+    6,
+    'applyInlineFormats',
+    'Rejects ASCII DEL (0x7F) inside obfuscated link schemes while preserving existing marks (#550).',
+    {
+        text: 'Open Payroll link.',
+        marks: [{ type: 'bold', start: 0, end: 4 }],
+        operations: [{ type: 'link', start: 5, end: 12, href: 'java\u007fscript:alert(1)' }],
+    },
+    {
+        ok: false,
+        error: 'invalid_link_url',
+        text: 'Open Payroll link.',
+        html: '<strong>Open</strong> Payroll link.',
+        marks: [{ type: 'bold', start: 0, end: 4 }],
+    },
+);
+
 // #7 – Verify keyboard block insertion from the slash menu
 check(
     7,

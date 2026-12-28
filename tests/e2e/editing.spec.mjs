@@ -20,8 +20,8 @@ async function selectTextIn(locator, phrase) {
     await locator.evaluate((el, target) => {
         const doc = el.ownerDocument;
         const walker = doc.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-        let node;
-        while ((node = walker.nextNode())) {
+        let node = walker.nextNode();
+        while (node) {
             const index = node.data.indexOf(target);
             if (index !== -1) {
                 const range = doc.createRange();
@@ -33,6 +33,7 @@ async function selectTextIn(locator, phrase) {
                 doc.dispatchEvent(new Event('selectionchange'));
                 return;
             }
+            node = walker.nextNode();
         }
         throw new Error(`Could not find text "${target}" in block.`);
     }, phrase);
@@ -597,7 +598,7 @@ test('#6 preserves distinct highlight background colors and text-color-only styl
     await assertColorsMatch(visitor.locator('p', { hasText: 'Compare amber alert' }).first());
 });
 
-test('#6 workspace reader strips backslash and protocol-relative hrefs while preserving safe links (#550)', async ({ page, site }) => {
+test('#6 workspace reader strips backslash and protocol-relative hrefs while preserving safe links (#550)', async ({ site }) => {
     const id = await site.createPage(
         'Payroll Links 550',
         '<!-- wp:paragraph --><p><a href="/\\evil.example/phish">Payroll</a> <a href="//evil.example/proto">Proto</a> <a href="/&#92;evil.example/entity">Entity</a> <a href="/docs/payroll">Safe Path</a> <a href="https://wordpress.org/documentation/">Safe Docs</a></p><!-- /wp:paragraph -->'

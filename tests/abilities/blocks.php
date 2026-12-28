@@ -257,8 +257,24 @@ mcp_assert( false !== strpos( $rendered6_colors, 'background-color:rgba(0, 0, 0,
 mcp_assert( false !== strpos( $rendered6_colors, 'color:#cf2e2e' ), '#6 reader preserves custom text-color-only color' );
 mcp_assert( false !== strpos( $rendered6_colors, 'href="https://docs.example.com/colors"' ), '#6 reader preserves adjacent inline link' );
 
-// Regression #550: reject backslash/protocol-relative URLs in inline link abilities and strip them from rendered page HTML.
-foreach ( array( '/\\evil.example/phish', '//evil.example/phish', '\\/evil.example/phish', '\\\\evil.example/phish', 'https:/\\evil.example/phish' ) as $bad_url_550 ) {
+// Regression #550: reject backslash, protocol-relative, entity-encoded authority prefix, and DEL control-char URLs in inline link abilities and strip them from rendered page HTML.
+foreach (
+	array(
+		'/\\evil.example/phish',
+		'//evil.example/phish',
+		'\\/evil.example/phish',
+		'\\\\evil.example/phish',
+		'https:/\\evil.example/phish',
+		'/&#47;evil.example/phish',
+		'/&#92;evil.example/phish',
+		'/&#x2f;evil.example/phish',
+		'/&#x5c;evil.example/phish',
+		'/&sol;evil.example/phish',
+		'/&bsol;evil.example/phish',
+		"java\x7fscript:alert(1)",
+		"/docs/pay\x7froll",
+	) as $bad_url_550
+) {
 	mcp_denied(
 		'format-inline-text',
 		array(
@@ -1699,3 +1715,214 @@ mcp_assert( ! str_contains( $revoked_ref_doc['html'], 'Restricted page' ), '#25 
 
 wp_set_current_user( 1 );
 mcp_feature( 25 );
+
+// ============================================================================
+// Regression #544 & #548: context=edit cannot bypass masking, and private post
+// links/targets/backlinks obey the same masking and permissions as pages.
+// ============================================================================
+wp_set_current_user( 1 );
+$priv_post_548 = wp_insert_post(
+	array(
+		'post_type'    => 'post',
+		'post_status'  => 'private',
+		'post_title'   => 'Staff only post 548',
+		'post_content' => '<!-- wp:paragraph --><p>Private post details.</p><!-- /wp:paragraph -->',
+		'post_author'  => 1,
+	),
+	true
+);
+$internal_post_548 = wp_insert_post(
+	array(
+		'post_type'    => 'post',
+		'post_status'  => 'private',
+		'post_title'   => 'Internal post 548',
+		'post_content' => '<!-- wp:paragraph --><p>Internal post details.</p><!-- /wp:paragraph -->',
+		'post_author'  => 1,
+		'meta_input'   => array( '_wp_mem_audience' => 'internal' ),
+	),
+	true
+);
+$draft_post_548 = wp_insert_post(
+	array(
+		'post_type'    => 'post',
+		'post_status'  => 'draft',
+		'post_title'   => 'Draft post 548',
+		'post_content' => '<!-- wp:paragraph --><p>Draft post details.</p><!-- /wp:paragraph -->',
+		'post_author'  => 1,
+	),
+	true
+);
+$trashed_post_548 = wp_insert_post(
+	array(
+		'post_type'    => 'post',
+		'post_status'  => 'publish',
+		'post_title'   => 'Trashed post 548',
+		'post_content' => '<!-- wp:paragraph --><p>Trashed post.</p><!-- /wp:paragraph -->',
+		'post_author'  => 1,
+		'meta_input'   => array( '_wp_mem_explicit_public' => '1' ),
+	),
+	true
+);
+wp_trash_post( $trashed_post_548 );
+
+// Editor finds Private, Internal, and Draft posts in search-link-targets and /wp-mem/v1/link-targets with ?p=ID URLs.
+wp_set_current_user( 2 );
+$ed_548_targets = mcp_call( 'search-link-targets', array( 'query' => 'post 548' ) );
+$ed_548_by_id   = array_column( $ed_548_targets['pages'], null, 'id' );
+mcp_assert( isset( $ed_548_by_id[ $priv_post_548 ] ) && str_contains( $ed_548_by_id[ $priv_post_548 ]['url'], 'p=' . $priv_post_548 ), '#548 editor finds private post in search-link-targets with ?p=ID URL' );
+mcp_assert( isset( $ed_548_by_id[ $internal_post_548 ] ), '#548 editor finds internal post in search-link-targets' );
+mcp_assert( isset( $ed_548_by_id[ $draft_post_548 ] ), '#548 editor finds draft post in search-link-targets' );
+mcp_assert( ! isset( $ed_548_by_id[ $trashed_post_548 ] ), '#548 trashed post excluded from search-link-targets' );
+
+$post_only_req = new WP_REST_Request( 'GET', '/wp-mem/v1/link-targets' );
+$post_only_req->set_param( 'search', 'post 548' );
+$post_only_req->set_param( 'subtype', 'post' );
+$post_only_res  = rest_do_request( $post_only_req )->get_data();
+$post_only_byid = array_column( $post_only_res['pages'], null, 'id' );
+mcp_assert( 'post' === ( $post_only_byid[ $priv_post_548 ]['subtype'] ?? '' ), '#548 /wp-mem/v1/link-targets reports subtype=post for post targets' );
+mcp_assert( array( 'post' ) === ( $post_only_res['subtypes'] ?? array() ), '#548 /wp-mem/v1/link-targets echoes requested subtypes' );
+
+// Subscriber finds Internal post only, hiding Private, Draft, and Trashed posts.
+wp_set_current_user( 3 );
+$rd_548_targets = mcp_call( 'search-link-targets', array( 'query' => 'post 548' ) );
+$rd_548_ids     = array_column( $rd_548_targets['pages'], 'id' );
+mcp_assert( in_array( $internal_post_548, $rd_548_ids, true ), '#548 subscriber finds Internal post in search-link-targets' );
+mcp_assert( ! in_array( $priv_post_548, $rd_548_ids, true ), '#548 subscriber cannot see Private post in search-link-targets' );
+mcp_assert( ! in_array( $draft_post_548, $rd_548_ids, true ), '#548 subscriber cannot see Draft post in search-link-targets' );
+mcp_assert( ! in_array( $trashed_post_548, $rd_548_ids, true ), '#548 subscriber cannot see Trashed post in search-link-targets' );
+
+// Internal page linking to the private post (with raw permalink + title) protects saved content and masks for Subscriber.
+wp_set_current_user( 1 );
+$priv_post_permalink = (string) get_permalink( $priv_post_548 );
+$host_548            = wp_insert_post(
+	array(
+		'post_type'    => 'page',
+		'post_status'  => 'private',
+		'post_title'   => 'Internal Host 548',
+		'post_content' => sprintf(
+			'<!-- wp:paragraph --><p>See <a href="%1$s" data-type="post" data-id="%2$d">Staff only post 548</a> and <a href="%1$s">editorial pointer 548</a>.</p><!-- /wp:paragraph -->',
+			esc_url( $priv_post_permalink ),
+			$priv_post_548
+		),
+		'post_author'  => 1,
+		'meta_input'   => array( '_wp_mem_audience' => 'internal' ),
+	),
+	true
+);
+$host_548_raw = (string) get_post( $host_548 )->post_content;
+mcp_assert( ! str_contains( $host_548_raw, 'Staff only post 548' ), '#548 wider-audience Internal page does not persist private post generated title' );
+mcp_assert( str_contains( $host_548_raw, 'p=' . $priv_post_548 ), '#548 wider-audience Internal page stores ID-based ?p= URL for private post' );
+
+// Standalone references to a private post also mask/omit for unauthorized readers.
+mcp_call( 'insert-page-reference', array( 'pageId' => $host_548, 'targetPageId' => $priv_post_548, 'kind' => 'page-link' ) );
+mcp_call( 'insert-page-reference', array( 'pageId' => $host_548, 'targetPageId' => $priv_post_548, 'kind' => 'button' ) );
+
+// Backlinks index links to posts and enforce post read permissions.
+$admin_post_bl = mcp_call( 'get-backlinks', array( 'pageId' => $priv_post_548 ) );
+mcp_assert( in_array( $host_548, array_column( $admin_post_bl['backlinks'], 'id' ), true ), '#548 admin sees backlink on private post' );
+
+// Editor sees live clickable title for private post; Subscriber sees masked Restricted page and custom non-linking prose.
+wp_set_current_user( 2 );
+$ed_host_548 = mcp_call( 'get-document', array( 'pageId' => $host_548 ) );
+mcp_assert( str_contains( $ed_host_548['html'], 'Staff only post 548' ), '#548 editor sees resolved private post link title' );
+
+// Also verify runtime masking if raw DB content still holds a raw link (e.g., post became private after link save)
+// and verify GET /wp-mem/v1/document/{id}?context=edit (#544) cannot bypass masking!
+global $wpdb;
+$wpdb->update(
+	$wpdb->posts,
+	array(
+		'post_content' => sprintf(
+			'<!-- wp:paragraph --><p>Direct <a href="%1$s">Staff only post 548</a> and <a href="%1$s">custom post prose 548</a>.</p><!-- /wp:paragraph -->',
+			esc_url( $priv_post_permalink )
+		),
+	),
+	array( 'ID' => $host_548 )
+);
+clean_post_cache( $host_548 );
+
+wp_set_current_user( 3 );
+mcp_denied( 'get-backlinks', array( 'pageId' => $priv_post_548 ), 403 );
+$rd_host_548 = mcp_call( 'get-document', array( 'pageId' => $host_548 ) );
+mcp_assert( ! str_contains( $rd_host_548['html'], 'Staff only post 548' ), '#548 subscriber does not see private post title even from raw stored link' );
+mcp_assert( ! str_contains( $rd_host_548['html'], 'href=' ), '#548 subscriber receives no href to private post' );
+mcp_assert( str_contains( $rd_host_548['html'], 'Restricted page' ), '#548 subscriber sees Restricted page placeholder for private post link' );
+mcp_assert( str_contains( $rd_host_548['html'], 'custom post prose 548' ), '#548 subscriber retains custom non-linking prose' );
+
+$prev_get_context = $_GET['context'] ?? null;
+$_GET['context']  = 'edit';
+try {
+	$ctx_req = new WP_REST_Request( 'GET', '/wp-mem/v1/document/' . $host_548 );
+	$ctx_req->set_param( 'context', 'edit' );
+	$ctx_res  = rest_do_request( $ctx_req );
+	$ctx_data = $ctx_res->get_data();
+	mcp_assert( 200 === $ctx_res->get_status(), '#544 subscriber can still read Internal document with context=edit param' );
+	mcp_assert( ! str_contains( (string) ( $ctx_data['html'] ?? '' ), 'Staff only post 548' ), '#544 context=edit on /wp-mem/v1/document/{id} still masks private post link' );
+	mcp_assert( str_contains( (string) ( $ctx_data['html'] ?? '' ), 'Restricted page' ), '#544 context=edit returns Restricted page for unauthorized reader' );
+} finally {
+	if ( null === $prev_get_context ) {
+		unset( $_GET['context'] );
+	} else {
+		$_GET['context'] = $prev_get_context;
+	}
+}
+
+// Verify PATHINFO index permalinks (/index.php/%year%/%monthnum%/%day%/%postname%/) mask private posts
+// and CPT URLs (?post_type=book&name=... or /books/<slug>/) sharing a post slug are never misclassified as posts.
+wp_set_current_user( 1 );
+global $wp_rewrite;
+$prev_permalink_structure = get_option( 'permalink_structure' );
+$priv_post_obj_548        = get_post( $priv_post_548 );
+$priv_post_slug_548       = (string) $priv_post_obj_548->post_name;
+register_post_type(
+	'wp_mem_test_book',
+	array(
+		'public'  => true,
+		'rewrite' => array( 'slug' => 'books' ),
+	)
+);
+$wp_rewrite->set_permalink_structure( '/index.php/%year%/%monthnum%/%day%/%postname%/' );
+add_rewrite_rule( '^index\.php/catalog/([^/]+)/?$', 'index.php?post_type=wp_mem_test_book&name=$matches[1]', 'top' );
+$wp_rewrite->flush_rules( false );
+try {
+	$index_post_url  = (string) get_permalink( $priv_post_548 );
+	$cpt_pretty_url  = home_url( '/index.php/books/' . $priv_post_slug_548 . '/' );
+	$cpt_catalog_url = home_url( '/index.php/catalog/' . $priv_post_slug_548 . '/' );
+	$cpt_query_url   = add_query_arg(
+		array(
+			'post_type' => 'wp_mem_test_book',
+			'name'      => $priv_post_slug_548,
+		),
+		home_url( '/' )
+	);
+
+	wp_set_current_user( 3 );
+	$resolved_index = wp_mem_feature_25_resolve_url_to_page_info( $index_post_url );
+	mcp_assert( ! empty( $resolved_index['is_internal_page'] ) && (int) $resolved_index['page_id'] === (int) $priv_post_548, '#548 PATHINFO index permalink resolves private post for unauthorized viewer' );
+
+	$resolved_cpt_pretty = wp_mem_feature_25_resolve_url_to_page_info( $cpt_pretty_url );
+	mcp_assert( empty( $resolved_cpt_pretty['is_internal_page'] ), '#548 CPT pretty permalink sharing a private post slug is not misclassified as a post' );
+
+	$resolved_cpt_catalog = wp_mem_feature_25_resolve_url_to_page_info( $cpt_catalog_url );
+	mcp_assert( empty( $resolved_cpt_catalog['is_internal_page'] ), '#548 CPT post_type+name rewrite rule sharing a private post slug is not misclassified as a post' );
+
+	$resolved_cpt_query = wp_mem_feature_25_resolve_url_to_page_info( $cpt_query_url );
+	mcp_assert( empty( $resolved_cpt_query['is_internal_page'] ), '#548 CPT ?post_type=&name= query sharing a private post slug is not misclassified as a post' );
+
+	$mixed_html_548 = sprintf(
+		'<p><a href="%1$s">Staff only post 548</a> | <a href="%2$s">Book Catalog Entry</a> | <a href="%3$s">Book Query Entry</a></p>',
+		esc_url( $index_post_url ),
+		esc_url( $cpt_pretty_url ),
+		esc_url( $cpt_query_url )
+	);
+	$masked_548 = wp_mem_feature_24_resolve_inline_links_html( $mixed_html_548 );
+	mcp_assert( ! str_contains( $masked_548, 'Staff only post 548' ) && str_contains( $masked_548, 'Restricted page' ), '#548 index-permalink private post link is masked for subscriber' );
+	mcp_assert( str_contains( $masked_548, 'Book Catalog Entry</a>' ) && str_contains( $masked_548, esc_url( $cpt_pretty_url ) ), '#548 CPT pretty link stays intact' );
+	mcp_assert( str_contains( $masked_548, 'Book Query Entry</a>' ), '#548 CPT query link stays intact' );
+} finally {
+	unregister_post_type( 'wp_mem_test_book' );
+	$wp_rewrite->set_permalink_structure( (string) $prev_permalink_structure );
+	$wp_rewrite->flush_rules( false );
+}
+
+wp_set_current_user( 1 );

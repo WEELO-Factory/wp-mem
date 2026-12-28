@@ -135,7 +135,7 @@ function flattenListItemsToTextBlock(source, targetType, options) {
  * link ranges, link targets, and item ordering. Rejects unsupported conversions
  * without modifying the original block.
  */
-export function convertBlock({ block, targetType, options = {} } = {}) {
+export function convertBlock({ block, targetType, options = {} } = /** @type {any} */ ({})) {
     const original = structuredClone(block);
     if (!original || typeof original.type !== 'string' || typeof targetType !== 'string') {
         return {

@@ -229,14 +229,30 @@ test('#70 imports a Notion ZIP archive with nested folders, database, attachment
     await expect(page.locator('#wm-content')).toContainText('Verify links');
 });
 
-test('#70 skips unsafe archive entries and reports unresolved references while importing valid pages', async ({
+test('#70 skips unsafe archive entries, protects root-level assets, preserves backslashes, and reports unresolved references', async ({
     page,
     site,
 }) => {
     const zipBuffer = buildZip([
         {
             path: 'Safe Notes 11111111111111111111111111111111.md',
-            content: '# Safe Notes\n\nCheck [Missing guide](missing-guide.md) before launch.\n',
+            content: [
+                '# C:\\notes',
+                '',
+                'Path is C:\\notes\\draft and [Missing guide](missing-guide.md) before launch.',
+                '',
+                '- [ ] Check C:\\notes\\checklist',
+                '',
+                '![Root secret](secret.png)',
+            ].join('\n'),
+        },
+        {
+            path: 'secret.png',
+            content: TINY_PNG,
+        },
+        {
+            path: 'orphan.png',
+            content: TINY_PNG,
         },
         {
             path: '../escape.md',
@@ -256,23 +272,76 @@ test('#70 skips unsafe archive entries and reports unresolved references while i
         buffer: zipBuffer,
     });
 
-    await expect(dialog.getByText('1 pages · 0 databases · 0 attachments')).toBeVisible();
+    await expect(dialog.getByText('1 pages · 0 databases · 2 attachments')).toBeVisible();
     await expect(dialog).toContainText('../escape.md');
     await expect(dialog).toContainText('runner.sh');
     await expect(dialog).toContainText('missing-guide.md');
 
-    await dialog.getByRole('button', { name: 'Import', exact: true }).click();
+    const [importResp] = await Promise.all([
+        page.waitForResponse((r) => decodeURIComponent(r.url()).includes('/transfer/import')),
+        dialog.getByRole('button', { name: 'Import', exact: true }).click(),
+    ]);
+    expect(importResp.ok()).toBe(true);
+    const imported = await importResp.json();
+
     const complete = page.getByRole('dialog', { name: 'Import complete' });
     await expect(complete).toBeVisible();
-    await expect(complete.getByRole('button', { name: 'Safe Notes' })).toBeVisible();
+    await expect(complete.getByRole('button', { name: 'C:\\notes' })).toBeVisible();
     await expect(complete.getByRole('button', { name: 'Escaped Page' })).toHaveCount(0);
     await expect(complete).toContainText('missing-guide.md');
 
-    await complete.getByRole('button', { name: 'Safe Notes' }).click();
-    await expect(page.locator('#wm-content > article > h1')).toHaveText('Safe Notes');
+    // #558: Both single-referrer root secret.png and unreferenced orphan.png stay in protected private storage.
+    expect(imported.assets).toHaveLength(2);
+    const notesId = imported.pages[0].id;
+    const secretAsset = imported.assets.find((a) => a.path === 'secret.png');
+    const orphanAsset = imported.assets.find((a) => a.path === 'orphan.png');
+    expect(secretAsset?.url).toMatch(/[?&]wp_mem_media=\d+/);
+    expect(secretAsset?.url).not.toContain('/wp-content/uploads/');
+    expect(orphanAsset?.url).toMatch(/[?&]wp_mem_media=\d+/);
+    expect(orphanAsset?.url).not.toContain('/wp-content/uploads/');
+
+    const [secretMedia, orphanMedia] = await Promise.all([
+        site.api('GET', `/wp/v2/media/${secretAsset.id}?context=edit`),
+        site.api('GET', `/wp/v2/media/${orphanAsset.id}?context=edit`),
+    ]);
+    expect(secretMedia.post).toBe(notesId);
+    expect(orphanMedia.post).toBeNull();
+
+    // #566: Backslashes survive in title, paragraph, and checklist across page open and reload.
+    await complete.getByRole('button', { name: 'C:\\notes' }).click();
+    await expect(page.locator('#wm-content > article > h1')).toHaveText('C:\\notes');
+    await expect(page.locator('.wm-doc-body')).toContainText('Path is C:\\notes\\draft');
+    await expect(page.locator('.wm-doc-body')).toContainText('Check C:\\notes\\checklist');
     await expect(page.locator('.wm-doc-body')).toContainText('Missing guide');
-    await expect(page.locator('#wm-tree')).toContainText('Safe Notes');
+    await expect(page.locator('#wm-tree')).toContainText('C:\\notes');
     await expect(page.locator('#wm-tree')).not.toContainText('Escaped Page');
+
+    const secretImg = page.locator('.wm-doc-body img[alt="Root secret"]');
+    await expect(secretImg).toBeVisible();
+    await expect(secretImg).toHaveAttribute('src', new RegExp(`[?&]wp_mem_media=${secretAsset.id}\\b`));
+    await expect.poll(() => secretImg.evaluate((img) => img.complete && img.naturalWidth > 0)).toBe(true);
+
+    // Signed-out visitors receive 401 and unauthorized subscribers receive 403 for both root assets.
+    const anonymous = await site.visitor();
+    const readerPage = await site.login('reader');
+    for (const asset of [secretAsset, orphanAsset]) {
+        const ownerRes = await page.request.get(asset.url);
+        expect(ownerRes.status()).toBe(200);
+        expect((await ownerRes.body()).equals(TINY_PNG)).toBe(true);
+
+        const anonRes = await anonymous.request.get(asset.url);
+        expect(anonRes.status()).toBe(401);
+        expect(anonRes.headers()['cache-control']).toContain('no-store');
+        expect((await anonRes.body()).equals(TINY_PNG)).toBe(false);
+
+        const readerRes = await readerPage.request.get(asset.url);
+        expect(readerRes.status()).toBe(403);
+        expect((await readerRes.body()).equals(TINY_PNG)).toBe(false);
+    }
+
+    await page.reload();
+    await expect(page.locator('#wm-content > article > h1')).toHaveText('C:\\notes');
+    await expect(page.locator('.wm-doc-body')).toContainText('Path is C:\\notes\\draft');
 });
 
 test('#70 imports a real Notion export with stripped companion folders, _all CSV deduplication, task rows, row child warnings, single headings, and assets', async ({

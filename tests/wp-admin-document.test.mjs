@@ -1415,7 +1415,7 @@ test('#16 mountPdfPreviews mounts only server-validated PDF slots once, removes 
                 removed: false,
                 replacedWith: null,
                 getAttribute(name) {
-                    return Object.prototype.hasOwnProperty.call(this.attrs, name) ? this.attrs[name] : null;
+                    return Object.hasOwn(this.attrs, name) ? this.attrs[name] : null;
                 },
                 setAttribute(name, val) {
                     this.attrs[name] = String(val);
@@ -1830,8 +1830,8 @@ test('#20 #38 preserve a credited network super admin without accepting other no
     for (const owner of missing) assert.deepEqual(owner, { ownerId: 0, ownerName: null });
 });
 
-test('#550 reader isSafeLinkUrl and PHP wp_mem_document_is_safe_url reject backslash, protocol-relative, control-char, and malformed URLs while keeping safe links', () => {
-    assert.equal(typeof documentModule.isSafeLinkUrl, 'function');
+test('#550 canonical reader URL and srcset helpers reject backslash, protocol-relative, control-char, and malformed URLs while keeping safe links', async () => {
+    const { extractSrcsetUrls, isSafeLinkUrl } = await import('../src/shared/url.mjs');
 
     const safeUrls = [
         '',
@@ -1859,28 +1859,33 @@ test('#550 reader isSafeLinkUrl and PHP wp_mem_document_is_safe_url reject backs
         '/\t/evil.example/phish',
         '/\n/evil.example/phish',
         '/\r\\evil.example/phish',
+        '/&#47;evil.example/phish',
+        '/&#92;evil.example/phish',
+        '/&#x5c;evil.example/phish',
+        '/&#9;/evil.example/phish',
         'https:/\\evil.example/phish',
         'https:///evil.example/phish',
         'http:evil.example/phish',
         'javascript:alert(1)',
         'java\tscript:alert(1)',
+        'java\u007fscript:alert(1)',
         'data:text/html,test',
         'vbscript:msgbox(1)',
         'file:///etc/passwd',
     ];
 
     for (const url of safeUrls) {
-        assert.equal(documentModule.isSafeLinkUrl(url), true, `Expected safe URL: ${JSON.stringify(url)}`);
+        assert.equal(isSafeLinkUrl(url, { allowEmpty: true }), true, `Expected safe URL: ${JSON.stringify(url)}`);
     }
     for (const url of unsafeUrls) {
-        assert.equal(documentModule.isSafeLinkUrl(url), false, `Expected unsafe URL: ${JSON.stringify(url)}`);
+        assert.equal(isSafeLinkUrl(url, { allowEmpty: true }), false, `Expected unsafe URL: ${JSON.stringify(url)}`);
     }
-    assert.equal(documentModule.isSafeLinkUrl('mailto:team@example.org', { allowContactSchemes: false }), false);
-    assert.equal(documentModule.isSafeLinkUrl('tel:+15551234567', { allowContactSchemes: false }), false);
+    assert.equal(isSafeLinkUrl('mailto:team@example.org', { allowMailto: false, allowTel: false }), false);
+    assert.equal(isSafeLinkUrl('tel:+15551234567', { allowMailto: false, allowTel: false }), false);
 
     // WHATWG srcset parsing keeps bare relative filenames and commas inside URLs (e.g. ?resize=800,600).
     assert.deepEqual(
-        documentModule.extractSrcsetUrls(
+        extractSrcsetUrls(
             'https://cdn.example.invalid/img.jpg?resize=800,600 800w, trend.jpg 1x, images/diagram.png, /\\evil.example/x.png 2x'
         ),
         [
@@ -1891,16 +1896,8 @@ test('#550 reader isSafeLinkUrl and PHP wp_mem_document_is_safe_url reject backs
         ]
     );
 
-    const docPhp = fileURLToPath(new URL('../includes/document.php', import.meta.url));
-    const phpInput = {
-        safe: safeUrls,
-        unsafe: [
-            ...unsafeUrls,
-            '/&#92;evil.example/phish',
-            '/&#x5c;evil.example/phish',
-            '/&#9;/evil.example/phish',
-        ],
-    };
+    const sharedPhp = fileURLToPath(new URL('../includes/shared.php', import.meta.url));
+    const phpInput = { safe: safeUrls, unsafe: unsafeUrls };
     const phpResult = JSON.parse(
         execFileSync(
             'php',
@@ -1908,20 +1905,17 @@ test('#550 reader isSafeLinkUrl and PHP wp_mem_document_is_safe_url reject backs
                 '-r',
                 `
                 define('ABSPATH', '/');
-                function add_action() {}
-                function add_filter() {}
-                function wp_parse_url($url, $component = -1) { return parse_url($url, $component); }
                 require $argv[1];
                 $data = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
                 echo json_encode([
-                    'safe' => array_map(fn($u) => wp_mem_document_is_safe_url($u, true), $data['safe']),
-                    'unsafe' => array_map(fn($u) => wp_mem_document_is_safe_url($u, true), $data['unsafe']),
-                    'mediaMailto' => wp_mem_document_is_safe_url('mailto:team@example.org', false),
-                    'mediaTel' => wp_mem_document_is_safe_url('tel:+15551234567', false),
-                    'srcset' => wp_mem_document_extract_srcset_urls('https://cdn.example.invalid/img.jpg?resize=800,600 800w, trend.jpg 1x, images/diagram.png, /\\\\evil.example/x.png 2x'),
+                    'safe' => array_map(fn($u) => wp_mem_is_safe_url($u, ['allow_empty' => true, 'allow_tel' => true]), $data['safe']),
+                    'unsafe' => array_map(fn($u) => wp_mem_is_safe_url($u, ['allow_empty' => true, 'allow_tel' => true]), $data['unsafe']),
+                    'mediaMailto' => wp_mem_is_safe_url('mailto:team@example.org', ['allow_empty' => true, 'allow_tel' => false, 'allow_mailto' => false]),
+                    'mediaTel' => wp_mem_is_safe_url('tel:+15551234567', ['allow_empty' => true, 'allow_tel' => false, 'allow_mailto' => false]),
+                    'srcset' => wp_mem_extract_srcset_urls('https://cdn.example.invalid/img.jpg?resize=800,600 800w, trend.jpg 1x, images/diagram.png, /\\\\evil.example/x.png 2x'),
                 ], JSON_THROW_ON_ERROR);
                 `,
-                docPhp,
+                sharedPhp,
             ],
             { input: JSON.stringify(phpInput), encoding: 'utf8' }
         )

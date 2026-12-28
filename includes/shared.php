@@ -1,6 +1,6 @@
 <?php
 /**
- * Shared declarative definitions loaded from includes/workspace-manifest.json (#471).
+ * Shared declarative definitions loaded from includes/workspace-manifest.json.
  *
  * Single source of truth consumed by PHP and bundled into JS by esbuild so
  * platform modifier keys, route patterns, layout selection rules, and help
@@ -383,5 +383,484 @@ if ( ! function_exists( 'wp_mem_shared_build_help_topics' ) ) {
 		}
 
 		return $topics;
+	}
+}
+
+if ( ! function_exists( 'wp_mem_url_is_valid_utf8' ) ) {
+	/**
+	 * Detect whether a candidate URL is valid UTF-8.
+	 *
+	 * Unicode whitespace stripping uses `/u` regular expressions, which fail on
+	 * invalid byte sequences. Reject those inputs instead of skipping the checks.
+	 *
+	 * @param string $value Candidate string.
+	 * @return bool
+	 */
+	function wp_mem_url_is_valid_utf8( $value ): bool {
+		if ( function_exists( 'mb_check_encoding' ) ) {
+			return mb_check_encoding( $value, 'UTF-8' );
+		}
+
+		return 1 === preg_match( '//u', $value );
+	}
+}
+
+if ( ! function_exists( 'wp_mem_url_has_control_chars' ) ) {
+	/**
+	 * Detect ASCII control characters, including DEL (0x7F), in a candidate URL.
+	 *
+	 * @param string $value Candidate string.
+	 * @return bool
+	 */
+	function wp_mem_url_has_control_chars( $value ): bool {
+		$length = strlen( $value );
+		for ( $i = 0; $i < $length; $i++ ) {
+			$code = ord( $value[ $i ] );
+			if ( $code <= 0x1F || 0x7F === $code ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+}
+
+if ( ! function_exists( 'wp_mem_decode_url_entities' ) ) {
+	/**
+	 * Decode HTML entities in a URL until the value stabilizes.
+	 *
+	 * @param string $url Raw URL.
+	 * @return string
+	 */
+	function wp_mem_decode_url_entities( $url ): string {
+		$decoded = (string) $url;
+		for ( $i = 0; $i < 3; $i++ ) {
+			$next = html_entity_decode( $decoded, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+			if ( $next === $decoded ) {
+				break;
+			}
+			$decoded = $next;
+		}
+
+		return $decoded;
+	}
+}
+
+if ( ! function_exists( 'wp_mem_url_has_authority_prefix' ) ) {
+	/**
+	 * Detect protocol-relative or backslash authority prefixes.
+	 *
+	 * @param string $url Candidate URL.
+	 * @return bool
+	 */
+	function wp_mem_url_has_authority_prefix( $url ): bool {
+		return str_starts_with( $url, '//' )
+			|| str_starts_with( $url, '/\\' )
+			|| str_starts_with( $url, '\\/' )
+			|| str_starts_with( $url, '\\' );
+	}
+}
+
+if ( ! function_exists( 'wp_mem_extract_http_url_host' ) ) {
+	/**
+	 * Extract the raw HTTP(S) host from a URL without IDN punycode conversion.
+	 *
+	 * @param string $url Candidate URL.
+	 * @return string
+	 */
+	function wp_mem_extract_http_url_host( $url ): string {
+		$scheme_pos = stripos( $url, '://' );
+		if ( false === $scheme_pos ) {
+			return '';
+		}
+
+		$authority = substr( $url, $scheme_pos + 3 );
+		$authority = preg_split( '/[\/?#]/', $authority, 2 );
+		$authority = is_array( $authority ) ? (string) $authority[0] : '';
+		$at        = strrpos( $authority, '@' );
+		if ( false !== $at ) {
+			$authority = substr( $authority, $at + 1 );
+		}
+
+		if ( str_starts_with( $authority, '[' ) ) {
+			$end = strpos( $authority, ']' );
+			return false === $end ? '' : substr( $authority, 0, $end + 1 );
+		}
+
+		$colon = strrpos( $authority, ':' );
+		if ( false !== $colon && ctype_digit( substr( $authority, $colon + 1 ) ) ) {
+			$authority = substr( $authority, 0, $colon );
+		}
+
+		return $authority;
+	}
+}
+
+if ( ! function_exists( 'wp_mem_is_valid_url_host' ) ) {
+	/**
+	 * Validate an HTTP(S) host extracted from a URL.
+	 *
+	 * Accepts ASCII and Unicode IDN labels, underscores, and a single trailing dot.
+	 *
+	 * @param string $host Host value from the raw URL authority.
+	 * @return bool
+	 */
+	function wp_mem_is_valid_url_host( $host ): bool {
+		$host = trim( (string) $host );
+		if ( '' === $host || str_contains( $host, '\\' ) || str_contains( $host, ' ' ) ) {
+			return false;
+		}
+
+		if ( str_starts_with( $host, '[' ) ) {
+			if ( ! str_ends_with( $host, ']' ) ) {
+				return false;
+			}
+			$ip = substr( $host, 1, -1 );
+			return false !== filter_var( $ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 );
+		}
+
+		if ( str_ends_with( $host, '.' ) ) {
+			$host = substr( $host, 0, -1 );
+			if ( '' === $host || str_ends_with( $host, '.' ) ) {
+				return false;
+			}
+		}
+
+		if ( false !== filter_var( $host, FILTER_VALIDATE_IP ) ) {
+			return true;
+		}
+
+		$labels = explode( '.', $host );
+		foreach ( $labels as $label ) {
+			if ( 1 !== preg_match( '/^[\p{L}\p{N}_](?:[\p{L}\p{N}_-]{0,61}[\p{L}\p{N}_])?$/u', $label ) ) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+}
+
+if ( ! function_exists( 'wp_mem_is_safe_http_url' ) ) {
+	/**
+	 * Validate an absolute HTTP(S) URL, requiring `://` and a real host.
+	 *
+	 * @param string $url Candidate URL.
+	 * @return bool
+	 */
+	function wp_mem_is_safe_http_url( $url ): bool {
+		if ( 1 !== preg_match( '#^https?://#i', $url ) ) {
+			return false;
+		}
+
+		$authority = substr( $url, (int) strpos( $url, '://' ) + 3 );
+		if ( '' === $authority || str_starts_with( $authority, '/' ) || str_starts_with( $authority, '\\' ) ) {
+			return false;
+		}
+
+		$parts = function_exists( 'wp_parse_url' ) ? wp_parse_url( $url ) : parse_url( $url );
+		if ( ! is_array( $parts ) ) {
+			return false;
+		}
+
+		return wp_mem_is_valid_url_host( wp_mem_extract_http_url_host( $url ) );
+	}
+}
+
+if ( ! function_exists( 'wp_mem_is_safe_url' ) ) {
+	/**
+	 * Canonical URL safety check shared by document, transfer, and abilities.
+	 *
+	 * Policy options are explicit so `tel:`, `mailto:`, `#`, and empty values never depend on load order:
+	 * - `allow_empty` (bool, default false)
+	 * - `allow_tel` (bool, default false)
+	 * - `allow_mailto` (bool, default true)
+	 * - `allow_hash` (bool, default true)
+	 *
+	 * @param mixed                $url    Candidate URL.
+	 * @param array<string, mixed> $policy Safety policy.
+	 * @return bool
+	 */
+	function wp_mem_is_safe_url( $url, array $policy = array() ): bool {
+		$allow_empty  = ! empty( $policy['allow_empty'] );
+		$allow_tel    = ! empty( $policy['allow_tel'] );
+		$allow_mailto = ! array_key_exists( 'allow_mailto', $policy ) || ! empty( $policy['allow_mailto'] );
+		$allow_hash   = ! array_key_exists( 'allow_hash', $policy ) || ! empty( $policy['allow_hash'] );
+
+		if ( ! is_string( $url ) || ! wp_mem_url_is_valid_utf8( $url ) ) {
+			return false;
+		}
+
+		$trimmed = preg_replace( '/^\s+|\s+$/u', '', $url );
+		if ( ! is_string( $trimmed ) ) {
+			return false;
+		}
+		$value = $trimmed;
+		if ( '' === $value ) {
+			return $allow_empty;
+		}
+
+		if ( wp_mem_url_has_control_chars( $value ) || str_contains( $value, '\\' ) ) {
+			return false;
+		}
+
+		$decoded = wp_mem_decode_url_entities( $value );
+		if ( ! wp_mem_url_is_valid_utf8( $decoded ) || wp_mem_url_has_control_chars( $decoded ) || str_contains( $decoded, '\\' ) ) {
+			return false;
+		}
+
+		$stripped = preg_replace( '/\s+/u', '', $decoded );
+		if ( ! is_string( $stripped ) ) {
+			return false;
+		}
+		$probe = strtolower( $stripped );
+		if ( 1 === preg_match( '/^(?:javascript|data|vbscript|file):/', $probe ) ) {
+			return false;
+		}
+
+		if ( wp_mem_url_has_authority_prefix( $value ) || wp_mem_url_has_authority_prefix( $decoded ) ) {
+			return false;
+		}
+
+		if ( str_contains( $value, ' ' ) || str_contains( $decoded, ' ' ) ) {
+			return false;
+		}
+
+		if ( str_starts_with( $decoded, '#' ) ) {
+			return $allow_hash;
+		}
+		if ( str_starts_with( $decoded, '?' ) ) {
+			return true;
+		}
+
+		if ( 1 === preg_match( '/^([a-z][a-z0-9+.-]*):/i', $decoded, $scheme_match ) ) {
+			$scheme = strtolower( $scheme_match[1] );
+			if ( 'http' === $scheme || 'https' === $scheme ) {
+				return wp_mem_is_safe_http_url( $decoded );
+			}
+			if ( 'mailto' === $scheme ) {
+				return $allow_mailto && strlen( $decoded ) > 7;
+			}
+			if ( 'tel' === $scheme ) {
+				return $allow_tel && strlen( $decoded ) > 4;
+			}
+			return false;
+		}
+
+		return true;
+	}
+}
+
+if ( ! function_exists( 'wp_mem_extract_srcset_urls' ) ) {
+	/**
+	 * Extract candidate URLs from an HTML `srcset` attribute following the WHATWG HTML
+	 * srcset parsing algorithm (preserving commas inside URLs such as `?resize=800,600`).
+	 *
+	 * @param mixed $srcset Raw srcset attribute value.
+	 * @return array<int, string>
+	 */
+	function wp_mem_extract_srcset_urls( $srcset ): array {
+		$input = is_string( $srcset ) ? $srcset : '';
+		$len   = strlen( $input );
+		$urls  = array();
+		$pos   = 0;
+
+		while ( $pos < $len ) {
+			while ( $pos < $len && ( ',' === $input[ $pos ] || false !== strpos( " \t\n\f\r", $input[ $pos ] ) ) ) {
+				++$pos;
+			}
+			if ( $pos >= $len ) {
+				break;
+			}
+			$start = $pos;
+			while ( $pos < $len && false === strpos( " \t\n\f\r", $input[ $pos ] ) ) {
+				++$pos;
+			}
+			$url = substr( $input, $start, $pos - $start );
+			if ( '' !== $url && ',' === substr( $url, -1 ) ) {
+				$url = rtrim( $url, ',' );
+				if ( '' !== $url ) {
+					$urls[] = $url;
+				}
+				continue;
+			}
+			if ( '' !== $url ) {
+				$urls[] = $url;
+			}
+			$in_parens = false;
+			while ( $pos < $len ) {
+				$ch = $input[ $pos ];
+				++$pos;
+				if ( $in_parens ) {
+					if ( ')' === $ch ) {
+						$in_parens = false;
+					}
+				} elseif ( '(' === $ch ) {
+					$in_parens = true;
+				} elseif ( ',' === $ch ) {
+					break;
+				}
+			}
+		}
+
+		return $urls;
+	}
+}
+
+if ( ! function_exists( 'wp_mem_normalize_filesystem_path' ) ) {
+	/**
+	 * Normalize a filesystem path, resolving symlinks on the deepest existing ancestor
+	 * so macOS (/var -> /private/var) and Linux comparisons agree reliably.
+	 *
+	 * @param string $path Candidate path.
+	 * @return string Normalized forward-slash path (empty string on invalid input).
+	 */
+	function wp_mem_normalize_filesystem_path( string $path ): string {
+		$path = trim( $path );
+		if ( '' === $path || false !== strpos( $path, "\0" ) ) {
+			return '';
+		}
+		$replaced = str_replace( '\\', '/', $path );
+		$real     = @realpath( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- open_basedir may warn on paths outside allowed directories; false return is handled.
+		if ( false !== $real ) {
+			return rtrim( str_replace( '\\', '/', $real ), '/' ) ?: '/';
+		}
+
+		// Resolve deepest existing ancestor when the leaf directory does not exist yet.
+		$trimmed  = rtrim( $replaced, '/' );
+		$segments = array();
+		$current  = $trimmed;
+		while ( '' !== $current && '/' !== $current && ! preg_match( '/^[A-Za-z]:$/', $current ) ) {
+			$parent = dirname( $current );
+			if ( $parent === $current ) {
+				break;
+			}
+			array_unshift( $segments, basename( $current ) );
+			$current       = $parent;
+			$ancestor_real = @realpath( $current ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- open_basedir may warn when probing ancestor directories; false return is handled.
+			if ( false !== $ancestor_real ) {
+				$base = rtrim( str_replace( '\\', '/', $ancestor_real ), '/' );
+				return $base . '/' . implode( '/', $segments );
+			}
+		}
+
+		return '' !== $trimmed ? $trimmed : '/';
+	}
+}
+
+if ( ! function_exists( 'wp_mem_is_outside_webroot' ) ) {
+	/**
+	 * Determine whether a candidate path lies strictly outside all web-accessible roots.
+	 *
+	 * Rejects empty, relative, null-byte, `..` traversal, and symlink candidate paths.
+	 * Resolves remaining paths (including non-existent leaves under a symlinked root)
+	 * before comparing against DOCUMENT_ROOT, ABSPATH, WP_CONTENT_DIR, and uploads.
+	 *
+	 * Pure-testable when $roots is supplied explicitly.
+	 *
+	 * @param string        $path  Candidate directory or file path.
+	 * @param string[]|null $roots Optional explicit webroot list (for unit tests).
+	 * @return bool
+	 */
+	function wp_mem_is_outside_webroot( string $path, ?array $roots = null ): bool {
+		if ( '' === trim( $path ) || false !== strpos( $path, "\0" ) ) {
+			return false;
+		}
+
+		$replaced      = str_replace( '\\', '/', $path );
+		$unix_absolute = isset( $replaced[0] ) && '/' === $replaced[0];
+		$win_absolute  = (bool) preg_match( '/^[A-Za-z]:\//', $replaced );
+		if ( ! $unix_absolute && ! $win_absolute ) {
+			return false;
+		}
+
+		$raw_segments = explode( '/', $replaced );
+		if ( in_array( '..', $raw_segments, true ) ) {
+			return false;
+		}
+		if ( is_link( $path ) ) {
+			return false;
+		}
+
+		$norm = wp_mem_normalize_filesystem_path( $path );
+		if ( '' === $norm || '/' === $norm ) {
+			return false;
+		}
+		$norm_with_slash = rtrim( $norm, '/' ) . '/';
+
+		if ( null === $roots ) {
+			$roots = array();
+			if ( defined( 'ABSPATH' ) && is_string( ABSPATH ) && '' !== ABSPATH ) {
+				$roots[] = ABSPATH;
+			}
+			if ( defined( 'WP_CONTENT_DIR' ) && is_string( WP_CONTENT_DIR ) && '' !== WP_CONTENT_DIR ) {
+				$roots[] = WP_CONTENT_DIR;
+			}
+			if ( function_exists( 'wp_get_upload_dir' ) ) {
+				$uploads = wp_get_upload_dir();
+				if ( is_array( $uploads ) && ! empty( $uploads['basedir'] ) ) {
+					$roots[] = (string) $uploads['basedir'];
+				}
+			} elseif ( function_exists( 'wp_upload_dir' ) ) {
+				$uploads = wp_upload_dir();
+				if ( is_array( $uploads ) && ! empty( $uploads['basedir'] ) ) {
+					$roots[] = (string) $uploads['basedir'];
+				}
+			}
+			if ( ! empty( $_SERVER['DOCUMENT_ROOT'] ) && is_string( $_SERVER['DOCUMENT_ROOT'] ) ) {
+				// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Server filesystem path normalized by wp_mem_normalize_filesystem_path(); wp_unslash() would strip Windows backslashes.
+				$roots[] = $_SERVER['DOCUMENT_ROOT'];
+			}
+		}
+
+		foreach ( $roots as $root ) {
+			if ( ! is_string( $root ) || '' === trim( $root ) ) {
+				continue;
+			}
+			$norm_root = wp_mem_normalize_filesystem_path( $root );
+			if ( '' === $norm_root || '/' === $norm_root ) {
+				continue;
+			}
+			$root_prefix = rtrim( $norm_root, '/' ) . '/';
+			if ( $norm === $norm_root || str_starts_with( $norm_with_slash, $root_prefix ) ) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+}
+
+if ( ! function_exists( 'wp_mem_neutralize_csv_cell' ) ) {
+	/**
+	 * Neutralize spreadsheet formula injection in a CSV cell value.
+	 *
+	 * Prefixes a leading apostrophe when a non-numeric string starts with
+	 * `=`, `+`, `-`, `@`, tab, or carriage return so spreadsheet apps treat
+	 * the cell as text. Integers, floats, booleans, null, and numeric strings
+	 * are returned unchanged.
+	 *
+	 * @param mixed $value Raw cell value.
+	 * @return mixed Neutralized value.
+	 */
+	function wp_mem_neutralize_csv_cell( $value ) {
+		if ( null === $value || is_bool( $value ) || is_int( $value ) || is_float( $value ) ) {
+			return $value;
+		}
+		if ( ! is_scalar( $value ) ) {
+			return $value;
+		}
+
+		$str = (string) $value;
+		if ( '' === $str || is_numeric( $str ) ) {
+			return $str;
+		}
+
+		$first = $str[0];
+		if ( '=' === $first || '+' === $first || '-' === $first || '@' === $first || "\t" === $first || "\r" === $first ) {
+			return "'" . $str;
+		}
+
+		return $str;
 	}
 }

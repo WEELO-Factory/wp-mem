@@ -1,5 +1,5 @@
 /**
- * Shared declarative definitions loaded from includes/workspace-manifest.json (#471).
+ * Shared declarative definitions loaded from includes/workspace-manifest.json.
  *
  * Bundled into assets/admin/workspace.js by esbuild and imported directly under Node
  * so PHP and JS evaluate the exact same platform modifiers, route patterns, layout

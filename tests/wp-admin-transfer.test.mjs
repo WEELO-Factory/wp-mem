@@ -145,4 +145,8 @@ test('#551 import preview isSafePreviewUrl blocks protocol-relative, backslash, 
     }
     assert.equal(isSafePreviewUrl('mailto:team@example.org', { allowMailto: false, allowHash: false }), false);
     assert.equal(isSafePreviewUrl('#section', { allowMailto: false, allowHash: false }), false);
+    assert.equal(isSafePreviewUrl('tel:+15551234567', { allowMailto: true, allowHash: true }), false);
+    assert.equal(isSafePreviewUrl('/&#47;evil.example', { allowMailto: true, allowHash: true }), false);
+    assert.equal(isSafePreviewUrl('/&#92;evil.example', { allowMailto: true, allowHash: true }), false);
+    assert.equal(isSafePreviewUrl('/docs/a\u007fb', { allowMailto: true, allowHash: true }), false);
 });

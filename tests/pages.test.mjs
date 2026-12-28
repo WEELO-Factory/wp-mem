@@ -2577,17 +2577,18 @@ test('#24 editor middleware distinguishes workspace failures from authoritative 
     const coreMixed = [
         ...corePublicPages,
         { id: 601, title: 'Blog Post', url: '/blog-post/', type: 'post', subtype: 'post' },
+        { id: 701, title: 'Custom Book', url: '/book/custom-book/', type: 'post', subtype: 'book' },
     ];
 
-    // 1. Authoritative empty workspace result (e.g. password-locked pages excluded): drops core page items in mixed and pages-only modes.
+    // 1. Authoritative empty workspace result (e.g. password-locked pages/posts excluded): drops covered workspace subtypes while preserving non-workspace CPTs.
     const mixedAuthEmpty = await middleware(
         { path: '/wp/v2/search?search=Locked&per_page=10&type=post', method: 'GET' },
-        async (opts) => (opts.path.startsWith('/wp-mem/v1/link-targets') ? { pages: [] } : coreMixed)
+        async (opts) => (opts.path.startsWith('/wp-mem/v1/link-targets') ? { pages: [], subtypes: ['page', 'post'] } : coreMixed)
     );
     assert.deepEqual(
         mixedAuthEmpty.map((r) => `${r.subtype}:${r.id}`),
-        ['post:601'],
-        'authoritative empty workspace response keeps locked/denied core pages excluded'
+        ['book:701'],
+        'authoritative empty workspace response keeps locked/denied core pages and posts excluded while preserving non-workspace CPTs'
     );
 
     let coreCalledForPagesOnlyOk = false;
@@ -2595,7 +2596,7 @@ test('#24 editor middleware distinguishes workspace failures from authoritative 
         { path: '/wp/v2/search?search=Locked&per_page=10&type=post&subtype=page', method: 'GET' },
         async (opts) => {
             if (opts.path.startsWith('/wp-mem/v1/link-targets')) {
-                return { pages: [] };
+                return { pages: [], subtypes: ['page'] };
             }
             coreCalledForPagesOnlyOk = true;
             return corePublicPages;
@@ -2618,7 +2619,7 @@ test('#24 editor middleware distinguishes workspace failures from authoritative 
     assert.deepEqual(
         mixedFallback.map((r) => `${r.subtype}:${r.id}`),
         ['page:201', 'post:601'],
-        'mixed search preserves safe core public pages when workspace lookup fails'
+        'mixed search preserves safe core public results when workspace lookup fails'
     );
 
     const pagesOnlyFallback = await middleware(
@@ -2636,7 +2637,7 @@ test('#24 editor middleware distinguishes workspace failures from authoritative 
         'pages-only search falls back to safe core public pages on workspace failure respecting per_page'
     );
 
-    // 3. Explicit 401/403 denial: respects denial without leaking core page results.
+    // 3. Explicit 401/403 denial: respects denial without leaking core page or post results, preserving non-workspace CPTs.
     const deniedError = Object.assign(new Error('Forbidden'), { code: 'rest_forbidden', data: { status: 403 } });
     const pagesOnlyDenied = await middleware(
         { path: '/wp/v2/search?search=Public&per_page=10&type=post&subtype=page', method: 'GET' },
@@ -2660,8 +2661,8 @@ test('#24 editor middleware distinguishes workspace failures from authoritative 
     );
     assert.deepEqual(
         mixedDenied.map((r) => `${r.subtype}:${r.id}`),
-        ['post:601'],
-        'explicit 403 denial suppresses core pages while preserving non-page results'
+        ['book:701'],
+        'explicit 403 denial suppresses core pages and posts while preserving non-workspace CPT results'
     );
 
     // 4. AbortSignal is forwarded and AbortError propagates instead of falling back or returning [].
@@ -2690,4 +2691,195 @@ test('#24 editor middleware distinguishes workspace failures from authoritative 
         async () => rawResponse
     );
     assert.equal(passthrough, rawResponse);
+});
+
+test('#24 editor middleware and [[ completer handle private post link targets safely (#548)', async () => {
+    const { middleware, filters } = loadFeature24EditorScript({ sourcePostId: 42 });
+    const seenPaths = [];
+    let coreCalledForPostOnly = false;
+
+    const postOnly = await middleware(
+        { path: '/wp/v2/search?search=Staff&per_page=10&type=post&subtype=post', method: 'GET' },
+        async (opts) => {
+            if (opts.path.startsWith('/wp-mem/v1/link-targets')) {
+                seenPaths.push(opts.path);
+                return {
+                    subtypes: ['post'],
+                    pages: [
+                        {
+                            id: 88,
+                            title: 'Staff only post',
+                            url: '/?p=88',
+                            status: 'private',
+                            visibility: 'private',
+                            subtype: 'post',
+                            completionLabel: 'Restricted page',
+                        },
+                    ],
+                };
+            }
+            coreCalledForPostOnly = true;
+            return [];
+        }
+    );
+
+    assert.equal(coreCalledForPostOnly, false, 'post-only lookup stays on /wp-mem/v1/link-targets');
+    assert.equal(seenPaths.length, 1);
+    assert.match(seenPaths[0], /subtype=post/);
+    assert.match(seenPaths[0], /source_id=42/);
+    assert.equal(postOnly.length, 1);
+    assert.equal(postOnly[0].subtype, 'post');
+    assert.equal(postOnly[0].wpMemCompletionLabel, 'Restricted page');
+
+    const filterFn = filters['editor.Autocomplete.completers'];
+    assert.equal(typeof filterFn, 'function');
+    const [enhanced] = filterFn([
+        {
+            name: 'links',
+            triggerPrefix: '[[',
+            getOptionKeywords: () => [],
+            getOptionCompletion: (item) => ({ tag: 'a', props: { href: item.url }, children: item.title }),
+        },
+    ]);
+    const completion = enhanced.getOptionCompletion(postOnly[0]);
+    assert.equal(completion.tag, 'a');
+    assert.equal(completion.props.href, '/?p=88');
+    assert.equal(completion.props['data-type'], 'post');
+    assert.equal(completion.props['data-id'], '88');
+    assert.equal(completion.children, 'Restricted page');
+});
+
+test('#24 and #66 keep viewer masking active on REST context=edit, excerpts, snippets, and private post links (#544, #545, #546, #548)', () => {
+    const feature24Path = JSON.stringify(new URL('../includes/features/24.php', import.meta.url).pathname);
+    const feature66Path = JSON.stringify(new URL('../includes/features/66.php', import.meta.url).pathname);
+    const commandsPath = JSON.stringify(new URL('../includes/commands.php', import.meta.url).pathname);
+
+    const output = execFileSync(
+        'php',
+        [
+            '-r',
+            `
+            define('ABSPATH', '/');
+            define('REST_REQUEST', true);
+            $_GET['context'] = 'edit';
+            class WP_Post {
+                public $ID = 0;
+                public $post_type = 'page';
+                public $post_status = 'publish';
+                public $post_title = '';
+                public $post_name = '';
+                public $post_password = '';
+                public $post_author = 1;
+                public function __construct($obj = null) {}
+            }
+            $GLOBALS['test_posts'] = [];
+            $GLOBALS['test_logged_in'] = true;
+            $GLOBALS['test_user_id'] = 3;
+            $GLOBALS['test_readable_ids'] = [];
+            function is_admin() { return false; }
+            function is_user_logged_in() { return $GLOBALS['test_logged_in']; }
+            function get_current_user_id() { return $GLOBALS['test_user_id']; }
+            function absint($v) { return abs((int)$v); }
+            function sanitize_key($v) { return preg_replace('/[^a-z0-9_-]/', '', strtolower((string)$v)); }
+            function __($text) { return $text; }
+            function esc_html($text) { return htmlspecialchars((string)$text, ENT_QUOTES, 'UTF-8'); }
+            function esc_html__($text) { return esc_html($text); }
+            function esc_attr($text) { return htmlspecialchars((string)$text, ENT_QUOTES, 'UTF-8'); }
+            function esc_attr__($text) { return esc_attr($text); }
+            function esc_url($url) { return (string)$url; }
+            function wp_strip_all_tags($text) { return strip_tags((string)$text); }
+            function wp_unslash($v) { return $v; }
+            function wp_slash($v) { return $v; }
+            function home_url($path = '/') { return 'https://example.test' . $path; }
+            function add_query_arg($k, $v, $url) { return $url . '?' . $k . '=' . $v; }
+            function has_blocks($content) { return str_contains((string)$content, '<!-- wp:'); }
+            function doing_filter($hook = null) { return false; }
+            function add_action() {}
+            function add_filter() {}
+            function get_post($id) { return $GLOBALS['test_posts'][(int)$id] ?? null; }
+            function get_post_meta() { return ''; }
+            function get_the_title($p) { return $p->post_title; }
+            function get_permalink($p) { return 'https://example.test/' . $p->post_name . '/'; }
+            function post_password_required() { return false; }
+            function is_post_publicly_viewable($p) { return $p->post_status === 'publish' && $p->post_password === ''; }
+            function wp_mem_sharing_can($id, $level, $uid = 0) { return in_array((int)$id, $GLOBALS['test_readable_ids'], true); }
+            function wp_mem_feature_25_resolve_url_to_page_info($url) {
+                if (preg_match('/[?&]p=(\\d+)/', $url, $m)) return ['is_internal_page' => true, 'page_id' => (int)$m[1]];
+                if (preg_match('/[?&]page_id=(\\d+)/', $url, $m)) return ['is_internal_page' => true, 'page_id' => (int)$m[1]];
+                if (preg_match('#/staff-only-post/?$#', $url)) return ['is_internal_page' => true, 'page_id' => 20];
+                return ['is_internal_page' => false, 'page_id' => 0];
+            }
+            require ${feature24Path};
+            require ${feature66Path};
+            require ${commandsPath};
+
+            $privPage = new WP_Post();
+            $privPage->ID = 10; $privPage->post_type = 'page'; $privPage->post_status = 'private';
+            $privPage->post_title = 'Staff only'; $privPage->post_name = 'staff-only';
+            $privPost = new WP_Post();
+            $privPost->ID = 20; $privPost->post_type = 'post'; $privPost->post_status = 'private';
+            $privPost->post_title = 'Staff only post'; $privPost->post_name = 'staff-only-post';
+            $GLOBALS['test_posts'][10] = $privPage;
+            $GLOBALS['test_posts'][20] = $privPost;
+
+            $mentionHtml = '<p>See <span class="wp-mem-mention--page" data-wp-mem-mention-kind="page" data-wp-mem-mention-id="10">Staff only</span></p>';
+            $postLinkHtml = '<p>Read <a href="https://example.test/staff-only-post/" data-type="post" data-id="20">Staff only post</a> and <a href="https://example.test/?p=20">custom note</a></p>';
+
+            $res = [
+                'mention_rest_edit' => wp_mem_mentions_filter_render_block($mentionHtml),
+                'mention_content' => wp_mem_mentions_filter_content($mentionHtml),
+                'mention_excerpt' => wp_mem_mentions_filter_excerpt($mentionHtml),
+                'mention_saved_public' => wp_mem_mentions_protect_saved_mentions([
+                    'post_type' => 'page', 'post_status' => 'publish', 'post_content' => $mentionHtml,
+                ], ['ID' => 30])['post_content'],
+                'post_link_rest_edit' => wp_mem_feature_24_filter_rendered_block($postLinkHtml, ['blockName' => 'core/paragraph']),
+                'post_link_classic_edit' => wp_mem_feature_24_filter_classic_content($postLinkHtml),
+                'post_link_saved_public' => wp_mem_feature_24_protect_saved_links([
+                    'post_type' => 'page', 'post_status' => 'publish', 'post_content' => $postLinkHtml,
+                ], ['ID' => 30])['post_content'],
+                'snippet_subscriber' => wp_mem_commands_viewer_plain_body($mentionHtml . ' ' . $postLinkHtml),
+            ];
+
+            $GLOBALS['test_readable_ids'] = [10, 20];
+            $res['snippet_editor'] = wp_mem_commands_viewer_plain_body($res['mention_saved_public'] . ' ' . $res['post_link_saved_public']);
+            $res['post_link_editor'] = wp_mem_feature_24_filter_rendered_block($res['post_link_saved_public'], ['blockName' => 'core/paragraph']);
+
+            echo json_encode($res);
+            `,
+        ],
+        { encoding: 'utf8' }
+    );
+
+    const parsed = JSON.parse(output);
+    // #544: context=edit never bypasses mention or link masking for unauthorized readers.
+    assert.equal(parsed.mention_rest_edit.includes('Staff only'), false);
+    assert.equal(parsed.mention_rest_edit.includes('Restricted page'), true);
+    assert.equal(parsed.post_link_rest_edit.includes('Staff only post'), false);
+    assert.equal(parsed.post_link_rest_edit.includes('href='), false);
+    assert.equal(parsed.post_link_rest_edit.includes('Restricted page'), true);
+    assert.equal(parsed.post_link_rest_edit.includes('custom note'), true);
+    assert.equal(parsed.post_link_classic_edit.includes('Staff only post'), false);
+
+    // #545: content, excerpt, and saved-on-wider-audience mention protection all mask private titles.
+    assert.equal(parsed.mention_content.includes('Staff only'), false);
+    assert.equal(parsed.mention_content.includes('Restricted page'), true);
+    assert.equal(parsed.mention_excerpt.includes('Staff only'), false);
+    assert.equal(parsed.mention_excerpt.includes('Restricted page'), true);
+    assert.equal(parsed.mention_saved_public.includes('Staff only'), false);
+    assert.equal(parsed.mention_saved_public.includes('Restricted page'), true);
+
+    // #548: saved private post links use ?p=20, mask generated titles, and resolve live for authorized viewers.
+    assert.equal(parsed.post_link_saved_public.includes('Staff only post'), false);
+    assert.equal(parsed.post_link_saved_public.includes('staff-only-post'), false);
+    assert.equal(parsed.post_link_saved_public.includes('?p=20'), true);
+    assert.equal(parsed.post_link_saved_public.includes('custom note'), true);
+    assert.equal(parsed.post_link_editor.includes('Staff only post'), true);
+    assert.equal(parsed.post_link_editor.includes('https://example.test/staff-only-post/'), true);
+
+    // #546: viewer plain body masks private mentions and post links for subscribers and resolves live titles for editors.
+    assert.equal(parsed.snippet_subscriber.includes('Staff only'), false);
+    assert.equal(parsed.snippet_subscriber.includes('Restricted page'), true);
+    assert.equal(parsed.snippet_subscriber.includes('custom note'), true);
+    assert.equal(parsed.snippet_editor.includes('Staff only'), true);
+    assert.equal(parsed.snippet_editor.includes('Staff only post'), true);
 });

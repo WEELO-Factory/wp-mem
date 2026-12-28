@@ -17,6 +17,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 require_once dirname( __DIR__ ) . '/page-owner.php';
 
+if ( ! function_exists( 'wp_mem_lock_acquire' ) ) {
+	require_once dirname( __DIR__ ) . '/locks.php';
+}
+
 if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 	/**
 	 * Shared wiki index, per-handbook custom sections, and review workflow runtime.
@@ -1421,7 +1425,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		}
 
 		/**
-		 * Compare two wiki entries deterministically for inventory sorting (#497).
+		 * Compare two wiki entries deterministically for inventory sorting.
 		 *
 		 * @param array  $a         First entry.
 		 * @param array  $b         Second entry.
@@ -1598,7 +1602,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			$configured_root  = self::get_root_page_id();
 
 			// Explicit rootPageId requests stay strictly scoped (never falling back to another home).
-			// Default requests prefer the configured root when readable and otherwise fall back to the first readable home (#501).
+			// Default requests prefer the configured root when readable and otherwise fall back to the first readable home.
 			$resolved_root_id = $root_page_id > 0 ? (int) $root_page_id : (int) ( $homes[0]['id'] ?? 0 );
 
 			$view                 = self::sanitize_view( $options['view'] ?? '' );
@@ -2324,9 +2328,9 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		 * Content saves use a different lock and are still checked against the reviewed revision.
 		 */
 		private static function with_review_lock( $page_id, callable $save ) {
-			$lock  = 'wp_mem_wiki_review_lock_' . (int) $page_id;
-			$claim = wp_mem_live_acquire_lock( $lock, time() );
-			if ( false === $claim ) {
+			$lock   = 'wp_mem_wiki_review_lock_' . (int) $page_id;
+			$handle = wp_mem_lock_acquire( $lock, array( 'ttl' => 60 ) );
+			if ( false === $handle ) {
 				return new WP_Error(
 					'wp_mem_review_busy',
 					__( 'Another review is being saved for this page. Refresh the page before trying again.', 'wp-mem' ),
@@ -2339,7 +2343,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				wp_mem_wiki_expiry_refresh_post_cache( $page_id );
 				return $save();
 			} finally {
-				wp_mem_live_release_lock( $lock, $claim );
+				wp_mem_lock_release( $handle );
 			}
 		}
 
