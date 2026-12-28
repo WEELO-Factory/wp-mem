@@ -1,14 +1,14 @@
 # Blue Finch Formal Model Specification
 
-Runnable exhaustive BFS model checker for the Blue Finch paid-run safety state machines:
+The model checker uses breadth-first search to explore bounded Blue Finch safety scenarios.
 
-- `scripts/blue-finch/budget.ts` — reservation ledger, Vienna daily cap ($5), 24-hour pilot ($5) and 168-hour week ($35) caps, crash persistence, and USD float round-tripping (`budget.ts:96,99`).
-- `scripts/blue-finch/scheduler.ts` — 2-concurrent-visit lease scheduler, per-profile exclusion, lease expiry/reclaim, and `attempted=1 -> uncertain` write holds.
-- `scripts/blue-finch/runtime.ts` — crash-resumable GitHub issue filing (`ready -> creating -> created -> placing -> backlog`) and external-receipt reconciliation (`runtime.ts:89-121`).
+- `scripts/blue-finch/budget.ts` covers reservations, the $5 Vienna daily cap, the $5, $35 and $45 pilot ceilings, crash recovery and USD rounding.
+- `scripts/blue-finch/scheduler.ts` covers concurrent visits, leases, uncertain writes and simulated mail delivery.
+- `scripts/blue-finch/runtime.ts` covers GitHub issue filing, receipt reconciliation and recovery after a crash.
 
 ## Run the model checker
 
-No external binaries or packages are required beyond Node.js (>= 22.18 / 24):
+The standalone checker and its contract tests need only Node.js 22.18 or later. The full runtime suite also needs the dependencies and Chromium described in the [Blue Finch setup](../../scripts/blue-finch/README.md).
 
 ```sh
 node tests/formal/blue-finch.mts
@@ -19,24 +19,36 @@ npm --prefix scripts/blue-finch test
 
 ## Rule for future changes
 
-Any change to budget reservation/settlement (`budget.ts`), lease claim/expiry/write-fencing (`scheduler.ts`), or GitHub issue filing/placement (`runtime.ts`) must keep `node tests/formal/blue-finch.mts` passing against the three core safety properties:
+Keep the model and the contract checks in `tests/blue-finch-formal.test.mjs` aligned with changes to the pilot windows, scheduler and GitHub filing stages. Preserve all four guarantees.
 
 1. **Never double-file a GitHub issue** (by symptom key or normalized title).
-2. **Never exceed the daily ($5 Vienna day) or pilot/weekly ($5 / $35) spending cap**.
+2. **Admit reservations only within both the $5 Vienna daily cap and the current pilot ceiling.**
 3. **Never leak or lose a budget reservation** across crashes, restarts, or Vienna midnight rollovers (nor drop an `attempted=1` uncertain-write hold).
+4. **Send at most one simulated message per scheduled visit.** Hold the profile for review if delivery was started and the receipt is missing when the visit is interrupted.
 
 ## Modeled State Machines & Verified Invariants
 
 ### 1. Budget Ledger (`BudgetLedger`)
 
-- **State**: current Vienna day `day`, active pilot window (`none`, Pilot 1 `$5`, or Pilot 2 `$35` with `baseline`, `expired`, `exhausted`), `costs` table rows `(id, day, reserved, actual | null)`, `pauses` set, and ghost liveness/overage flags.
-- **Transitions**: `reserve(amount)` (using the exact `Math.round(remainingUsd * 1e6)` and `Math.round((pilot.limit - pilot.spent - pilot.held) * 1e6)` float round-trips from `budget.ts:96,99`), `settle(id, partial | full)`, `reject(id, 429)`, `httpError(id, 503)` (retains full reservation), duplicate `settle`/`reject` idempotency, `settleOverage(id, actual > reserved)`, `crashAndRestart` (drops all in-memory handles while SQLite rows persist), `viennaMidnight`, `expirePilot`, and `startWeekPilot(baseline = max(id))`.
-- **Invariants verified exhaustively** across both `BudgetLedger(daily-and-pilot)` (61,717 states, 184,428 transitions) and `BudgetLedger(weekly-ceiling)` (18,254 states, 50,469 transitions):
-  - `DailyCapNeverExceeded`
-  - `PilotAndWeeklyCapNeverExceeded`
-  - `NeverLoseReservation`
-  - `FloatRoundTripExact` (plus exhaustive check of all 5,000,001 integers in `[0, 5_000_000]` for `budget.ts:96` and 920 boundary combinations up to `$35` for `budget.ts:99`: 0 mismatches)
-  - `OverageFailsClosed`
+The ledger tracks daily spending and holds, pauses, expiry, exhaustion and the last cost ID before each pilot. An explicit start after expiry advances the sequence by one stage. No stage can follow the company campaign. The accelerated workshop clock has no effect on these windows.
+
+| Pilot | Real duration | Total cap |
+| --- | --- | --- |
+| 1 · Trial | 24 hours | $5 |
+| 2 · Week | 168 hours | $35 |
+| 3 · Company | 216 hours | $45 |
+
+When a new pilot starts, earlier charges and holds from that Vienna day still count toward its daily cap. The checker explores reservations, settlements, rejections, lost responses, overages, crashes and midnight rollovers. The weekly and company ceiling checks start with five and seven fully spent days respectively, then explore the final $10 over three Vienna dates.
+
+A separate SQLite test exercises the full nine-day window, which can span ten Vienna dates. Runtime tests cover the cutoff, schedule generation and read-only preflight.
+
+The ledger checks five invariants.
+
+- `DailyCapNeverExceeded`
+- `PilotCapNeverExceeded`
+- `NeverLoseReservation`
+- `FloatRoundTripExact` covers all 5,000,001 daily microdollar values and boundary samples for all three ceilings.
+- `OverageFailsClosed`
 
 ### 2. Lease Scheduler (`LeaseScheduler`)
 
@@ -47,6 +59,10 @@ Any change to budget reservation/settlement (`budget.ts`), lease claim/expiry/wr
   - `AtMostOneActiveOrHeldPerActor`
   - `UncertainWriteAlwaysHeld`
   - `NoConcurrentFollowUpAfterUncertainWrite`
+
+In `LeaseScheduler(company-delivery)`, the first of two visits receives simulated mail. The checker separates the durable delivery claim, the WordPress record creation and the receipt. An interruption can happen between any two steps. A missing receipt holds the profile even when the employee made no writes. A late receipt preserves the hold. After review, the same person can take a new shift without replaying the old message.
+
+The model checks `AtMostOneDeliveryPerVisit` and `UnconfirmedDeliveryAlwaysHeld`. A negative test enables an unsafe retry and expects a duplicate delivery. The SQLite scheduler tests also exercise repeated ticks, duplicate claims, conflicting receipts and restart after release.
 
 ### 3. Crash-Resumable GitHub Issue Filing (`IssueFiling`)
 

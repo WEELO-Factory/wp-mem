@@ -188,8 +188,11 @@ export type CostRow = {
     overage: boolean; // true iff external provider reported actual > reserved
 };
 
+// Real days per window, independent of the company's simulated clock.
+export const pilotDays = { 1: 1, 2: 7, 3: 9 } as const;
+
 export type PilotWindowState = {
-    id: 1 | 2;
+    id: keyof typeof pilotDays;
     baseline: number;
     expired: boolean;
     exhausted: boolean;
@@ -212,15 +215,14 @@ export type BudgetModelState = {
 export type BudgetModelOptions = {
     modelName?: string;
     dailyCap?: number; // integer microdollars; real default = 5_000_000
-    weekMultiplier?: number; // real default = 7 (35_000_000); compact = 2 ($10) to exhaust multi-day week in BFS
     maxDays?: number;
     maxCosts?: number;
     amounts?: number[];
     includeOverage?: boolean;
-    startInWeekPilot?: boolean;
+    startInPilot?: 2 | 3;
 };
 
-function computeBudgetStatus(state: BudgetModelState, dailyCap: number, weekMultiplier: number) {
+function computeBudgetStatus(state: BudgetModelState, dailyCap: number) {
     let daySpent = 0;
     let dayHeld = 0;
     for (const c of state.costs) {
@@ -228,7 +230,7 @@ function computeBudgetStatus(state: BudgetModelState, dailyCap: number, weekMult
         if (c.actual === null) dayHeld += c.reserved;
         else daySpent += c.actual;
     }
-    const ceiling = state.pilot?.id === 2 ? dailyCap * weekMultiplier : dailyCap;
+    const ceiling = dailyCap * (state.pilot ? pilotDays[state.pilot.id] : 1);
     let pilotSpent = 0;
     let pilotHeld = 0;
     if (state.pilot) {
@@ -266,51 +268,39 @@ function computeBudgetStatus(state: BudgetModelState, dailyCap: number, weekMult
     };
 }
 
+export function checkPilotCeiling(id: 2 | 3) {
+    return checkBudgetLedgerModel({
+        modelName: id === 2 ? 'BudgetLedger(weekly-ceiling)' : 'BudgetLedger(company-ceiling)',
+        startInPilot: id,
+        maxDays: 3,
+        maxCosts: 3,
+        amounts: [2_836_160, 5_000_000],
+        includeOverage: false,
+    });
+}
+
 export function checkBudgetLedgerModel(options: BudgetModelOptions = {}): CheckResult<BudgetModelState> {
     const modelName = options.modelName ?? 'BudgetLedger';
     const dailyCap = options.dailyCap ?? 5_000_000;
-    const weekMultiplier = options.weekMultiplier ?? 7;
     const maxDays = options.maxDays ?? 2;
-    const maxCosts = options.maxCosts ?? 3;
     // Exact Blue Finch microdollar reservation sizes from `budget.test.ts`:
     // 2_163_840 = Astra max reservation, 2_836_160 = exact complement to $5.00 daily cap.
     const amounts = options.amounts ?? [2_163_840, 2_836_160];
     const includeOverage = options.includeOverage ?? true;
-    const startInWeekPilot = options.startInWeekPilot ?? false;
-
-    const initialStates: BudgetModelState[] = startInWeekPilot
-        ? [
-            {
-                day: 0,
-                pilot: { id: 2, baseline: 0, expired: false, exhausted: false },
-                costs: [],
-                pauses: [],
-                admittedIds: [],
-                hadOverage: false,
-                overageSettledDay: null,
-                overagePilotId: null,
-                reservedWhilePaused: false,
-            },
-        ]
-        : [
-            // Mode A: No pilot (daily $5 cap only across Vienna midnights)
-            {
-                day: 0, pilot: null, costs: [], pauses: [], admittedIds: [],
-                hadOverage: false, overageSettledDay: null, overagePilotId: null, reservedWhilePaused: false,
-            },
-            // Mode B: 24-hour Pilot 1 ($5 daily + $5 pilot cap across midnight, then optional transition to 7-day week)
-            {
-                day: 0,
-                pilot: { id: 1, baseline: 0, expired: false, exhausted: false },
-                costs: [],
-                pauses: [],
-                admittedIds: [],
-                hadOverage: false,
-                overageSettledDay: null,
-                overagePilotId: null,
-                reservedWhilePaused: false,
-            },
-        ];
+    const start = options.startInPilot;
+    // Keep the real $35 and $45 ceilings. Fix a prefix of fully spent days
+    // and exhaustively explore the last $10 across three Vienna dates.
+    const prefix = start ? pilotDays[start] - 2 : 0;
+    const costs = Array.from({ length: prefix }, (_, i) => ({
+        id: i + 1, day: i - prefix, reserved: dailyCap, actual: dailyCap, handleLive: false, overage: false,
+    }));
+    const maxCosts = prefix + (options.maxCosts ?? 3);
+    const initial: BudgetModelState = {
+        day: 0, costs, pauses: [], admittedIds: costs.map(c => c.id),
+        pilot: { id: start ?? 1, baseline: 0, expired: false, exhausted: false },
+        hadOverage: false, overageSettledDay: null, overagePilotId: null, reservedWhilePaused: false,
+    };
+    const initialStates = start ? [initial] : [initial, { ...initial, pilot: null }];
 
     function encode(s: BudgetModelState): string {
         const p = s.pilot ? `${s.pilot.id}:${s.pilot.baseline}:${s.pilot.expired ? 1 : 0}:${s.pilot.exhausted ? 1 : 0}` : '-';
@@ -324,7 +314,7 @@ export function checkBudgetLedgerModel(options: BudgetModelOptions = {}): CheckR
 
     function transitions(s: BudgetModelState): Step<BudgetModelState>[] {
         const out: Step<BudgetModelState>[] = [];
-        const st = computeBudgetStatus(s, dailyCap, weekMultiplier);
+        const st = computeBudgetStatus(s, dailyCap);
 
         // 1. reserve(amount) — mirrors `budget.ts:85-109` including float round-trip at lines 96 & 99.
         if (s.costs.length < maxCosts) {
@@ -450,20 +440,21 @@ export function checkBudgetLedgerModel(options: BudgetModelOptions = {}): CheckR
             });
         }
 
-        // 5. Pilot window lifecycle: expire Pilot 1, and transition expired Pilot 1 -> 7-day Week (Pilot 2).
+        // Expiry permits a separate, explicit start of the next pilot only.
         if (s.pilot && !s.pilot.expired) {
             out.push({
                 action: `expirePilot(${s.pilot.id})`,
                 next: { ...s, pilot: { ...s.pilot, expired: true } },
             });
         }
-        if (s.pilot?.id === 1 && s.pilot.expired) {
+        if (s.pilot?.expired && s.pilot.id !== 3) {
+            const id = s.pilot.id === 1 ? 2 : 3;
             const baseline = s.costs.length ? s.costs[s.costs.length - 1].id : 0;
             out.push({
-                action: `startWeekPilot(baseline=${baseline})`,
+                action: `startPilot(days=${pilotDays[id]},baseline=${baseline})`,
                 next: {
                     ...s,
-                    pilot: { id: 2, baseline, expired: false, exhausted: false },
+                    pilot: { id, baseline, expired: false, exhausted: false },
                 },
             });
         }
@@ -490,12 +481,13 @@ export function checkBudgetLedgerModel(options: BudgetModelOptions = {}): CheckR
             },
         },
         {
-            name: 'PilotAndWeeklyCapNeverExceeded',
+            name: 'PilotCapNeverExceeded',
             check: s => {
                 if (s.hadOverage || !s.pilot) return null;
-                const st = computeBudgetStatus(s, dailyCap, weekMultiplier);
-                if (st.pilotSpent + st.pilotHeld > st.ceiling) {
-                    return `Pilot #${s.pilot.id} total ${st.pilotSpent + st.pilotHeld} exceeded ceiling ${st.ceiling}`;
+                const st = computeBudgetStatus(s, dailyCap);
+                const total = s.costs.slice(s.pilot.baseline).reduce((sum, c) => sum + (c.actual ?? c.reserved), 0);
+                if (total !== st.pilotSpent + st.pilotHeld || total > dailyCap * pilotDays[s.pilot.id]) {
+                    return `Pilot #${s.pilot.id} total ${total} inconsistent with ledger or ceiling ${st.ceiling}`;
                 }
                 return null;
             },
@@ -529,7 +521,7 @@ export function checkBudgetLedgerModel(options: BudgetModelOptions = {}): CheckR
                             return `Crashed reservation id#${row.id} lost from day ${row.day} held sum`;
                         }
                         if (s.pilot && row.id > s.pilot.baseline) {
-                            const st = computeBudgetStatus(s, dailyCap, weekMultiplier);
+                            const st = computeBudgetStatus(s, dailyCap);
                             if (st.pilotHeld < row.reserved) {
                                 return `Crashed reservation id#${row.id} lost from pilot #${s.pilot.id} held sum`;
                             }
@@ -542,7 +534,7 @@ export function checkBudgetLedgerModel(options: BudgetModelOptions = {}): CheckR
         {
             name: 'FloatRoundTripExact',
             check: s => {
-                const st = computeBudgetStatus(s, dailyCap, weekMultiplier);
+                const st = computeBudgetStatus(s, dailyCap);
                 const roundedRem = Math.round(st.remainingUsd * 1e6);
                 if (roundedRem !== st.exactRemaining) {
                     return `remaining round-trip mismatch: float=${roundedRem}, exact=${st.exactRemaining}`;
@@ -561,7 +553,7 @@ export function checkBudgetLedgerModel(options: BudgetModelOptions = {}): CheckR
             check: s => {
                 if (s.reservedWhilePaused) return 'Admitted a reservation while budget was paused';
                 if (!s.hadOverage) return null;
-                const st = computeBudgetStatus(s, dailyCap, weekMultiplier);
+                const st = computeBudgetStatus(s, dailyCap);
                 // The pilot window active at overage time must stay paused/exhausted, and the settlement day must stay paused.
                 if (s.pilot && s.pilot.id === s.overagePilotId && !st.paused) {
                     return `Pilot #${s.pilot.id} not paused after unexpected provider overage`;
@@ -574,15 +566,23 @@ export function checkBudgetLedgerModel(options: BudgetModelOptions = {}): CheckR
         },
     ];
 
-    const witnesses: Witness<BudgetModelState>[] = startInWeekPilot
+    const witnesses: Witness<BudgetModelState>[] = start
         ? [
             { name: 'crossesMidnightWithHeldReservation', predicate: s => s.costs.some(c => c.actual === null && c.day < s.day) },
-            { name: 'exhaustsWeeklyCeiling', predicate: s => s.pilot?.id === 2 && Boolean(s.pilot.exhausted) },
-            { name: 'pausesDayWithoutExhaustingWeek', predicate: s => s.pilot?.id === 2 && !s.pilot.exhausted && s.pauses.includes(s.day) },
+            { name: 'exhaustsPilotAcrossMidnight', predicate: s => s.day > 0 && s.pilot?.id === start && s.pilot.exhausted },
+            { name: 'pausesDayWithoutExhaustingPilot', predicate: s => s.pilot?.id === start && !s.pilot.exhausted && s.pauses.includes(s.day) },
+            { name: 'fillsPilotWithHeldReservation', predicate: s => s.pilot?.id === start &&
+                s.costs.some(c => c.actual === null) && computeBudgetStatus(s, dailyCap).available === 0 },
         ]
         : [
             { name: 'crossesMidnightWithHeldReservation', predicate: s => s.costs.some(c => c.actual === null && c.day < s.day) },
             { name: 'reachesWeekPilotWithPriorDaySpend', predicate: s => s.pilot?.id === 2 && s.costs.some(c => c.id <= s.pilot!.baseline && c.day === s.day) },
+            { name: 'companyRetainsEarlierDailyHold', predicate: s => {
+                if (s.pilot?.id !== 3 || !s.pilot.baseline) return false;
+                const st = computeBudgetStatus(s, dailyCap);
+                return st.dayHeld > 0 && st.pilotHeld === 0 && st.exactRemaining < dailyCap;
+            } },
+            { name: 'companyExpires', predicate: s => s.pilot?.id === 3 && s.pilot.expired && computeBudgetStatus(s, dailyCap).paused },
             { name: 'crashedReservationPersistsAcrossMidnight', predicate: s => s.costs.some(c => !c.handleLive && c.actual === null && c.day < s.day) },
             { name: 'settlesAfterMidnight', predicate: s => s.costs.some(c => c.actual !== null && c.actual > 0 && c.day < s.day) },
             { name: 'exhaustsPilot', predicate: s => Boolean(s.pilot?.exhausted) },
@@ -625,6 +625,9 @@ export type ShiftRecord = {
     worker: WorkerPhase;
     // Ghost variable: true iff a browser write was actually dispatched to WordPress.
     writeDispatched: boolean;
+    // Absent before begin(), null record until saved(). Count actual POSTs
+    // separately so a lost response cannot hide a second dispatch.
+    delivery?: { record: number | null; sends: number };
 };
 
 export type SchedulerModelState = {
@@ -642,18 +645,21 @@ export type SchedulerModelOptions = {
     // `false` reproduces the pre-fix TOCTOU between `check()` and `UPDATE shifts SET attempted=1`
     // in `scheduler.ts:103-106` under concurrent lease reclaim; `true` models the atomic conditional UPDATE.
     atomicBeforeWrite?: boolean;
+    companyDelivery?: boolean;
+    retryPendingDelivery?: boolean; // Deliberately unsafe variant for the negative test.
 };
 
 function closeShiftInModel(shift: ShiftRecord, fallback: 'interrupted' | 'login'): ShiftRecord {
     if (shift.state !== 'active') return shift;
     const outcome = shift.savedOutcome === 'none' ? fallback : shift.savedOutcome;
-    const nextState: ShiftState = shift.attempted && outcome === 'interrupted' ? 'uncertain' : outcome;
+    const pending = shift.attempted || shift.delivery?.record === null;
+    const nextState: ShiftState = pending && outcome === 'interrupted' ? 'uncertain' : outcome;
     return { ...shift, state: nextState, lease: null };
 }
 
 export function checkLeaseSchedulerModel(options: SchedulerModelOptions = {}): CheckResult<SchedulerModelState> {
     const actors = options.actors ?? 3;
-    const maxShifts = options.maxShifts ?? 3;
+    const maxShifts = options.maxShifts ?? (options.companyDelivery ? 2 : 3);
     const maxTime = options.maxTime ?? 2;
     const leaseDuration = options.leaseDuration ?? 1;
     const atomicBeforeWrite = options.atomicBeforeWrite ?? true;
@@ -667,7 +673,8 @@ export function checkLeaseSchedulerModel(options: SchedulerModelOptions = {}): C
 
     function encode(s: SchedulerModelState): string {
         const rows = s.shifts
-            .map(r => `${r.id}:a${r.actor}:${r.state}:${r.attempted ? 1 : 0}:l${r.lease ?? '-'}:v${r.savedOutcome[0]}:w${r.worker[0]}:d${r.writeDispatched ? 1 : 0}`)
+            .map(r => `${r.id}:a${r.actor}:${r.state}:${r.attempted ? 1 : 0}:l${r.lease ?? '-'}:v${r.savedOutcome[0]}:w${r.worker[0]}:d${r.writeDispatched ? 1 : 0}` +
+                (r.delivery ? `:mail${r.delivery.sends}/${r.delivery.record ?? '?'}` : ''))
             .join(',');
         return `t${s.now}|e${s.enabled ? 1 : 0}|n${s.nextShiftId}|[${rows}]`;
     }
@@ -705,11 +712,36 @@ export function checkLeaseSchedulerModel(options: SchedulerModelOptions = {}): C
         // 2. Per-worker transitions for any live worker (`worker !== 'done'`).
         for (let i = 0; i < s.shifts.length; i++) {
             const sh = s.shifts[i];
+            // One scheduled visit gets incoming mail. The next visit can be
+            // for the same person, but never reuses the first visit's key.
+            const mail = sh.delivery;
+            const preparing = options.companyDelivery && sh.id === 1 && mail?.record == null;
+            if (preparing) {
+                const advance = (action: string, delivery: ShiftRecord['delivery']) => out.push({
+                    action: `${action}(shift#${sh.id})`,
+                    next: { ...s, shifts: s.shifts.map(r => r === sh ? { ...r, delivery } : r) },
+                });
+                if (sh.worker === 'running') {
+                    if (!mail) {
+                        // INSERT ... SELECT checks the live lease and enabled flag atomically.
+                        if (s.enabled && sh.state === 'active' && sh.lease !== null && sh.lease > s.now) {
+                            advance('beginDelivery', { record: null, sends: 0 });
+                        }
+                    } else if (mail.sends === 0) {
+                        advance('postDelivery', { record: null, sends: 1 });
+                    } else {
+                        // A late receipt can fill in the record, never release a reclaimed hold.
+                        advance('saveDeliveryReceipt', { ...mail, record: 123 });
+                    }
+                } else if (options.retryPendingDelivery && mail && sh.state === 'uncertain') {
+                    advance('retryWithoutReceipt', { ...mail, sends: mail.sends + 1 });
+                }
+            }
             if (sh.worker === 'done') continue;
 
             if (sh.worker === 'running') {
-                // 2a. beforeWrite():
-                if (atomicBeforeWrite) {
+                // Employee actions start only after prepareMail returns.
+                if (!preparing && atomicBeforeWrite) {
                     // Single atomic conditional UPDATE (`state='active' AND lease>now AND enabled`).
                     if (s.enabled && sh.state === 'active' && sh.lease !== null && sh.lease > s.now) {
                         out.push({
@@ -722,7 +754,7 @@ export function checkLeaseSchedulerModel(options: SchedulerModelOptions = {}): C
                             },
                         });
                     }
-                } else {
+                } else if (!preparing) {
                     // Pre-fix two-step `beforeWrite()`: Step 1 = `check()` passes.
                     if (s.enabled && sh.state === 'active' && sh.lease !== null && sh.lease > s.now) {
                         out.push({
@@ -738,7 +770,7 @@ export function checkLeaseSchedulerModel(options: SchedulerModelOptions = {}): C
                 }
 
                 // 2b. Save completed visit and close shift cleanly (`finish` + `finally: closeShift`).
-                if (sh.state === 'active') {
+                if (!preparing && sh.state === 'active') {
                     out.push({
                         action: `completeVisit(shift#${sh.id})`,
                         next: {
@@ -750,19 +782,20 @@ export function checkLeaseSchedulerModel(options: SchedulerModelOptions = {}): C
                     });
                 }
 
-                // 2c. Interrupted after capturing evidence (`visits` saved with outcome='interrupted', then `closeShift`).
+                // Mail preparation precedes the employee visit, so errors
+                // there leave no saved visit outcome for closeShift to read.
                 out.push({
-                    action: `interruptWithEvidence(shift#${sh.id})`,
+                    action: preparing ? `interruptDelivery(shift#${sh.id})` : `interruptWithEvidence(shift#${sh.id})`,
                     next: {
                         ...s,
                         shifts: s.shifts.map((r, idx) => idx === i
-                            ? closeShiftInModel({ ...r, savedOutcome: 'interrupted', worker: 'done' }, 'interrupted')
+                            ? closeShiftInModel({ ...r, savedOutcome: preparing ? 'none' : 'interrupted', worker: 'done' }, 'interrupted')
                             : r),
                     },
                 });
 
                 // 2d. ProfileError (auth challenge) before saving evidence -> `fallback = 'login'`.
-                if (sh.savedOutcome === 'none') {
+                if (!mail && sh.savedOutcome === 'none') {
                     out.push({
                         action: `profileError(shift#${sh.id})`,
                         next: {
@@ -894,8 +927,32 @@ export function checkLeaseSchedulerModel(options: SchedulerModelOptions = {}): C
         { name: 'loginHoldIsolatedToOneActor', predicate: s => s.shifts.some(r => r.state === 'login') && s.shifts.some(r => r.state === 'active') },
     ];
 
+    if (options.companyDelivery) {
+        invariants.push({
+            name: 'AtMostOneDeliveryPerVisit',
+            check: s => s.shifts.some(r => r.delivery && r.delivery.sends > 1)
+                ? 'A visit dispatched a second mail POST after a lost response' : null,
+        }, {
+            name: 'UnconfirmedDeliveryAlwaysHeld',
+            check: s => s.shifts.some(r => r.delivery?.record === null &&
+                !['active', 'uncertain', 'checked'].includes(r.state))
+                ? 'A pending delivery closed without holding its profile' : null,
+        });
+        witnesses.push(
+            { name: 'lostReceiptHeld', predicate: s => s.shifts.some(r => r.state === 'uncertain' && !r.attempted &&
+                r.worker === 'done' && r.savedOutcome === 'none' && r.delivery?.sends === 1 && r.delivery.record === null) },
+            { name: 'confirmedDeliveryWithoutEmployeeWrite', predicate: s => s.shifts.some(r =>
+                r.state === 'interrupted' && r.delivery?.record === 123 && !r.attempted) },
+            { name: 'lateReceiptKeepsHold', predicate: s => s.shifts.some(r => r.state === 'uncertain' &&
+                r.delivery?.record === 123 && !r.attempted) },
+            { name: 'checkedDeliveryAllowsNewVisit', predicate: s => s.shifts[0]?.state === 'checked' &&
+                s.shifts[0].delivery?.record === null && s.shifts[1]?.actor === s.shifts[0].actor },
+        );
+    }
+
     return exploreBFS({
-        model: atomicBeforeWrite ? 'LeaseScheduler' : 'LeaseScheduler(pre-fix-non-atomic-beforeWrite)',
+        model: options.companyDelivery ? 'LeaseScheduler(company-delivery)' :
+            atomicBeforeWrite ? 'LeaseScheduler' : 'LeaseScheduler(pre-fix-non-atomic-beforeWrite)',
         initialStates: [initial],
         encode,
         transitions,
@@ -1832,14 +1889,16 @@ export function verifyFloatRoundTripBounds() {
         }
     }
     // Verify `Math.round(((ceiling / 1e6) - (spent / 1e6) - (held / 1e6)) * 1e6) === ceiling - spent - held`
-    // (`budget.ts:99`) across boundary and binary-fraction-tricky microdollar values up to $35.
+    // Include both sides of the weekly and company ceiling boundaries.
     const samples = [
         0, 1, 2, 3, 7, 10, 100, 1_000, 10_000, 100_000, 290_000, 300_000,
         672_320, 1_500_000, 2_163_840, 2_836_160, 4_327_680, 4_999_999, 5_000_000,
-        10_000_000, 17_345_679, 29_999_999, 34_999_999, 35_000_000,
+        10_000_000, 17_345_679, 29_999_999, 34_999_999, 35_000_000, 35_000_001,
+        39_999_999, 40_000_000, 44_999_999, 45_000_000, 45_000_001,
     ];
     let checkedPilotDiffs = 0;
-    for (const ceiling of [5_000_000, 35_000_000]) {
+    for (const days of Object.values(pilotDays)) {
+        const ceiling = days * 5_000_000;
         for (const spent of samples) {
             for (const held of samples) {
                 if (spent + held > ceiling + 5_000_000) continue;
@@ -1862,17 +1921,10 @@ export function verifyFloatRoundTripBounds() {
 
 export function runAllFormalChecks() {
     const budget = checkBudgetLedgerModel({ modelName: 'BudgetLedger(daily-and-pilot)' });
-    const budgetWeekly = checkBudgetLedgerModel({
-        modelName: 'BudgetLedger(weekly-ceiling)',
-        dailyCap: 5_000_000,
-        weekMultiplier: 2, // $10 scaled multi-day weekly cap across 3 days so BFS exhaustively hits weekly exhaustion
-        maxDays: 3,
-        maxCosts: 3,
-        amounts: [2_836_160, 5_000_000],
-        includeOverage: false,
-        startInWeekPilot: true,
-    });
+    const budgetWeekly = checkPilotCeiling(2);
+    const budgetCompany = checkPilotCeiling(3);
     const scheduler = checkLeaseSchedulerModel({ atomicBeforeWrite: true });
+    const delivery = checkLeaseSchedulerModel({ companyDelivery: true });
     const filingSingle = checkIssueFilingModel({ mode: 'single', dedupeNormalizedJobs: true });
     const filingMulti = checkIssueFilingModel({ mode: 'multi', dedupeNormalizedJobs: true });
     const coupled = checkCoupledBlueFinchModel();
@@ -1888,7 +1940,7 @@ export function runAllFormalChecks() {
     });
 
     return {
-        verified: [budget, budgetWeekly, scheduler, filingSingle, filingMulti, coupled],
+        verified: [budget, budgetWeekly, budgetCompany, scheduler, delivery, filingSingle, filingMulti, coupled],
         floatRoundTrip,
         documentedCounterexamples: [
             preFixSchedulerCounterexample,

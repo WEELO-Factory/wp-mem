@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { calendar, people } from './calendar.ts';
+import { calendar, original } from './calendar.ts';
 import { scheduler, type Open } from './scheduler.ts';
 import { runtime } from './runtime.ts';
 import { observer, OpenAICreditError, type Person } from './models.ts';
@@ -50,7 +50,7 @@ function fixture() {
 
 test('local windows stay in office hours across US, European and Australian clock changes', () => {
     for (const date of ['2027-03-13', '2027-03-15', '2027-03-29', '2027-04-04', '2027-10-04', '2027-11-08']) {
-        for (const actor of people) {
+        for (const actor of original) {
             const start = Date.parse(date + 'T00:00:00Z');
             for (let h = 0; h < 24; h++) {
                 const time = start + h * 3600000;

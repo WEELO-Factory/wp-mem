@@ -227,15 +227,45 @@ test('a lost status response triggers readback and does not undo later human tri
     }
 });
 
+test('#526 goals and findings keep their separate length limits through Backlog placement', async () => {
+    const { tracker, issues, items } = fake();
+    const observed = 'Check '.repeat(100).trimEnd() + '.';
+    const worker = runtime(':memory:', tracker, async () => ({ findings: [
+        { ...finding, observed }, { ...finding, observed: observed + '!' },
+    ] }));
+    const goal = 'Check '.repeat(150).trimEnd() + '.';
+    assert.equal(goal.length, 900);
+    await worker.finish({ ...visit, goal });
+    assert.equal(issues.length, 1);
+    assert.ok(issues[0].body.includes(goal));
+    assert.equal(items.get(issues[0].id), tracker.board().backlog);
+    assert.equal(worker.status().attention.length, 1);
+    await assert.rejects(worker.finish({ ...visit, id: 'too-long', goal: goal + '!' }));
+    worker.close();
+});
+
+test('#526 privacy checks inspect the entire goal beyond the finding length limit', async () => {
+    for (const suffix of ['jo at bfw.invalid', 'venue at guest.invalid', '[link]', '#123']) {
+        const { tracker, calls } = fake();
+        const worker = runtime(':memory:', tracker, async () => ({ findings: [finding] }));
+        await worker.finish({ ...visit, goal: 'Check '.repeat(140) + suffix });
+        assert.equal(worker.status().attention.length, 1);
+        assert.deepEqual(calls, []);
+        worker.close();
+    }
+});
+
 test('unsafe outputs, sensitive findings and unsupported references stay local', async () => {
     const { tracker, calls } = fake();
     const worker = runtime(':memory:', tracker, async () => ({ findings: [
         { ...finding, kind: 'private' }, { ...finding, evidence: [{ visit: visit.id, step: 99 }] },
         { ...finding, title: '@someone' }, { ...finding, observed: 'https://www.notion.com/product/all-features#feature-test' },
         { ...finding, expected: '<!-- hidden -->' }, { ...finding, steps: ['token=example'] },
+        { ...finding, observed: 'Read the row from venue at guest.invalid' },
+        { ...finding, title: 'Address shown as jo at bfw.invalid' },
     ] }));
     await worker.finish(visit);
-    assert.equal(worker.status().attention.length, 6);
+    assert.equal(worker.status().attention.length, 8);
     await assert.rejects(worker.finish({ ...visit, evidence: ['contact test@example.org'] }));
     assert.deepEqual(calls, []);
     worker.close();
