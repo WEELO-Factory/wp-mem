@@ -19,24 +19,24 @@ function cloneProjects(projects) {
 /**
  * Capture a quick note to the inbox or a task to an accessible project without altering the active draft.
  *
- * @param {object} input
- * @param {string} input.actorId
- * @param {string} input.capturedAt
- * @param {string} input.nextId
+ * @param {object} [input]
+ * @param {string} [input.actorId]
+ * @param {string} [input.capturedAt]
+ * @param {string} [input.nextId]
  * @param {object|null} [input.currentPage]
  * @param {{kind: 'note'|'task', text: string, projectId?: string|null}} input.capture
- * @param {Array<object>} [input.inboxNotes]
- * @param {Array<object>} [input.projects]
+ * @param {Array<Record<string, any>>} [input.inboxNotes]
+ * @param {Array<Record<string, any>>} [input.projects]
  */
 export function quickCaptureItem({
     actorId,
     capturedAt,
     nextId,
     currentPage = null,
-    capture = {},
+    capture = /** @type {any} */ ({}),
     inboxNotes = [],
     projects = [],
-} = {}) {
+} = /** @type {any} */ ({})) {
     const preservedPage = clonePage(currentPage);
     const nextInboxNotes = cloneInbox(inboxNotes);
     const nextProjects = cloneProjects(projects);

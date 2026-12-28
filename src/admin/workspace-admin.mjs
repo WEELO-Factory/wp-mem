@@ -1,5 +1,5 @@
 /**
- * Pure, Node-safe helpers for the workspace administration screen (#352).
+ * Pure, Node-safe helpers for the workspace administration screen.
  */
 
 export function adminCapabilities(config) {

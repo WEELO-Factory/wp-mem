@@ -44,7 +44,7 @@ export const apiKey = (provider: Provider) => password(apiService, provider);
 // Organization-wide Claude credentials require a billing workspace. A key
 // already scoped to one workspace can omit the header.
 export function anthropicWorkspace(directory = home): string | undefined {
-    let id;
+    let id: string;
     try {
         id = readFileSync(join(directory, 'anthropic-workspace'), 'utf8').trim();
     } catch (error) {

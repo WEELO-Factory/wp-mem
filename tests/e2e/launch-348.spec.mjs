@@ -190,7 +190,7 @@ test('#348 discovers and runs sign-in and recovery abilities over Abilities REST
     expect(anonRun.status()).toBe(401);
 });
 
-test('#348 password reset login honors saved personal opening preferences (WordPress admin, workspace, and site default)', async ({ site, page }) => {
+test('#348 password reset login honors saved personal opening preferences (WordPress admin, workspace, and site default)', async ({ site }) => {
     async function completeResetAndSignIn(username, email, nextPassword) {
         const visitor = await site.visitor();
         await visitor.goto('/wp-login.php?action=lostpassword');

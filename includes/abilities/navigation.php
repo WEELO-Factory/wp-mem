@@ -82,7 +82,7 @@ function wp_mem_mcp_navigation_user_permissions( int $page_id = 0 ): array {
 }
 
 /**
- * Return platform modifier prefixes from includes/workspace-manifest.json (#471).
+ * Return platform modifier prefixes from includes/workspace-manifest.json.
  *
  * @param string $platform 'mac' or 'standard'.
  * @return array{mod: string, shiftMod: string}

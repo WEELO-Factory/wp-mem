@@ -50,7 +50,7 @@
 
 		useEffect(
 			function () {
-				if ( postType !== 'page' || ! postId || status === 'auto-draft' || isSaving ) {
+				if ( ( postType !== 'page' && postType !== 'post' ) || ! postId || status === 'auto-draft' || isSaving ) {
 					return undefined;
 				}
 
@@ -82,7 +82,7 @@
 			[ postId, postType, isSaving, status ]
 		);
 
-		if ( postType !== 'page' || ! postId || status === 'auto-draft' ) {
+		if ( ( postType !== 'page' && postType !== 'post' ) || ! postId || status === 'auto-draft' ) {
 			return null;
 		}
 

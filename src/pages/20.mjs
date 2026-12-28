@@ -90,7 +90,7 @@ export function canTransitionPage(page, nextStatus, actor) {
     return true;
 }
 
-export function transitionPageStatus({ pages, pageId, nextStatus, actor, now } = {}) {
+export function transitionPageStatus({ pages, pageId, nextStatus, actor, now } = /** @type {any} */ ({})) {
     if (!VALID_STATUSES.has(nextStatus)) {
         return { ok: false, error: 'invalid_status' };
     }
@@ -131,7 +131,7 @@ export function transitionPageStatus({ pages, pageId, nextStatus, actor, now } =
     return { ok: true, pages: updatedPages };
 }
 
-export function listVisiblePages({ pages, query = '', viewer } = {}) {
+export function listVisiblePages({ pages, query = '', viewer } = /** @type {any} */ ({})) {
     const pageList = Array.isArray(pages) ? pages : [];
     const normalizedQuery = typeof query === 'string' ? query.trim().toLowerCase() : '';
 

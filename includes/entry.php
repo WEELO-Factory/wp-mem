@@ -222,6 +222,341 @@ function wp_mem_is_workspace_request() {
 	return isset( $GLOBALS['wp_mem_initial_document'] ) && is_user_logged_in() && current_user_can( 'read' );
 }
 
+/**
+ * Validate and allowlist parsed WordPress request query vars for singular
+ * post/page 404 shared-document recovery.
+ *
+ * Rejects archives, searches, feeds, attachments, custom post types,
+ * unmatched 404 errors, conflicting identity params, and unexpected vars.
+ *
+ * @param array $query_vars Parsed WordPress query variables (for example $wp->query_vars).
+ * @return array<string, mixed>|null Sanitized singular WP_Query args, or null when ineligible.
+ */
+function wp_mem_entry_shared_query_args( array $query_vars ) {
+	$args = array();
+
+	$disqualifiers = array(
+		'error',
+		'attachment',
+		'attachment_id',
+		'feed',
+		'tb',
+		'embed',
+		'robots',
+		'favicon',
+		'sitemap',
+		'sitemap-subtype',
+		'sitemap-stylesheet',
+		's',
+		'preview',
+	);
+
+	$positive_ints = array(
+		'p'        => null,
+		'page_id'  => null,
+		'year'     => null,
+		'monthnum' => 12,
+		'day'      => 31,
+		'author'   => null,
+	);
+	$zero_ints     = array(
+		'hour'   => 23,
+		'minute' => 59,
+		'second' => 59,
+	);
+	$post_scoping  = array( 'year', 'monthnum', 'day', 'hour', 'minute', 'second', 'category_name', 'tag', 'author', 'author_name' );
+	$allowed_keys  = array_merge(
+		array_keys( $positive_ints ),
+		array_keys( $zero_ints ),
+		array( 'name', 'pagename', 'category_name', 'tag', 'author_name', 'post_type', 'page', 'paged', 'cpage' )
+	);
+
+	foreach ( $query_vars as $key => $value ) {
+		if ( ! is_string( $key ) ) {
+			return null;
+		}
+		$is_empty = null === $value || '' === $value || array() === $value;
+		if ( in_array( $key, $disqualifiers, true ) ) {
+			if ( ! $is_empty ) {
+				return null;
+			}
+			continue;
+		}
+		if ( ! in_array( $key, $allowed_keys, true ) ) {
+			if ( ! $is_empty ) {
+				return null;
+			}
+			continue;
+		}
+		if ( $is_empty ) {
+			continue;
+		}
+		if ( ! is_scalar( $value ) ) {
+			return null;
+		}
+		$raw = trim( (string) $value );
+		if ( '' === $raw ) {
+			continue;
+		}
+
+		if ( 'paged' === $key ) {
+			if ( ! ctype_digit( $raw ) || (int) $raw > 1 ) {
+				return null;
+			}
+			continue;
+		}
+
+		if ( 'cpage' === $key ) {
+			if ( ! ctype_digit( $raw ) || (int) $raw <= 0 ) {
+				return null;
+			}
+			continue;
+		}
+
+		if ( 'page' === $key ) {
+			$page_num = trim( $raw, '/' );
+			if ( '' === $page_num ) {
+				continue;
+			}
+			if ( ! ctype_digit( $page_num ) || (int) $page_num <= 0 ) {
+				return null;
+			}
+			if ( (int) $page_num > 1 ) {
+				$args['page'] = (int) $page_num;
+			}
+			continue;
+		}
+
+		if ( 'post_type' === $key ) {
+			if ( ! in_array( $raw, array( 'post', 'page' ), true ) ) {
+				return null;
+			}
+			$args['post_type'] = $raw;
+			continue;
+		}
+
+		if ( array_key_exists( $key, $positive_ints ) ) {
+			if ( ! ctype_digit( $raw ) ) {
+				return null;
+			}
+			$int_val = (int) $raw;
+			$max_val = $positive_ints[ $key ];
+			if ( $int_val <= 0 || ( null !== $max_val && $int_val > $max_val ) ) {
+				return null;
+			}
+			$args[ $key ] = $int_val;
+			continue;
+		}
+
+		if ( array_key_exists( $key, $zero_ints ) ) {
+			if ( ! ctype_digit( $raw ) ) {
+				return null;
+			}
+			$int_val = (int) $raw;
+			if ( $int_val < 0 || $int_val > $zero_ints[ $key ] ) {
+				return null;
+			}
+			$args[ $key ] = $int_val;
+			continue;
+		}
+
+		if ( str_contains( $raw, "\0" ) ) {
+			return null;
+		}
+
+		if ( 'name' === $key || 'author_name' === $key ) {
+			if ( str_contains( $raw, '/' ) ) {
+				return null;
+			}
+			$args[ $key ] = $raw;
+			continue;
+		}
+
+		if ( 'pagename' === $key || 'category_name' === $key ) {
+			$trimmed = trim( $raw, '/' );
+			if ( '' === $trimmed || str_contains( $trimmed, '//' ) ) {
+				return null;
+			}
+			$args[ $key ] = $trimmed;
+			continue;
+		}
+
+		if ( 'tag' === $key ) {
+			$args['tag'] = $raw;
+		}
+	}
+
+	$has_page_identity = isset( $args['page_id'] ) || isset( $args['pagename'] );
+	$has_post_identity = isset( $args['p'] ) || isset( $args['name'] );
+
+	if ( ! $has_page_identity && ! $has_post_identity ) {
+		return null;
+	}
+	if ( $has_page_identity && $has_post_identity ) {
+		return null;
+	}
+	if ( isset( $args['post_type'] ) ) {
+		if ( $has_page_identity && 'page' !== $args['post_type'] ) {
+			return null;
+		}
+		if ( $has_post_identity && 'post' !== $args['post_type'] ) {
+			return null;
+		}
+	}
+	if ( $has_page_identity ) {
+		foreach ( $post_scoping as $post_only_key ) {
+			if ( isset( $args[ $post_only_key ] ) ) {
+				return null;
+			}
+		}
+	}
+
+	return $args;
+}
+
+/**
+ * Confirm that a candidate resolved via pagename (or attachment-to-post fallback)
+ * maps unambiguously to a single document within the given status tier.
+ *
+ * @param WP_Post  $candidate Resolved candidate post.
+ * @param string   $pagename  Requested normalized page path.
+ * @param string[] $statuses  Post statuses in the current lookup tier.
+ * @return bool
+ */
+function wp_mem_entry_is_unambiguous_pagename_match( WP_Post $candidate, $pagename, array $statuses ) {
+	if ( ! function_exists( 'get_posts' ) ) {
+		return true;
+	}
+
+	if ( 'post' === $candidate->post_type ) {
+		$matches = get_posts(
+			array(
+				'post_type'              => 'post',
+				'post_status'            => $statuses,
+				'name'                   => (string) $candidate->post_name,
+				'posts_per_page'         => 2,
+				'fields'                 => 'ids',
+				'no_found_rows'          => true,
+				'ignore_sticky_posts'    => true,
+				'update_post_meta_cache' => false,
+				'update_post_term_cache' => false,
+			)
+		);
+		return 1 === count( $matches );
+	}
+
+	if ( 'page' !== $candidate->post_type ) {
+		return false;
+	}
+
+	$same_leaf = get_posts(
+		array(
+			'post_type'              => 'page',
+			'post_status'            => $statuses,
+			'name'                   => (string) $candidate->post_name,
+			'posts_per_page'         => 50,
+			'fields'                 => 'ids',
+			'no_found_rows'          => true,
+			'ignore_sticky_posts'    => true,
+			'update_post_meta_cache' => false,
+			'update_post_term_cache' => false,
+		)
+	);
+	if ( count( $same_leaf ) <= 1 ) {
+		return 1 === count( $same_leaf );
+	}
+	if ( count( $same_leaf ) >= 50 || ! function_exists( 'get_page_uri' ) ) {
+		return false;
+	}
+
+	$target_path = rawurldecode( strtolower( trim( (string) $pagename, '/' ) ) );
+	$exact_count = 0;
+	foreach ( $same_leaf as $page_id ) {
+		$uri = rawurldecode( strtolower( trim( (string) get_page_uri( (int) $page_id ), '/' ) ) );
+		if ( $uri === $target_path ) {
+			++$exact_count;
+			if ( $exact_count > 1 ) {
+				return false;
+			}
+		}
+	}
+
+	return 1 === $exact_count;
+}
+
+/**
+ * Resolve a singular shared post or page candidate for 404 recovery using
+ * WordPress's parsed rewrite query variables and core WP_Query matching.
+ *
+ * Live statuses ('publish', 'private') take precedence over protected statuses
+ * ('draft', 'pending', 'future') without falling through when a live candidate
+ * exists, and any ambiguous multi-match fails closed.
+ *
+ * @param array $parsed_query_vars Parsed WordPress request query variables.
+ * @return WP_Post|null
+ */
+function wp_mem_entry_resolve_shared_pretty_document( array $parsed_query_vars ) {
+	$lookup_args = wp_mem_entry_shared_query_args( $parsed_query_vars );
+	if ( null === $lookup_args || ! class_exists( 'WP_Query' ) ) {
+		return null;
+	}
+
+	$requested_page_num = isset( $lookup_args['page'] ) ? (int) $lookup_args['page'] : 0;
+	unset( $lookup_args['page'] );
+
+	$tiers = array(
+		array( 'publish', 'private' ),
+		array( 'draft', 'pending', 'future' ),
+	);
+
+	foreach ( $tiers as $statuses ) {
+		$lookup_query = new WP_Query(
+			array_merge(
+				$lookup_args,
+				array(
+					'post_status'            => $statuses,
+					'posts_per_page'         => 2,
+					'no_found_rows'          => true,
+					'ignore_sticky_posts'    => true,
+					'update_post_meta_cache' => false,
+					'update_post_term_cache' => false,
+				)
+			)
+		);
+
+		if ( ! empty( $lookup_query->is_posts_page ) ) {
+			return null;
+		}
+		if ( ! $lookup_query->is_singular || empty( $lookup_query->posts ) ) {
+			continue;
+		}
+		if ( count( $lookup_query->posts ) > 1 ) {
+			return null;
+		}
+
+		$candidate = $lookup_query->posts[0];
+		if ( ! ( $candidate instanceof WP_Post ) || ! in_array( $candidate->post_type, array( 'post', 'page' ), true ) ) {
+			return null;
+		}
+
+		if ( isset( $lookup_args['pagename'] )
+			&& ! wp_mem_entry_is_unambiguous_pagename_match( $candidate, (string) $lookup_args['pagename'], $statuses ) ) {
+			return null;
+		}
+
+		if ( $requested_page_num > 1 ) {
+			$max_pages = substr_count( (string) $candidate->post_content, '<!--nextpage-->' ) + 1;
+			if ( $requested_page_num > $max_pages ) {
+				return null;
+			}
+		}
+
+		return $candidate;
+	}
+
+	return null;
+}
+
 function wp_mem_entry_frontend() {
 	if ( is_admin() || is_feed() || is_embed() || is_trackback() || is_robots() || is_favicon()
 		|| is_preview() || wp_doing_ajax() || wp_doing_cron() || ( defined( 'REST_REQUEST' ) && REST_REQUEST ) ) {
@@ -234,22 +569,25 @@ function wp_mem_entry_frontend() {
 	// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Read-only frontend routing parameters; each key is validated or sanitized below.
 	$query       = wp_unslash( $_GET );
 
-	// Allow signed-in readers with a page-scoped grant to open a shared page directly by permalink or page_id.
+	// Allow signed-in readers with a scoped grant to open a shared post or page directly by permalink or ID.
 	if ( ! $home && ! $is_document && is_404() && is_user_logged_in() && current_user_can( 'read' )
 		&& function_exists( 'wp_mem_document_get_page' ) && function_exists( 'wp_mem_document_can_read' ) ) {
+		$parsed_query_vars = array();
+		if ( isset( $GLOBALS['wp'] ) && $GLOBALS['wp'] instanceof WP && is_array( $GLOBALS['wp']->query_vars ) && ! empty( $GLOBALS['wp']->query_vars ) ) {
+			$parsed_query_vars = $GLOBALS['wp']->query_vars;
+		} elseif ( isset( $GLOBALS['wp_query'] ) && $GLOBALS['wp_query'] instanceof WP_Query && is_array( $GLOBALS['wp_query']->query ) ) {
+			$parsed_query_vars = $GLOBALS['wp_query']->query;
+		}
+
 		$shared_candidate = null;
-		if ( isset( $query['page_id'] ) && is_numeric( $query['page_id'] ) ) {
-			$shared_candidate = wp_mem_document_get_page( absint( $query['page_id'] ) );
-		} elseif ( isset( $query['p'] ) && is_numeric( $query['p'] ) ) {
-			$shared_candidate = wp_mem_document_get_page( absint( $query['p'] ) );
-		} elseif ( function_exists( 'wp_mem_feature_22_extract_request_path' ) ) {
-			$rel_path = wp_mem_feature_22_extract_request_path();
-			if ( '' !== $rel_path ) {
-				$by_path = get_page_by_path( $rel_path, OBJECT, 'page' );
-				if ( $by_path instanceof WP_Post ) {
-					$shared_candidate = $by_path;
-				}
-			}
+		$has_get_page_id  = isset( $query['page_id'] ) && is_numeric( $query['page_id'] );
+		$has_get_post_id  = isset( $query['p'] ) && is_numeric( $query['p'] );
+		if ( ( $has_get_page_id xor $has_get_post_id )
+			&& empty( $parsed_query_vars['name'] ) && empty( $parsed_query_vars['pagename'] )
+			&& ( empty( $parsed_query_vars ) || null !== wp_mem_entry_shared_query_args( $parsed_query_vars ) ) ) {
+			$shared_candidate = wp_mem_document_get_page( absint( $has_get_page_id ? $query['page_id'] : $query['p'] ) );
+		} else {
+			$shared_candidate = wp_mem_entry_resolve_shared_pretty_document( $parsed_query_vars );
 		}
 
 		if ( $shared_candidate instanceof WP_Post
@@ -257,7 +595,7 @@ function wp_mem_entry_frontend() {
 			&& wp_mem_document_can_read( $shared_candidate ) ) {
 			$post        = $shared_candidate;
 			$is_document = true;
-			// Prevent core's 404 permalink guesser from redirecting a resolved shared page.
+			// Prevent core's 404 permalink guesser from redirecting a resolved shared document.
 			if ( isset( $GLOBALS['wp_query'] ) && $GLOBALS['wp_query'] instanceof WP_Query
 				&& ! isset( $query['page_id'] ) && ! isset( $query['p'] ) ) {
 				$GLOBALS['wp_query']->is_404 = false;

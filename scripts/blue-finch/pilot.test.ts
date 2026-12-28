@@ -27,7 +27,7 @@ test('a scheduled offline Chromium visit reaches the observer, one issue and ver
             return ticket;
         },
         board: () => ({ id: 'test', field: 'status', backlog: 'backlog' }),
-        add(board, issue) { assert.equal(issue, 'example'); return 'item'; },
+        add(_board, issue) { assert.equal(issue, 'example'); return 'item'; },
         status: () => status,
         setBacklog(board) { status = board.backlog; },
     };
@@ -36,7 +36,7 @@ test('a scheduled offline Chromium visit reaches the observer, one issue and ver
         const payload = JSON.parse(String(init.body));
         seen.push(payload.model);
         const input = JSON.parse(payload.input[0].content[0].text);
-        let answer;
+        let answer: unknown;
         if (payload.model === observer) {
             assert.equal(input.latest.actor, 'jo');
             assert.match(input.latest.evidence.at(-1), /Save failed/);

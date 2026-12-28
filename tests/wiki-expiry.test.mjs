@@ -96,6 +96,58 @@ $__cron = [];
 $__mails = [];
 $__hooks = [];
 
+class WP_Mem_Lock_Mock_Wpdb {
+    public $options = 'wp_options';
+    public $postmeta = 'wp_postmeta';
+    public function prepare($sql, ...$args) {
+        return ['sql' => $sql, 'args' => $args];
+    }
+    public function get_var($q) {
+        global $__options;
+        $name = $q['args'][0];
+        return array_key_exists($name, $__options) ? (string) $__options[$name] : null;
+    }
+    public function query($q) {
+        global $__options;
+        $sql = $q['sql'];
+        $args = $q['args'];
+        if (str_starts_with($sql, 'INSERT IGNORE')) {
+            [$name, $value] = $args;
+            if (array_key_exists($name, $__options)) {
+                return 0;
+            }
+            $__options[$name] = (string) $value;
+            return 1;
+        }
+        if (str_starts_with($sql, 'UPDATE')) {
+            [$next, $name, $expected] = $args;
+            if (($__options[$name] ?? null) === $expected) {
+                $__options[$name] = (string) $next;
+                return 1;
+            }
+            return 0;
+        }
+        if (str_starts_with($sql, 'DELETE')) {
+            $name = $args[0];
+            if (isset($args[1])) {
+                if (($__options[$name] ?? null) === $args[1]) {
+                    unset($__options[$name]);
+                    return 1;
+                }
+                return 0;
+            }
+            if (array_key_exists($name, $__options)) {
+                unset($__options[$name]);
+                return 1;
+            }
+            return 0;
+        }
+        return 0;
+    }
+}
+$wpdb = new WP_Mem_Lock_Mock_Wpdb();
+$GLOBALS['wpdb'] = $wpdb;
+
 function add_action($tag, $fn, $prio = 10, $args = 1) {
     global $__hooks;
     $__hooks[$tag][] = $fn;

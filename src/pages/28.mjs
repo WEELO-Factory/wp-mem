@@ -1,6 +1,6 @@
 import { canViewPage } from './20.mjs';
 
-export function buildBreadcrumbs({ pageId, pages, viewer } = {}) {
+export function buildBreadcrumbs({ pageId, pages, viewer } = /** @type {any} */ ({})) {
     const pageList = Array.isArray(pages) ? pages : [];
     const pageById = new Map(pageList.map((page) => [page.id, page]));
 

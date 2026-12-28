@@ -10,7 +10,7 @@ function isPlainObject(value) {
  * Valid edits are saved directly to the underlying records while invalid, unknown,
  * or unauthorized edits are rejected without overwriting prior values or record bodies.
  */
-export function applyTableCellEdits({ database, edits, viewerId } = {}) {
+export function applyTableCellEdits({ database, edits, viewerId } = /** @type {any} */ ({})) {
     if (!isPlainObject(database)) {
         throw new TypeError('database must be an object.');
     }
@@ -113,7 +113,7 @@ export function applyTableCellEdits({ database, edits, viewerId } = {}) {
 /**
  * Projects a database into a table view for the requested columns directly from saved records.
  */
-export function buildTableView({ database, columns, viewerId } = {}) {
+export function buildTableView({ database, columns, viewerId } = /** @type {any} */ ({})) {
     if (!isPlainObject(database)) {
         throw new TypeError('database must be an object.');
     }

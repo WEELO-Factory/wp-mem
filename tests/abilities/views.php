@@ -975,6 +975,53 @@ $done_only_v = mcp_call(
 )['view'];
 $replaced = mcp_call( 'query-view', array( 'databaseId' => $filter_db['id'], 'viewId' => $done_only_v['id'], 'replaceFilters' => true, 'filters' => array() ) );
 mcp_assert( 5 === count( $replaced['records'] ), 'replaceFilters true with empty filters should clear saved view filters.' );
+// #565 regression: replaceFilters=false preserves saved view filters in both MCP query-view and REST GET.
+$kept_mcp = mcp_call(
+	'query-view',
+	array(
+		'databaseId'     => $filter_db['id'],
+		'viewId'         => $done_only_v['id'],
+		'replaceFilters' => false,
+		'filters'        => array( array( 'field' => 'priority', 'op' => 'gte', 'value' => 5 ) ),
+	)
+);
+mcp_assert( array( $f4['id'] ) === array_column( $kept_mcp['records'], 'id' ), '#565 MCP query-view replaceFilters=false must preserve saved view filters.' );
+$rest_keep_req = new WP_REST_Request( 'GET', '/wp-mem/v1/databases/' . $filter_db['id'] );
+$rest_keep_req->set_query_params(
+	array(
+		'viewId'         => $done_only_v['id'],
+		'replaceFilters' => 'false',
+		'filters'        => wp_json_encode( array( array( 'field' => 'priority', 'op' => 'gte', 'value' => 5 ) ) ),
+	)
+);
+$rest_keep_res = rest_do_request( $rest_keep_req );
+mcp_assert( 200 === $rest_keep_res->get_status() && array( $f4['id'] ) === array_column( $rest_keep_res->get_data()['records'], 'id' ), '#565 REST GET replaceFilters=false must preserve saved view filters.' );
+
+// #570 regression: empty text filter operands agree across ready index and rebuilding fallback in MCP query-view.
+$notes_contains_empty_idx = mcp_call( 'query-view', array( 'databaseId' => $filter_db['id'], 'filters' => array( array( 'field' => 'notes', 'op' => 'contains', 'value' => '' ) ) ) );
+$notes_eq_empty_idx       = mcp_call( 'query-view', array( 'databaseId' => $filter_db['id'], 'filters' => array( array( 'field' => 'notes', 'op' => 'eq', 'value' => '' ) ) ) );
+wp_mem_index_rebuild( $filter_db['id'] );
+$notes_contains_empty_fb = mcp_call( 'query-view', array( 'databaseId' => $filter_db['id'], 'filters' => array( array( 'field' => 'notes', 'op' => 'contains', 'value' => '' ) ) ) );
+$notes_eq_empty_fb       = mcp_call( 'query-view', array( 'databaseId' => $filter_db['id'], 'filters' => array( array( 'field' => 'notes', 'op' => 'eq', 'value' => '' ) ) ) );
+wp_mem_index_batch( $filter_db['id'] );
+mcp_assert( 5 === $notes_contains_empty_idx['pagination']['total'] && array_column( $notes_contains_empty_idx['records'], 'id' ) === array_column( $notes_contains_empty_fb['records'], 'id' ), '#570 notes contains "" must match all records on both index and fallback.' );
+mcp_assert( 5 === $notes_eq_empty_idx['pagination']['total'] && array_column( $notes_eq_empty_idx['records'], 'id' ) === array_column( $notes_eq_empty_fb['records'], 'id' ), '#570 notes eq "" must match empty records on both index and fallback.' );
+
+// #577 regression: relation sort via MCP query-view agrees across ready index and fallback, and hides private targets from reader.
+$rs_empty = $views_create_record( $rel_src_db['id'], array( 'title' => 'Task Empty Rel', 'fields' => array( 'project' => array() ) ) );
+$rel_asc_idx  = mcp_call( 'query-view', array( 'databaseId' => $rel_src_db['id'], 'sort' => array( array( 'field' => 'project', 'direction' => 'asc' ) ) ) );
+$rel_desc_idx = mcp_call( 'query-view', array( 'databaseId' => $rel_src_db['id'], 'sort' => array( array( 'field' => 'project', 'direction' => 'desc' ) ) ) );
+wp_mem_index_rebuild( $rel_src_db['id'] );
+$rel_asc_fb  = mcp_call( 'query-view', array( 'databaseId' => $rel_src_db['id'], 'sort' => array( array( 'field' => 'project', 'direction' => 'asc' ) ) ) );
+$rel_desc_fb = mcp_call( 'query-view', array( 'databaseId' => $rel_src_db['id'], 'sort' => array( array( 'field' => 'project', 'direction' => 'desc' ) ) ) );
+wp_mem_index_batch( $rel_src_db['id'] );
+mcp_assert( array_column( $rel_asc_idx['records'], 'id' ) === array_column( $rel_asc_fb['records'], 'id' ), '#577 relation asc sort must match between index and fallback.' );
+mcp_assert( array_column( $rel_desc_idx['records'], 'id' ) === array_column( $rel_desc_fb['records'], 'id' ), '#577 relation desc sort must match between index and fallback.' );
+mcp_assert( array_column( $rel_asc_idx['records'], 'id' ) !== array_column( $rel_desc_idx['records'], 'id' ), '#577 relation sort must not be a no-op when indexed.' );
+wp_set_current_user( 3 );
+$rel_reader_sort = mcp_call( 'query-view', array( 'databaseId' => $rel_src_db['id'], 'sort' => array( array( 'field' => 'project', 'direction' => 'desc' ) ) ) );
+mcp_assert( $rs1['id'] === $rel_reader_sort['records'][0]['id'] && array( $rs2['id'], $rs_empty['id'] ) === array_slice( array_column( $rel_reader_sort['records'], 'id' ), 1 ), '#577 reader relation sort must treat inaccessible private target as empty.' );
+wp_set_current_user( 1 );
 
 // Invalid field/operator pairs and mistyped values fail safely with 422.
 mcp_denied( 'query-view', array( 'databaseId' => $filter_db['id'], 'filters' => array( array( 'field' => 'missing_field', 'op' => 'eq', 'value' => 'x' ) ) ), 422 );
@@ -1085,6 +1132,14 @@ $deleted_preset = mcp_call( 'delete-preset', array( 'databaseId' => $filter_db['
 mcp_assert( true === $deleted_preset['deleted'] && $urgent_preset['id'] === $deleted_preset['deletedPresetId'], 'delete-preset did not confirm deletion.' );
 mcp_denied( 'query-view', array( 'databaseId' => $filter_db['id'], 'presetId' => $urgent_preset['id'] ), 404 );
 mcp_denied( 'delete-preset', array( 'databaseId' => $filter_db['id'], 'presetId' => $urgent_preset['id'] ), 404 );
+// #569 regression: REST GET and MCP export-database also reject unknown presetId with 404 (and invalid ID with 422).
+$rest_missing_preset = new WP_REST_Request( 'GET', '/wp-mem/v1/databases/' . $filter_db['id'] );
+$rest_missing_preset->set_query_params( array( 'presetId' => 'preset_does_not_exist' ) );
+mcp_assert( 404 === rest_do_request( $rest_missing_preset )->get_status(), '#569 REST GET must return 404 for unknown presetId.' );
+$rest_bad_preset = new WP_REST_Request( 'GET', '/wp-mem/v1/databases/' . $filter_db['id'] );
+$rest_bad_preset->set_query_params( array( 'presetId' => '../bad' ) );
+mcp_assert( 422 === rest_do_request( $rest_bad_preset )->get_status(), '#569 REST GET must return 422 for malformed presetId.' );
+mcp_denied( 'export-database', array( 'databaseId' => $filter_db['id'], 'presetId' => 'preset_does_not_exist' ), 404 );
 mcp_assert( 5 === count( mcp_call( 'query-view', array( 'databaseId' => $filter_db['id'] ) )['records'] ), 'Deleting preset must not change records.' );
 
 // Subscriber's private preset is still intact and deletable by subscriber.

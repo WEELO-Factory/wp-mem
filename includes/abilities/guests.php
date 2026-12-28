@@ -1,6 +1,6 @@
 <?php
 /**
- * WordPress.com MCP abilities for reviewing and revoking guest access (#358).
+ * WordPress.com MCP abilities for reviewing and revoking guest access.
  *
  * Uses the same underlying REST routes, existing per-page grant/invite meta,
  * and per-page wp_mem_guests_can_manage_page() checks as the UI.
@@ -206,7 +206,7 @@ function wp_mem_mcp_guests_revoke_all_access( array $input ) {
 	return wp_mem_mcp_request( 'POST', '/guests/revoke-all', $body );
 }
 
-// 1. Review guest access inventory across all supported workspace objects the caller can manage.
+// Review guest access inventory across all supported workspace objects the caller can manage.
 wp_mem_mcp_register(
 	'list-guest-access',
 	array( 358 ),
@@ -262,7 +262,7 @@ wp_mem_mcp_register(
 	)
 );
 
-// 2. Scoped revocation of one pending invitation or one active grant on a single manageable object.
+// Scoped revocation of one pending invitation or one active grant on a single manageable object.
 wp_mem_mcp_register(
 	'revoke-guest-item',
 	array( 358 ),
@@ -302,7 +302,7 @@ wp_mem_mcp_register(
 	)
 );
 
-// 3. Bulk removal of all remaining guest access across every supported object the caller can manage.
+// Bulk removal of all remaining guest access across every supported object the caller can manage.
 wp_mem_mcp_register(
 	'revoke-guest-access',
 	array( 358 ),

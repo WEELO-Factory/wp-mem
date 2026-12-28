@@ -23,15 +23,18 @@ $make_public = static function ( $type, $title, $content = '' ) {
 	wp_mem_render_assert( 'publish' === get_post_status( $id ), 'Fixture publication failed.' );
 	return $id;
 };
-$private = wp_insert_post( array( 'post_type' => 'page', 'post_title' => 'Staff only', 'post_status' => 'private' ) );
-$linked  = $make_public( 'page', 'Public guide' );
-$db      = wp_insert_post( array( 'post_type' => 'wp_mem_db', 'post_title' => 'Internal database', 'post_status' => 'publish' ) );
-$record  = wp_insert_post( array( 'post_type' => 'wp_mem_record', 'post_title' => 'Confidential record', 'post_status' => 'publish' ) );
+$private      = wp_insert_post( array( 'post_type' => 'page', 'post_title' => 'Staff only', 'post_status' => 'private' ) );
+$private_post = wp_insert_post( array( 'post_type' => 'post', 'post_title' => 'Staff only post', 'post_status' => 'private' ) );
+$linked       = $make_public( 'page', 'Public guide' );
+$db           = wp_insert_post( array( 'post_type' => 'wp_mem_db', 'post_title' => 'Internal database', 'post_status' => 'publish' ) );
+$record       = wp_insert_post( array( 'post_type' => 'wp_mem_record', 'post_title' => 'Confidential record', 'post_status' => 'publish' ) );
 update_post_meta( $record, '_wp_mem_db', $db );
+$private_post_url = get_permalink( $private_post );
 $content = <<<HTML
 <!-- wp:paragraph {"anchor":"welcome"} --><p id="welcome">Welcome
 <span data-wp-mem-mention-kind="page" data-wp-mem-mention-id="$private">Staff only</span>
 <span data-wp-mem-mention-kind="page" data-wp-mem-mention-id="$linked">Original title</span>
+<a href="$private_post_url" data-type="post" data-id="$private_post">Staff only post</a>
 <span data-wp-mem-mention-kind="person" data-wp-mem-mention-id="1">@Sam</span></p><!-- /wp:paragraph -->
 <!-- wp:wp-mem/checklist {"items":[{"id":"task","text":"Buy tea","checked":true}]} /-->
 <!-- wp:wp-mem/callout {"text":"Remember coffee"} /-->
@@ -41,6 +44,14 @@ $content = <<<HTML
 HTML;
 $fixture_page = $make_public( 'page', 'About', $content );
 $fixture_post = $make_public( 'post', 'News', $content );
+// Also verify render- and excerpt-time masking when a mentioned page becomes private after being saved.
+$later_private = $make_public( 'page', 'Became private later' );
+$later_host    = $make_public(
+	'page',
+	'Later host',
+	'<!-- wp:paragraph --><p>Summary <span data-wp-mem-mention-kind="page" data-wp-mem-mention-id="' . $later_private . '">Became private later</span></p><!-- /wp:paragraph -->'
+);
+wp_update_post( array( 'ID' => $later_private, 'post_status' => 'private' ) );
 $ref          = $make_public( 'page', 'Backlink source' );
 update_post_meta( $fixture_page, '_wp_mem_backlink_sources', array( $ref ) );
 update_post_meta( $fixture_page, '_wp_mem_wiki_review_note', 'Internal review' );
@@ -58,14 +69,24 @@ wp_mem_render_assert( ! str_contains( apply_filters( 'the_content', 'Page body' 
 $guest = apply_filters( 'the_content', get_the_content() );
 $rest  = wp_mem_render_request( "/wp/v2/pages/$fixture_page" );
 $news  = wp_mem_render_request( "/wp/v2/posts/$fixture_post" );
+$later = wp_mem_render_request( "/wp/v2/pages/$later_host" );
 foreach ( array( $guest, $rest['content']['rendered'], $news['content']['rendered'] ) as $html ) {
-	foreach ( array( 'Staff only', 'Internal database', 'Confidential record', 'wm-db-embed', 'wp-mem-backlinks', 'wp-mem-wiki', 'data-wp-mem-mention', 'data-wp-mem-block-id' ) as $hidden ) {
+	foreach ( array( 'Staff only', 'Staff only post', 'Internal database', 'Confidential record', 'wm-db-embed', 'wp-mem-backlinks', 'wp-mem-wiki', 'data-wp-mem-mention', 'data-wp-mem-block-id' ) as $hidden ) {
 		wp_mem_render_assert( ! str_contains( $html, $hidden ), "Visitor output includes $hidden" );
 	}
-	foreach ( array( 'id="welcome"', 'Public guide', '@Sam', 'Buy tea', 'disabled', 'Remember coffee' ) as $visible ) {
+	foreach ( array( 'id="welcome"', 'Public guide', 'Restricted page', '@Sam', 'Buy tea', 'disabled', 'Remember coffee' ) as $visible ) {
 		wp_mem_render_assert( str_contains( $html, $visible ), "Visitor output lost $visible" );
 	}
 }
+foreach ( array( $rest['excerpt']['rendered'], $news['excerpt']['rendered'] ) as $excerpt_html ) {
+	wp_mem_render_assert( ! str_contains( $excerpt_html, 'Staff only' ), 'Visitor excerpt leaked private mention or post title.' );
+	wp_mem_render_assert( str_contains( $excerpt_html, 'Restricted page' ), 'Visitor excerpt lost Restricted page placeholder.' );
+}
+wp_mem_render_assert( ! str_contains( $later['content']['rendered'], 'Became private later' ), 'Visitor content leaked title of mention that became private later.' );
+wp_mem_render_assert( ! str_contains( $later['excerpt']['rendered'], 'Became private later' ), 'Visitor excerpt leaked title of mention that became private later.' );
+wp_mem_render_assert( str_contains( $later['excerpt']['rendered'], 'Restricted page' ), 'Visitor excerpt missing Restricted page for mention that became private later.' );
+$public_search = wp_mem_render_request( '/wp/v2/search', array( 'search' => 'Staff only' ) );
+wp_mem_render_assert( empty( $public_search ), 'Public core search matched a freshly saved page mentioning a private title.' );
 wp_mem_render_assert( ! str_contains( wp_json_encode( $rest['meta'] ), '_wp_mem_wiki_' ), 'Wiki metadata escaped into a public REST response.' );
 wp_mem_render_assert( ! wp_script_is( 'wp-mem-feature-5-view' ) && ! wp_script_is( 'wp-mem-feature-27-frontend' ), 'Visitors loaded interactive workspace scripts.' );
 wp_mem_render_assert( ! wp_style_is( 'wp-mem-feature-18' ) && ! wp_style_is( 'wp-mem-inline-mentions-front' ), 'Visitors loaded workspace styles.' );
