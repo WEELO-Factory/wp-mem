@@ -68,6 +68,23 @@ function countOccurrences(contents, needle) {
 	}
 }
 
+const JS_REGEX_PREFIX_KEYWORDS = new Set([
+	'return',
+	'throw',
+	'case',
+	'typeof',
+	'void',
+	'delete',
+	'new',
+	'in',
+	'of',
+	'instanceof',
+	'yield',
+	'await',
+	'else',
+	'do',
+]);
+
 function skipJsString(contents, start) {
 	const quote = contents[start];
 	let index = start + 1;
@@ -84,15 +101,33 @@ function skipJsString(contents, start) {
 	return contents.length;
 }
 
-function isJsRegexStart(contents, index) {
+function previousJsToken(contents, index) {
 	let cursor = index - 1;
 	while (cursor >= 0 && /\s/.test(contents[cursor])) {
 		cursor -= 1;
 	}
 	if (cursor < 0) {
+		return '';
+	}
+	if (/[A-Za-z0-9_$]/.test(contents[cursor])) {
+		let start = cursor;
+		while (start >= 0 && /[A-Za-z0-9_$]/.test(contents[start])) {
+			start -= 1;
+		}
+		return contents.slice(start + 1, cursor + 1);
+	}
+	return contents[cursor];
+}
+
+function isJsRegexStart(contents, index) {
+	const token = previousJsToken(contents, index);
+	if (!token) {
 		return true;
 	}
-	return !/[A-Za-z0-9_$)\]]/.test(contents[cursor]);
+	if (JS_REGEX_PREFIX_KEYWORDS.has(token)) {
+		return true;
+	}
+	return token.length === 1 && !/[A-Za-z0-9_$)\]]/.test(token);
 }
 
 function skipJsRegex(contents, start) {
@@ -118,13 +153,23 @@ function skipJsRegex(contents, start) {
 	return contents.length;
 }
 
-function countBiomeIgnoreDirectives(contents) {
+function scanJs(contents, start = 0, stopAtUnmatchedBrace = false) {
 	let count = 0;
-	let index = 0;
+	let index = start;
+	let braceDepth = 0;
 	while (index < contents.length) {
 		const char = contents[index];
-		if (char === "'" || char === '"' || char === '`') {
+		if (stopAtUnmatchedBrace && char === '}' && braceDepth === 0) {
+			return { count, index };
+		}
+		if (char === "'" || char === '"') {
 			index = skipJsString(contents, index);
+			continue;
+		}
+		if (char === '`') {
+			const nested = scanJsTemplate(contents, index);
+			count += nested.count;
+			index = nested.index;
 			continue;
 		}
 		if (char === '/' && contents[index + 1] === '/') {
@@ -149,9 +194,40 @@ function countBiomeIgnoreDirectives(contents) {
 			index = skipJsRegex(contents, index);
 			continue;
 		}
+		if (char === '{') {
+			braceDepth += 1;
+		} else if (char === '}') {
+			braceDepth -= 1;
+		}
 		index += 1;
 	}
-	return count;
+	return { count, index };
+}
+
+function scanJsTemplate(contents, start) {
+	let count = 0;
+	let index = start + 1;
+	while (index < contents.length) {
+		if (contents[index] === '\\') {
+			index += 2;
+			continue;
+		}
+		if (contents[index] === '`') {
+			return { count, index: index + 1 };
+		}
+		if (contents[index] === '$' && contents[index + 1] === '{') {
+			const nested = scanJs(contents, index + 2, true);
+			count += nested.count;
+			index = nested.index + 1;
+			continue;
+		}
+		index += 1;
+	}
+	return { count, index };
+}
+
+function countBiomeIgnoreDirectives(contents) {
+	return scanJs(contents).count;
 }
 
 function countSuppressions(baseDir = rootDir) {
@@ -297,6 +373,22 @@ test('#604 biome-ignore counter matches comment directives and ignores string li
 	assert.equal(countBiomeIgnoreDirectives("const label = 'biome-ignore';\n"), 0);
 	assert.equal(countBiomeIgnoreDirectives('const label = "see biome-ignore docs";\n'), 0);
 	assert.equal(countBiomeIgnoreDirectives("const sample = '// biome-ignore lint/suspicious/noControlCharactersInRegex: reason';\n"), 0);
+	assert.equal(
+		countBiomeIgnoreDirectives('function f(str) {\n\treturn /[,"\\r\\n]/.test(str);\n}\n// biome-ignore lint/suspicious/noControlCharactersInRegex: reason\n'),
+		1,
+	);
+	assert.equal(
+		countBiomeIgnoreDirectives(
+			'const label = `' + '$' + '{field} ' + '$' + '{uid > 0 ? `User #' + '$' + '{uid}` : ""}' + '`;\n// biome-ignore lint/correctness/noEmptyPattern: reason\n',
+		),
+		1,
+	);
+	assert.equal(
+		countBiomeIgnoreDirectives(
+			'const label = `' + '$' + '{/* biome-ignore lint/correctness/noEmptyPattern: reason */ value}' + '`;\n',
+		),
+		1,
+	);
 	assert.equal(
 		countBiomeIgnoreDirectives(readFileSync(join(rootDir, 'tests', 'php-lint.test.mjs'), 'utf8')),
 		0,
