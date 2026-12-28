@@ -1,12 +1,49 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, mkdtempDisposableSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { z } from 'zod';
-import { budget, BudgetPaused, startPilot } from './budget.ts';
+import { budget, BudgetPaused, inspectPilot, startPilot } from './budget.ts';
+import { companyDays } from './company.ts';
 import { modelClient, observer, OpenAICreditError, team } from './models.ts';
+
+test('#526 doctor reads a cleanly closed WAL ledger without creating SQLite sidecars', () => {
+    using dir = mkdtempDisposableSync(join(tmpdir(), 'blue-finch-closed-'));
+    const name = 'ledger #1 ? 100%.sqlite';
+    const file = join(dir.path, name);
+    const day = 86400000;
+    {
+        using db = new DatabaseSync(file);
+        db.exec('PRAGMA journal_mode=WAL');
+        budget(db);
+        startPilot(db, 0, 1);
+        startPilot(db, day, 7);
+        startPilot(db, 8 * day, companyDays);
+    }
+    assert.deepEqual(readdirSync(dir.path), [name]);
+    const before = readFileSync(file);
+    chmodSync(dir.path, 0o500);
+    try {
+        assert.equal(inspectPilot(file)?.id, 3);
+    } finally { chmodSync(dir.path, 0o700); }
+    assert.equal(inspectPilot(file)?.id, 3);
+    assert.deepEqual(readdirSync(dir.path), [name]);
+    assert.deepEqual(readFileSync(file), before);
+});
+
+test('#526 doctor never creates a ledger or guesses the roster during WAL recovery', () => {
+    using dir = mkdtempDisposableSync(join(tmpdir(), 'blue-finch-recovery-'));
+    const file = join(dir.path, 'observer.sqlite');
+    assert.equal(inspectPilot(file), undefined);
+    assert.deepEqual(readdirSync(dir.path), []);
+    writeFileSync(file, '');
+    assert.equal(inspectPilot(file), undefined);
+    writeFileSync(file + '-wal', '');
+    assert.throws(() => inspectPilot(file), /pending recovery/);
+    assert.deepEqual(readdirSync(dir.path).sort(), ['observer.sqlite', 'observer.sqlite-wal']);
+});
 
 test('credit rejections release only their own reservation and ambiguous responses keep theirs', async t => {
     const db = new DatabaseSync(':memory:');

@@ -44,7 +44,7 @@ Use `~/bin/blue-finch` in the logged-in macOS user session.
 | --- | --- |
 | `status` | Read the heartbeat, last completed visit, holds, local schedules, spending reservations, pending reviews and issue placements. |
 | `doctor` | Check the current roster, dedicated model keys, repository access, filing mode and the organization's Backlog option. Before the company run, this checks the original four accounts. Reads provider metadata only. |
-| `doctor company` | Run the same checks for all twelve accounts before starting the company run. Neither form of `doctor` creates or updates the ledger. |
+| `doctor company` | Run the same checks for all twelve accounts before starting the company run. This explicit roster check needs no ledger. |
 | `probe` | While paused, reopen each current profile, sign in if necessary and verify its identity, role and viewport. Discard screenshots locally. |
 | `probe company` | Check all twelve identities and their access to the same Email database without creating messages or using paid models. |
 | `pilot` | Start a single 24-hour trial after preflight. The cutoff and cost baseline survive restarts. A nearby in-shift visit may start early and counts as its original slot. |
@@ -58,6 +58,8 @@ Use `~/bin/blue-finch` in the logged-in macOS user session.
 | `observe < visit.json` | Queue a redacted [visit record](visit.ts) from an external driver. Reuse an ID only with identical evidence. |
 | `retry` | Check queued reviews on the next active tick, including after a credit top-up. This never repeats a browser visit. |
 | `release ID` | After checking a possible save or fixing authentication, release the affected person for future work. |
+
+Standalone `doctor` reads the roster without creating a ledger or new SQLite files. While the service runs it reads committed changes in the write-ahead log. After a clean shutdown it reads the database alone. If the log and shared-memory index are incomplete, check the service and retry. Leave the SQLite files together.
 
 **Activation.** Keep both model keys in the login Keychain under service `wp-mem.blue-finch.models`. Use the separate accounts `openai` and `anthropic`. Supply each key through a secure input file descriptor to `~/bin/blue-finch key openai` or `~/bin/blue-finch key anthropic` while paused. The command rejects interactive terminal input. Keep keys out of chat, environment variables, command arguments, logs and source control. The model client ignores any personal API keys in the shell.
 

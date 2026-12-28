@@ -1,4 +1,6 @@
-import type { DatabaseSync } from 'node:sqlite';
+import { existsSync, statSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { pathToFileURL } from 'node:url';
 import type { Model } from './models.ts';
 import { companyDays } from './company.ts';
 
@@ -18,6 +20,26 @@ export class BudgetPaused extends Error {}
 type Pilot = { id: number; started: number; ends: number; baseline: number; exhausted: number };
 export function pilotWindow(db: DatabaseSync) {
     return db.prepare('SELECT * FROM pilot ORDER BY id DESC LIMIT 1').get() as Pilot | undefined;
+}
+
+// A normal read-only open can recreate the WAL and its index after a clean
+// shutdown. Only use immutable mode on a standalone file. A live connection
+// needs SQLite's locking and WAL reader to see the last committed roster.
+export function inspectPilot(file: string) {
+    const before = statSync(file, { bigint: true, throwIfNoEntry: false });
+    if (!before) return;
+    const wal = existsSync(file + '-wal');
+    if (wal !== existsSync(file + '-shm') || existsSync(file + '-journal')) {
+        throw Error('Incomplete ledger or pending recovery');
+    }
+    const location = wal ? file : pathToFileURL(file).href + '?immutable=1';
+    using db = new DatabaseSync(location, { readOnly: true });
+    const initialized = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='pilot'").get();
+    const pilot = initialized ? pilotWindow(db) : undefined;
+    if (!wal && (existsSync(file + '-wal') || statSync(file, { bigint: true }).ctimeNs !== before.ctimeNs)) {
+        throw Error('Ledger changed during preflight');
+    }
+    return pilot;
 }
 
 // Called in the same transaction that enables the scheduler. Reopening the CLI

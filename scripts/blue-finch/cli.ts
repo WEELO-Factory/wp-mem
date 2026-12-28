@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
@@ -10,7 +10,7 @@ import { assetBuild, workspace } from './browser.ts';
 import { enrollment, openProfile } from './profile.ts';
 import { original } from './calendar.ts';
 import { companyDays } from './company.ts';
-import { pilotWindow } from './budget.ts';
+import { inspectPilot, pilotWindow } from './budget.ts';
 import { prepareMail } from './mail.ts';
 import { scheduler, type Open } from './scheduler.ts';
 import { visitSchema } from './visit.ts';
@@ -58,17 +58,9 @@ async function probe(company: boolean) {
     }
 }
 
-// Standalone preflight also runs before the ledger or pilot table exists.
-// Close the read-only connection before checking the remote services.
-function doctorRoster(file: string) {
-    if (!existsSync(file)) return original;
-    using db = new DatabaseSync(file, { readOnly: true });
-    if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='pilot'").get()) return original;
-    return currentRoster(db);
-}
-
-function currentRoster(db: DatabaseSync) {
-    return pilotWindow(db)?.id === 3 ? people : original;
+function currentRoster(source: DatabaseSync | string) {
+    const pilot = typeof source === 'string' ? inspectPilot(source) : pilotWindow(source);
+    return pilot?.id === 3 ? people : original;
 }
 
 async function doctor(roster: readonly Person[]) {
@@ -120,7 +112,14 @@ async function serve(control: ReturnType<typeof scheduler>, publish: ReturnType<
 async function main() {
     const file = join(home, 'observer.sqlite');
     if (command === 'doctor') {
-        if (!await doctor(arg === 'company' ? people : doctorRoster(file))) process.exitCode = 1;
+        let roster: readonly Person[];
+        try { roster = arg === 'company' ? people : currentRoster(file); }
+        catch {
+            console.error('Cannot safely read the Blue Finch ledger. Check the service and retry doctor.');
+            process.exitCode = 1;
+            return;
+        }
+        if (!await doctor(roster)) process.exitCode = 1;
         return;
     }
     mkdirSync(home, { mode: 0o700, recursive: true });

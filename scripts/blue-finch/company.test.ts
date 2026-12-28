@@ -23,7 +23,7 @@ import { journalData } from './journal.ts';
 const day = 86400000;
 const start = Date.parse('2027-03-01T22:17:43Z');
 
-test('#526 standalone doctor checks the current roster without writing a ledger', () => {
+test('#526 standalone doctor checks the original roster and sees company activation in the live WAL', () => {
     using fixture = mkdtempDisposableSync(join(tmpdir(), 'blue-finch-doctor-'));
     const home = join(fixture.path, 'Library', 'Application Support', 'Blue Finch');
     mkdirSync(home, { recursive: true });
@@ -48,12 +48,15 @@ test('#526 standalone doctor checks the current roster without writing a ledger'
     assert.ok(!existsSync(file));
     check('FAIL', 'company');
     using db = new DatabaseSync(file);
+    db.exec('PRAGMA journal_mode=WAL; SELECT 1 FROM sqlite_schema');
     check('OK');
     budget(db);
     startPilot(db, start, 1);
     check('OK');
     startPilot(db, start + day, 7);
     check('OK');
+    // Only the WAL contains the move to twelve people.
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
     startPilot(db, start + 8 * day, companyDays);
     check('FAIL');
     enroll(people);
