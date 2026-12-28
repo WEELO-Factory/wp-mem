@@ -874,7 +874,7 @@ function wp_mem_backup_private_media_storage_is_protected(): bool {
 		}
 	}
 
-	if ( '' === $candidate || is_link( $candidate ) || ! $check_out( $candidate ) ) {
+	if ( '' === $candidate || false !== strpos( $candidate, "\0" ) || is_link( $candidate ) || ! $check_out( $candidate ) ) {
 		return false;
 	}
 	if ( file_exists( $candidate ) ) {
@@ -883,14 +883,14 @@ function wp_mem_backup_private_media_storage_is_protected(): bool {
 
 	// Walk up to the nearest existing ancestor without creating the leaf directory.
 	$ancestor = dirname( $candidate );
-	while ( '' !== $ancestor && '/' !== $ancestor && ! file_exists( $ancestor ) ) {
+	while ( '/' !== $ancestor && ! is_link( $ancestor ) && ! file_exists( $ancestor ) ) {
 		$parent = dirname( $ancestor );
 		if ( $parent === $ancestor ) {
 			break;
 		}
 		$ancestor = $parent;
 	}
-	return '' !== $ancestor && ! is_link( $ancestor ) && is_dir( $ancestor ) && is_writable( $ancestor );
+	return '.' !== $ancestor && ! is_link( $ancestor ) && is_dir( $ancestor ) && is_writable( $ancestor );
 }
 
 /**

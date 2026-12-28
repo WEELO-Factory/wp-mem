@@ -1084,11 +1084,45 @@ function runBackupPhp(scenario, payload = {}) {
 
                 // 1. Hosted exception: non-private-marked attachment on a private page restores to standard uploads with public_media_url warning.
                 $resetTarget(false);
-                // Verify validation checks private media availability read-only without creating missing directories.
-                $missingPrivDir = $tmpRoot . '/missing-private-media-dir';
+                // Verify validation checks private media availability read-only without creating missing directories,
+                // and rejects malformed paths, regular files, and symlinked candidates or ancestors.
+                $missingPrivDir = $tmpRoot . '/missing-private-media-dir/nested';
                 add_filter('wp_mem_private_media_dir', static fn() => $missingPrivDir);
                 $missingDirProtected = wp_mem_backup_private_media_storage_is_protected();
-                $missingDirCreated   = is_dir($missingPrivDir);
+                $missingDirCreated   = is_dir($missingPrivDir) || is_dir($tmpRoot . '/missing-private-media-dir');
+
+                $GLOBALS['state']['filters'] = [];
+                add_filter('wp_mem_private_media_dir', static fn() => $tmpRoot . "/bad\0path");
+                $nullByteProtected = wp_mem_backup_private_media_storage_is_protected();
+
+                $GLOBALS['state']['filters'] = [];
+                add_filter('wp_mem_private_media_dir', static fn() => 'relative-only');
+                $relativeProtected = wp_mem_backup_private_media_storage_is_protected();
+
+                $fileCandidate = $tmpRoot . '/regular-file-not-dir';
+                file_put_contents($fileCandidate, 'x');
+                $GLOBALS['state']['filters'] = [];
+                add_filter('wp_mem_private_media_dir', static fn() => $fileCandidate);
+                $regularFileProtected = wp_mem_backup_private_media_storage_is_protected();
+
+                $symlinkDir = $tmpRoot . '/symlink-dir';
+                @symlink($tmpRoot . '/private-backups', $symlinkDir);
+                $GLOBALS['state']['filters'] = [];
+                add_filter('wp_mem_private_media_dir', static fn() => $symlinkDir);
+                $symlinkCandidateProtected = wp_mem_backup_private_media_storage_is_protected();
+
+                $GLOBALS['state']['filters'] = [];
+                add_filter('wp_mem_private_media_dir', static fn() => $symlinkDir . '/nested/leaf');
+                $symlinkAncestorProtected = wp_mem_backup_private_media_storage_is_protected();
+
+                $danglingLink = $tmpRoot . '/dangling-link';
+                @symlink($tmpRoot . '/does-not-exist-target', $danglingLink);
+                $GLOBALS['state']['filters'] = [];
+                add_filter('wp_mem_private_media_dir', static fn() => $danglingLink . '/nested');
+                $danglingAncestorProtected = wp_mem_backup_private_media_storage_is_protected();
+
+                @unlink($symlinkDir);
+                @unlink($danglingLink);
                 $GLOBALS['state']['filters'] = [];
 
                 $valHosted = wp_mem_backup_validate_archive_file($hostedZip, 'skip');
@@ -1154,6 +1188,12 @@ function runBackupPhp(scenario, payload = {}) {
                 $output = [
                     'missingDirProtected'            => $missingDirProtected,
                     'missingDirCreated'              => $missingDirCreated,
+                    'nullByteProtected'              => $nullByteProtected,
+                    'relativeProtected'              => $relativeProtected,
+                    'regularFileProtected'           => $regularFileProtected,
+                    'symlinkCandidateProtected'      => $symlinkCandidateProtected,
+                    'symlinkAncestorProtected'       => $symlinkAncestorProtected,
+                    'danglingAncestorProtected'      => $danglingAncestorProtected,
                     'valHostedHasPublicWarning'      => in_array('public_media_url', $valHostedCodes, true),
                     'valHostedNoPrivateUnavailable'  => !in_array('private_media_storage_unavailable', $valHostedCodes, true),
                     'restHostedStatus'               => $restHosted['status'] ?? '',
@@ -1388,6 +1428,12 @@ test('#360 warns on WordPress.com hosted restore exception while keeping explici
     const result = runBackupPhp('hosted_media_562');
     assert.equal(result.missingDirProtected, true);
     assert.equal(result.missingDirCreated, false);
+    assert.equal(result.nullByteProtected, false);
+    assert.equal(result.relativeProtected, false);
+    assert.equal(result.regularFileProtected, false);
+    assert.equal(result.symlinkCandidateProtected, false);
+    assert.equal(result.symlinkAncestorProtected, false);
+    assert.equal(result.danglingAncestorProtected, false);
     assert.equal(result.valHostedHasPublicWarning, true);
     assert.equal(result.valHostedNoPrivateUnavailable, true);
     assert.equal(result.restHostedStatus, 'completed');
