@@ -750,6 +750,463 @@ function runBackupPhp(scenario, payload = {}) {
                     'totalRecsAfter'      => count($recsAfter),
                     'hierarchyIntact'     => get_post($newChild)->post_parent === $newParent,
                 ];
+            } elseif ('security_562_563_567' === $scenario) {
+                // Helper to rewrite one or more data/*.json entries in a snapshot ZIP and recompute manifest digests.
+                $rewriteSnapshot = static function ($sourceZip, $destName, callable $mutator) use ($tmpRoot) {
+                    $dest = $tmpRoot . '/' . $destName;
+                    copy($sourceZip, $dest);
+                    $z = new ZipArchive();
+                    $z->open($dest);
+                    $manifest = json_decode($z->getFromName('manifest.json'), true);
+                    $mutator($z, $manifest);
+                    $z->close();
+
+                    $z2 = new ZipArchive();
+                    $z2->open($dest);
+                    $entries = [];
+                    foreach ($manifest['entries'] as $path => $info) {
+                        $raw = $z2->getFromName($path);
+                        $entries[$path] = [
+                            'sha256' => hash('sha256', $raw),
+                            'bytes'  => strlen($raw),
+                        ];
+                    }
+                    $manifest['entries'] = $entries;
+                    $manifest['integrity']['entriesDigest'] = wp_mem_backup_compute_entries_digest($entries);
+                    $z2->addFromString('manifest.json', json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+                    $z2->close();
+                    return $dest;
+                };
+
+                // Seed a source site with a public page + public attachment AND a private page + attachment.
+                $GLOBALS['state']['users'] = [
+                    1 => new WP_User(['ID' => 1, 'user_login' => 'admin', 'user_email' => 'admin@example.test', 'display_name' => 'Admin', 'roles' => ['administrator'], 'caps' => ['read', 'manage_options', 'edit_pages', 'upload_files']]),
+                ];
+                $GLOBALS['state']['currentUser'] = 1;
+
+                $pubPage = wp_insert_post([
+                    'post_type' => 'page', 'post_title' => 'Public Page 562', 'post_status' => 'publish', 'post_author' => 1,
+                ]);
+                update_post_meta($pubPage, '_wp_mem_explicit_public', '1');
+                $pubUp  = wp_upload_bits('public-doc.png', null, $pngBytes);
+                $pubAtt = wp_insert_attachment(['post_title' => 'Public Image', 'post_mime_type' => 'image/png', 'post_author' => 1, 'post_parent' => $pubPage], $pubUp['file']);
+
+                $privPage = wp_insert_post([
+                    'post_type' => 'page', 'post_title' => 'Private Page 562', 'post_status' => 'private', 'post_author' => 1,
+                ]);
+                $privUp  = wp_upload_bits('secret-doc.png', null, $pngBytes);
+                $privAtt = wp_insert_attachment(['post_title' => 'Private Image', 'post_mime_type' => 'image/png', 'post_author' => 1, 'post_parent' => $privPage], $privUp['file']);
+                // Pre-existing serialized meta on source must be omitted when creating snapshots (#563),
+                // while ordinary colon/brace metadata prose must be preserved.
+                update_post_meta($privPage, 'preexisting_serialized', 'O:8:"stdClass":0:{}');
+                update_post_meta($privPage, 'safe_label', 'Note: normal value');
+                update_post_meta($privPage, 'prose_brace', 'a:1:{draft}');
+                update_post_meta($privPage, 'prose_revision', 'O:2: draft; revised');
+
+                $created = wp_mem_backup_create_snapshot(['storePrivate' => false, 'includeArchiveBase64' => true]);
+                $baseZip = $tmpRoot . '/base-562.zip';
+                file_put_contents($baseZip, base64_decode($created['archiveBase64']));
+
+                // Check that create_snapshot omitted preexisting_serialized while keeping safe_label.
+                $zCheck = new ZipArchive();
+                $zCheck->open($baseZip, ZipArchive::RDONLY);
+                $docsInZip = json_decode($zCheck->getFromName('data/documents.json'), true);
+                $zCheck->close();
+                $privDocInZip = null;
+                foreach ($docsInZip as $d) {
+                    if ((int) $d['id'] === $privPage) $privDocInZip = $d;
+                }
+
+                // 1. Unit checks for #562 attachment privacy helpers.
+                $sampleData = [
+                    'documents' => [
+                        ['id' => 10, 'postType' => 'page', 'status' => 'publish', 'explicitPublic' => true, 'internal' => false],
+                        ['id' => 11, 'postType' => 'page', 'status' => 'private', 'explicitPublic' => false, 'internal' => false],
+                        ['id' => 12, 'postType' => 'page', 'status' => 'draft', 'explicitPublic' => false, 'internal' => false],
+                        ['id' => 13, 'postType' => 'page', 'status' => 'publish', 'explicitPublic' => false, 'internal' => false],
+                        ['id' => 14, 'postType' => 'page', 'status' => 'publish', 'explicitPublic' => true, 'internal' => true],
+                    ],
+                    'databases' => [['id' => 20]],
+                    'records'   => [['id' => 30]],
+                ];
+                $privacyHelpers = [
+                    'publicPagePublic'       => wp_mem_backup_attachment_requires_private_storage(['parentId' => 10, 'isPrivate' => false], $sampleData),
+                    'privatePagePrivate'     => wp_mem_backup_attachment_requires_private_storage(['parentId' => 11, 'isPrivate' => false], $sampleData),
+                    'draftPagePrivate'       => wp_mem_backup_attachment_requires_private_storage(['parentId' => 12, 'isPrivate' => false], $sampleData),
+                    'unmarkedPublishPrivate' => wp_mem_backup_attachment_requires_private_storage(['parentId' => 13, 'isPrivate' => false], $sampleData),
+                    'internalPagePrivate'    => wp_mem_backup_attachment_requires_private_storage(['parentId' => 14, 'isPrivate' => false], $sampleData),
+                    'databasePrivate'        => wp_mem_backup_attachment_requires_private_storage(['parentId' => 20, 'isPrivate' => false], $sampleData),
+                    'recordPrivate'          => wp_mem_backup_attachment_requires_private_storage(['parentId' => 30, 'isPrivate' => false], $sampleData),
+                    'unknownParentPrivate'   => wp_mem_backup_attachment_requires_private_storage(['parentId' => 999, 'isPrivate' => false], $sampleData),
+                    'unattachedPublic'       => wp_mem_backup_attachment_requires_private_storage(['parentId' => 0, 'isPrivate' => false, 'originalUrl' => 'http://source.example.test/wp-content/uploads/a.png'], $sampleData),
+                    'unattachedPrivateFlag'  => wp_mem_backup_attachment_requires_private_storage(['parentId' => 0, 'isPrivate' => true], $sampleData),
+                    'unattachedProtectedUrl' => wp_mem_backup_attachment_requires_private_storage(['parentId' => 0, 'isPrivate' => false, 'originalUrl' => 'http://source.example.test/?wp_mem_media=7'], $sampleData),
+                ];
+
+                // 2. #562 crafted snapshot: isPrivate=false on private page attachment -> fail closed when private storage unavailable!
+                $crafted562 = $rewriteSnapshot($baseZip, 'crafted-562.zip', static function ($z) use ($privAtt) {
+                    $atts = json_decode($z->getFromName('data/attachments.json'), true);
+                    foreach ($atts as &$a) {
+                        if ((int) $a['id'] === $privAtt) {
+                            $a['isPrivate'] = false;
+                            $a['originalUrl'] = 'http://source.example.test/wp-content/uploads/secret-doc.png';
+                        }
+                    }
+                    unset($a);
+                    $z->addFromString('data/attachments.json', json_encode($atts, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+                });
+
+                $resetTarget(false);
+                $val562 = wp_mem_backup_validate_archive_file($crafted562, 'skip');
+                $hasPrivacyWarning = false;
+                foreach ($val562['warnings'] ?? [] as $w) {
+                    if (($w['code'] ?? '') === 'attachment_privacy_enforced') $hasPrivacyWarning = true;
+                }
+                // Without wp_mem_media_with_private_upload available, private attachment fails closed and is NOT written to public uploads.
+                $res562FailClosed = wp_mem_backup_restore_archive_file($crafted562, [
+                    'confirm' => true,
+                    'confirmationToken' => $val562['confirmationToken'],
+                    'duplicateHandling' => 'skip',
+                ]);
+                $secretInPublicUploads = !empty(glob($GLOBALS['state']['uploadDir'] . '/*secret-doc*'));
+                $publicDocRestored = !empty(glob($GLOBALS['state']['uploadDir'] . '/*public-doc*'));
+
+                // 3. #563 serialized meta rejection (inspect + direct defense in depth).
+                $serializedChecks = [
+                    'stdClass'        => wp_mem_backup_is_serialized_string('O:8:"stdClass":0:{}'),
+                    'paddedStdClass'  => wp_mem_backup_is_serialized_string('  O:8:"stdClass":0:{}  '),
+                    'plusLenObj'      => wp_mem_backup_is_serialized_string('O:+8:"stdClass":0:{}'),
+                    'trailingObj'     => wp_mem_backup_is_serialized_string('O:8:"stdClass":0:{}tail'),
+                    'customObj'       => wp_mem_backup_is_serialized_string('C:8:"stdClass":0:{}'),
+                    'arrayObj'        => wp_mem_backup_is_serialized_string('a:1:{i:0;O:8:"stdClass":0:{}}'),
+                    'stringSerialized'=> wp_mem_backup_is_serialized_string('s:4:"test";'),
+                    'nullSerialized'  => wp_mem_backup_is_serialized_string('N;'),
+                    'enumSerialized'  => wp_mem_backup_is_serialized_string('E:10:"Enum:Case1";'),
+                    'nestedArray'     => wp_mem_backup_contains_serialized_string(['ok', ['deep' => 'O:8:"stdClass":0:{}']]),
+                    'plainText'       => wp_mem_backup_is_serialized_string('core-ops'),
+                    'urlText'         => wp_mem_backup_is_serialized_string('https://example.test/page'),
+                    'colonLabel'      => wp_mem_backup_is_serialized_string('a: normal label'),
+                    'proseBrace'      => wp_mem_backup_is_serialized_string('a:1:{draft}'),
+                    'proseRevision'   => wp_mem_backup_is_serialized_string('O:2: draft; revised'),
+                    'proseBoolPrefix' => wp_mem_backup_is_serialized_string('b:1; revised'),
+                    'badStrLen'       => wp_mem_backup_is_serialized_string('s:99:"short";'),
+                    'safeNested'      => wp_mem_backup_contains_serialized_string([['key' => 'faq', 'label' => 'FAQs']]),
+                ];
+
+                $crafted563Doc = $rewriteSnapshot($baseZip, 'crafted-563-doc.zip', static function ($z) use ($privPage) {
+                    $docs = json_decode($z->getFromName('data/documents.json'), true);
+                    foreach ($docs as &$d) {
+                        if ((int) $d['id'] === $privPage) {
+                            $d['meta']['custom_payload'] = 'O:8:"stdClass":0:{}';
+                        }
+                    }
+                    unset($d);
+                    $z->addFromString('data/documents.json', json_encode($docs, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+                });
+                $crafted563Nested = $rewriteSnapshot($baseZip, 'crafted-563-nested.zip', static function ($z) use ($privPage) {
+                    $docs = json_decode($z->getFromName('data/documents.json'), true);
+                    foreach ($docs as &$d) {
+                        if ((int) $d['id'] === $privPage) {
+                            $d['meta']['nested_payload'] = ['inner' => 'C:8:"stdClass":0:{}'];
+                        }
+                    }
+                    unset($d);
+                    $z->addFromString('data/documents.json', json_encode($docs, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+                });
+                $crafted563Alt = $rewriteSnapshot($baseZip, 'crafted-563-alt.zip', static function ($z) use ($pubAtt) {
+                    $atts = json_decode($z->getFromName('data/attachments.json'), true);
+                    foreach ($atts as &$a) {
+                        if ((int) $a['id'] === $pubAtt) {
+                            $a['altText'] = 'O:8:"stdClass":0:{}';
+                        }
+                    }
+                    unset($a);
+                    $z->addFromString('data/attachments.json', json_encode($atts, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+                });
+
+                $resetTarget(false);
+                $postsBefore563 = count($GLOBALS['state']['posts']);
+                $res563DocVal    = wp_mem_backup_validate_archive_file($crafted563Doc, 'skip');
+                $res563DocRest   = wp_mem_backup_restore_archive_file($crafted563Doc, ['confirm' => true, 'confirmationToken' => 'cfm_fake', 'duplicateHandling' => 'skip']);
+                $res563NestedVal = wp_mem_backup_validate_archive_file($crafted563Nested, 'skip');
+                $res563AltVal    = wp_mem_backup_validate_archive_file($crafted563Alt, 'skip');
+                $postsAfter563   = count($GLOBALS['state']['posts']);
+
+                // Direct defense-in-depth check on wp_mem_backup_restore_safe_post_meta().
+                $directPost = wp_insert_post(['post_type' => 'page', 'post_title' => 'Direct Meta Check', 'post_status' => 'private']);
+                wp_mem_backup_restore_safe_post_meta(
+                    $directPost,
+                    [
+                        'custom_payload' => 'O:8:"stdClass":0:{}',
+                        'nested_payload' => ['O:8:"stdClass":0:{}'],
+                        'safe_key'       => 'safe-value',
+                    ],
+                    [],
+                    [],
+                    1
+                );
+                $directMetaBlocked = '' === get_post_meta($directPost, 'custom_payload', true)
+                    && '' === get_post_meta($directPost, 'nested_payload', true)
+                    && 'safe-value' === get_post_meta($directPost, 'safe_key', true);
+
+                // 4. #567 confirmation token bound to duplicateHandling.
+                $resetTarget(false);
+                // Create a clean public-only snapshot so restore succeeds without needing media.php in this harness.
+                $pubOnlyZip = $rewriteSnapshot($baseZip, 'pub-only-567.zip', static function ($z, &$manifest) use ($privAtt) {
+                    $atts = json_decode($z->getFromName('data/attachments.json'), true);
+                    $kept = [];
+                    foreach ($atts as $a) {
+                        if ((int) $a['id'] === $privAtt) {
+                            $z->deleteName($a['archivePath']);
+                            unset($manifest['entries'][$a['archivePath']]);
+                            continue;
+                        }
+                        $kept[] = $a;
+                    }
+                    $z->addFromString('data/attachments.json', json_encode($kept, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+                });
+
+                $valFirst = wp_mem_backup_validate_archive_file($pubOnlyZip, 'skip');
+                $restFirst = wp_mem_backup_restore_archive_file($pubOnlyZip, [
+                    'confirm' => true,
+                    'confirmationToken' => $valFirst['confirmationToken'],
+                    'duplicateHandling' => 'skip',
+                ]);
+                $restoredPubId = $restFirst['idMap']['pages'][$pubPage];
+                wp_update_post(['ID' => $restoredPubId, 'post_title' => 'Locally Edited Title']);
+
+                // Issue a 'skip' token and try to misuse it with 'update' and 'duplicate'.
+                $valSkip567 = wp_mem_backup_validate_archive_file($pubOnlyZip, 'skip');
+                $misuseUpdate = wp_mem_backup_restore_archive_file($pubOnlyZip, [
+                    'confirm' => true,
+                    'confirmationToken' => $valSkip567['confirmationToken'],
+                    'duplicateHandling' => 'update',
+                ]);
+                $misuseDuplicate = wp_mem_backup_restore_archive_file($pubOnlyZip, [
+                    'confirm' => true,
+                    'confirmationToken' => $valSkip567['confirmationToken'],
+                    'duplicateHandling' => 'duplicate',
+                ]);
+                $titleAfterMisuse = get_post($restoredPubId)->post_title;
+                $pagesAfterMisuse = count(get_posts(['post_type' => 'page', 'post_status' => ['publish', 'private']]));
+
+                // Issue an 'update' token and try to misuse it with default ('skip').
+                $valUpdate567 = wp_mem_backup_validate_archive_file($pubOnlyZip, 'update');
+                $misuseDefaultSkip = wp_mem_backup_restore_archive_file($pubOnlyZip, [
+                    'confirm' => true,
+                    'confirmationToken' => $valUpdate567['confirmationToken'],
+                ]);
+
+                // Matching 'update' token succeeds and updates the title.
+                $validUpdate = wp_mem_backup_restore_archive_file($pubOnlyZip, [
+                    'confirm' => true,
+                    'confirmationToken' => $valUpdate567['confirmationToken'],
+                    'duplicateHandling' => 'update',
+                ]);
+                $titleAfterValidUpdate = get_post($restoredPubId)->post_title;
+
+                $output = [
+                    'sourceOmittedSerialized' => !isset($privDocInZip['meta']['preexisting_serialized'])
+                        && ($privDocInZip['meta']['safe_label'] ?? '') === 'Note: normal value'
+                        && ($privDocInZip['meta']['prose_brace'] ?? '') === 'a:1:{draft}'
+                        && ($privDocInZip['meta']['prose_revision'] ?? '') === 'O:2: draft; revised',
+                    'privacyHelpers'          => $privacyHelpers,
+                    'hasPrivacyWarning'       => $hasPrivacyWarning,
+                    'failClosedStatus'        => $res562FailClosed['status'],
+                    'failClosedCode'          => $res562FailClosed['partialFailures'][0]['code'] ?? '',
+                    'secretInPublicUploads'   => $secretInPublicUploads,
+                    'publicDocRestored'       => $publicDocRestored,
+                    'serializedChecks'        => $serializedChecks,
+                    'doc563ValCode'           => is_wp_error($res563DocVal) ? $res563DocVal->get_error_code() : '',
+                    'doc563RestCode'          => is_wp_error($res563DocRest) ? $res563DocRest->get_error_code() : '',
+                    'nested563ValCode'        => is_wp_error($res563NestedVal) ? $res563NestedVal->get_error_code() : '',
+                    'alt563ValCode'           => is_wp_error($res563AltVal) ? $res563AltVal->get_error_code() : '',
+                    'noMutationsOn563'        => $postsBefore563 === $postsAfter563,
+                    'directMetaBlocked'       => $directMetaBlocked,
+                    'misuseUpdateCode'        => is_wp_error($misuseUpdate) ? $misuseUpdate->get_error_code() : '',
+                    'misuseDuplicateCode'     => is_wp_error($misuseDuplicate) ? $misuseDuplicate->get_error_code() : '',
+                    'misuseDefaultSkipCode'   => is_wp_error($misuseDefaultSkip) ? $misuseDefaultSkip->get_error_code() : '',
+                    'titlePreservedOnMisuse'  => $titleAfterMisuse === 'Locally Edited Title',
+                    'pagesNotDuplicated'      => $pagesAfterMisuse === 2,
+                    'validUpdateStatus'       => $validUpdate['status'] ?? '',
+                    'titleUpdatedOnValid'     => $titleAfterValidUpdate === 'Public Page 562',
+                ];
+            } elseif ('hosted_media_562' === $scenario) {
+                // Local-only simulation of WordPress.com hosted upload policy without WP_MEM_PRIVATE_MEDIA_DIR.
+                function wp_mem_media_uses_wpcom_uploads(): bool { return true; }
+                function wp_mem_media_upload_warning(): string {
+                    return 'Anyone with the file URL can open it on a public site, even if the page is private. Avoid uploading confidential files.';
+                }
+                function wp_mem_media_private_storage_status(): array {
+                    return ['configured' => false, 'protected' => false, 'dir' => '', 'errorCode' => 'wp_mem_private_media_unconfigured'];
+                }
+                function wp_mem_media_with_private_upload(int $parent_id, callable $callback, bool $force_private = false) {
+                    if ($force_private) {
+                        return new WP_Error('wp_mem_private_media_unconfigured', 'Protected private media storage is not configured.', ['status' => 503]);
+                    }
+                    return $callback();
+                }
+
+                $rewriteSnapshot = static function ($sourceZip, $destName, callable $mutator) use ($tmpRoot) {
+                    $dest = $tmpRoot . '/' . $destName;
+                    copy($sourceZip, $dest);
+                    $z = new ZipArchive();
+                    $z->open($dest);
+                    $manifest = json_decode($z->getFromName('manifest.json'), true);
+                    $mutator($z, $manifest);
+                    $z->close();
+
+                    $z2 = new ZipArchive();
+                    $z2->open($dest);
+                    $entries = [];
+                    foreach ($manifest['entries'] as $path => $info) {
+                        $raw = $z2->getFromName($path);
+                        $entries[$path] = ['sha256' => hash('sha256', $raw), 'bytes' => strlen($raw)];
+                    }
+                    $manifest['entries'] = $entries;
+                    $manifest['integrity']['entriesDigest'] = wp_mem_backup_compute_entries_digest($entries);
+                    $z2->addFromString('manifest.json', json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+                    $z2->close();
+                    return $dest;
+                };
+
+                $GLOBALS['state']['users'] = [
+                    1 => new WP_User(['ID' => 1, 'user_login' => 'admin', 'user_email' => 'admin@example.test', 'display_name' => 'Admin', 'roles' => ['administrator'], 'caps' => ['read', 'manage_options', 'edit_pages', 'upload_files']]),
+                ];
+                $GLOBALS['state']['currentUser'] = 1;
+                $privPage = wp_insert_post(['post_type' => 'page', 'post_title' => 'Hosted Private Page', 'post_status' => 'private', 'post_author' => 1]);
+                $up       = wp_upload_bits('hosted-note.png', null, $pngBytes);
+                $attId    = wp_insert_attachment(['post_title' => 'Hosted Image', 'post_mime_type' => 'image/png', 'post_author' => 1, 'post_parent' => $privPage], $up['file']);
+
+                $created = wp_mem_backup_create_snapshot(['storePrivate' => false, 'includeArchiveBase64' => true]);
+                $hostedZip = $tmpRoot . '/hosted-nonprivate.zip';
+                file_put_contents($hostedZip, base64_decode($created['archiveBase64']));
+
+                // 1. Hosted exception: non-private-marked attachment on a private page restores to standard uploads with public_media_url warning.
+                $resetTarget(false);
+                // Verify validation checks private media availability read-only without creating missing directories,
+                // and rejects malformed paths, regular files, and symlinked candidates or ancestors.
+                $missingPrivDir = $tmpRoot . '/missing-private-media-dir/nested';
+                add_filter('wp_mem_private_media_dir', static fn() => $missingPrivDir);
+                $missingDirProtected = wp_mem_backup_private_media_storage_is_protected();
+                $missingDirCreated   = is_dir($missingPrivDir) || is_dir($tmpRoot . '/missing-private-media-dir');
+
+                $GLOBALS['state']['filters'] = [];
+                add_filter('wp_mem_private_media_dir', static fn() => $tmpRoot . "/bad\0path");
+                $nullByteProtected = wp_mem_backup_private_media_storage_is_protected();
+
+                $GLOBALS['state']['filters'] = [];
+                add_filter('wp_mem_private_media_dir', static fn() => 'relative-only');
+                $relativeProtected = wp_mem_backup_private_media_storage_is_protected();
+
+                $fileCandidate = $tmpRoot . '/regular-file-not-dir';
+                file_put_contents($fileCandidate, 'x');
+                $GLOBALS['state']['filters'] = [];
+                add_filter('wp_mem_private_media_dir', static fn() => $fileCandidate);
+                $regularFileProtected = wp_mem_backup_private_media_storage_is_protected();
+
+                $symlinkDir = $tmpRoot . '/symlink-dir';
+                @symlink($tmpRoot . '/private-backups', $symlinkDir);
+                $GLOBALS['state']['filters'] = [];
+                add_filter('wp_mem_private_media_dir', static fn() => $symlinkDir);
+                $symlinkCandidateProtected = wp_mem_backup_private_media_storage_is_protected();
+
+                $GLOBALS['state']['filters'] = [];
+                add_filter('wp_mem_private_media_dir', static fn() => $symlinkDir . '/nested/leaf');
+                $symlinkAncestorProtected = wp_mem_backup_private_media_storage_is_protected();
+
+                $danglingLink = $tmpRoot . '/dangling-link';
+                @symlink($tmpRoot . '/does-not-exist-target', $danglingLink);
+                $GLOBALS['state']['filters'] = [];
+                add_filter('wp_mem_private_media_dir', static fn() => $danglingLink . '/nested');
+                $danglingAncestorProtected = wp_mem_backup_private_media_storage_is_protected();
+
+                @unlink($symlinkDir);
+                @unlink($danglingLink);
+                $GLOBALS['state']['filters'] = [];
+
+                $valHosted = wp_mem_backup_validate_archive_file($hostedZip, 'skip');
+                $valHostedCodes = array_column($valHosted['warnings'] ?? [], 'code');
+                $restHosted = wp_mem_backup_restore_archive_file($hostedZip, [
+                    'confirm' => true,
+                    'confirmationToken' => $valHosted['confirmationToken'],
+                    'duplicateHandling' => 'skip',
+                ]);
+                $restHostedCodes = array_column($restHosted['warnings'] ?? [], 'code');
+                $hostedUploaded = !empty(glob($GLOBALS['state']['uploadDir'] . '/*hosted-note*'));
+
+                // 2. Explicitly private attachment (isPrivate=true) on WordPress.com STILL fails closed with zero public upload writes.
+                $explicitPrivateZip = $rewriteSnapshot($hostedZip, 'hosted-explicit-private.zip', static function ($z) use ($attId) {
+                    $atts = json_decode($z->getFromName('data/attachments.json'), true);
+                    foreach ($atts as &$a) {
+                        if ((int) $a['id'] === $attId) {
+                            $a['isPrivate'] = true;
+                        }
+                    }
+                    unset($a);
+                    $z->addFromString('data/attachments.json', json_encode($atts, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+                });
+
+                $resetTarget(false);
+                foreach (glob($GLOBALS['state']['uploadDir'] . '/*') ?: [] as $f) {
+                    if (is_file($f)) @unlink($f);
+                }
+                $valPrivate = wp_mem_backup_validate_archive_file($explicitPrivateZip, 'skip');
+                $valPrivateCodes = array_column($valPrivate['warnings'] ?? [], 'code');
+                $restPrivate = wp_mem_backup_restore_archive_file($explicitPrivateZip, [
+                    'confirm' => true,
+                    'confirmationToken' => $valPrivate['confirmationToken'],
+                    'duplicateHandling' => 'skip',
+                ]);
+                $privateLeaked = !empty(glob($GLOBALS['state']['uploadDir'] . '/*hosted-note*'));
+
+                // 3. Protected URL (wp_mem_media=) even with isPrivate=false STILL fails closed on WordPress.com.
+                $protectedUrlZip = $rewriteSnapshot($hostedZip, 'hosted-protected-url.zip', static function ($z) use ($attId) {
+                    $atts = json_decode($z->getFromName('data/attachments.json'), true);
+                    foreach ($atts as &$a) {
+                        if ((int) $a['id'] === $attId) {
+                            $a['isPrivate'] = false;
+                            $a['originalUrl'] = 'http://source.example.test/?wp_mem_media=' . $attId;
+                        }
+                    }
+                    unset($a);
+                    $z->addFromString('data/attachments.json', json_encode($atts, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+                });
+
+                $resetTarget(false);
+                foreach (glob($GLOBALS['state']['uploadDir'] . '/*') ?: [] as $f) {
+                    if (is_file($f)) @unlink($f);
+                }
+                $valUrl = wp_mem_backup_validate_archive_file($protectedUrlZip, 'skip');
+                $restUrl = wp_mem_backup_restore_archive_file($protectedUrlZip, [
+                    'confirm' => true,
+                    'confirmationToken' => $valUrl['confirmationToken'],
+                    'duplicateHandling' => 'skip',
+                ]);
+                $urlLeaked = !empty(glob($GLOBALS['state']['uploadDir'] . '/*hosted-note*'));
+
+                $output = [
+                    'missingDirProtected'            => $missingDirProtected,
+                    'missingDirCreated'              => $missingDirCreated,
+                    'nullByteProtected'              => $nullByteProtected,
+                    'relativeProtected'              => $relativeProtected,
+                    'regularFileProtected'           => $regularFileProtected,
+                    'symlinkCandidateProtected'      => $symlinkCandidateProtected,
+                    'symlinkAncestorProtected'       => $symlinkAncestorProtected,
+                    'danglingAncestorProtected'      => $danglingAncestorProtected,
+                    'valHostedHasPublicWarning'      => in_array('public_media_url', $valHostedCodes, true),
+                    'valHostedNoPrivateUnavailable'  => !in_array('private_media_storage_unavailable', $valHostedCodes, true),
+                    'restHostedStatus'               => $restHosted['status'] ?? '',
+                    'restHostedHasPublicWarning'     => in_array('public_media_url', $restHostedCodes, true),
+                    'hostedUploaded'                 => $hostedUploaded,
+                    'valPrivateWarnsUnavailable'     => in_array('private_media_storage_unavailable', $valPrivateCodes, true),
+                    'restPrivateStatus'              => $restPrivate['status'] ?? '',
+                    'restPrivateFailureCode'         => $restPrivate['partialFailures'][0]['code'] ?? '',
+                    'privateLeaked'                  => $privateLeaked,
+                    'restUrlStatus'                  => $restUrl['status'] ?? '',
+                    'restUrlFailureCode'             => $restUrl['partialFailures'][0]['code'] ?? '',
+                    'urlLeaked'                      => $urlLeaked,
+                ];
             }
         } finally {
             $rm = static function ($dir) use (&$rm) {
@@ -903,4 +1360,92 @@ test('#360 validates client file selection, explicit confirmation phrase and bin
         '2 pages · 1 posts · 1 databases · 3 records · 1 attachments · 2 comments · 1 grants'
     );
     assert.deepEqual(Array.from(decodeBase64Bytes(Buffer.from('PK\x03\x04').toString('base64'))), [80, 75, 3, 4]);
+});
+
+test('#360 enforces attachment privacy defaults (#562), rejects serialized meta strings (#563), and binds confirmation tokens to duplicateHandling (#567)', () => {
+    const result = runBackupPhp('security_562_563_567');
+
+    // #562 attachment privacy defaults and fail-closed restore.
+    assert.deepEqual(result.privacyHelpers, {
+        publicPagePublic: false,
+        privatePagePrivate: true,
+        draftPagePrivate: true,
+        unmarkedPublishPrivate: true,
+        internalPagePrivate: true,
+        databasePrivate: true,
+        recordPrivate: true,
+        unknownParentPrivate: true,
+        unattachedPublic: false,
+        unattachedPrivateFlag: true,
+        unattachedProtectedUrl: true,
+    });
+    assert.equal(result.hasPrivacyWarning, true);
+    assert.equal(result.failClosedStatus, 'partial');
+    assert.equal(result.failClosedCode, 'wp_mem_private_media_storage_unavailable');
+    assert.equal(result.secretInPublicUploads, false);
+    assert.equal(result.publicDocRestored, true);
+
+    // #563 serialized meta detection, snapshot omission, inspect rejection and direct defense in depth.
+    assert.equal(result.sourceOmittedSerialized, true);
+    assert.deepEqual(result.serializedChecks, {
+        stdClass: true,
+        paddedStdClass: true,
+        plusLenObj: true,
+        trailingObj: true,
+        customObj: true,
+        arrayObj: true,
+        stringSerialized: true,
+        nullSerialized: true,
+        enumSerialized: true,
+        nestedArray: true,
+        plainText: false,
+        urlText: false,
+        colonLabel: false,
+        proseBrace: false,
+        proseRevision: false,
+        proseBoolPrefix: false,
+        badStrLen: false,
+        safeNested: false,
+    });
+    assert.equal(result.doc563ValCode, 'wp_mem_unsafe_meta_value');
+    assert.equal(result.doc563RestCode, 'wp_mem_unsafe_meta_value');
+    assert.equal(result.nested563ValCode, 'wp_mem_unsafe_meta_value');
+    assert.equal(result.alt563ValCode, 'wp_mem_unsafe_meta_value');
+    assert.equal(result.noMutationsOn563, true);
+    assert.equal(result.directMetaBlocked, true);
+
+    // #567 confirmation token bound to duplicateHandling.
+    assert.equal(result.misuseUpdateCode, 'wp_mem_confirmation_mismatch');
+    assert.equal(result.misuseDuplicateCode, 'wp_mem_confirmation_mismatch');
+    assert.equal(result.misuseDefaultSkipCode, 'wp_mem_confirmation_mismatch');
+    assert.equal(result.titlePreservedOnMisuse, true);
+    assert.equal(result.pagesNotDuplicated, true);
+    assert.equal(result.validUpdateStatus, 'completed');
+    assert.equal(result.titleUpdatedOnValid, true);
+});
+
+test('#360 warns on WordPress.com hosted restore exception while keeping explicitly private snapshot attachments fail-closed (#562)', () => {
+    const result = runBackupPhp('hosted_media_562');
+    assert.equal(result.missingDirProtected, true);
+    assert.equal(result.missingDirCreated, false);
+    assert.equal(result.nullByteProtected, false);
+    assert.equal(result.relativeProtected, false);
+    assert.equal(result.regularFileProtected, false);
+    assert.equal(result.symlinkCandidateProtected, false);
+    assert.equal(result.symlinkAncestorProtected, false);
+    assert.equal(result.danglingAncestorProtected, false);
+    assert.equal(result.valHostedHasPublicWarning, true);
+    assert.equal(result.valHostedNoPrivateUnavailable, true);
+    assert.equal(result.restHostedStatus, 'completed');
+    assert.equal(result.restHostedHasPublicWarning, true);
+    assert.equal(result.hostedUploaded, true);
+
+    assert.equal(result.valPrivateWarnsUnavailable, true);
+    assert.equal(result.restPrivateStatus, 'partial');
+    assert.equal(result.restPrivateFailureCode, 'wp_mem_private_media_unconfigured');
+    assert.equal(result.privateLeaked, false);
+
+    assert.equal(result.restUrlStatus, 'partial');
+    assert.equal(result.restUrlFailureCode, 'wp_mem_private_media_unconfigured');
+    assert.equal(result.urlLeaked, false);
 });
