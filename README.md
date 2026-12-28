@@ -1,6 +1,6 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.18](https://github.com/WEELO-Factory/wp-mem/tree/dea708710cec710ae16cb68e763d9c2d39db64ad) · 2026-12-28 09:26 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.18](https://github.com/WEELO-Factory/wp-mem/tree/46f850e7ccb272e59aa063065b989efda6e7f3ae) · 2026-12-28 09:27 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
 **88 of 326 verified** · 89 features tracked · 97 issues completed · 279/279 QA checks confirmed
 
@@ -16,7 +16,7 @@
 
 Launch combines must-haves and launch settings. It overlaps the other groups. **88/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/WEELO-Factory/wp-mem/blob/main/FEATURES.md)
 
-**Test run** · 833 passed · 0 failed · 1 skipped. Of those, 735 passing tests link directly to catalog issues. [See the tests](https://github.com/WEELO-Factory/wp-mem/tree/dea708710cec710ae16cb68e763d9c2d39db64ad/tests)
+**Test run** · 835 passed · 0 failed · 1 skipped. Of those, 737 passing tests link directly to catalog issues. [See the tests](https://github.com/WEELO-Factory/wp-mem/tree/46f850e7ccb272e59aa063065b989efda6e7f3ae/tests)
 
 A completed issue needs a passing test, completed QA checklist and `parity:verified` sign-off to count as verified. A failed linked test or `parity:gap` flags a gap. WP core shows the original WordPress 7.2 assessment. [How to update a feature](https://github.com/WEELO-Factory/wp-mem/blob/main/DEVELOPMENT.md#update-parity)
 
@@ -55,8 +55,8 @@ Every launch feature has an issue.
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
-| [223](https://www.notion.com/product/all-features#feature-3owtsRuQ5df7v5hWADBJR) | Create, organize and manage pages | Verified | [Yes](https://wordpress.org/documentation/article/pages-screen/) | 7/7 | 3/3 | [#20](https://github.com/WEELO-Factory/wp-mem/issues/20) |
-| [197](https://www.notion.com/product/all-features#feature-6fFE9q4ZeN2qgvb7ELqgMC) | Nest pages under one another | Verified | [Yes](https://wordpress.org/documentation/article/create-pages/) | 3/3 | 3/3 | [#21](https://github.com/WEELO-Factory/wp-mem/issues/21) |
+| [223](https://www.notion.com/product/all-features#feature-3owtsRuQ5df7v5hWADBJR) | Create, organize and manage pages | Verified | [Yes](https://wordpress.org/documentation/article/pages-screen/) | 8/8 | 3/3 | [#20](https://github.com/WEELO-Factory/wp-mem/issues/20) |
+| [197](https://www.notion.com/product/all-features#feature-6fFE9q4ZeN2qgvb7ELqgMC) | Nest pages under one another | Verified | [Yes](https://wordpress.org/documentation/article/create-pages/) | 4/4 | 3/3 | [#21](https://github.com/WEELO-Factory/wp-mem/issues/21) |
 | [192](https://www.notion.com/product/all-features#feature-6xUmMljPduYQZYViZg73E7) | Move a page to a new parent | Verified | [Yes](https://wordpress.org/documentation/article/create-pages/) | 10/10 | 3/3 | [#22](https://github.com/WEELO-Factory/wp-mem/issues/22) |
 | [106](https://www.notion.com/product/all-features#feature-3MAjJw3t37ihx3FFkPHgul) | Make a copy of a page | Verified | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/build/scripts/core-actions/index.php#L22-L75) | 8/8 | 2/2 | [#23](https://github.com/WEELO-Factory/wp-mem/issues/23) |
 | [222](https://www.notion.com/product/all-features#feature-2DaGth31ra9BWJ5D8i1qkh) | Links between pages | Verified | [Yes](https://wordpress.org/documentation/article/link-editing/) | 22/22 | 3/3 | [#24](https://github.com/WEELO-Factory/wp-mem/issues/24) |
