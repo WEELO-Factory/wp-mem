@@ -68,12 +68,88 @@ function countOccurrences(contents, needle) {
 	}
 }
 
+function skipJsString(contents, start) {
+	const quote = contents[start];
+	let index = start + 1;
+	while (index < contents.length) {
+		if (contents[index] === '\\') {
+			index += 2;
+			continue;
+		}
+		if (contents[index] === quote) {
+			return index + 1;
+		}
+		index += 1;
+	}
+	return contents.length;
+}
+
+function isJsRegexStart(contents, index) {
+	let cursor = index - 1;
+	while (cursor >= 0 && /\s/.test(contents[cursor])) {
+		cursor -= 1;
+	}
+	if (cursor < 0) {
+		return true;
+	}
+	return !/[A-Za-z0-9_$)\]]/.test(contents[cursor]);
+}
+
+function skipJsRegex(contents, start) {
+	let index = start + 1;
+	let inClass = false;
+	while (index < contents.length) {
+		const char = contents[index];
+		if (char === '\\') {
+			index += 2;
+			continue;
+		}
+		if (char === '[') {
+			inClass = true;
+		} else if (char === ']') {
+			inClass = false;
+		} else if (char === '/' && !inClass) {
+			return index + 1;
+		} else if (char === '\n') {
+			return index;
+		}
+		index += 1;
+	}
+	return contents.length;
+}
+
 function countBiomeIgnoreDirectives(contents) {
 	let count = 0;
-	for (const line of contents.split(/\r?\n/)) {
-		if (/^\s*(?:\/\/|\/\*)\s*biome-ignore(?:-all|-start|-end)?\b/.test(line)) {
-			count += 1;
+	let index = 0;
+	while (index < contents.length) {
+		const char = contents[index];
+		if (char === "'" || char === '"' || char === '`') {
+			index = skipJsString(contents, index);
+			continue;
 		}
+		if (char === '/' && contents[index + 1] === '/') {
+			const lineEnd = contents.indexOf('\n', index);
+			const line = contents.slice(index, lineEnd === -1 ? contents.length : lineEnd);
+			if (/^\/\/\s*biome-ignore(?:-all|-start|-end)?\b/.test(line)) {
+				count += 1;
+			}
+			index = lineEnd === -1 ? contents.length : lineEnd + 1;
+			continue;
+		}
+		if (char === '/' && contents[index + 1] === '*') {
+			const end = contents.indexOf('*/', index + 2);
+			const comment = contents.slice(index, end === -1 ? contents.length : end + 2);
+			if (/^\/\*\s*biome-ignore(?:-all|-start|-end)?\b/.test(comment)) {
+				count += 1;
+			}
+			index = end === -1 ? contents.length : end + 2;
+			continue;
+		}
+		if (char === '/' && isJsRegexStart(contents, index)) {
+			index = skipJsRegex(contents, index);
+			continue;
+		}
+		index += 1;
 	}
 	return count;
 }
@@ -112,14 +188,18 @@ function assertSuppressionBudget(kind, count, budget) {
 	);
 }
 
-function withRepoBiomeFixture(relativePath, contents, fn) {
-	const file = join(rootDir, relativePath);
-	mkdirSync(join(file, '..'), { recursive: true });
-	writeFileSync(file, contents, 'utf8');
+function withTempLintTree(relativePath, contents, fn) {
+	const dir = mkdtempSync(join(tmpdir(), 'wp-mem-biome-budget-'));
 	try {
-		return fn(file);
+		for (const tree of LINTED_JS_TREES) {
+			mkdirSync(join(dir, tree), { recursive: true });
+		}
+		const file = join(dir, relativePath);
+		mkdirSync(join(file, '..'), { recursive: true });
+		writeFileSync(file, contents, 'utf8');
+		return fn(dir);
 	} finally {
-		rmSync(file, { force: true });
+		rmSync(dir, { recursive: true, force: true });
 	}
 }
 
@@ -213,8 +293,10 @@ test('#465 PHPCS security and prepared-SQL rules catch real violations', { skip:
 test('#604 biome-ignore counter matches comment directives and ignores string literals', () => {
 	assert.equal(countBiomeIgnoreDirectives('// biome-ignore lint/suspicious/noControlCharactersInRegex: reason\n'), 1);
 	assert.equal(countBiomeIgnoreDirectives('/* biome-ignore lint/correctness/noEmptyPattern: reason */\n'), 1);
+	assert.equal(countBiomeIgnoreDirectives('const node = <div>{/* biome-ignore lint/correctness/useJsxKeyInIterable: reason */}</div>;\n'), 1);
 	assert.equal(countBiomeIgnoreDirectives("const label = 'biome-ignore';\n"), 0);
 	assert.equal(countBiomeIgnoreDirectives('const label = "see biome-ignore docs";\n'), 0);
+	assert.equal(countBiomeIgnoreDirectives("const sample = '// biome-ignore lint/suspicious/noControlCharactersInRegex: reason';\n"), 0);
 	assert.equal(
 		countBiomeIgnoreDirectives(readFileSync(join(rootDir, 'tests', 'php-lint.test.mjs'), 'utf8')),
 		0,
@@ -244,11 +326,11 @@ test('#604 a new biome-ignore in src/editing, scripts, or tests fails the budget
 	];
 
 	for (const [relativePath, contents] of fixtures) {
-		withRepoBiomeFixture(relativePath, contents, () => {
-			const { biomeIgnore } = countSuppressions();
-			assert.equal(biomeIgnore, BIOME_IGNORE_BUDGET + 1, relativePath);
+		withTempLintTree(relativePath, contents, (dir) => {
+			const { biomeIgnore } = countSuppressions(dir);
+			assert.equal(biomeIgnore, 1, relativePath);
 			assert.throws(
-				() => assertSuppressionBudget('biome-ignore', biomeIgnore, BIOME_IGNORE_BUDGET),
+				() => assertSuppressionBudget('biome-ignore', BIOME_IGNORE_BUDGET + biomeIgnore, BIOME_IGNORE_BUDGET),
 				/exceeds budget/,
 			);
 		});
