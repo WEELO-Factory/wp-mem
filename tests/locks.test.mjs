@@ -224,6 +224,9 @@ $blobCas = wp_mem_meta_cas_blob(8, '_blob', 'one', 'two');
 $blobStale = wp_mem_meta_cas_blob(8, '_blob', 'one', 'three');
 $blobCase = wp_mem_meta_cas_blob(8, '_blob', 'TWO', 'four');
 $noop = wp_mem_meta_cas_blob(8, '_blob', 'two', 'two');
+$wonRace = wp_mem_meta_cas_blob(8, '_blob', 'two', 'winner');
+$lostRace = wp_mem_meta_cas_blob(8, '_blob', 'two', 'winner');
+$noopAfterChange = wp_mem_meta_cas_blob(8, '_blob', 'two', 'two');
 
 $GLOBALS['postmeta_db'][] = ['post_id' => 9, 'meta_key' => '_dup', 'meta_value' => 'a'];
 $GLOBALS['postmeta_db'][] = ['post_id' => 9, 'meta_key' => '_dup', 'meta_value' => 'a'];
@@ -241,6 +244,9 @@ echo json_encode([
     'blobStale' => $blobStale === false,
     'blobCase' => $blobCase === false,
     'noop' => $noop === true,
+    'wonRace' => $wonRace === true,
+    'lostRace' => $lostRace === false,
+    'noopAfterChange' => $noopAfterChange === false,
     'dupRowsRejected' => $dupRows === false,
 ]);
 `);
@@ -257,6 +263,9 @@ echo json_encode([
         blobStale: true,
         blobCase: true,
         noop: true,
+        wonRace: true,
+        lostRace: true,
+        noopAfterChange: true,
         dupRowsRejected: true,
     });
 });

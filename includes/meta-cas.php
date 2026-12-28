@@ -201,10 +201,6 @@ function wp_mem_meta_cas_update_row( $post_id, $meta_key, $expected, $next, $met
 		return false;
 	}
 
-	if ( (string) $expected === (string) $next ) {
-		return true;
-	}
-
 	global $wpdb;
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Byte-exact compare-and-swap on one meta_id.
 	$updated = $wpdb->query(
@@ -221,12 +217,17 @@ function wp_mem_meta_cas_update_row( $post_id, $meta_key, $expected, $next, $met
 		return true;
 	}
 
-	// MySQL reports 0 changed rows when the stored value is already `$next`.
+	// MySQL reports 0 changed rows when `$expected === $next` and the WHERE matched.
+	// A lost race must stay a failure even if another writer already stored `$next`.
+	if ( (string) $expected !== (string) $next ) {
+		return false;
+	}
+
 	$fresh = wp_mem_meta_cas_read_rows( $post_id, $meta_key );
 	return is_array( $fresh )
 		&& 1 === count( $fresh )
 		&& (int) $fresh[0]['meta_id'] === (int) $meta_id
-		&& (string) $fresh[0]['meta_value'] === (string) $next;
+		&& (string) $fresh[0]['meta_value'] === (string) $expected;
 }
 
 /**
