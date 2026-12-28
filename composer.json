@@ -9,6 +9,8 @@
 	"require-dev": {
 		"dealerdirect/phpcodesniffer-composer-installer": "^1.0",
 		"phpcompatibility/phpcompatibility-wp": "^2.1",
+		"phpstan/phpstan": "^2.4",
+		"szepeviktor/phpstan-wordpress": "^2.0",
 		"wp-coding-standards/wpcs": "^3.1"
 	},
 	"config": {
@@ -21,10 +23,12 @@
 		"lint:syntax": "@php scripts/php-lint.php --syntax",
 		"lint:ignores": "@php scripts/php-lint.php --ignores",
 		"lint:phpcs": "phpcs",
+		"lint:phpstan": "phpstan analyse --memory-limit=1G",
 		"lint": [
 			"@lint:syntax",
 			"@lint:ignores",
-			"@lint:phpcs"
+			"@lint:phpcs",
+			"@lint:phpstan"
 		]
 	}
 }

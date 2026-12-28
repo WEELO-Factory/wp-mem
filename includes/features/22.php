@@ -485,6 +485,7 @@ if ( ! function_exists( 'wp_mem_feature_22_should_block_404_guess' ) ) {
 		$slug = $rel_path;
 
 		// Block guessing when multiple active pages share the slug or when a non-public/trashed page owns it.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Slug collision COUNT including trash; get_page_by_path() skips non-public and trashed pages.
 		$count = (int) $wpdb->get_var(
 			$wpdb->prepare(
 				"SELECT COUNT(1) FROM {$wpdb->posts}
