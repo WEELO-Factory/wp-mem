@@ -1328,6 +1328,9 @@ try {
 	mcp_assert( null === $probe_frontend_564( '/2026/12/28/trashed-post-564/', 3 )['doc'], '#564 trashed post stays 404' );
 	mcp_assert( $post_564 === $probe_frontend_564( '/2026/12/28/private-launch-post-564/2/', 3 )['doc'], '#564 valid nextpage 2 opens granted private post' );
 	mcp_assert( null === $probe_frontend_564( '/2026/12/28/private-launch-post-564/3/', 3 )['doc'], '#564 out-of-range nextpage 3 stays 404' );
+	mcp_assert( $post_564 === $probe_frontend_564( '/2026/12/28/private-launch-post-564/comment-page-2/', 3 )['doc'], '#564 comment pagination pretty permalink opens granted private post' );
+	mcp_assert( $post_564 === $probe_frontend_564( '/?p=' . $post_564 . '&cpage=2', 3 )['doc'], '#564 comment pagination query parameter opens granted private post' );
+	mcp_assert( null === $probe_frontend_564( '/2026/12/28/ungranted-private-post-564/comment-page-2/', 3 )['doc'], '#564 comment pagination on ungranted private post stays 404' );
 
 	// Month-and-name, numeric, category, prefix, and PATHINFO permalink structures.
 	$set_permalinks_564( '/%year%/%monthnum%/%postname%/' );

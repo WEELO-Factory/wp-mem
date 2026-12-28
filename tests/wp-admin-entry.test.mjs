@@ -67,6 +67,22 @@ queryArgs(
     { name: 'multi-part-post', page: '/2' },
     { name: 'multi-part-post', page: 2 }
 );
+queryArgs(
+    'Comment pagination query var is allowed on pretty post permalinks.',
+    { name: 'secret-launch-post', cpage: '2' },
+    { name: 'secret-launch-post' }
+);
+queryArgs(
+    'Comment pagination query var is allowed on pretty page permalinks.',
+    { pagename: 'team/handbook', cpage: '2' },
+    { pagename: 'team/handbook' }
+);
+queryArgs(
+    'Comment pagination query var is allowed alongside explicit post ID.',
+    { p: '42', cpage: '2' },
+    { p: 42 }
+);
+queryArgs('Non-numeric comment pagination query var is rejected.', { name: 'secret-launch-post', cpage: 'abc' }, null);
 queryArgs('Empty parsed query vars are rejected.', {}, null);
 queryArgs('Unmatched 404 error query vars are rejected.', { error: '404' }, null);
 queryArgs('Archive-only date query vars without singular identity are rejected.', { year: '2026', monthnum: '12' }, null);

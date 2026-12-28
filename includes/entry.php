@@ -268,7 +268,7 @@ function wp_mem_entry_shared_query_args( array $query_vars ) {
 	$allowed_keys  = array_merge(
 		array_keys( $positive_ints ),
 		array_keys( $zero_ints ),
-		array( 'name', 'pagename', 'category_name', 'tag', 'author_name', 'post_type', 'page', 'paged' )
+		array( 'name', 'pagename', 'category_name', 'tag', 'author_name', 'post_type', 'page', 'paged', 'cpage' )
 	);
 
 	foreach ( $query_vars as $key => $value ) {
@@ -301,6 +301,13 @@ function wp_mem_entry_shared_query_args( array $query_vars ) {
 
 		if ( 'paged' === $key ) {
 			if ( ! ctype_digit( $raw ) || (int) $raw > 1 ) {
+				return null;
+			}
+			continue;
+		}
+
+		if ( 'cpage' === $key ) {
+			if ( ! ctype_digit( $raw ) || (int) $raw <= 0 ) {
 				return null;
 			}
 			continue;
