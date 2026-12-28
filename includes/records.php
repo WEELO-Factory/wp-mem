@@ -5,6 +5,13 @@
  */
 defined( 'ABSPATH' ) || exit;
 
+if ( ! function_exists( 'wp_mem_lock_acquire' ) ) {
+	require_once __DIR__ . '/locks.php';
+}
+if ( ! function_exists( 'wp_mem_meta_cas_blob' ) ) {
+	require_once __DIR__ . '/meta-cas.php';
+}
+
 add_action( 'init', 'wp_mem_register_records', 9 );
 add_filter( 'map_meta_cap', 'wp_mem_record_parent_caps', 10, 4 );
 add_filter( 'rest_request_before_callbacks', 'wp_mem_record_rest_access', 10, 3 );
@@ -77,6 +84,89 @@ function wp_mem_record_saved_hook_suppressed( $record_id, $suppress = null ) {
 }
 
 /**
+ * Build the canonical wp_options lease lock key for a database record.
+ *
+ * @param int $record_id Record post ID.
+ * @return string
+ */
+function wp_mem_record_lock_key( $record_id ) {
+	return 'wp_mem_rec_lock_' . (int) $record_id;
+}
+
+/**
+ * Acquire the canonical lease lock for one database record via includes/locks.php.
+ *
+ * Supports nested reentrant holds when `$opts['reentrant']` is true, fails fast on
+ * non-reentrant same-request contention without spinning, and inherits malformed-row
+ * reclaim, token-checked release, and shutdown cleanup from the shared lock layer.
+ *
+ * @param int                      $record_id Record post ID.
+ * @param array<string, mixed>|int $opts      Options array (`ttl`, `wait_ms`, `retry_ms`, `reentrant`, `now`) or integer TTL.
+ * @return array<string, mixed>|false Lock handle on success, or false when busy/unavailable.
+ */
+function wp_mem_record_lock( $record_id, $opts = array() ) {
+	$id = (int) $record_id;
+	if ( $id <= 0 ) {
+		return false;
+	}
+
+	if ( is_int( $opts ) ) {
+		$opts = array( 'ttl' => $opts );
+	}
+
+	$key       = wp_mem_record_lock_key( $id );
+	$reentrant = ! empty( $opts['reentrant'] );
+	$ttl       = isset( $opts['ttl'] ) ? max( 1, (int) $opts['ttl'] ) : 15;
+	$wait_ms   = isset( $opts['wait_ms'] ) ? max( 0, (int) $opts['wait_ms'] ) : 200;
+	$retry_ms  = isset( $opts['retry_ms'] ) ? max( 1, (int) $opts['retry_ms'] ) : 10;
+
+	if ( ! wp_mem_lock_test_backend() && ! wp_mem_lock_wpdb_ready() ) {
+		return array(
+			'key'     => $key,
+			'token'   => 'local',
+			'value'   => 'local',
+			'expires' => 0,
+			'ttl'     => $ttl,
+			'depth'   => 1,
+			'local'   => true,
+		);
+	}
+
+	// Avoid spinning for wait_ms when a non-reentrant lock is already held in this same PHP request.
+	if ( ! $reentrant ) {
+		$held = wp_mem_lock_held_map();
+		if ( isset( $held[ $key ] ) ) {
+			$wait_ms = 0;
+		}
+	}
+
+	$lock_opts = array(
+		'ttl'       => $ttl,
+		'wait_ms'   => $wait_ms,
+		'retry_ms'  => $retry_ms,
+		'reentrant' => $reentrant,
+	);
+	if ( isset( $opts['now'] ) ) {
+		$lock_opts['now'] = (int) $opts['now'];
+	}
+
+	return wp_mem_lock_acquire( $key, $lock_opts );
+}
+
+/**
+ * Release a record lease lock obtained from wp_mem_record_lock().
+ *
+ * @param array<string, mixed>|false $handle Lock handle returned by wp_mem_record_lock().
+ * @return void
+ */
+function wp_mem_record_unlock( $handle ) {
+	if ( ! is_array( $handle ) || ! empty( $handle['local'] ) ) {
+		return;
+	}
+	wp_mem_lock_release( $handle );
+}
+
+/**
  * Read a record's current monotonic revision, optionally bypassing the object cache.
  *
  * @param int  $record_id Record post ID.
@@ -84,27 +174,21 @@ function wp_mem_record_saved_hook_suppressed( $record_id, $suppress = null ) {
  * @return int Revision number (>= 1).
  */
 function wp_mem_record_get_revision( $record_id, $fresh = false ) {
-	global $wpdb;
-
 	$id = (int) $record_id;
 	if ( $id <= 0 ) {
 		return 1;
 	}
 
 	if ( $fresh ) {
-		if ( function_exists( 'wp_cache_delete' ) ) {
-			wp_cache_delete( $id, 'post_meta' );
-		}
-		if ( is_object( $wpdb ) && ! empty( $wpdb->postmeta ) && method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'get_var' ) ) {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Fresh revision read for compare-and-swap.
-			$raw = $wpdb->get_var(
-				$wpdb->prepare(
-					"SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s ORDER BY meta_id ASC LIMIT 1",
-					$id,
-					'_wp_mem_record_rev'
-				)
-			);
-			return max( 1, (int) $raw );
+		wp_mem_meta_cas_forget_cache( $id );
+		if ( wp_mem_meta_cas_test_backend() || wp_mem_meta_cas_wpdb_ready() ) {
+			$rows = wp_mem_meta_cas_read_rows( $id, '_wp_mem_record_rev' );
+			if ( is_array( $rows ) ) {
+				if ( empty( $rows ) ) {
+					return 1;
+				}
+				return max( 1, (int) $rows[0]['meta_value'] );
+			}
 		}
 	}
 
@@ -112,434 +196,74 @@ function wp_mem_record_get_revision( $record_id, $fresh = false ) {
 }
 
 /**
- * Atomically compare-and-swap a record's `_wp_mem_record_rev` post meta.
+ * Atomically compare-and-swap a record's `_wp_mem_record_rev` post meta via includes/meta-cas.php.
  *
- * WordPress core's `update_post_meta()` reads and unconditionally overwrites without
- * conditional matching, and `wp_postmeta` has no unique index on `(post_id, meta_key)`.
- * This helper executes a conditional SQL `UPDATE ... WHERE meta_value = %s` for existing
- * rows, and serializes one-time initialization from implicit revision 1 via `wp_options`'s
- * `UNIQUE (option_name)` index so strictly one concurrent writer succeeds in both MySQL
- * and SQLite.
+ * Delegates existing-row CAS to `wp_mem_meta_cas_int()` / `wp_mem_meta_cas_blob()` and
+ * serializes first-write initialization from implicit revision 1 through the canonical
+ * postmeta CAS layer so strictly one concurrent writer succeeds in both MySQL and SQLite.
  *
  * @param int $record_id    Record post ID.
  * @param int $expected_rev Expected current revision (>= 1).
- * @param int $next_rev     Target revision (>= 1, distinct from expected).
+ * @param int $next_rev     Target revision (strictly greater than `$expected_rev`).
  * @return bool True if the transition succeeded, false on conflict or storage error.
  */
 function wp_mem_record_compare_and_swap_revision( $record_id, $expected_rev, $next_rev ) {
-	global $wpdb;
-
 	$id       = (int) $record_id;
 	$expected = (int) $expected_rev;
 	$next     = (int) $next_rev;
-	if ( $id <= 0 || $expected < 1 || $next < 1 || $expected === $next ) {
+	if ( $id <= 0 || $expected < 1 || $next <= $expected ) {
 		return false;
 	}
 
-	$use_db = is_object( $wpdb )
-		&& ! empty( $wpdb->postmeta )
-		&& method_exists( $wpdb, 'prepare' )
-		&& method_exists( $wpdb, 'query' );
-
-	if ( ! $use_db ) {
+	if ( ! wp_mem_meta_cas_test_backend() && ! wp_mem_meta_cas_wpdb_ready() ) {
 		if ( wp_mem_record_get_revision( $id, true ) !== $expected ) {
 			return false;
 		}
 		return false !== update_post_meta( $id, '_wp_mem_record_rev', $next );
 	}
 
-	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic revision compare-and-swap; core update_post_meta() is non-atomic.
-	$updated = $wpdb->query(
-		$wpdb->prepare(
-			"UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE post_id = %d AND meta_key = %s AND meta_value = %s",
-			(string) $next,
-			$id,
-			'_wp_mem_record_rev',
-			(string) $expected
-		)
-	);
-
-	if ( false === $updated ) {
+	$rows = wp_mem_meta_cas_read_rows( $id, '_wp_mem_record_rev' );
+	if ( null === $rows || count( $rows ) > 1 ) {
+		wp_mem_meta_cas_forget_cache( $id );
 		return false;
 	}
 
-	if ( (int) $updated >= 1 ) {
-		if ( function_exists( 'wp_cache_delete' ) ) {
-			wp_cache_delete( $id, 'post_meta' );
+	if ( 1 === count( $rows ) ) {
+		$stored = (string) $rows[0]['meta_value'];
+		if ( $stored === (string) $expected ) {
+			return wp_mem_meta_cas_int( $id, '_wp_mem_record_rev', $expected, $next );
 		}
+		if ( 1 === $expected && ( '' === $stored || '0' === $stored ) ) {
+			return wp_mem_meta_cas_blob( $id, '_wp_mem_record_rev', $stored, (string) $next );
+		}
+		wp_mem_meta_cas_forget_cache( $id );
+		return false;
+	}
+
+	// Missing row implies legacy revision 1; initialize atomically through wp_mem_meta_cas_int( ..., null, $next ).
+	if ( 1 !== $expected ) {
+		wp_mem_meta_cas_forget_cache( $id );
+		return false;
+	}
+
+	if ( wp_mem_meta_cas_int( $id, '_wp_mem_record_rev', null, $next ) ) {
 		return true;
 	}
 
-	// Legacy or migrated records may lack a `_wp_mem_record_rev` row while reporting implicit revision 1.
-	if ( 1 !== $expected || ! method_exists( $wpdb, 'get_var' ) ) {
-		if ( function_exists( 'wp_cache_delete' ) ) {
-			wp_cache_delete( $id, 'post_meta' );
+	// If a concurrent writer materialized a revision-1/empty/zero row before our first-write lock, retry CAS once.
+	$after = wp_mem_meta_cas_read_rows( $id, '_wp_mem_record_rev' );
+	if ( is_array( $after ) && 1 === count( $after ) ) {
+		$stored = (string) $after[0]['meta_value'];
+		if ( '1' === $stored ) {
+			return wp_mem_meta_cas_int( $id, '_wp_mem_record_rev', 1, $next );
 		}
-		return false;
-	}
-
-	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Inspect whether revision row is absent before atomic initialization.
-	$existing = $wpdb->get_var(
-		$wpdb->prepare(
-			"SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s ORDER BY meta_id ASC LIMIT 1",
-			$id,
-			'_wp_mem_record_rev'
-		)
-	);
-	if ( '1' === (string) $existing ) {
-		// Row materialized with revision 1 after our initial UPDATE; retry conditional CAS directly.
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Retry conditional CAS when legacy row appeared at revision 1.
-		$retried = $wpdb->query(
-			$wpdb->prepare(
-				"UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE post_id = %d AND meta_key = %s AND meta_value = %s",
-				(string) $next,
-				$id,
-				'_wp_mem_record_rev',
-				'1'
-			)
-		);
-		if ( function_exists( 'wp_cache_delete' ) ) {
-			wp_cache_delete( $id, 'post_meta' );
-		}
-		return false !== $retried && (int) $retried >= 1;
-	}
-	if ( null !== $existing && '' !== (string) $existing && '0' !== (string) $existing ) {
-		if ( function_exists( 'wp_cache_delete' ) ) {
-			wp_cache_delete( $id, 'post_meta' );
-		}
-		return false;
-	}
-
-	if ( empty( $wpdb->options ) || ! method_exists( $wpdb, 'insert' ) ) {
-		return false;
-	}
-
-	$init_option = 'wp_mem_rev_init_' . $id;
-	$init_token  = '';
-	for ( $init_try = 0; $init_try < 10; $init_try++ ) {
-		$now       = time();
-		$candidate = $now . ':' . bin2hex( random_bytes( 8 ) );
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic UNIQUE(option_name) claim for one-time revision row creation.
-		$claimed = $wpdb->query(
-			$wpdb->prepare(
-				"INSERT IGNORE INTO {$wpdb->options} ( option_name, option_value, autoload ) VALUES ( %s, %s, %s )",
-				$init_option,
-				$candidate,
-				'off'
-			)
-		);
-		if ( function_exists( 'wp_cache_delete' ) ) {
-			wp_cache_delete( $init_option, 'options' );
-			wp_cache_delete( 'notoptions', 'options' );
-		}
-		if ( 1 === (int) $claimed ) {
-			$init_token = $candidate;
-			break;
-		}
-
-		// Reclaim a stale init claim left behind by a crashed worker (> 15s).
-		$held_val = wp_mem_record_read_lock_value( $init_option );
-		if ( '' !== $held_val ) {
-			$parts   = explode( ':', $held_val, 2 );
-			$held_ts = (int) ( $parts[0] ?? 0 );
-			if ( $held_ts > 0 && $held_ts < $now - 15 ) {
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Conditional reclaim of expired legacy revision init claim.
-				$reclaimed = $wpdb->query(
-					$wpdb->prepare(
-						"UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s",
-						$candidate,
-						$init_option,
-						$held_val
-					)
-				);
-				if ( function_exists( 'wp_cache_delete' ) ) {
-					wp_cache_delete( $init_option, 'options' );
-					wp_cache_delete( 'notoptions', 'options' );
-				}
-				if ( 1 === (int) $reclaimed ) {
-					$init_token = $candidate;
-					break;
-				}
-			}
-		}
-
-		// Check if the winning initializer already inserted the revision row.
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Check whether winning initializer finished creating revision row.
-		$observed = $wpdb->get_var(
-			$wpdb->prepare(
-				"SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s ORDER BY meta_id ASC LIMIT 1",
-				$id,
-				'_wp_mem_record_rev'
-			)
-		);
-		if ( '1' === (string) $observed ) {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Retry conditional CAS once revision 1 row is visible.
-			$retried = $wpdb->query(
-				$wpdb->prepare(
-					"UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE post_id = %d AND meta_key = %s AND meta_value = %s",
-					(string) $next,
-					$id,
-					'_wp_mem_record_rev',
-					'1'
-				)
-			);
-			if ( function_exists( 'wp_cache_delete' ) ) {
-				wp_cache_delete( $id, 'post_meta' );
-			}
-			return false !== $retried && (int) $retried >= 1;
-		}
-		if ( null !== $observed && '' !== (string) $observed && '0' !== (string) $observed ) {
-			if ( function_exists( 'wp_cache_delete' ) ) {
-				wp_cache_delete( $id, 'post_meta' );
-			}
-			return false;
-		}
-
-		if ( $init_try + 1 < 10 ) {
-			usleep( 10000 );
+		if ( '' === $stored || '0' === $stored ) {
+			return wp_mem_meta_cas_blob( $id, '_wp_mem_record_rev', $stored, (string) $next );
 		}
 	}
 
-	if ( '' === $init_token ) {
-		if ( function_exists( 'wp_cache_delete' ) ) {
-			wp_cache_delete( $id, 'post_meta' );
-		}
-		return false;
-	}
-
-	$ok = false;
-	try {
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Re-check revision row under atomic init claim.
-		$recheck = $wpdb->get_var(
-			$wpdb->prepare(
-				"SELECT meta_value FROM {$wpdb->postmeta} WHERE post_id = %d AND meta_key = %s ORDER BY meta_id ASC LIMIT 1",
-				$id,
-				'_wp_mem_record_rev'
-			)
-		);
-		if ( null === $recheck ) {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- Single serialized insert of initial revision row.
-			$inserted = $wpdb->insert(
-				$wpdb->postmeta,
-				array(
-					'post_id'    => $id,
-					'meta_key'   => '_wp_mem_record_rev',
-					'meta_value' => (string) $next,
-				),
-				array( '%d', '%s', '%s' )
-			);
-			$ok = ( 1 === (int) $inserted );
-		} elseif ( '' === (string) $recheck || '0' === (string) $recheck || '1' === (string) $recheck ) {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Promote empty/zero/1 revision meta to target revision.
-			$reupdated = $wpdb->query(
-				$wpdb->prepare(
-					"UPDATE {$wpdb->postmeta} SET meta_value = %s WHERE post_id = %d AND meta_key = %s AND meta_value = %s",
-					(string) $next,
-					$id,
-					'_wp_mem_record_rev',
-					(string) $recheck
-				)
-			);
-			$ok = ( false !== $reupdated && (int) $reupdated >= 1 );
-		}
-	} finally {
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Conditional release of owned revision initialization claim.
-		$wpdb->query(
-			$wpdb->prepare(
-				"DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s",
-				$init_option,
-				$init_token
-			)
-		);
-		if ( function_exists( 'wp_cache_delete' ) ) {
-			wp_cache_delete( $init_option, 'options' );
-			wp_cache_delete( 'notoptions', 'options' );
-			wp_cache_delete( $id, 'post_meta' );
-		}
-	}
-
-	return $ok;
-}
-
-/**
- * Track per-record locks currently held by this PHP process so same-process
- * hook re-entrancy never spins waiting for itself to release a lock.
- *
- * @param int       $record_id Record post ID.
- * @param bool|null $held      True to mark held, false to unmark, null to query.
- * @return bool
- */
-function wp_mem_record_lock_held_locally( $record_id, $held = null ) {
-	static $local = array();
-
-	$id = (int) $record_id;
-	if ( $id <= 0 ) {
-		return false;
-	}
-	if ( true === $held ) {
-		$local[ $id ] = ( $local[ $id ] ?? 0 ) + 1;
-		return true;
-	}
-	if ( false === $held ) {
-		if ( ! empty( $local[ $id ] ) ) {
-			--$local[ $id ];
-			if ( $local[ $id ] <= 0 ) {
-				unset( $local[ $id ] );
-			}
-		}
-		return ! empty( $local[ $id ] );
-	}
-
-	return ! empty( $local[ $id ] );
-}
-
-/**
- * Read a record write lock value directly from wp_options without stale cache.
- *
- * @param string $option_name Lock option name.
- * @return string
- */
-function wp_mem_record_read_lock_value( $option_name ) {
-	global $wpdb;
-
-	if ( is_object( $wpdb ) && ! empty( $wpdb->options ) && method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'get_var' ) ) {
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Fresh lock inspection for atomic record write serialization.
-		$raw = $wpdb->get_var(
-			$wpdb->prepare(
-				"SELECT option_value FROM {$wpdb->options} WHERE option_name = %s LIMIT 1",
-				$option_name
-			)
-		);
-		return is_string( $raw ) ? $raw : '';
-	}
-
-	return function_exists( 'get_option' ) ? (string) get_option( $option_name, '' ) : '';
-}
-
-/**
- * Acquire a short-lived per-record write lock backed by wp_options UNIQUE(option_name).
- *
- * Keeps a single record's revision CAS and post/meta write (or conditional rollback)
- * atomic with respect to concurrent REST/MCP writers in both MySQL and SQLite.
- * Only one record lock is ever held at a time to avoid cross-record deadlocks.
- *
- * @param int $record_id Record post ID.
- * @param int $ttl       Lease duration in seconds before a crashed writer's lock may be reclaimed.
- * @return string|false Opaque lock token on success, or false if unavailable.
- */
-function wp_mem_record_acquire_lock( $record_id, $ttl = 15 ) {
-	global $wpdb;
-
-	$id = (int) $record_id;
-	if ( $id <= 0 ) {
-		return false;
-	}
-
-	$use_db = is_object( $wpdb )
-		&& ! empty( $wpdb->options )
-		&& method_exists( $wpdb, 'prepare' )
-		&& method_exists( $wpdb, 'query' );
-
-	if ( ! $use_db ) {
-		wp_mem_record_lock_held_locally( $id, true );
-		return 'local:' . $id;
-	}
-
-	$option_name = 'wp_mem_rec_lock_' . $id;
-	$max_tries   = wp_mem_record_lock_held_locally( $id ) ? 1 : 20;
-
-	for ( $attempt = 0; $attempt < $max_tries; $attempt++ ) {
-		$now   = time();
-		$token = $now . ':' . bin2hex( random_bytes( 8 ) );
-
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic UNIQUE(option_name) record write lock.
-		$inserted = $wpdb->query(
-			$wpdb->prepare(
-				"INSERT IGNORE INTO {$wpdb->options} ( option_name, option_value, autoload ) VALUES ( %s, %s, %s )",
-				$option_name,
-				$token,
-				'off'
-			)
-		);
-		if ( function_exists( 'wp_cache_delete' ) ) {
-			wp_cache_delete( $option_name, 'options' );
-			wp_cache_delete( 'notoptions', 'options' );
-		}
-		if ( 1 === (int) $inserted ) {
-			wp_mem_record_lock_held_locally( $id, true );
-			return $token;
-		}
-
-		// Reclaim an expired lock from a crashed worker via conditional UPDATE.
-		$existing = wp_mem_record_read_lock_value( $option_name );
-		if ( '' !== $existing ) {
-			$parts    = explode( ':', $existing, 2 );
-			$lock_ts  = (int) ( $parts[0] ?? 0 );
-			if ( $lock_ts > 0 && $lock_ts < $now - max( 1, (int) $ttl ) ) {
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Conditional reclaim of expired record write lock.
-				$reclaimed = $wpdb->query(
-					$wpdb->prepare(
-						"UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s",
-						$token,
-						$option_name,
-						$existing
-					)
-				);
-				if ( function_exists( 'wp_cache_delete' ) ) {
-					wp_cache_delete( $option_name, 'options' );
-					wp_cache_delete( 'notoptions', 'options' );
-				}
-				if ( 1 === (int) $reclaimed ) {
-					wp_mem_record_lock_held_locally( $id, true );
-					return $token;
-				}
-			}
-		}
-
-		if ( $attempt + 1 < $max_tries ) {
-			usleep( 10000 );
-		}
-	}
-
+	wp_mem_meta_cas_forget_cache( $id );
 	return false;
-}
-
-/**
- * Release a per-record write lock only if this caller still owns the token.
- *
- * @param int    $record_id Record post ID.
- * @param string $token     Token returned by wp_mem_record_acquire_lock().
- * @return void
- */
-function wp_mem_record_release_lock( $record_id, $token ) {
-	global $wpdb;
-
-	$id = (int) $record_id;
-	if ( $id <= 0 || ! is_string( $token ) || '' === $token ) {
-		return;
-	}
-
-	wp_mem_record_lock_held_locally( $id, false );
-
-	if ( str_starts_with( $token, 'local:' ) ) {
-		return;
-	}
-
-	$option_name = 'wp_mem_rec_lock_' . $id;
-	if ( is_object( $wpdb ) && ! empty( $wpdb->options ) && method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'query' ) ) {
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Conditional delete of owned record write lock.
-		$wpdb->query(
-			$wpdb->prepare(
-				"DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s",
-				$option_name,
-				$token
-			)
-		);
-		if ( function_exists( 'wp_cache_delete' ) ) {
-			wp_cache_delete( $option_name, 'options' );
-			wp_cache_delete( 'notoptions', 'options' );
-		}
-	}
 }
 
 /**
