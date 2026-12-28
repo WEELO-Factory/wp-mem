@@ -316,8 +316,9 @@ wp_mem_meta_cas_set_test_backend([
         return array_values(array_filter($backendRows, fn($row) => (int) $row['post_id'] === (int) $post_id && $row['meta_key'] === $meta_key));
     },
     'insert' => function ($post_id, $meta_key, $value) use (&$backendRows) {
-        $backendRows[] = ['meta_id' => count($backendRows) + 1, 'post_id' => (int) $post_id, 'meta_key' => $meta_key, 'meta_value' => $value];
-        return true;
+        $meta_id = count($backendRows) + 1;
+        $backendRows[] = ['meta_id' => $meta_id, 'post_id' => (int) $post_id, 'meta_key' => $meta_key, 'meta_value' => $value];
+        return $meta_id;
     },
     'delete' => function ($post_id, $meta_key, $meta_id) use (&$backendRows) {
         $backendRows = array_values(array_filter($backendRows, fn($row) => (int) $row['meta_id'] !== (int) $meta_id));
@@ -326,6 +327,29 @@ wp_mem_meta_cas_set_test_backend([
     'cas' => function () { return false; },
 ]);
 $backendInit = wp_mem_meta_cas_blob(13, '_backend', null, 'stored');
+
+$unknownRows = [];
+$unknownReads = 0;
+wp_mem_meta_cas_set_test_backend([
+    'read' => function () use (&$unknownRows, &$unknownReads) {
+        $unknownReads++;
+        return $unknownReads < 3 ? [] : $unknownRows;
+    },
+    'insert' => function () use (&$unknownRows) {
+        $unknownRows = [
+            ['meta_id' => 4, 'post_id' => 14, 'meta_key' => '_unknown', 'meta_value' => 'kept'],
+            ['meta_id' => 5, 'post_id' => 14, 'meta_key' => '_unknown', 'meta_value' => 'mine'],
+        ];
+        return true;
+    },
+    'delete' => function ($post_id, $meta_key, $meta_id) use (&$unknownRows) {
+        $unknownRows = array_values(array_filter($unknownRows, fn($row) => (int) $row['meta_id'] !== (int) $meta_id));
+        return true;
+    },
+]);
+$unknownInit = wp_mem_meta_cas_blob(14, '_unknown', null, 'mine');
+$unknownKept = $unknownRows[0]['meta_value'] ?? null;
+$unknownCount = count($unknownRows);
 wp_mem_meta_cas_set_test_backend(null);
 
 echo json_encode([
@@ -356,6 +380,9 @@ echo json_encode([
     'winValue' => $winRows[0]['meta_value'] ?? null,
     'backendInit' => $backendInit === true,
     'backendValue' => $backendRows[0]['meta_value'] ?? null,
+    'unknownRejected' => $unknownInit === false,
+    'unknownKept' => $unknownKept === 'kept',
+    'unknownCount' => $unknownCount,
 ]);
 `);
 
@@ -387,5 +414,8 @@ echo json_encode([
         winValue: 'first',
         backendInit: true,
         backendValue: 'stored',
+        unknownRejected: true,
+        unknownKept: true,
+        unknownCount: 2,
     });
 });

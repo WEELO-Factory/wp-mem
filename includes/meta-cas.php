@@ -154,16 +154,20 @@ function wp_mem_meta_cas_read_rows( $post_id, $meta_key ) {
  * @param int    $post_id  Post ID.
  * @param string $meta_key Meta key.
  * @param string $value    Raw meta value.
- * @return bool
+ * @return int Inserted meta ID, 1 when the insert succeeded without an ID, or 0 on failure.
  */
 function wp_mem_meta_cas_insert_row( $post_id, $meta_key, $value ) {
 	$backend = wp_mem_meta_cas_test_backend();
 	if ( is_array( $backend ) && isset( $backend['insert'] ) && is_callable( $backend['insert'] ) ) {
-		return (bool) call_user_func( $backend['insert'], (int) $post_id, (string) $meta_key, (string) $value );
+		$result = call_user_func( $backend['insert'], (int) $post_id, (string) $meta_key, (string) $value );
+		if ( is_int( $result ) && $result > 0 ) {
+			return $result;
+		}
+		return $result ? 1 : 0;
 	}
 
 	if ( ! wp_mem_meta_cas_wpdb_ready() ) {
-		return false;
+		return 0;
 	}
 
 	global $wpdb;
@@ -178,7 +182,11 @@ function wp_mem_meta_cas_insert_row( $post_id, $meta_key, $value ) {
 	);
 	wp_mem_meta_cas_forget_cache( $post_id );
 
-	return 1 === (int) $inserted;
+	if ( 1 !== (int) $inserted ) {
+		return 0;
+	}
+
+	return isset( $wpdb->insert_id ) ? (int) $wpdb->insert_id : 0;
 }
 
 /**
@@ -385,24 +393,16 @@ function wp_mem_meta_cas_blob( $post_id, $meta_key, $expected, $next ) {
 		if ( ! wp_mem_lock_owns( $handle ) ) {
 			return false;
 		}
-		if ( ! wp_mem_meta_cas_insert_row( $post_id, $meta_key, $next ) ) {
+		$meta_id = wp_mem_meta_cas_insert_row( $post_id, $meta_key, $next );
+		if ( $meta_id <= 0 ) {
 			return false;
 		}
-
-		$backend = wp_mem_meta_cas_test_backend();
-		$meta_id = 0;
-		if ( ! ( is_array( $backend ) && isset( $backend['insert'] ) && is_callable( $backend['insert'] ) ) ) {
-			global $wpdb;
-			$meta_id = ( is_object( $wpdb ) && isset( $wpdb->insert_id ) ) ? (int) $wpdb->insert_id : 0;
-		}
-		if ( $meta_id <= 0 ) {
+		if ( 1 === $meta_id ) {
 			$written = wp_mem_meta_cas_read_rows( $post_id, $meta_key );
-			if ( ! is_array( $written ) || empty( $written ) ) {
+			if ( ! is_array( $written ) || 1 !== count( $written ) ) {
 				return false;
 			}
-			foreach ( $written as $row ) {
-				$meta_id = max( $meta_id, (int) $row['meta_id'] );
-			}
+			$meta_id = (int) $written[0]['meta_id'];
 		}
 
 		return wp_mem_meta_cas_confirm_first_write( $post_id, $meta_key, $next, $meta_id );
