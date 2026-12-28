@@ -336,7 +336,7 @@ mcp_assert( ! in_array( $wiki_hidden_leaf, $wiki_item_ids, true ) && ! in_array(
 mcp_assert( empty( array_intersect( $private_page_ids, array_keys( $wiki_stats->post_ids ) ) ), '#561 wiki index SQL never fetches unshared private/draft pages' );
 mcp_assert( empty( array_intersect( $unrelated_public_ids, array_keys( $wiki_stats->post_ids ) ) ), '#561 wiki index BFS never scans unrelated top-level public pages outside the handbook' );
 
-// Verify directly shared wiki leaves are not starved even when a tight cap limits the handbook walk.
+// Verify directly shared wiki leaves and ordinary handbook pages do not starve each other under tight caps.
 $tight_wiki_batch = static fn() => 2;
 $tight_wiki_max   = static fn() => 2;
 add_filter( 'wp_mem_workspace_posts_batch_size', $tight_wiki_batch, 99 );
@@ -344,6 +344,7 @@ add_filter( 'wp_mem_workspace_posts_max_batches', $tight_wiki_max, 99 );
 try {
 	$tight_wiki     = mcp_call( 'get-wiki-index', array( 'rootPageId' => $wiki_home_id ) );
 	$tight_wiki_ids = array_map( static fn( $item ) => (int) $item['id'], $tight_wiki['items'] ?? array() );
+	mcp_assert( in_array( $wiki_public_child, $tight_wiki_ids, true ), '#561 tightly capped wiki home keeps ordinary readable handbook child even with unrelated shared pages' );
 	mcp_assert( in_array( $wiki_shared_leaf, $tight_wiki_ids, true ), '#561 tightly capped wiki home still keeps directly shared leaf under private folder' );
 } finally {
 	remove_filter( 'wp_mem_workspace_posts_batch_size', $tight_wiki_batch, 99 );

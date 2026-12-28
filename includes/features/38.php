@@ -1681,16 +1681,17 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				$batch_size  = (int) apply_filters( 'wp_mem_workspace_posts_batch_size', $batch_size, array( 'post_type' => 'page' ), array( 'user_id' => $user_id ) );
 				$max_batches = (int) apply_filters( 'wp_mem_workspace_posts_max_batches', $max_batches, array( 'post_type' => 'page' ), array( 'user_id' => $user_id ) );
 			}
-			$remaining       = max( 1, min( 500, $batch_size ) ) * max( 1, $max_batches );
+			$total_budget    = max( 1, min( 500, $batch_size ) ) * max( 1, $max_batches );
+			$remaining       = $total_budget;
 			$collected       = array();
 			$visited_parents = array( $root_id => true );
 
-			$expand_frontier = static function ( array $start_frontier ) use ( $root_id, $user_id, &$remaining, &$collected, &$visited_parents ) {
+			$expand_frontier = static function ( array $start_frontier, int &$budget ) use ( $root_id, $user_id, &$collected, &$visited_parents ) {
 				$frontier = $start_frontier;
-				while ( ! empty( $frontier ) && $remaining > 0 ) {
+				while ( ! empty( $frontier ) && $budget > 0 ) {
 					$next_frontier = array();
 					foreach ( array_chunk( $frontier, 100 ) as $parent_chunk ) {
-						if ( $remaining <= 0 ) {
+						if ( $budget <= 0 ) {
 							break;
 						}
 						$batch = wp_mem_workspace_posts(
@@ -1708,7 +1709,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 							),
 							array(
 								'user_id'  => $user_id,
-								'max_rows' => $remaining,
+								'max_rows' => $budget,
 							)
 						);
 						foreach ( $batch as $candidate ) {
@@ -1723,13 +1724,13 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 								continue;
 							}
 							$collected[ $cid ] = $candidate;
-							--$remaining;
+							--$budget;
 
 							if ( self::can_read_page( $candidate, $user_id ) && ! self::is_wiki_home( $candidate ) && ! isset( $visited_parents[ $cid ] ) ) {
 								$visited_parents[ $cid ] = true;
 								$next_frontier[]         = $cid;
 							}
-							if ( $remaining <= 0 ) {
+							if ( $budget <= 0 ) {
 								break;
 							}
 						}
@@ -1738,19 +1739,24 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				}
 			};
 
-			// In Home view, inspect directly shared pages before the main subtree walk so a
-			// large handbook cannot starve directly shared leaves nested under private folders.
-			$initial_frontier = array( $root_id );
-			if ( ! $inventory && $user_id > 0 && $remaining > 0 && function_exists( 'wp_mem_workspace_user_shared_ids' ) ) {
-				$posts_table = $GLOBALS['wpdb']->posts;
-				$shared_ids  = array_values(
+			// Walk readable descendants from the wiki root using the handbook subtree budget.
+			$expand_frontier( array( $root_id ), $remaining );
+
+			// Home view also inspects directly shared pages under its own bounded budget so
+			// neither a large handbook nor unrelated/stale shared grants can starve the other.
+			if ( ! $inventory && $user_id > 0 && function_exists( 'wp_mem_workspace_user_shared_ids' ) ) {
+				$posts_table      = $GLOBALS['wpdb']->posts;
+				$shared_remaining = $total_budget;
+				$shared_frontier  = array();
+				$shared_ids       = array_values(
 					array_diff(
 						wp_mem_workspace_user_shared_ids( $user_id ),
+						array_keys( $collected ),
 						array( $root_id )
 					)
 				);
 				foreach ( array_chunk( $shared_ids, 100 ) as $id_chunk ) {
-					if ( $remaining <= 0 ) {
+					if ( $shared_remaining <= 0 ) {
 						break;
 					}
 					$shared_batch = wp_mem_workspace_posts(
@@ -1769,13 +1775,14 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 						array(
 							'scope_for_user' => false,
 							'extra_where'    => " AND {$posts_table}.post_parent > 0",
-							'max_rows'       => $remaining,
+							'max_rows'       => $shared_remaining,
 						)
 					);
 					foreach ( $shared_batch as $candidate ) {
 						if ( ! $candidate instanceof WP_Post ) {
 							continue;
 						}
+						--$shared_remaining;
 						$cid = (int) $candidate->ID;
 						if ( $cid === $root_id || isset( $collected[ $cid ] ) ) {
 							continue;
@@ -1783,25 +1790,26 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 						if ( function_exists( 'wp_mem_tree_is_record' ) && wp_mem_tree_is_record( $cid ) ) {
 							continue;
 						}
-						$collected[ $cid ] = $candidate;
-						--$remaining;
-						if ( self::can_read_page( $candidate, $user_id )
-							&& ! self::is_wiki_home( $candidate )
-							&& ! isset( $visited_parents[ $cid ] )
-							&& self::get_owning_wiki_home_id( $cid ) === $root_id
-						) {
-							$visited_parents[ $cid ] = true;
-							$initial_frontier[]      = $cid;
+						if ( ! self::can_read_page( $candidate, $user_id ) || self::get_owning_wiki_home_id( $cid ) !== $root_id ) {
+							if ( $shared_remaining <= 0 ) {
+								break;
+							}
+							continue;
 						}
-						if ( $remaining <= 0 ) {
+						$collected[ $cid ] = $candidate;
+						if ( ! self::is_wiki_home( $candidate ) && ! isset( $visited_parents[ $cid ] ) ) {
+							$visited_parents[ $cid ] = true;
+							$shared_frontier[]       = $cid;
+						}
+						if ( $shared_remaining <= 0 ) {
 							break;
 						}
 					}
 				}
+				if ( ! empty( $shared_frontier ) && $shared_remaining > 0 ) {
+					$expand_frontier( $shared_frontier, $shared_remaining );
+				}
 			}
-
-			// Walk readable descendants from the wiki root and any directly shared entry points.
-			$expand_frontier( $initial_frontier );
 
 			// Home view may also link public/internal pages nested beneath an unreadable folder
 			// (along with any readable descendants below those pages).
@@ -1855,7 +1863,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 						}
 					}
 					if ( ! empty( $cross_frontier ) && $remaining > 0 ) {
-						$expand_frontier( $cross_frontier );
+						$expand_frontier( $cross_frontier, $remaining );
 					}
 				}
 			}
