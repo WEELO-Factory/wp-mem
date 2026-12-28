@@ -1643,6 +1643,33 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		}
 
 		/**
+		 * Check whether a page's ancestor chain reaches $root_id without crossing a nested wiki home.
+		 *
+		 * Matches build_index() ancestry rules for both wiki homes and arbitrary readable roots.
+		 *
+		 * @param WP_Post $page    Candidate page post.
+		 * @param int     $root_id Requested index root page ID.
+		 * @return bool
+		 */
+		private static function page_reaches_index_root( WP_Post $page, $root_id ) {
+			$root_id = absint( $root_id );
+			$cursor  = (int) $page->post_parent;
+			$visited = array( (int) $page->ID => true );
+			while ( $cursor > 0 && ! isset( $visited[ $cursor ] ) ) {
+				$visited[ $cursor ] = true;
+				if ( $cursor === $root_id ) {
+					return true;
+				}
+				$ancestor = get_post( $cursor );
+				if ( ! $ancestor instanceof WP_Post || ! self::is_eligible_page( $ancestor ) || self::is_wiki_home( $ancestor ) ) {
+					return false;
+				}
+				$cursor = (int) $ancestor->post_parent;
+			}
+			return false;
+		}
+
+		/**
 		 * Collect bounded candidate member pages for a wiki index (#561).
 		 *
 		 * Walks top-down from $root_id using visibility-narrowed post_parent__in batches so
@@ -1790,7 +1817,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 						if ( function_exists( 'wp_mem_tree_is_record' ) && wp_mem_tree_is_record( $cid ) ) {
 							continue;
 						}
-						if ( ! self::can_read_page( $candidate, $user_id ) || self::get_owning_wiki_home_id( $cid ) !== $root_id ) {
+						if ( ! self::can_read_page( $candidate, $user_id ) || ! self::page_reaches_index_root( $candidate, $root_id ) ) {
 							if ( $shared_remaining <= 0 ) {
 								break;
 							}
@@ -1853,7 +1880,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 						if ( self::can_read_page( $candidate, $user_id )
 							&& ! self::is_wiki_home( $candidate )
 							&& ! isset( $visited_parents[ $cid ] )
-							&& self::get_owning_wiki_home_id( $cid ) === $root_id
+							&& self::page_reaches_index_root( $candidate, $root_id )
 						) {
 							$visited_parents[ $cid ] = true;
 							$cross_frontier[]        = $cid;

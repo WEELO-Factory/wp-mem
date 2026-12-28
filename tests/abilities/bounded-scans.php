@@ -172,6 +172,39 @@ $wiki_hidden_leaf = (int) mcp_call(
 	)
 )['id'];
 
+// Seed a non-home root with a directly shared page beneath a private folder to verify arbitrary rootPageId scoping.
+$non_home_root = (int) mcp_call(
+	'create-document',
+	array(
+		'title'      => 'Non-Home 561 Root',
+		'content'    => '<!-- wp:paragraph --><p>Ordinary parent page.</p><!-- /wp:paragraph -->',
+		'status'     => 'publish',
+		'visibility' => 'public',
+	)
+)['id'];
+$non_home_private = (int) mcp_call(
+	'create-document',
+	array(
+		'title'      => 'Non-Home 561 Private Folder',
+		'parentId'   => $non_home_root,
+		'content'    => '<!-- wp:paragraph --><p>Private intermediate.</p><!-- /wp:paragraph -->',
+		'status'     => 'publish',
+		'visibility' => 'private',
+	)
+)['id'];
+$non_home_shared = (int) mcp_call(
+	'create-document',
+	array(
+		'title'      => 'Non-Home 561 Shared Guide',
+		'parentId'   => $non_home_private,
+		'content'    => '<!-- wp:paragraph --><p>Shared under non-home root.</p><!-- /wp:paragraph -->',
+		'status'     => 'publish',
+		'visibility' => 'private',
+	)
+)['id'];
+mcp_call( 'set-wiki-page-section', array( 'pageId' => $non_home_shared, 'section' => 'guides' ) );
+mcp_call( 'grant-page-access', array( 'pageId' => $non_home_shared, 'userId' => 3, 'level' => 'view' ) );
+
 // Seed an UNSHARED private database full of workspace (publish) records to verify they are excluded in SQL.
 $unshared_db_id = (int) mcp_call( 'create-database', array( 'title' => 'Unshared 561 Vault DB', 'visibility' => 'private' ) )['database']['id'];
 $unshared_rec_ids = array();
@@ -335,6 +368,11 @@ mcp_assert( in_array( $wiki_nested_public_grandchild, $wiki_item_ids, true ), '#
 mcp_assert( ! in_array( $wiki_hidden_leaf, $wiki_item_ids, true ) && ! in_array( $wiki_private_folder, $wiki_item_ids, true ), '#561 wiki index excludes private folder and unshared leaf' );
 mcp_assert( empty( array_intersect( $private_page_ids, array_keys( $wiki_stats->post_ids ) ) ), '#561 wiki index SQL never fetches unshared private/draft pages' );
 mcp_assert( empty( array_intersect( $unrelated_public_ids, array_keys( $wiki_stats->post_ids ) ) ), '#561 wiki index BFS never scans unrelated top-level public pages outside the handbook' );
+
+// Verify non-home rootPageId also keeps directly shared pages under private folders.
+$non_home_index     = mcp_call( 'get-wiki-index', array( 'rootPageId' => $non_home_root ) );
+$non_home_index_ids = array_map( static fn( $item ) => (int) $item['id'], $non_home_index['items'] ?? array() );
+mcp_assert( in_array( $non_home_shared, $non_home_index_ids, true ), '#561 non-home rootPageId keeps directly shared descendant beneath private folder' );
 
 // Verify directly shared wiki leaves and ordinary handbook pages do not starve each other under tight caps.
 $tight_wiki_batch = static fn() => 2;
