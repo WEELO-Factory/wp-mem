@@ -1,34 +1,12 @@
+import { isSafeUrl } from '../shared/url.mjs';
+
+export { isSafeUrl };
+
 const MARKDOWN_EXTENSIONS = new Set(['.md', '.markdown']);
 const PLAIN_TEXT_EXTENSIONS = new Set(['.txt', '.text']);
 
 const MARKDOWN_MIMES = new Set(['text/markdown', 'text/x-markdown']);
 const PLAIN_TEXT_MIMES = new Set(['text/plain']);
-
-const SAFE_URL_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
-const EXPLICIT_SCHEME_RE = /^([a-z][a-z0-9+.-]*):/i;
-
-/**
- * Validate whether a URL is safe to emit as a link target in documents/HTML.
- * Permits http:, https:, mailto:, and relative/hash paths; blocks javascript:, vbscript:, data:, etc.
- */
-export function isSafeUrl(href) {
-    if (typeof href !== 'string') {
-        return false;
-    }
-    const trimmed = href.trim();
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: reject ASCII controls in URL targets
-    if (trimmed.length === 0 || /[\u0000-\u001F\u007F]/.test(trimmed)) {
-        return false;
-    }
-    if (trimmed.startsWith('//')) {
-        return false;
-    }
-    const schemeMatch = EXPLICIT_SCHEME_RE.exec(trimmed);
-    if (!schemeMatch) {
-        return true;
-    }
-    return SAFE_URL_PROTOCOLS.has(`${schemeMatch[1].toLowerCase()}:`);
-}
 
 function getBaseName(fileName) {
     const normalized = fileName.replace(/\\/g, '/');
