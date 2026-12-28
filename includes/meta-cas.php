@@ -154,7 +154,7 @@ function wp_mem_meta_cas_read_rows( $post_id, $meta_key ) {
  * @param int    $post_id  Post ID.
  * @param string $meta_key Meta key.
  * @param string $value    Raw meta value.
- * @return int Inserted meta ID, 1 when the insert succeeded without an ID, or 0 on failure.
+ * @return int Inserted meta ID, -1 when the insert succeeded without an ID, or 0 on failure.
  */
 function wp_mem_meta_cas_insert_row( $post_id, $meta_key, $value ) {
 	$backend = wp_mem_meta_cas_test_backend();
@@ -163,7 +163,7 @@ function wp_mem_meta_cas_insert_row( $post_id, $meta_key, $value ) {
 		if ( is_int( $result ) && $result > 0 ) {
 			return $result;
 		}
-		return $result ? 1 : 0;
+		return $result ? -1 : 0;
 	}
 
 	if ( ! wp_mem_meta_cas_wpdb_ready() ) {
@@ -186,7 +186,7 @@ function wp_mem_meta_cas_insert_row( $post_id, $meta_key, $value ) {
 		return 0;
 	}
 
-	return isset( $wpdb->insert_id ) ? (int) $wpdb->insert_id : 0;
+	return isset( $wpdb->insert_id ) && (int) $wpdb->insert_id > 0 ? (int) $wpdb->insert_id : -1;
 }
 
 /**
@@ -394,10 +394,10 @@ function wp_mem_meta_cas_blob( $post_id, $meta_key, $expected, $next ) {
 			return false;
 		}
 		$meta_id = wp_mem_meta_cas_insert_row( $post_id, $meta_key, $next );
-		if ( $meta_id <= 0 ) {
+		if ( 0 === $meta_id ) {
 			return false;
 		}
-		if ( 1 === $meta_id ) {
+		if ( $meta_id < 0 ) {
 			$written = wp_mem_meta_cas_read_rows( $post_id, $meta_key );
 			if ( ! is_array( $written ) || 1 !== count( $written ) ) {
 				return false;

@@ -350,6 +350,29 @@ wp_mem_meta_cas_set_test_backend([
 $unknownInit = wp_mem_meta_cas_blob(14, '_unknown', null, 'mine');
 $unknownKept = $unknownRows[0]['meta_value'] ?? null;
 $unknownCount = count($unknownRows);
+
+$firstIdRows = [];
+$firstIdReads = 0;
+wp_mem_meta_cas_set_test_backend([
+    'read' => function () use (&$firstIdRows, &$firstIdReads) {
+        $firstIdReads++;
+        return $firstIdReads < 3 ? [] : $firstIdRows;
+    },
+    'insert' => function () use (&$firstIdRows) {
+        $firstIdRows = [
+            ['meta_id' => 1, 'post_id' => 15, 'meta_key' => '_first', 'meta_value' => 'kept'],
+            ['meta_id' => 2, 'post_id' => 15, 'meta_key' => '_first', 'meta_value' => 'late'],
+        ];
+        return 1;
+    },
+    'delete' => function ($post_id, $meta_key, $meta_id) use (&$firstIdRows) {
+        $firstIdRows = array_values(array_filter($firstIdRows, fn($row) => (int) $row['meta_id'] !== (int) $meta_id));
+        return true;
+    },
+]);
+$firstIdInit = wp_mem_meta_cas_blob(15, '_first', null, 'kept');
+$firstIdCount = count($firstIdRows);
+$firstIdValue = $firstIdRows[0]['meta_value'] ?? null;
 wp_mem_meta_cas_set_test_backend(null);
 
 echo json_encode([
@@ -383,6 +406,9 @@ echo json_encode([
     'unknownRejected' => $unknownInit === false,
     'unknownKept' => $unknownKept === 'kept',
     'unknownCount' => $unknownCount,
+    'firstIdAccepted' => $firstIdInit === true,
+    'firstIdCount' => $firstIdCount,
+    'firstIdValue' => $firstIdValue,
 ]);
 `);
 
@@ -417,5 +443,8 @@ echo json_encode([
         unknownRejected: true,
         unknownKept: true,
         unknownCount: 2,
+        firstIdAccepted: true,
+        firstIdCount: 1,
+        firstIdValue: 'kept',
     });
 });
