@@ -276,6 +276,137 @@ if ( ! function_exists( 'wp_mem_mentions_safe_user_handle' ) ) {
 	}
 }
 
+if ( ! function_exists( 'wp_mem_mentions_normalize_scope' ) ) {
+	/**
+	 * Normalize a mention suggestion scope to body, comment, or note.
+	 *
+	 * @param mixed  $scope   Raw scope string.
+	 * @param string $default Fallback scope.
+	 * @return string
+	 */
+	function wp_mem_mentions_normalize_scope( $scope, $default = 'body' ) {
+		$clean = function_exists( 'sanitize_key' )
+			? sanitize_key( (string) $scope )
+			: strtolower( preg_replace( '/[^a-z0-9_-]/i', '', (string) $scope ) );
+		if ( in_array( $clean, array( 'body', 'comment', 'note' ), true ) ) {
+			return $clean;
+		}
+		return in_array( $default, array( 'body', 'comment', 'note' ), true ) ? $default : 'body';
+	}
+}
+
+if ( ! function_exists( 'wp_mem_mentions_required_caller_level' ) ) {
+	/**
+	 * Return the document access level required for a caller to request mention suggestions.
+	 *
+	 * View-only readers cannot author comments, notes, or page body mentions (#554).
+	 *
+	 * @param string $scope Normalized scope ('body'|'comment'|'note').
+	 * @return string 'comment'|'edit'
+	 */
+	function wp_mem_mentions_required_caller_level( $scope ) {
+		$scope = wp_mem_mentions_normalize_scope( $scope, 'body' );
+		return 'comment' === $scope ? 'comment' : 'edit';
+	}
+}
+
+if ( ! function_exists( 'wp_mem_mentions_required_candidate_level' ) ) {
+	/**
+	 * Return the document access level a mentioned user must hold for a given scope.
+	 *
+	 * @param string $scope Normalized scope ('body'|'comment'|'note').
+	 * @return string 'read'|'edit'
+	 */
+	function wp_mem_mentions_required_candidate_level( $scope ) {
+		$scope = wp_mem_mentions_normalize_scope( $scope, 'body' );
+		return 'note' === $scope ? 'edit' : 'read';
+	}
+}
+
+if ( ! function_exists( 'wp_mem_mentions_can_suggest' ) ) {
+	/**
+	 * Shared caller authorization check for mention suggestion endpoints and MCP ability (#554).
+	 *
+	 * - Page-scoped requests require a valid workspace document (never databases) and
+	 *   authorship permission for the scope (`comment` for comments; `edit` for body/notes).
+	 * - Global requests (page_id <= 0) require `edit_posts` and are always denied to scoped guests.
+	 *
+	 * @param int    $page_id Target document ID (0 for global block-editor mode).
+	 * @param string $scope   Suggestion scope ('body'|'comment'|'note').
+	 * @param int    $user_id Optional user ID (defaults to current user).
+	 * @return bool
+	 */
+	function wp_mem_mentions_can_suggest( $page_id, $scope = 'body', $user_id = 0 ) {
+		$user_id = $user_id > 0
+			? abs( (int) $user_id )
+			: ( function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0 );
+		if ( $user_id <= 0 ) {
+			return false;
+		}
+
+		$scope           = wp_mem_mentions_normalize_scope( $scope, 'body' );
+		$page_id         = abs( (int) $page_id );
+		$is_scoped_guest = function_exists( 'wp_mem_guest_is_scoped_guest' ) && wp_mem_guest_is_scoped_guest( $user_id );
+
+		if ( $page_id > 0 ) {
+			if ( function_exists( 'wp_mem_sharing_get_valid_page' ) && ! wp_mem_sharing_get_valid_page( $page_id ) ) {
+				return false;
+			}
+			if ( ! function_exists( 'wp_mem_sharing_can' ) ) {
+				return false;
+			}
+			return wp_mem_sharing_can( $page_id, wp_mem_mentions_required_caller_level( $scope ), $user_id );
+		}
+
+		if ( $is_scoped_guest ) {
+			return false;
+		}
+
+		return function_exists( 'user_can' ) ? user_can( $user_id, 'edit_posts' ) : false;
+	}
+}
+
+if ( ! function_exists( 'wp_mem_mentions_self_only_person' ) ) {
+	/**
+	 * Build a self-only person suggestion for a scoped guest so mention endpoints
+	 * never enumerate other site accounts (#554).
+	 *
+	 * @param int    $user_id Current scoped guest user ID.
+	 * @param string $query   Sanitized mention search query without leading @.
+	 * @return array{id: int, label: string, handle: string, href: string}|null
+	 */
+	function wp_mem_mentions_self_only_person( $user_id, $query = '' ) {
+		$user_id = abs( (int) $user_id );
+		if ( $user_id <= 0 || ! function_exists( 'get_userdata' ) ) {
+			return null;
+		}
+		$user = get_userdata( $user_id );
+		if ( ! ( $user instanceof WP_User ) ) {
+			return null;
+		}
+
+		$label  = wp_mem_mentions_safe_user_label( $user );
+		$handle = wp_mem_mentions_safe_user_handle( $user );
+		$clean  = trim( (string) $query );
+		if ( '' !== $clean ) {
+			$lower_q        = function_exists( 'mb_strtolower' ) ? mb_strtolower( $clean ) : strtolower( $clean );
+			$lower_haystack = function_exists( 'mb_strtolower' )
+				? mb_strtolower( $label . ' ' . $handle )
+				: strtolower( $label . ' ' . $handle );
+			if ( false === strpos( $lower_haystack, $lower_q ) ) {
+				return null;
+			}
+		}
+
+		return array(
+			'id'     => (int) $user->ID,
+			'label'  => $label,
+			'handle' => $handle,
+			'href'   => function_exists( 'get_author_posts_url' ) ? esc_url_raw( get_author_posts_url( $user->ID ) ) : '',
+		);
+	}
+}
+
 if ( ! function_exists( 'wp_mem_mentions_rest_permission_check' ) ) {
 	/**
 	 * Restrict inline mention search to signed-in editors or page-scoped authorized users.
@@ -293,28 +424,17 @@ if ( ! function_exists( 'wp_mem_mentions_rest_permission_check' ) ) {
 		}
 
 		$page_id = ( $request instanceof WP_REST_Request ) ? absint( $request->get_param( 'page_id' ) ) : 0;
-		$scope   = ( $request instanceof WP_REST_Request ) ? sanitize_key( (string) $request->get_param( 'scope' ) ) : 'body';
-		if ( ! in_array( $scope, array( 'body', 'comment', 'note' ), true ) ) {
-			$scope = 'body';
-		}
+		$scope   = ( $request instanceof WP_REST_Request )
+			? wp_mem_mentions_normalize_scope( $request->get_param( 'scope' ), 'body' )
+			: 'body';
 
-		if ( $page_id > 0 && function_exists( 'wp_mem_sharing_can' ) ) {
-			$required = ( 'note' === $scope ) ? 'edit' : 'read';
-			if ( ! wp_mem_sharing_can( $page_id, $required, get_current_user_id() ) ) {
-				return new WP_Error(
-					'wp_mem_mentions_forbidden',
-					__( 'You do not have permission to search inline mentions on this page.', 'wp-mem' ),
-					array( 'status' => 403 )
-				);
-			}
-			return true;
-		}
-
-		if ( ! current_user_can( 'edit_posts' ) ) {
+		if ( ! wp_mem_mentions_can_suggest( $page_id, $scope, get_current_user_id() ) ) {
 			return new WP_Error(
 				'wp_mem_mentions_forbidden',
-				__( 'You do not have permission to search inline mentions.', 'wp-mem' ),
-				array( 'status' => rest_authorization_required_code() )
+				$page_id > 0
+					? __( 'You do not have permission to search inline mentions on this page.', 'wp-mem' )
+					: __( 'You do not have permission to search inline mentions.', 'wp-mem' ),
+				array( 'status' => 403 )
 			);
 		}
 
@@ -357,9 +477,22 @@ if ( ! function_exists( 'wp_mem_mentions_rest_suggest' ) ) {
 		$suggestions = array();
 
 		// 1. People: strictly exclude user_email from both search columns and response payload,
-		// and enforce page/discussion scope eligibility when page_id is supplied.
-		$use_page_scope = $page_id > 0 && function_exists( 'wp_mem_sharing_can' );
-		if ( $use_page_scope || current_user_can( 'edit_posts' ) ) {
+		// keep scoped guests self-only (#554), and enforce page/discussion scope eligibility.
+		$is_scoped_guest = function_exists( 'wp_mem_guest_is_scoped_guest' ) && wp_mem_guest_is_scoped_guest( $user_id );
+		$use_page_scope  = $page_id > 0 && function_exists( 'wp_mem_sharing_can' );
+		if ( $is_scoped_guest ) {
+			$self_person = wp_mem_mentions_self_only_person( $user_id, $query );
+			if ( null !== $self_person ) {
+				$suggestions[] = array(
+					'kind'   => 'person',
+					'id'     => $self_person['id'],
+					'label'  => $self_person['label'],
+					'value'  => '@' . $self_person['handle'],
+					'handle' => $self_person['handle'],
+					'href'   => $self_person['href'],
+				);
+			}
+		} elseif ( $use_page_scope || current_user_can( 'edit_posts' ) ) {
 			$user_query_args = array(
 				'blog_id' => get_current_blog_id(),
 				'number'  => $use_page_scope ? max( 40, $limit * 4 ) : $limit,
@@ -390,7 +523,7 @@ if ( ! function_exists( 'wp_mem_mentions_rest_suggest' ) ) {
 				);
 			}
 
-			$required_level = ( 'note' === $scope ) ? 'edit' : 'read';
+			$required_level = wp_mem_mentions_required_candidate_level( $scope );
 			$people_count   = 0;
 			$user_query     = new WP_User_Query( $user_query_args );
 			foreach ( (array) $user_query->get_results() as $user ) {
@@ -584,7 +717,7 @@ if ( ! function_exists( 'wp_mem_mentions_render_resolved_html' ) ) {
 					}
 
 					$page = absint( $id ) ? get_post( absint( $id ) ) : null;
-					if ( ! $page || ! is_post_publicly_viewable( $page ) || post_password_required( $page ) ) {
+					if ( ! $page || ! wp_mem_mentions_can_read_page( $page, 0 ) ) {
 						return esc_html__( 'Restricted page', 'wp-mem' );
 					}
 					return sprintf( '<a href="%s">%s</a>', esc_url( get_permalink( $page ) ), esc_html( get_the_title( $page ) ) );
@@ -663,6 +796,8 @@ if ( ! function_exists( 'wp_mem_mentions_filter_render_block' ) ) {
 	/**
 	 * Filter rendered blocks on display to resolve mentions for the current reader.
 	 *
+	 * Rendered HTML is always viewer-specific, including on REST requests with context=edit.
+	 *
 	 * @param string $block_content Rendered block HTML.
 	 * @return string Filtered block HTML.
 	 */
@@ -670,11 +805,117 @@ if ( ! function_exists( 'wp_mem_mentions_filter_render_block' ) ) {
 		if ( is_admin() ) {
 			return $block_content;
 		}
-		if ( defined( 'REST_REQUEST' ) && REST_REQUEST && isset( $_GET['context'] ) && 'edit' === $_GET['context'] ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only REST context check; REST API enforces request authentication.
-			return $block_content;
-		}
 
 		return wp_mem_mentions_render_resolved_html( $block_content );
+	}
+}
+
+if ( ! function_exists( 'wp_mem_mentions_filter_content' ) ) {
+	/**
+	 * Filter rendered content (including classic content and wp_trim_excerpt() when do_blocks is unhooked)
+	 * so inline mentions are always masked for the current viewer.
+	 *
+	 * @param string $content Rendered post content.
+	 * @return string Filtered post content.
+	 */
+	function wp_mem_mentions_filter_content( $content ) {
+		if ( is_admin() ) {
+			return $content;
+		}
+
+		return wp_mem_mentions_render_resolved_html( $content );
+	}
+}
+
+if ( ! function_exists( 'wp_mem_mentions_filter_excerpt' ) ) {
+	/**
+	 * Filter manual or generated excerpts so inline mentions are masked for the current viewer.
+	 *
+	 * @param string $excerpt Post excerpt.
+	 * @return string Filtered excerpt.
+	 */
+	function wp_mem_mentions_filter_excerpt( $excerpt ) {
+		return wp_mem_mentions_render_resolved_html( $excerpt );
+	}
+}
+
+if ( ! function_exists( 'wp_mem_mentions_protect_saved_mentions' ) ) {
+	/**
+	 * Mask stored inline page-mention fallback labels when saving a wider-audience document
+	 * so restricted titles are not persisted in post_content or matched by core SQL search.
+	 *
+	 * Authorized viewers still receive the target's live title at render time via
+	 * wp_mem_mentions_render_resolved_html().
+	 *
+	 * @param array<string, mixed> $data    Slashed post data about to be written.
+	 * @param array<string, mixed> $postarr Raw post array.
+	 * @return array<string, mixed>
+	 */
+	function wp_mem_mentions_protect_saved_mentions( $data, $postarr ) {
+		if ( ! is_array( $data ) || ! isset( $data['post_type'], $data['post_content'] ) ) {
+			return $data;
+		}
+
+		$allowed_types = defined( 'WP_MEM_DOCUMENT_TYPES' ) ? WP_MEM_DOCUMENT_TYPES : array( 'page', 'post', 'wp_mem_record' );
+		if ( ! in_array( $data['post_type'], $allowed_types, true ) ) {
+			return $data;
+		}
+		if ( isset( $data['post_status'] ) && in_array( $data['post_status'], array( 'trash', 'auto-draft', 'inherit' ), true ) ) {
+			return $data;
+		}
+
+		$raw_content = (string) $data['post_content'];
+		if ( false === strpos( $raw_content, 'data-wp-mem-mention-kind' ) ) {
+			return $data;
+		}
+
+		$content           = function_exists( 'wp_unslash' ) ? wp_unslash( $raw_content ) : $raw_content;
+		$post_id           = isset( $postarr['ID'] ) ? absint( $postarr['ID'] ) : 0;
+		$audience_override = isset( $postarr['meta_input']['_wp_mem_audience'] ) && is_string( $postarr['meta_input']['_wp_mem_audience'] )
+			? sanitize_key( $postarr['meta_input']['_wp_mem_audience'] )
+			: '';
+
+		$source_snapshot                = new WP_Post( new stdClass() );
+		$source_snapshot->ID            = $post_id;
+		$source_snapshot->post_type     = (string) $data['post_type'];
+		$source_snapshot->post_status   = (string) ( $data['post_status'] ?? 'draft' );
+		$source_snapshot->post_password = (string) ( $data['post_password'] ?? '' );
+		$source_snapshot->post_author   = (int) ( $data['post_author'] ?? ( function_exists( 'get_current_user_id' ) ? get_current_user_id() : 0 ) );
+
+		$pattern = '/<(span)\b([^>]*\bdata-wp-mem-mention-kind\s*=\s*(?:"page"|\'page\')[^>]*)>(.*?)<\/\1>/is';
+		$updated = preg_replace_callback(
+			$pattern,
+			static function ( $matches ) use ( $source_snapshot, $audience_override ) {
+				$attrs     = wp_mem_mentions_parse_attributes( $matches[2] );
+				$target_id = isset( $attrs['data-wp-mem-mention-id'] ) ? absint( $attrs['data-wp-mem-mention-id'] ) : 0;
+				$target    = $target_id > 0 && function_exists( 'get_post' ) ? get_post( $target_id ) : null;
+
+				if ( $target instanceof WP_Post ) {
+					$is_record = 'wp_mem_record' === $target->post_type
+						|| ( function_exists( 'wp_mem_feature_24_is_record' ) && wp_mem_feature_24_is_record( $target ) );
+					if ( ! $is_record && 'publish' === $target->post_status && empty( $target->post_password ) ) {
+						return $matches[0];
+					}
+					$wider = function_exists( 'wp_mem_feature_24_source_has_wider_audience' )
+						? wp_mem_feature_24_source_has_wider_audience( $source_snapshot, $target, $audience_override )
+						: true;
+					if ( ! $wider ) {
+						return $matches[0];
+					}
+				} elseif ( 'publish' !== $source_snapshot->post_status && 'internal' !== $audience_override ) {
+					return $matches[0];
+				}
+
+				return '<' . $matches[1] . $matches[2] . '>' . esc_html__( 'Restricted page', 'wp-mem' ) . '</' . $matches[1] . '>';
+			},
+			$content
+		);
+
+		if ( is_string( $updated ) && $updated !== $content ) {
+			$data['post_content'] = function_exists( 'wp_slash' ) ? wp_slash( $updated ) : $updated;
+		}
+
+		return $data;
 	}
 }
 
@@ -925,4 +1166,7 @@ add_action( 'rest_api_init', 'wp_mem_mentions_register_rest_routes' );
 add_action( 'enqueue_block_editor_assets', 'wp_mem_mentions_enqueue_editor_assets' );
 add_action( 'wp_enqueue_scripts', 'wp_mem_mentions_enqueue_frontend_assets' );
 add_action( 'save_post', 'wp_mem_mentions_on_save_post', 25, 3 );
+add_filter( 'wp_insert_post_data', 'wp_mem_mentions_protect_saved_mentions', 25, 2 );
 add_filter( 'render_block', 'wp_mem_mentions_filter_render_block', 20 );
+add_filter( 'the_content', 'wp_mem_mentions_filter_content', 20 );
+add_filter( 'get_the_excerpt', 'wp_mem_mentions_filter_excerpt', 20 );

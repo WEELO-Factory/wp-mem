@@ -519,3 +519,129 @@ test('#353 limited database collaborator creates, reopens, edits draft record an
     const searchAfter = await (await sessionRest(reader, readerNonce, 'GET', '/wp-mem/v1/search', { q: 'DraftCollab353' })).json();
     expect(searchAfter.total).toBe(0);
 });
+
+async function setPermalinks(adminPage, structure) {
+    await adminPage.goto('/wp-admin/options-permalink.php');
+    await adminPage.locator('#permalink_structure').fill(structure);
+    await adminPage.locator('#submit').click();
+    await expect(adminPage.locator('.notice-success')).toBeVisible();
+}
+
+test('#353 granted private post pretty permalinks open in workspace while denied and colliding paths 404 (#564)', async ({ page, site }) => {
+    const adminNonce = await getNonce(page);
+
+    // Switch site to Day-and-name pretty permalinks via WordPress Settings -> Permalinks.
+    await setPermalinks(page, '/%year%/%monthnum%/%day%/%postname%/');
+
+    const grantedPost = await site.post('/wp/v2/posts', {
+        title: 'Private Brief 564',
+        slug: 'private-brief-564',
+        content: BLOCK('Confidential564 post launch notes.'),
+        status: 'private',
+    });
+    const ungrantedPost = await site.post('/wp/v2/posts', {
+        title: 'Secret Sibling Post 564',
+        slug: 'secret-sibling-post-564',
+        content: BLOCK('Restricted564 sibling post body.'),
+        status: 'private',
+    });
+
+    const dayPath = new URL(grantedPost.link).pathname;
+    expect(dayPath).toMatch(/^\/\d{4}\/\d{2}\/\d{2}\/private-brief-564\/$/);
+    const ungrantedDayPath = new URL(ungrantedPost.link).pathname;
+
+    const reader = await site.login('reader');
+    const visitor = await site.visitor();
+
+    // Before grant: both Subscriber and anonymous visitor receive 404 on pretty post permalink.
+    const beforeGrantRes = await reader.goto(dayPath);
+    expect(beforeGrantRes.status()).toBe(404);
+    await expect(reader.locator('#wm-sidebar')).toHaveCount(0);
+    await expect(reader.locator('body')).not.toContainText('Confidential564 post launch notes.');
+
+    const visitorRes = await visitor.goto(dayPath);
+    expect(visitorRes.status()).toBe(404);
+    await expect(visitor.locator('body')).not.toContainText('Confidential564 post launch notes.');
+
+    // Admin grants Subscriber view access to the private post via WordPress Abilities REST.
+    const grantRes = await sessionRest(page, adminNonce, 'POST', '/wp-abilities/v1/abilities/wp-mem/grant-page-access/run', {
+        input: { pageId: grantedPost.id, email: 'reader@example.test', level: 'view' },
+    });
+    expect(grantRes.ok()).toBe(true);
+    const grantId = (await grantRes.json()).grants[0].id;
+
+    // Granted Subscriber opens the post via ?p=ID and via its Day-and-name pretty permalink.
+    const plainRes = await reader.goto('/?p=' + grantedPost.id);
+    expect(plainRes.status()).toBe(200);
+    await expect(reader.locator('#wm-sidebar')).toBeVisible();
+    await expect(reader.locator('article h1')).toHaveText('Private Brief 564');
+    await expect(reader.locator('.wm-doc-body')).toContainText('Confidential564 post launch notes.');
+
+    const prettyRes = await reader.goto(dayPath);
+    expect(prettyRes.status()).toBe(200);
+    await expect(reader.locator('#wm-sidebar')).toBeVisible();
+    await expect(reader.locator('article h1')).toHaveText('Private Brief 564');
+    await expect(reader.locator('.wm-doc-body')).toContainText('Confidential564 post launch notes.');
+    await expect(reader.locator('#wm-page-actions').getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
+
+    // Wrong date segment, bare slug under day-and-name, and ungranted sibling post all 404.
+    const wrongDateRes = await reader.goto('/1999/01/01/private-brief-564/');
+    expect(wrongDateRes.status()).toBe(404);
+    await expect(reader.locator('#wm-sidebar')).toHaveCount(0);
+
+    const bareSlugRes = await reader.goto('/private-brief-564/');
+    expect(bareSlugRes.status()).toBe(404);
+    await expect(reader.locator('#wm-sidebar')).toHaveCount(0);
+
+    const siblingRes = await reader.goto(ungrantedDayPath);
+    expect(siblingRes.status()).toBe(404);
+    await expect(reader.locator('body')).not.toContainText('Restricted564 sibling post body.');
+
+    // Switch to Post-name permalinks: granted post opens, while an ungranted colliding page blocks the path.
+    await setPermalinks(page, '/%postname%/');
+
+    const postNameRes = await reader.goto('/private-brief-564/');
+    expect(postNameRes.status()).toBe(200);
+    await expect(reader.locator('#wm-sidebar')).toBeVisible();
+    await expect(reader.locator('article h1')).toHaveText('Private Brief 564');
+
+    await site.createPage('Overlap 564 Page', BLOCK('Ungranted564 page body.'), {
+        status: 'private',
+        slug: 'overlap-564',
+    });
+    const overlapPost = await site.post('/wp/v2/posts', {
+        title: 'Overlap 564 Post',
+        slug: 'overlap-564',
+        content: BLOCK('Granted564 colliding post body.'),
+        status: 'private',
+    });
+    const overlapGrant = await sessionRest(page, adminNonce, 'POST', '/wp-abilities/v1/abilities/wp-mem/grant-page-access/run', {
+        input: { pageId: overlapPost.id, email: 'reader@example.test', level: 'view' },
+    });
+    expect(overlapGrant.ok()).toBe(true);
+
+    // WordPress routes /overlap-564/ to the ungranted page, so it must stay 404 rather than leaking the post.
+    const collisionRes = await reader.goto('/overlap-564/');
+    expect(collisionRes.status()).toBe(404);
+    await expect(reader.locator('#wm-sidebar')).toHaveCount(0);
+    await expect(reader.locator('body')).not.toContainText('Ungranted564 page body.');
+    await expect(reader.locator('body')).not.toContainText('Granted564 colliding post body.');
+
+    // The granted colliding post remains reachable by its unambiguous ?p= ID URL.
+    const overlapPlainRes = await reader.goto('/?p=' + overlapPost.id);
+    expect(overlapPlainRes.status()).toBe(200);
+    await expect(reader.locator('article h1')).toHaveText('Overlap 564 Post');
+    await expect(reader.locator('.wm-doc-body')).toContainText('Granted564 colliding post body.');
+
+    // Revoking the grant immediately returns 404 on the post's pretty permalink.
+    const revokeRes = await sessionRest(page, adminNonce, 'DELETE', '/wp-abilities/v1/abilities/wp-mem/revoke-page-grant/run', {
+        'input[pageId]': String(grantedPost.id),
+        'input[grantId]': grantId,
+    });
+    expect(revokeRes.ok()).toBe(true);
+
+    const revokedRes = await reader.goto('/private-brief-564/');
+    expect(revokedRes.status()).toBe(404);
+    await expect(reader.locator('#wm-sidebar')).toHaveCount(0);
+    await expect(reader.locator('body')).not.toContainText('Confidential564 post launch notes.');
+});

@@ -349,7 +349,7 @@ if ( ! function_exists( 'wp_mem_feature_22_can_read_target' ) ) {
 		}
 
 		$page = $post instanceof WP_Post ? $post : get_post( absint( $post ) );
-		if ( ! ( $page instanceof WP_Post ) || 'page' !== $page->post_type ) {
+		if ( ! ( $page instanceof WP_Post ) || ! in_array( $page->post_type, array( 'page', 'post' ), true ) ) {
 			return false;
 		}
 
@@ -571,7 +571,7 @@ if ( ! function_exists( 'wp_mem_feature_22_guard_canonical_redirect' ) ) {
 		$candidate_id = max( (int) get_query_var( 'page_id' ), (int) get_query_var( 'p' ) );
 		if ( $candidate_id > 0 ) {
 			$post = get_post( $candidate_id );
-			if ( $post instanceof WP_Post && 'page' === $post->post_type && ! wp_mem_feature_22_can_read_target( $post ) ) {
+			if ( $post instanceof WP_Post && in_array( $post->post_type, array( 'page', 'post' ), true ) && ! wp_mem_feature_22_can_read_target( $post ) ) {
 				return false;
 			}
 		}

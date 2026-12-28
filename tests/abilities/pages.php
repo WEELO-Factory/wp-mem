@@ -385,7 +385,7 @@ if ( function_exists( 'wp_mem_sharing_save_grants' ) ) {
 	mcp_denied( 'update-document', array( 'pageId' => $shared_id, 'title' => 'After Revoke' ), 403 );
 }
 
-// Password-protected published page is readable to admin but blocked for reader.
+// Password-protected published and private pages are readable to admin, and indistinguishable from unavailable IDs for readers (#560).
 wp_set_current_user( 1 );
 $locked_id = wp_insert_post(
 	array(
@@ -397,10 +397,86 @@ $locked_id = wp_insert_post(
 		'wp_mem_public' => true,
 	)
 );
-$admin_locked = mcp_call( 'get-document', array( 'pageId' => $locked_id ) );
+// Omitting wp_mem_public lets wp_mem_default_visibility() store a private page that retains post_password.
+$private_locked_id = wp_insert_post(
+	array(
+		'post_type'     => 'page',
+		'post_status'   => 'publish',
+		'post_title'    => 'Private Locked Secret',
+		'post_content'  => $wp_mem_para( 'Private password protected body.' ),
+		'post_password' => 'private-vault-pass',
+	)
+);
+$private_locked_post = get_post( $private_locked_id );
+mcp_assert( 'private' === $private_locked_post->post_status && 'private-vault-pass' === $private_locked_post->post_password, '#560 fixture must be a private password-protected page' );
+$private_unshared_id = wp_insert_post(
+	array(
+		'post_type'    => 'page',
+		'post_status'  => 'private',
+		'post_title'   => 'Private Unshared Secret',
+		'post_content' => $wp_mem_para( 'Private unshared body.' ),
+	)
+);
+$admin_locked         = mcp_call( 'get-document', array( 'pageId' => $locked_id ) );
+$admin_private_locked = mcp_call( 'get-document', array( 'pageId' => $private_locked_id ) );
 mcp_assert( true === $admin_locked['passwordProtected'], '#20 admin should see passwordProtected true' );
+mcp_assert( true === $admin_private_locked['passwordProtected'], '#20 admin should read private password-protected page with passwordProtected true (#560)' );
+
 wp_set_current_user( 3 );
-mcp_denied( 'get-document', array( 'pageId' => $locked_id ), 403 );
+$probe_ids = array(
+	'private_locked'   => $private_locked_id,
+	'public_locked'    => $locked_id,
+	'private_unshared' => $private_unshared_id,
+	'missing'          => 999999,
+);
+$rest_errors      = array();
+$ability_errors   = array();
+$mcp_errors       = array();
+$hierarchy_errors = array();
+$find_errors      = array();
+foreach ( $probe_ids as $label => $probe_id ) {
+	$rest_res = rest_do_request( new WP_REST_Request( 'GET', '/wp-mem/v1/document/' . $probe_id ) );
+	$rest_dat = $rest_res->get_data();
+	mcp_assert( 403 === $rest_res->get_status(), "#560 REST GET /document/$probe_id ($label) must return 403" );
+	mcp_assert( 'wp_mem_document_unavailable' === ( $rest_dat['code'] ?? '' ), "#560 REST GET /document/$probe_id ($label) must return wp_mem_document_unavailable" );
+	$rest_errors[ $label ] = array(
+		'status'  => $rest_res->get_status(),
+		'code'    => $rest_dat['code'] ?? null,
+		'message' => $rest_dat['message'] ?? null,
+	);
+
+	$ab_dat = mcp_denied( 'get-document', array( 'pageId' => $probe_id ), 403 );
+	$ability_errors[ $label ] = array(
+		'code'    => $ab_dat['code'] ?? null,
+		'message' => $ab_dat['message'] ?? null,
+	);
+	if ( function_exists( 'mcp_adapter_execute' ) ) {
+		$mcp_res = mcp_adapter_execute( 'get-document', array( 'pageId' => $probe_id ) );
+		mcp_assert( empty( $mcp_res['success'] ), "#560 MCP get-document ($label) must fail" );
+		$mcp_errors[ $label ] = (string) ( $mcp_res['error'] ?? '' );
+	}
+
+	$hier_dat = mcp_denied( 'get-page-hierarchy', array( 'parentId' => $probe_id ), 403 );
+	$hierarchy_errors[ $label ] = array(
+		'code'    => $hier_dat['code'] ?? null,
+		'message' => $hier_dat['message'] ?? null,
+	);
+
+	$find_dat = mcp_denied( 'find-in-document', array( 'pageId' => $probe_id, 'query' => 'Secret' ), 403 );
+	$find_errors[ $label ] = array(
+		'code'    => $find_dat['code'] ?? null,
+		'message' => $find_dat['message'] ?? null,
+	);
+}
+foreach ( array( 'private_locked', 'public_locked', 'private_unshared' ) as $label ) {
+	mcp_assert( $rest_errors[ $label ] === $rest_errors['missing'], "#560 REST error for $label must match missing ID" );
+	mcp_assert( $ability_errors[ $label ] === $ability_errors['missing'], "#560 ability get-document error for $label must match missing ID" );
+	mcp_assert( $hierarchy_errors[ $label ] === $hierarchy_errors['missing'], "#560 get-page-hierarchy error for $label must match missing ID" );
+	mcp_assert( $find_errors[ $label ] === $find_errors['missing'], "#560 find-in-document error for $label must match missing ID" );
+	if ( ! empty( $mcp_errors ) ) {
+		mcp_assert( $mcp_errors[ $label ] === $mcp_errors['missing'], "#560 MCP error for $label must match missing ID" );
+	}
+}
 
 // Explicit public:false demotes a published document back to private.
 wp_set_current_user( 1 );
@@ -1106,6 +1182,128 @@ $reader_handoff_doc = mcp_call( 'get-document', array( 'pageId' => (int) $team_h
 $reader_related_ids = array_column( $reader_handoff_doc['relatedPages'] ?? array(), 'id' );
 mcp_assert( in_array( (int) $plan_handoff['id'], $reader_related_ids, true ) && in_array( (int) $working_draft['id'], $reader_related_ids, true ), '#26 reader sees readable contextual planning links (#379)' );
 mcp_assert( ! in_array( (int) $private_notes['id'], $reader_related_ids, true ) && ! str_contains( wp_json_encode( $reader_handoff_doc ), 'Private Workshop Notes' ), '#26 reader relatedPages never disclose restricted siblings (#379)' );
+wp_set_current_user( 1 );
+
+// Regression #580: document REST and MCP return >50 readable direct children and >30 readable siblings without silent truncation while preserving permission filtering.
+$bulk_parent_id = wp_insert_post(
+	array(
+		'post_type'     => 'page',
+		'post_status'   => 'publish',
+		'post_title'    => 'Bulk Folder 580',
+		'post_content'  => $wp_mem_para( 'Parent with >50 children.' ),
+		'wp_mem_public' => true,
+	)
+);
+$bulk_private_ids = array();
+for ( $i = 1; $i <= 5; $i++ ) {
+	$bulk_private_ids[] = wp_insert_post(
+		array(
+			'post_type'    => 'page',
+			'post_parent'  => $bulk_parent_id,
+			'post_status'  => 'private',
+			'menu_order'   => 1,
+			'post_title'   => sprintf( 'Bulk 580 Private %02d', $i ),
+			'post_content' => $wp_mem_para( 'Hidden child.' ),
+		)
+	);
+}
+$bulk_locked_id = wp_insert_post(
+	array(
+		'post_type'     => 'page',
+		'post_parent'   => $bulk_parent_id,
+		'post_status'   => 'publish',
+		'menu_order'    => 1,
+		'post_password' => 'bulk-580-pass',
+		'post_title'    => 'Bulk 580 Locked',
+		'post_content'  => $wp_mem_para( 'Locked child.' ),
+		'wp_mem_public' => true,
+	)
+);
+$bulk_public_ids = array();
+for ( $i = 1; $i <= 52; $i++ ) {
+	$bulk_public_ids[] = wp_insert_post(
+		array(
+			'post_type'     => 'page',
+			'post_parent'   => $bulk_parent_id,
+			'post_status'   => 'publish',
+			'menu_order'    => 2,
+			'post_title'    => sprintf( 'Bulk 580 Child %02d', $i ),
+			'post_content'  => $wp_mem_para( 'Readable child ' . $i ),
+			'wp_mem_public' => true,
+		)
+	);
+}
+$bulk_first_id = $bulk_public_ids[0];
+$bulk_31st_id  = $bulk_public_ids[30];
+$bulk_51st_id  = $bulk_public_ids[50];
+$bulk_52nd_id  = $bulk_public_ids[51];
+
+// Admin sees all 58 children on parent and all 57 siblings on Child 01 via REST and MCP.
+$admin_bulk_rest_parent = rest_do_request( new WP_REST_Request( 'GET', '/wp-mem/v1/document/' . $bulk_parent_id ) )->get_data();
+$admin_bulk_child_ids   = array_column( $admin_bulk_rest_parent['children'] ?? array(), 'id' );
+mcp_assert( 58 === count( $admin_bulk_child_ids ) && in_array( $bulk_51st_id, $admin_bulk_child_ids, true ) && in_array( $bulk_52nd_id, $admin_bulk_child_ids, true ), '#580 admin REST parent returns all 58 children past 50' );
+
+$admin_bulk_rest_sib = rest_do_request( new WP_REST_Request( 'GET', '/wp-mem/v1/document/' . $bulk_first_id ) )->get_data();
+$admin_bulk_sib_ids  = array_column( $admin_bulk_rest_sib['relatedPages'] ?? array(), 'id' );
+mcp_assert( 57 === count( $admin_bulk_sib_ids ) && in_array( $bulk_31st_id, $admin_bulk_sib_ids, true ) && in_array( $bulk_52nd_id, $admin_bulk_sib_ids, true ), '#580 admin REST sibling returns all 57 siblings past 30' );
+
+$admin_bulk_mcp_sib = mcp_call( 'get-document', array( 'pageId' => $bulk_first_id ) );
+$admin_mcp_sib_ids  = array_column( $admin_bulk_mcp_sib['relatedPages'] ?? array(), 'id' );
+mcp_assert( in_array( $bulk_31st_id, $admin_mcp_sib_ids, true ) && in_array( $bulk_52nd_id, $admin_mcp_sib_ids, true ), '#580 admin MCP get-document returns siblings past 30' );
+
+// Reader sees all 52 readable children and all 51 readable siblings, and zero private or password-locked pages.
+wp_set_current_user( 3 );
+$reader_bulk_rest_parent = rest_do_request( new WP_REST_Request( 'GET', '/wp-mem/v1/document/' . $bulk_parent_id ) )->get_data();
+$reader_bulk_child_ids   = array_column( $reader_bulk_rest_parent['children'] ?? array(), 'id' );
+mcp_assert( 52 === count( $reader_bulk_child_ids ) && in_array( $bulk_51st_id, $reader_bulk_child_ids, true ) && in_array( $bulk_52nd_id, $reader_bulk_child_ids, true ), '#580 reader REST parent returns all 52 readable children past 50' );
+mcp_assert( ! in_array( $bulk_locked_id, $reader_bulk_child_ids, true ) && empty( array_intersect( $bulk_private_ids, $reader_bulk_child_ids ) ), '#580 reader REST parent excludes private and locked children' );
+
+$reader_bulk_rest_sib = rest_do_request( new WP_REST_Request( 'GET', '/wp-mem/v1/document/' . $bulk_first_id ) )->get_data();
+$reader_bulk_sib_ids  = array_column( $reader_bulk_rest_sib['relatedPages'] ?? array(), 'id' );
+mcp_assert( 51 === count( $reader_bulk_sib_ids ) && in_array( $bulk_31st_id, $reader_bulk_sib_ids, true ) && in_array( $bulk_52nd_id, $reader_bulk_sib_ids, true ), '#580 reader REST sibling returns all 51 readable siblings past 30' );
+mcp_assert( ! in_array( $bulk_locked_id, $reader_bulk_sib_ids, true ) && empty( array_intersect( $bulk_private_ids, $reader_bulk_sib_ids ) ), '#580 reader REST sibling excludes private and locked siblings' );
+
+$reader_bulk_mcp_parent = mcp_call( 'get-document', array( 'pageId' => $bulk_parent_id ) );
+$reader_mcp_child_ids   = array_column( $reader_bulk_mcp_parent['children'] ?? array(), 'id' );
+mcp_assert( 52 === count( $reader_mcp_child_ids ) && in_array( $bulk_52nd_id, $reader_mcp_child_ids, true ), '#580 reader MCP get-document returns all 52 readable children' );
+
+$reader_bulk_mcp_sib = mcp_call( 'get-document', array( 'pageId' => $bulk_first_id ) );
+$reader_mcp_sib_ids  = array_column( $reader_bulk_mcp_sib['relatedPages'] ?? array(), 'id' );
+mcp_assert( 51 === count( $reader_mcp_sib_ids ) && in_array( $bulk_31st_id, $reader_mcp_sib_ids, true ) && in_array( $bulk_52nd_id, $reader_mcp_sib_ids, true ), '#580 reader MCP get-document returns all 51 readable siblings' );
+
+// Reader viewing a public child under an unreadable private parent sees zero siblings and no parent disclosure.
+wp_set_current_user( 1 );
+$hidden_parent_580 = wp_insert_post(
+	array(
+		'post_type'    => 'page',
+		'post_status'  => 'private',
+		'post_title'   => 'Secret Parent 580',
+		'post_content' => $wp_mem_para( 'Private parent.' ),
+	)
+);
+$public_under_hidden_a = wp_insert_post(
+	array(
+		'post_type'     => 'page',
+		'post_parent'   => $hidden_parent_580,
+		'post_status'   => 'publish',
+		'post_title'    => 'Public Under Hidden A',
+		'post_content'  => $wp_mem_para( 'Visible child A.' ),
+		'wp_mem_public' => true,
+	)
+);
+wp_insert_post(
+	array(
+		'post_type'     => 'page',
+		'post_parent'   => $hidden_parent_580,
+		'post_status'   => 'publish',
+		'post_title'    => 'Public Under Hidden B',
+		'post_content'  => $wp_mem_para( 'Visible child B.' ),
+		'wp_mem_public' => true,
+	)
+);
+wp_set_current_user( 3 );
+$reader_under_hidden = mcp_call( 'get-document', array( 'pageId' => $public_under_hidden_a ) );
+mcp_assert( empty( $reader_under_hidden['relatedPages'] ) && ! str_contains( wp_json_encode( $reader_under_hidden ), 'Secret Parent 580' ), '#580 unreadable parent discloses no siblings or parent title' );
 wp_set_current_user( 1 );
 
 mcp_feature( 26 );
