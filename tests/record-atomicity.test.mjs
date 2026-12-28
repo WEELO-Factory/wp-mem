@@ -683,3 +683,104 @@ echo json_encode( compact( 'case1', 'case2' ) );
         b2_back_a: [],
     });
 });
+
+test('#573 and #574 multi-touch target rollback preserves concurrent mid-sync edits and re-reads fresh source state per target', () => {
+    const result = runPhp(`
+seed_db( 10, 'DB A', array(
+    array( 'id' => 'rel_1', 'name' => 'Rel 1', 'type' => 'relation', 'targetDb' => 11, 'reciprocalFieldId' => 'back_1', 'options' => array(), 'default' => array() ),
+    array( 'id' => 'rel_2', 'name' => 'Rel 2', 'type' => 'relation', 'targetDb' => 11, 'reciprocalFieldId' => 'back_2', 'options' => array(), 'default' => array() ),
+) );
+seed_db( 11, 'DB B', array(
+    array( 'id' => 'notes', 'name' => 'Notes', 'type' => 'text', 'options' => array(), 'default' => '' ),
+    array( 'id' => 'back_1', 'name' => 'Back 1', 'type' => 'relation', 'targetDb' => 10, 'reciprocalFieldId' => 'rel_1', 'options' => array(), 'default' => array() ),
+    array( 'id' => 'back_2', 'name' => 'Back 2', 'type' => 'relation', 'targetDb' => 10, 'reciprocalFieldId' => 'rel_2', 'options' => array(), 'default' => array() ),
+) );
+seed_record( 61, 11, 'Multi-touch Target B1', array( 'notes' => 'orig', 'back_1' => array(), 'back_2' => array() ), 2 );
+seed_record( 62, 11, 'Failing Target B2', array( 'notes' => 'orig2', 'back_1' => array(), 'back_2' => array() ), 2 );
+
+// Case 1: One sync writes B1 via rel_1 (rev 2 -> 3), then a concurrent edit writes B1.notes (rev 3 -> 4),
+// then the same sync writes B1 via rel_2 (rev 4 -> 5), then B2 fails -> rollback MUST NOT restore pre-touch-1 snapshot!
+$touches_61 = 0;
+$concurrent_between = null;
+$GLOBALS['fail_meta_writes']['62:_wp_mem_fields'] = true;
+$GLOBALS['on_before_lock'] = function ( $name ) use ( &$touches_61, &$concurrent_between ) {
+    if ( 'wp_mem_rec_lock_61' === $name ) {
+        ++$touches_61;
+        if ( 2 === $touches_61 ) {
+            // Between touch 1 (rel_1) and touch 2 (rel_2), commit a concurrent edit on B1 (rev 3 -> 4).
+            $concurrent_between = wp_mem_databases_rest_update_record( new WP_REST_Request(
+                array( 'id' => 11, 'recordId' => 61 ),
+                array( 'revision' => 3, 'fields' => array( 'notes' => 'committed between touches' ) )
+            ) );
+        }
+    }
+};
+$res_multi = wp_mem_databases_rest_create_record( new WP_REST_Request(
+    array( 'id' => 10 ),
+    array( 'title' => 'Multi-touch Create', 'fields' => array( 'rel_1' => array( 61 ), 'rel_2' => array( 61, 62 ) ) )
+) );
+$GLOBALS['on_before_lock'] = null;
+unset( $GLOBALS['fail_meta_writes']['62:_wp_mem_fields'] );
+
+$case_multi = array(
+    'create_status' => is_wp_error( $res_multi ) ? $res_multi->get_error_data()['status'] : 201,
+    'concurrent_status' => is_wp_error( $concurrent_between ) ? $concurrent_between->get_error_data()['status'] : $concurrent_between->get_status(),
+    'b1_notes' => get_post_meta( 61, '_wp_mem_fields', true )['notes'],
+    'b1_back_1' => get_post_meta( 61, '_wp_mem_fields', true )['back_1'],
+    'b1_back_2' => get_post_meta( 61, '_wp_mem_fields', true )['back_2'],
+    'b1_rev' => wp_mem_record_get_revision( 61, true ),
+);
+
+// Case 2: Source state changes DURING the target rollback loop (after target 72 rolls back and before target 71).
+seed_record( 70, 10, 'Source 70', array( 'rel_1' => array( 71, 72 ), 'rel_2' => array() ), 1 );
+seed_record( 71, 11, 'Target 71', array( 'notes' => 't71', 'back_1' => array(), 'back_2' => array() ), 3 );
+seed_record( 72, 11, 'Target 72', array( 'notes' => 't72', 'back_1' => array(), 'back_2' => array() ), 3 );
+$applied_for_loop = array(
+    71 => array(
+        'had_fields' => true, 'fields' => array( 'notes' => 't71', 'back_1' => array( 70 ), 'back_2' => array() ),
+        'had_rev' => true, 'rev' => '2', 'prev_rev' => 2, 'bumped_rev' => 3, 'touches' => 1, 'concurrent_intervened' => false,
+        'touched_meta' => false,
+        'deltas' => array( array( 'field' => 'back_1', 'source_field' => 'rel_1', 'mode' => 'removed', 'source_id' => 70 ) ),
+    ),
+    72 => array(
+        'had_fields' => true, 'fields' => array( 'notes' => 't72', 'back_1' => array( 70 ), 'back_2' => array() ),
+        'had_rev' => true, 'rev' => '2', 'prev_rev' => 2, 'bumped_rev' => 3, 'touches' => 1, 'concurrent_intervened' => false,
+        'touched_meta' => false,
+        'deltas' => array( array( 'field' => 'back_1', 'source_field' => 'rel_1', 'mode' => 'removed', 'source_id' => 70 ) ),
+    ),
+);
+// While target 72's rollback runs, a concurrent source edit removes 71 from source 70's rel_1.
+$mutated_source_mid_loop = false;
+$GLOBALS['on_meta_write'] = function ( $id, $key ) use ( &$mutated_source_mid_loop ) {
+    if ( ! $mutated_source_mid_loop && 72 === $id && '_wp_mem_fields' === $key ) {
+        $mutated_source_mid_loop = true;
+        $GLOBALS['meta'][70]['_wp_mem_fields']['rel_1'] = array( 72 );
+    }
+};
+wp_mem_databases_rollback_reciprocal_targets( $applied_for_loop, 70, true );
+$GLOBALS['on_meta_write'] = null;
+
+$case_fresh_source = array(
+    't72_back_1' => get_post_meta( 72, '_wp_mem_fields', true )['back_1'],
+    't72_rev' => wp_mem_record_get_revision( 72, true ),
+    't71_back_1' => get_post_meta( 71, '_wp_mem_fields', true )['back_1'],
+    't71_rev' => wp_mem_record_get_revision( 71, true ),
+);
+
+echo json_encode( compact( 'case_multi', 'case_fresh_source' ) );
+`);
+    assert.deepEqual(result.case_multi, {
+        create_status: 500,
+        concurrent_status: 200,
+        b1_notes: 'committed between touches',
+        b1_back_1: [],
+        b1_back_2: [],
+        b1_rev: 7,
+    });
+    assert.deepEqual(result.case_fresh_source, {
+        t72_back_1: [70],
+        t72_rev: 2,
+        t71_back_1: [],
+        t71_rev: 3,
+    });
+});

@@ -2494,10 +2494,10 @@ function wp_mem_databases_normalize_relation_id_list( $raw ) {
  * Surgically add or remove a single ID in one relation field using revision CAS retries,
  * preserving all other fields, metadata, and concurrent relation links.
  *
- * @param int    $record_id   Record whose relation field should be adjusted.
- * @param string $field_id    Relation field ID on `$record_id`.
- * @param int    $linked_id   Related record ID to add or remove.
- * @param bool   $should_link True to ensure `$linked_id` is present, false to ensure absent.
+ * @param int           $record_id   Record whose relation field should be adjusted.
+ * @param string        $field_id    Relation field ID on `$record_id`.
+ * @param int           $linked_id   Related record ID to add or remove.
+ * @param bool|callable $should_link True/false, or a zero-arg callable evaluated fresh on each attempt under lock.
  * @return bool True if the relation field now reflects `$should_link`, false on storage error.
  */
 function wp_mem_databases_adjust_relation_link_cas( $record_id, $field_id, $linked_id, $should_link ) {
@@ -2514,6 +2514,7 @@ function wp_mem_databases_adjust_relation_link_cas( $record_id, $field_id, $link
 			continue;
 		}
 		try {
+			$want_link = is_callable( $should_link ) ? (bool) $should_link() : (bool) $should_link;
 			if ( function_exists( 'clean_post_cache' ) ) {
 				clean_post_cache( $record_id );
 			}
@@ -2525,11 +2526,11 @@ function wp_mem_databases_adjust_relation_link_cas( $record_id, $field_id, $link
 			$list       = wp_mem_databases_normalize_relation_id_list( $fields[ $field_id ] ?? array() );
 			$has_link   = in_array( $linked_id, $list, true );
 
-			if ( $has_link === $should_link ) {
+			if ( $has_link === $want_link ) {
 				return true;
 			}
 
-			if ( $should_link ) {
+			if ( $want_link ) {
 				$list[] = $linked_id;
 			} else {
 				$list = array_values(
@@ -2573,11 +2574,12 @@ function wp_mem_databases_adjust_relation_link_cas( $record_id, $field_id, $link
 /**
  * Roll back previously modified reciprocal target records conditionally after a failure (#573, #574).
  *
- * Always checks and claims the target's revision guard FIRST before restoring any snapshot.
- * If a newer committed edit already advanced the target's revision, the snapshot is NEVER
- * restored; instead, only the source record's own reverse-link membership is surgically
- * reconciled against the source's persisted state while preserving all newer fields, links,
- * metadata, and monotonic revisions.
+ * Always checks and claims the target's revision guard FIRST before restoring any snapshot,
+ * and re-reads fresh source state per target so concurrent source edits are never contradicted.
+ * If a newer committed edit already advanced the target's revision (including between multiple
+ * touches on the same target), the snapshot is NEVER restored; instead, only the source record's
+ * own reverse-link membership is surgically reconciled against live persisted source state while
+ * preserving all newer fields, links, metadata, and monotonic revisions.
  *
  * @param array<int, array<string, mixed>> $applied       Snapshots keyed by target post ID.
  * @param int                              $source_id     Source record ID.
@@ -2585,20 +2587,31 @@ function wp_mem_databases_adjust_relation_link_cas( $record_id, $field_id, $link
  * @return void
  */
 function wp_mem_databases_rollback_reciprocal_targets( array $applied, $source_id = 0, $source_exists = true ) {
-	$source_id     = (int) $source_id;
-	$source_fields = array();
-	if ( $source_exists && $source_id > 0 ) {
+	$source_id = (int) $source_id;
+
+	$read_source_state = static function () use ( $source_id, $source_exists ) {
+		if ( ! $source_exists || $source_id <= 0 ) {
+			return array(
+				'exists' => false,
+				'fields' => array(),
+			);
+		}
 		if ( function_exists( 'clean_post_cache' ) ) {
 			clean_post_cache( $source_id );
 		}
 		$source_post = get_post( $source_id );
-		if ( $source_post instanceof WP_Post ) {
-			$raw_source_fields = get_post_meta( $source_id, '_wp_mem_fields', true );
-			$source_fields     = is_array( $raw_source_fields ) ? $raw_source_fields : array();
-		} else {
-			$source_exists = false;
+		if ( ! ( $source_post instanceof WP_Post ) ) {
+			return array(
+				'exists' => false,
+				'fields' => array(),
+			);
 		}
-	}
+		$raw_source_fields = get_post_meta( $source_id, '_wp_mem_fields', true );
+		return array(
+			'exists' => true,
+			'fields' => is_array( $raw_source_fields ) ? $raw_source_fields : array(),
+		);
+	};
 
 	foreach ( array_reverse( $applied, true ) as $tid => $snapshot ) {
 		$tid = (int) $tid;
@@ -2606,61 +2619,67 @@ function wp_mem_databases_rollback_reciprocal_targets( array $applied, $source_i
 			continue;
 		}
 
-		$deltas = is_array( $snapshot['deltas'] ?? null ) ? $snapshot['deltas'] : array();
-
-		// Determine whether the source's current persisted state matches the pre-sync state for every delta on this target.
-		$matches_pre_sync = true;
-		foreach ( $deltas as $delta ) {
-			$source_field = (string) ( $delta['source_field'] ?? '' );
-			$was_linked   = ( 'removed' === ( $delta['mode'] ?? '' ) );
-			$now_linked   = $source_exists && '' !== $source_field
-				&& in_array( $tid, wp_mem_databases_normalize_relation_id_list( $source_fields[ $source_field ] ?? array() ), true );
-			if ( $now_linked !== $was_linked ) {
-				$matches_pre_sync = false;
-				break;
-			}
-		}
-
+		$deltas          = is_array( $snapshot['deltas'] ?? null ) ? $snapshot['deltas'] : array();
 		$target_prev_rev = isset( $snapshot['prev_rev'] ) ? max( 1, (int) $snapshot['prev_rev'] ) : ( ! empty( $snapshot['had_rev'] ) ? max( 1, (int) $snapshot['rev'] ) : 1 );
 		$target_bumped   = isset( $snapshot['bumped_rev'] ) && null !== $snapshot['bumped_rev'] ? (int) $snapshot['bumped_rev'] : 0;
+		$touches         = isset( $snapshot['touches'] ) ? (int) $snapshot['touches'] : 1;
+		$uninterrupted   = empty( $snapshot['concurrent_intervened'] )
+			&& $touches > 0
+			&& $target_bumped === $target_prev_rev + $touches;
 
 		$full_restored = false;
-		if ( $matches_pre_sync && $target_bumped > 0 && $target_bumped !== $target_prev_rev ) {
+		if ( $uninterrupted && $target_bumped > 0 && $target_bumped !== $target_prev_rev ) {
 			$lock = function_exists( 'wp_mem_record_acquire_lock' ) ? wp_mem_record_acquire_lock( $tid ) : 'nolock';
 			if ( false !== $lock ) {
 				try {
+					// Re-read fresh source state under the target lock before deciding whether pre-sync matches.
+					$source_state     = $read_source_state();
+					$matches_pre_sync = true;
+					foreach ( $deltas as $delta ) {
+						$source_field = (string) ( $delta['source_field'] ?? '' );
+						$was_linked   = ( 'removed' === ( $delta['mode'] ?? '' ) );
+						$now_linked   = $source_state['exists'] && '' !== $source_field
+							&& in_array( $tid, wp_mem_databases_normalize_relation_id_list( $source_state['fields'][ $source_field ] ?? array() ), true );
+						if ( $now_linked !== $was_linked ) {
+							$matches_pre_sync = false;
+							break;
+						}
+					}
+
 					// Claim revision rollback FIRST so a newer committed edit is never overwritten.
-					$reverted = function_exists( 'wp_mem_record_compare_and_swap_revision' )
-						? wp_mem_record_compare_and_swap_revision( $tid, $target_bumped, $target_prev_rev )
-						: false;
-					if ( $reverted ) {
-						wp_mem_databases_restore_post_meta(
-							$tid,
-							'_wp_mem_fields',
-							! empty( $snapshot['had_fields'] ),
-							$snapshot['fields'] ?? array(),
-							true
-						);
-						if ( ! empty( $snapshot['touched_meta'] ) ) {
+					if ( $matches_pre_sync ) {
+						$reverted = function_exists( 'wp_mem_record_compare_and_swap_revision' )
+							? wp_mem_record_compare_and_swap_revision( $tid, $target_bumped, $target_prev_rev )
+							: false;
+						if ( $reverted ) {
 							wp_mem_databases_restore_post_meta(
 								$tid,
-								'_wp_mem_last_editor',
-								! empty( $snapshot['had_last_editor'] ),
-								$snapshot['last_editor'] ?? 0,
-								false
+								'_wp_mem_fields',
+								! empty( $snapshot['had_fields'] ),
+								$snapshot['fields'] ?? array(),
+								true
 							);
-							wp_mem_databases_restore_post_meta(
-								$tid,
-								'_wp_mem_modified_at',
-								! empty( $snapshot['had_modified_at'] ),
-								$snapshot['modified_at'] ?? '',
-								false
-							);
+							if ( ! empty( $snapshot['touched_meta'] ) ) {
+								wp_mem_databases_restore_post_meta(
+									$tid,
+									'_wp_mem_last_editor',
+									! empty( $snapshot['had_last_editor'] ),
+									$snapshot['last_editor'] ?? 0,
+									false
+								);
+								wp_mem_databases_restore_post_meta(
+									$tid,
+									'_wp_mem_modified_at',
+									! empty( $snapshot['had_modified_at'] ),
+									$snapshot['modified_at'] ?? '',
+									false
+								);
+							}
+							if ( function_exists( 'clean_post_cache' ) ) {
+								clean_post_cache( $tid );
+							}
+							$full_restored = true;
 						}
-						if ( function_exists( 'clean_post_cache' ) ) {
-							clean_post_cache( $tid );
-						}
-						$full_restored = true;
 					}
 				} finally {
 					if ( is_string( $lock ) && 'nolock' !== $lock && function_exists( 'wp_mem_record_release_lock' ) ) {
@@ -2674,9 +2693,9 @@ function wp_mem_databases_rollback_reciprocal_targets( array $applied, $source_i
 			continue;
 		}
 
-		// A newer edit already committed on this target (or source moved on).
+		// A newer edit already committed on this target (or between multi-touch writes, or source moved on).
 		// Preserve all newer committed fields, metadata, and revisions; only reconcile
-		// this source record's own reverse-link membership against persisted source state.
+		// this source record's own reverse-link membership against fresh persisted source state.
 		foreach ( array_reverse( $deltas ) as $delta ) {
 			$rfid         = (string) ( $delta['field'] ?? '' );
 			$source_field = (string) ( $delta['source_field'] ?? '' );
@@ -2684,9 +2703,16 @@ function wp_mem_databases_rollback_reciprocal_targets( array $applied, $source_i
 			if ( '' === $rfid || $delta_src_id <= 0 ) {
 				continue;
 			}
-			$should_link = $source_exists && '' !== $source_field
-				&& in_array( $tid, wp_mem_databases_normalize_relation_id_list( $source_fields[ $source_field ] ?? array() ), true );
-			wp_mem_databases_adjust_relation_link_cas( $tid, $rfid, $delta_src_id, $should_link );
+			wp_mem_databases_adjust_relation_link_cas(
+				$tid,
+				$rfid,
+				$delta_src_id,
+				static function () use ( $read_source_state, $source_field, $tid ) {
+					$state = $read_source_state();
+					return $state['exists'] && '' !== $source_field
+						&& in_array( $tid, wp_mem_databases_normalize_relation_id_list( $state['fields'][ $source_field ] ?? array() ), true );
+				}
+			);
 		}
 	}
 }
@@ -2870,24 +2896,29 @@ function wp_mem_databases_sync_reciprocal_relations( $record_id, $old_fields, $n
 									$had_modified_at = function_exists( 'metadata_exists' ) ? metadata_exists( 'post', $tid, '_wp_mem_modified_at' ) : false;
 									$old_modified_at = $had_modified_at ? get_post_meta( $tid, '_wp_mem_modified_at', true ) : null;
 									$snapshot        = array(
-										'had_fields'      => $had_fields_meta,
-										'fields'          => $raw_tfields,
-										'had_rev'         => $had_rev,
-										'rev'             => $old_rev,
-										'prev_rev'        => $prev_rev,
-										'bumped_rev'      => null,
-										'touched_meta'    => false,
-										'had_last_editor' => $had_last_editor,
-										'last_editor'     => $old_last_editor,
-										'had_modified_at' => $had_modified_at,
-										'modified_at'     => $old_modified_at,
-										'deltas'          => array(),
+										'had_fields'            => $had_fields_meta,
+										'fields'                => $raw_tfields,
+										'had_rev'               => $had_rev,
+										'rev'                   => $old_rev,
+										'prev_rev'              => $prev_rev,
+										'bumped_rev'            => null,
+										'touches'               => 0,
+										'concurrent_intervened' => false,
+										'touched_meta'          => false,
+										'had_last_editor'       => $had_last_editor,
+										'last_editor'           => $old_last_editor,
+										'had_modified_at'       => $had_modified_at,
+										'modified_at'           => $old_modified_at,
+										'deltas'                => array(),
 									);
 								}
 
 								// Claim target revision CAS BEFORE writing target fields so concurrent edits
 								// cannot race with this write window.
-								$claimed_rev = null;
+								$claimed_rev       = null;
+								$expected_next_rev = $first_touch
+									? $prev_rev + 1
+									: ( isset( $applied[ $tid ]['bumped_rev'] ) ? (int) $applied[ $tid ]['bumped_rev'] + 1 : $prev_rev + 1 );
 								if ( $tid !== (int) $record_id ) {
 									$claimed_rev = function_exists( 'wp_mem_record_increment_revision' )
 										? wp_mem_record_increment_revision( $tid )
@@ -2923,6 +2954,10 @@ function wp_mem_databases_sync_reciprocal_relations( $record_id, $old_fields, $n
 											'source_id'    => (int) $record_id,
 										);
 										if ( null !== $claimed_rev ) {
+											if ( (int) $claimed_rev !== $expected_next_rev ) {
+												$applied[ $tid ]['concurrent_intervened'] = true;
+											}
+											$applied[ $tid ]['touches']      = (int) ( $applied[ $tid ]['touches'] ?? 0 ) + 1;
 											$applied[ $tid ]['bumped_rev']   = (int) $claimed_rev;
 											$applied[ $tid ]['touched_meta'] = true;
 											update_post_meta( $tid, '_wp_mem_last_editor', get_current_user_id() );
