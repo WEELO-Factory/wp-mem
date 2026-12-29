@@ -100,11 +100,7 @@ if ( ! function_exists( 'wp_mem_shared_route_regex' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_shared_normalize_layout' ) ) {
-	/**
-	 * Normalize a raw layout identifier against the shared layout rules, returning '' when unsupported.
-	 *
-	 * @param mixed $layout Raw layout value.
-	 */
+	
 	function wp_mem_shared_normalize_layout( mixed $layout ): string {
 		if ( ! is_string( $layout ) ) {
 			return '';
@@ -420,11 +416,7 @@ if ( ! function_exists( 'wp_mem_url_has_control_chars' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_decode_url_entities' ) ) {
-	/**
-	 * Decode HTML entities in a URL until the value stabilizes.
-	 *
-	 * @param string $url Raw URL.
-	 */
+	
 	function wp_mem_decode_url_entities( string $url ): string {
 		$decoded = (string) $url;
 		for ( $i = 0; $i < 3; $i++ ) {

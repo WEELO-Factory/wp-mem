@@ -34,18 +34,12 @@ if ( ! defined( 'WP_MEM_GUESTS_CANDIDATE_MAX_BATCHES' ) ) {
 
 /**
  * Pure non-negative integer coercion (safe without WordPress loaded).
- *
- * @param mixed $value Raw value.
  */
 function wp_mem_guests_absint( mixed $value ): int {
 	return abs( (int) $value );
 }
 
-/**
- * Normalize an email string for matching and display.
- *
- * @param mixed $email Raw email.
- */
+
 function wp_mem_guests_normalize_email( mixed $email ): string {
 	$raw = strtolower( trim( (string) $email ) );
 	if ( '' === $raw ) {
@@ -57,11 +51,7 @@ function wp_mem_guests_normalize_email( mixed $email ): string {
 	return $raw;
 }
 
-/**
- * Normalize a sharing access level ('view', 'comment', 'edit').
- *
- * @param mixed $level Raw level.
- */
+
 function wp_mem_guests_normalize_level( mixed $level ): string {
 	$normalized = strtolower( trim( (string) $level ) );
 	if ( 'read' === $normalized || 'view' === $normalized ) {
@@ -87,11 +77,7 @@ function wp_mem_guests_level_rank( string $level ): int {
 	return $ranks[ $level ] ?? 0;
 }
 
-/**
- * Normalize a grant source ('invite', 'direct', 'link').
- *
- * @param mixed $source Raw source.
- */
+
 function wp_mem_guests_normalize_source( mixed $source ): string {
 	$normalized = strtolower( trim( (string) $source ) );
 	if ( in_array( $normalized, array( 'invite', 'direct', 'link' ), true ) ) {
@@ -564,7 +550,7 @@ function wp_mem_guests_build_inventory( array $pages, array $options = array() )
 	// Deterministic sort: active -> pending -> ended, newest first, pageId asc, entryId asc.
 	usort(
 		$filtered,
-		static function ( $a, $b ) {
+		static function ( mixed $a, mixed $b ): mixed {
 			$pa = wp_mem_guests_state_priority( $a['state'] );
 			$pb = wp_mem_guests_state_priority( $b['state'] );
 			if ( $pa !== $pb ) {
@@ -673,7 +659,7 @@ function wp_mem_guests_build_inventory( array $pages, array $options = array() )
 		$pages_list   = array_values( $g['_pages'] );
 		usort(
 			$pages_list,
-			static function ( $a, $b ) {
+			static function ( mixed $a, mixed $b ): mixed {
 				$pa = wp_mem_guests_state_priority( $a['state'] );
 				$pb = wp_mem_guests_state_priority( $b['state'] );
 				if ( $pa !== $pb ) {
@@ -689,7 +675,7 @@ function wp_mem_guests_build_inventory( array $pages, array $options = array() )
 
 	usort(
 		$guests,
-		static function ( $a, $b ) {
+		static function ( mixed $a, mixed $b ): mixed {
 			$pa = wp_mem_guests_state_priority( $a['status'] );
 			$pb = wp_mem_guests_state_priority( $b['status'] );
 			if ( $pa !== $pb ) {
@@ -738,8 +724,6 @@ function wp_mem_guests_build_inventory( array $pages, array $options = array() )
  * Determine whether a user still holds any active grant on a page given a grants list.
  *
  * @param array<int, array<string, mixed>> $grants  Grants array for the page.
- * @param int                              $page_id Page ID.
- * @param int                              $user_id User ID.
  * @param int                              $now     Current timestamp.
  */
 function wp_mem_guests_has_active_grant( array $grants, int $page_id, int $user_id, int $now ): bool {
@@ -1492,7 +1476,7 @@ function wp_mem_guests_revoke_all( array $pages, array $target, callable $persis
 
 // WordPress runtime integration (hooks, queries, persistence, REST routes)
 
-/** Guest administration is an owner action, separate from delegated resharing. */
+
 function wp_mem_guests_can_manage_page( int $page_id, int $user_id ): bool {
 	if ( $page_id <= 0 || $user_id <= 0 || ! function_exists( 'wp_mem_sharing_can' ) ) {
 		return false;
@@ -1533,7 +1517,7 @@ function wp_mem_guests_caller_can_manage_any( int $user_id = 0 ): bool {
  * @param array<string, mixed> $config Workspace config.
  * @return array<string, mixed>
  */
-function wp_mem_guests_filter_config( mixed $config ): array {
+function wp_mem_guests_filter_config( mixed $config ): mixed {
 	if ( is_array( $config ) ) {
 		$config['canManageGuests'] = wp_mem_guests_caller_can_manage_any();
 	}
@@ -1623,7 +1607,6 @@ function wp_mem_guests_find_candidate_page_ids( int $page_id = 0, int $caller_id
  * Format a WordPress user into the inventory user-directory shape with distinct
  * guest-vs-member scope metadata.
  *
- * @param WP_User $user WordPress user object.
  * @return array{id: int, email: string, name: string, isGuestAccount: bool, accountScope: string}
  */
 function wp_mem_guests_format_wp_user( WP_User $user ): array {
@@ -1742,7 +1725,6 @@ function wp_mem_guests_load_wp_context( int $caller_id, array $page_ids ): array
  * Purge active editor presence and shared-page index entries for affected users
  * whose access on a page has ended.
  *
- * @param int                  $page_id Page ID.
  * @param array<string, mixed> $change  Change descriptor containing affectedUserIds.
  */
 function wp_mem_guests_cleanup_affected_users( int $page_id, array $change ): void {
@@ -1924,9 +1906,7 @@ function wp_mem_guests_rest_permission(): bool|WP_Error {
 	return true;
 }
 
-/**
- * Register REST routes for workspace guest inventory and revocation.
- */
+
 function wp_mem_guests_register_routes(): void {
 	register_rest_route(
 		'wp-mem/v1',
@@ -1959,11 +1939,7 @@ function wp_mem_guests_register_routes(): void {
 	);
 }
 
-/**
- * GET /wp-mem/v1/guests
- *
- * @param WP_REST_Request $request REST request.
- */
+
 function wp_mem_guests_rest_list( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$caller_id = get_current_user_id();
 	$page_id   = absint( $request->get_param( 'page_id' ) );
@@ -2006,13 +1982,7 @@ function wp_mem_guests_rest_list( WP_REST_Request $request ): WP_REST_Response|W
 	return rest_ensure_response( $inventory );
 }
 
-/**
- * POST /wp-mem/v1/guests/revoke
- *
- * Scoped revocation of one pending invitation or one active grant on one page.
- *
- * @param WP_REST_Request $request REST request.
- */
+
 function wp_mem_guests_rest_revoke_item( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$caller_id   = get_current_user_id();
 	$page_id     = absint( $request->get_param( 'page_id' ) );
@@ -2132,14 +2102,7 @@ function wp_mem_guests_rest_revoke_item( WP_REST_Request $request ): WP_REST_Res
 	);
 }
 
-/**
- * POST /wp-mem/v1/guests/revoke-all
- *
- * Removes all remaining pending invitations and active grants for a guest across
- * every workspace document the caller is authorized to manage.
- *
- * @param WP_REST_Request $request REST request.
- */
+
 function wp_mem_guests_rest_revoke_all( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$caller_id = get_current_user_id();
 	$guest_key = sanitize_text_field( (string) $request->get_param( 'guest_key' ) );
@@ -2196,7 +2159,7 @@ function wp_mem_guests_rest_revoke_all( WP_REST_Request $request ): WP_REST_Resp
 	$result = wp_mem_guests_revoke_all(
 		$context['pages'],
 		$target_spec,
-		static function ( $page_id, $change ) use ( $caller_id, $target_spec, $extra_users, $extra_by_email ) {
+		static function ( int $page_id, mixed $change ) use ( $caller_id, $target_spec, $extra_users, $extra_by_email ): mixed {
 			$outcome = wp_mem_guests_persist_wp_change( $caller_id, $page_id, $change );
 			if ( ! is_wp_error( $outcome ) || 'wp_mem_persist_conflict' !== $outcome->get_error_code() ) {
 				return $outcome;
@@ -2230,7 +2193,7 @@ function wp_mem_guests_rest_revoke_all( WP_REST_Request $request ): WP_REST_Resp
 				wp_mem_guests_revoke_all(
 					$fresh_ctx['pages'],
 					$target_spec,
-					static function ( $pid, $next_change ) use ( &$fresh_change ) {
+					static function ( mixed $pid, mixed $next_change ) use ( &$fresh_change ): mixed {
 						$fresh_change = $next_change;
 						return true;
 					},
@@ -2309,7 +2272,7 @@ function wp_mem_guests_rest_revoke_all( WP_REST_Request $request ): WP_REST_Resp
 			'now'          => time(),
 			'users'        => $context['users'] + $extra_users,
 			'usersByEmail' => $context['usersByEmail'] + $extra_by_email,
-			'verify'       => static function ( $resolved, $directory, $now ) use ( $caller_id, $extra_users, $extra_by_email ) {
+			'verify'       => static function ( mixed $resolved, mixed $directory, mixed $now ) use ( $caller_id, $extra_users, $extra_by_email ): mixed {
 				$target_uid = (int) ( $resolved['userId'] ?? 0 );
 				if ( $target_uid > 0 ) {
 					$indexed = get_user_option( 'wp_mem_shared_pages', $target_uid );

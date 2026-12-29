@@ -769,12 +769,6 @@ parameters:
 			path: includes/features/347.php
 
 		-
-			message: '#^Call to function is_array\(\) with array will always evaluate to true\.$#'
-			identifier: function.alreadyNarrowedType
-			count: 1
-			path: includes/features/38.php
-
-		-
 			message: '#^Call to function is_object\(\) with stdClass will always evaluate to true\.$#'
 			identifier: function.alreadyNarrowedType
 			count: 1
@@ -919,12 +913,6 @@ parameters:
 			path: includes/guest-onboarding.php
 
 		-
-			message: '#^Instanceof between WP_Post and WP_Post will always evaluate to true\.$#'
-			identifier: instanceof.alwaysTrue
-			count: 1
-			path: includes/guest-onboarding.php
-
-		-
 			message: '#^Offset ''postType'' on array\{pageId\: int, post\: WP_Post\|null, postType\: string, invites\: array, index\: int, invite\: array\|null\} on left side of \?\? always exists and is not nullable\.$#'
 			identifier: nullCoalesce.offset
 			count: 6
@@ -957,12 +945,6 @@ parameters:
 		-
 			message: '#^Property WP_Post\:\:\$post_type \(string\) on left side of \?\? is not nullable\.$#'
 			identifier: nullCoalesce.property
-			count: 1
-			path: includes/guest-onboarding.php
-
-		-
-			message: '#^Result of && is always false\.$#'
-			identifier: booleanAnd.alwaysFalse
 			count: 1
 			path: includes/guest-onboarding.php
 
@@ -1135,12 +1117,6 @@ parameters:
 			path: includes/notifications.php
 
 		-
-			message: '#^Call to function is_object\(\) with WP_User will always evaluate to true\.$#'
-			identifier: function.alreadyNarrowedType
-			count: 1
-			path: includes/ownership-transfer.php
-
-		-
 			message: '#^Call to function is_object\(\) with object will always evaluate to true\.$#'
 			identifier: function.alreadyNarrowedType
 			count: 1
@@ -1155,7 +1131,7 @@ parameters:
 		-
 			message: '#^Instanceof between WP_User and WP_User will always evaluate to true\.$#'
 			identifier: instanceof.alwaysTrue
-			count: 1
+			count: 2
 			path: includes/ownership-transfer.php
 
 		-
@@ -1515,7 +1491,7 @@ parameters:
 		-
 			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
 			identifier: function.alreadyNarrowedType
-			count: 4
+			count: 3
 			path: includes/transfer.php
 
 		-
@@ -1741,19 +1717,7 @@ parameters:
 			path: includes/wiki-expiry.php
 
 		-
-			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
-			identifier: function.alreadyNarrowedType
-			count: 1
-			path: includes/wiki-expiry.php
-
-		-
 			message: '#^Instanceof between DateTimeZone and DateTimeZone will always evaluate to true\.$#'
-			identifier: instanceof.alwaysTrue
-			count: 1
-			path: includes/wiki-expiry.php
-
-		-
-			message: '#^Instanceof between WP_Post and WP_Post will always evaluate to true\.$#'
 			identifier: instanceof.alwaysTrue
 			count: 1
 			path: includes/wiki-expiry.php

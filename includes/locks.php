@@ -57,9 +57,7 @@ function wp_mem_lock_set_test_backend( ?array $backend ): void {
 	$GLOBALS['wp_mem_lock_test_backend'] = $backend;
 }
 
-/**
- * Whether `$wpdb` can run the atomic lock statements.
- */
+
 function wp_mem_lock_wpdb_ready(): bool {
 	global $wpdb;
 	return is_object( $wpdb )
@@ -395,9 +393,7 @@ function wp_mem_lock_fresh_value( int $now, int $ttl ): array {
 	);
 }
 
-/**
- * Register shutdown cleanup for locks still held by this request.
- */
+
 function wp_mem_lock_register_shutdown(): void {
 	static $registered = false;
 	if ( $registered ) {
@@ -413,9 +409,7 @@ function wp_mem_lock_register_shutdown(): void {
 	register_shutdown_function( 'wp_mem_lock_shutdown_cleanup' );
 }
 
-/**
- * Release every lock still recorded in the request-local map.
- */
+
 function wp_mem_lock_shutdown_cleanup(): void {
 	$held = &wp_mem_lock_held_map();
 	foreach ( $held as $key => $entry ) {

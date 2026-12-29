@@ -405,7 +405,7 @@ if ( ! function_exists( 'wp_mem_feature_26_update_reverse_index' ) ) {
 			array_unique(
 				array_filter(
 					array_map( 'absint', $new_targets ),
-					static function ( $target_id ) use ( $source_id ) {
+					static function ( int $target_id ) use ( $source_id ): mixed {
 						return $target_id > 0 && $target_id !== $source_id;
 					}
 				)
@@ -424,7 +424,7 @@ if ( ! function_exists( 'wp_mem_feature_26_update_reverse_index' ) ) {
 				$updated_sources = array_values(
 					array_filter(
 						array_map( 'absint', $sources ),
-						static function ( $id ) use ( $source_id ) {
+						static function ( mixed $id ) use ( $source_id ): mixed {
 							return $id > 0 && $id !== $source_id;
 						}
 					)
@@ -449,7 +449,6 @@ if ( ! function_exists( 'wp_mem_feature_26_index_page' ) ) {
 	/**
 	 * Index a single page's outgoing links into the reverse backlinks index.
 	 *
-	 * @param int          $post_id Page ID.
 	 * @param WP_Post|null $post    Optional page object.
 	 */
 	function wp_mem_feature_26_index_page( int $post_id, mixed $post = null ): void {
@@ -475,8 +474,6 @@ if ( ! function_exists( 'wp_mem_feature_26_on_save_page' ) ) {
 	/**
 	 * Update backlinks index on page save.
 	 *
-	 * @param int     $post_id Page ID.
-	 * @param WP_Post $post    Page object.
 	 * @param bool    $update  Whether this is an existing page being updated.
 	 */
 	function wp_mem_feature_26_on_save_page( int $post_id, WP_Post $post, bool $update ): void {
@@ -530,7 +527,7 @@ if ( ! function_exists( 'wp_mem_feature_26_on_delete_post' ) ) {
 	 */
 	function wp_mem_feature_26_on_delete_post( int $post_id ): void {
 		if ( ! in_array( get_post_type( $post_id ), array( 'page', 'post' ), true ) ) {
-			return;
+			return ;
 		}
 
 		$post_id = absint( $post_id );
@@ -548,7 +545,7 @@ if ( ! function_exists( 'wp_mem_feature_26_on_delete_post' ) ) {
 					$updated = array_values(
 						array_filter(
 							array_map( 'absint', $outgoing ),
-							static function ( $id ) use ( $post_id ) {
+							static function ( mixed $id ) use ( $post_id ): mixed {
 								return $id > 0 && $id !== $post_id;
 							}
 						)
@@ -561,9 +558,7 @@ if ( ! function_exists( 'wp_mem_feature_26_on_delete_post' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_feature_26_maybe_index_existing_pages' ) ) {
-	/**
-	 * Perform a one-time backfill index of existing pages.
-	 */
+	
 	function wp_mem_feature_26_maybe_index_existing_pages(): void {
 		if ( '2' === get_option( 'wp_mem_backlinks_index_version' ) ) {
 			return;
@@ -600,7 +595,6 @@ if ( ! function_exists( 'wp_mem_feature_26_get_visible_backlinks' ) ) {
 	/**
 	 * Return permission-filtered backlinks for a target page.
 	 *
-	 * @param int      $target_page_id Target page ID.
 	 * @param int|null $user_id        Optional user ID (defaults to current user).
 	 * @return array<array{id:int,title:string,url:string}>
 	 */
@@ -643,7 +637,7 @@ if ( ! function_exists( 'wp_mem_feature_26_get_visible_backlinks' ) ) {
 
 		usort(
 			$backlinks,
-			static function ( $a, $b ) {
+			static function ( mixed $a, mixed $b ): mixed {
 				return strcasecmp( $a['title'], $b['title'] );
 			}
 		);
@@ -729,7 +723,7 @@ if ( ! function_exists( 'wp_mem_feature_26_append_backlinks_to_content' ) ) {
 	 *
 	 * @param string $content Page content HTML.
 	 */
-	function wp_mem_feature_26_append_backlinks_to_content( string $content ): string {
+	function wp_mem_feature_26_append_backlinks_to_content( mixed $content ): mixed {
 		if ( is_admin() || ! is_singular( array( 'page', 'post' ) ) || ! is_main_query() || ! in_the_loop() ) {
 			return $content;
 		}
@@ -744,9 +738,7 @@ if ( ! function_exists( 'wp_mem_feature_26_append_backlinks_to_content' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_feature_26_register_block_and_index' ) ) {
-	/**
-	 * Register the dynamic wp-mem/backlinks block and run one-time indexing if needed.
-	 */
+	
 	function wp_mem_feature_26_register_block_and_index(): void {
 		if ( function_exists( 'register_block_type' ) ) {
 			register_block_type(
@@ -755,7 +747,7 @@ if ( ! function_exists( 'wp_mem_feature_26_register_block_and_index' ) ) {
 					'api_version'     => 3,
 					'title'           => __( 'Page Backlinks', 'wp-mem' ),
 					'category'        => 'widgets',
-					'render_callback' => static function () {
+					'render_callback' => static function (): mixed {
 						$page_id = get_the_ID();
 						return $page_id ? wp_mem_feature_26_render_backlinks_markup( $page_id ) : '';
 					},
@@ -768,9 +760,7 @@ if ( ! function_exists( 'wp_mem_feature_26_register_block_and_index' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_feature_26_register_rest_routes' ) ) {
-	/**
-	 * Register REST API endpoint for permission-filtered backlinks.
-	 */
+	
 	function wp_mem_feature_26_register_rest_routes(): void {
 		register_rest_route(
 			'wp-mem/v1',
@@ -782,7 +772,7 @@ if ( ! function_exists( 'wp_mem_feature_26_register_rest_routes' ) ) {
 				'args'                => array(
 					'id' => array(
 						'required'          => true,
-						'validate_callback' => static function ( mixed $param ) {
+						'validate_callback' => static function ( mixed $param ): mixed {
 							return is_numeric( $param ) && (int) $param > 0;
 						},
 						'sanitize_callback' => 'absint',
@@ -797,7 +787,6 @@ if ( ! function_exists( 'wp_mem_feature_26_rest_permission' ) ) {
 	/**
 	 * Permission callback for GET /wp-mem/v1/pages/{id}/backlinks.
 	 *
-	 * @param WP_REST_Request $request REST request.
 	 * @return true|WP_Error
 	 */
 	function wp_mem_feature_26_rest_permission( WP_REST_Request $request ): bool|WP_Error {
@@ -815,11 +804,7 @@ if ( ! function_exists( 'wp_mem_feature_26_rest_permission' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_feature_26_rest_get_backlinks' ) ) {
-	/**
-	 * REST callback returning only backlinks the current reader is permitted to view.
-	 *
-	 * @param WP_REST_Request $request REST request.
-	 */
+	
 	function wp_mem_feature_26_rest_get_backlinks( WP_REST_Request $request ): WP_REST_Response {
 		$page_id   = absint( $request['id'] );
 		$backlinks = wp_mem_feature_26_get_visible_backlinks( $page_id, get_current_user_id() );
@@ -835,9 +820,7 @@ if ( ! function_exists( 'wp_mem_feature_26_rest_get_backlinks' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_feature_26_enqueue_editor_assets' ) ) {
-	/**
-	 * Enqueue the block editor sidebar panel displaying backlinks for the current page.
-	 */
+	
 	function wp_mem_feature_26_enqueue_editor_assets(): void {
 		if ( ! defined( 'WP_MEM_URL' ) || ! defined( 'WP_MEM_DIR' ) ) {
 			return;

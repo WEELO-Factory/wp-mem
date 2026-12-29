@@ -285,7 +285,6 @@ function wp_mem_mcp_sharing_live_output_properties(): array {
 /**
  * Verify that an existing presence session ID is not owned by a different user.
  *
- * @param int    $page_id    Page ID.
  * @param string $session_id Candidate session ID.
  * @return true|WP_Error
  */

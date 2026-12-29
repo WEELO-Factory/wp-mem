@@ -15,7 +15,7 @@ $styles             = array_filter(
 		'wp_mem_workspace_styles',
 		array( 'wp-mem-frame', 'wp-commands', 'wp-mem-dataviews', 'wp-mem-feature-18', 'wp-mem-feature-5-style', 'wp-mem-inline-mentions-front', 'wp-mem-appearance' )
 	),
-	static function ( $handle ) {
+	static function ( mixed $handle ): mixed {
 		return wp_style_is( $handle, 'enqueued' );
 	}
 );
@@ -24,7 +24,7 @@ $scripts = array_filter(
 		'wp_mem_workspace_scripts',
 		array( 'wp-mem-workspace', 'wp-mem-feature-5-view' )
 	),
-	static function ( $handle ) {
+	static function ( mixed $handle ): mixed {
 		return wp_script_is( $handle, 'enqueued' );
 	}
 );

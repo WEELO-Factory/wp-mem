@@ -263,7 +263,6 @@ if ( ! function_exists( 'wp_mem_feature_24_audience_rank' ) ) {
 	 * 2 = internal (site members, unlocked)
 	 * 1 = private / draft / auto-draft / password-protected (narrowest)
 	 *
-	 * @param WP_Post $post              Page post object.
 	 * @param bool    $use_planned       Whether to consider saved publication visibility on drafts/auto-drafts/schedules.
 	 * @param string  $audience_override Optional incoming `_wp_mem_audience` override during save.
 	 */
@@ -570,7 +569,7 @@ if ( ! function_exists( 'wp_mem_feature_24_track_label_tag' ) ) {
 	 * @param int    $start     Tag start offset.
 	 * @param int    $end       Offset immediately after the tag.
 	 */
-	function wp_mem_feature_24_track_label_tag( array &$anchor, string $tag, bool $is_closer, int $start, $end ): void {
+	function wp_mem_feature_24_track_label_tag( array &$anchor, string $tag, bool $is_closer, int $start, int $end ): void {
 		static $blocks = array(
 			'address', 'article', 'aside', 'blockquote', 'details', 'div', 'dl', 'dt', 'dd', 'fieldset', 'figure',
 			'figcaption', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr', 'li', 'main', 'nav',
@@ -798,7 +797,7 @@ if ( ! function_exists( 'wp_mem_feature_24_unclosed_anchor' ) ) {
 			$text = substr( $html, $cursor, $start - $cursor );
 			$text = preg_replace_callback(
 				'/[\xc2-\xdf][\x80-\xbf]|[\xe0-\xef][\x80-\xbf]{2}|&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]+);/i',
-				static function ( $match ) {
+				static function ( mixed $match ): mixed {
 					$char = html_entity_decode( $match[0], ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 					return 1 === preg_match( '/^\s+$/u', $char ) ? str_repeat( ' ', strlen( $match[0] ) ) : $match[0];
 				},
@@ -1402,14 +1401,14 @@ if ( ! function_exists( 'wp_mem_feature_24_resolve_inline_links_html' ) ) {
 	 * @param string   $html    Rendered HTML snippet.
 	 * @param int|null $user_id Optional viewer user ID (defaults to current viewer).
 	 */
-	function wp_mem_feature_24_resolve_inline_links_html( mixed $html, ?int $user_id = null ): string {
+	function wp_mem_feature_24_resolve_inline_links_html( mixed $html, ?int $user_id = null ): mixed {
 		if ( ! is_string( $html ) || false === stripos( $html, '<a' ) ) {
 			return $html;
 		}
 
 		return wp_mem_feature_24_rewrite_anchors(
 			$html,
-			static function ( $open_tag, $inner_html, array $attrs, $full_match, $after_mask ) use ( $user_id ) {
+			static function ( mixed $open_tag, mixed $inner_html, array $attrs, mixed $full_match, mixed $after_mask ) use ( $user_id ): mixed {
 				$classes = ' ' . strtolower( (string) ( $attrs['class'] ?? '' ) ) . ' ';
 
 				// Leave mentions (#66), buttons (#25), and navigation links (#25) to their dedicated handlers.
@@ -1483,7 +1482,7 @@ if ( ! function_exists( 'wp_mem_feature_24_filter_rendered_block' ) ) {
 	 * @param string $block_content Rendered block HTML.
 	 * @param array  $block         Parsed block array.
 	 */
-	function wp_mem_feature_24_filter_rendered_block( string $block_content, mixed $block = array() ): string {
+	function wp_mem_feature_24_filter_rendered_block( mixed $block_content, mixed $block = array() ): mixed {
 		if ( function_exists( 'is_admin' ) && is_admin() ) {
 			return $block_content;
 		}
@@ -1504,8 +1503,8 @@ if ( ! function_exists( 'wp_mem_feature_24_filter_classic_content' ) ) {
 	 *
 	 * @param string $content Rendered post content.
 	 */
-	function wp_mem_feature_24_filter_classic_content( string $content ): string {
-		if ( function_exists( 'is_admin' ) && is_admin() ) {
+	function wp_mem_feature_24_filter_classic_content( mixed $content ): mixed {
+		if ( ! is_string( $content ) || ( function_exists( 'is_admin' ) && is_admin() ) ) {
 			return $content;
 		}
 		if ( ( ! function_exists( 'doing_filter' ) || ! doing_filter( 'get_the_excerpt' ) )
@@ -1523,7 +1522,7 @@ if ( ! function_exists( 'wp_mem_feature_24_filter_excerpt' ) ) {
 	 *
 	 * @param string $excerpt Post excerpt.
 	 */
-	function wp_mem_feature_24_filter_excerpt( string $excerpt ): string {
+	function wp_mem_feature_24_filter_excerpt( mixed $excerpt ): mixed {
 		return wp_mem_feature_24_resolve_inline_links_html( $excerpt );
 	}
 }
@@ -1540,7 +1539,7 @@ if ( ! function_exists( 'wp_mem_feature_24_protect_saved_links' ) ) {
 	 * @param array<string, mixed> $postarr Raw post array.
 	 * @return array<string, mixed>
 	 */
-	function wp_mem_feature_24_protect_saved_links( mixed $data, array $postarr ): array {
+	function wp_mem_feature_24_protect_saved_links( mixed $data, array $postarr ): mixed {
 		if ( ! is_array( $data ) || ! isset( $data['post_type'], $data['post_content'] ) ) {
 			return $data;
 		}
@@ -1572,7 +1571,7 @@ if ( ! function_exists( 'wp_mem_feature_24_protect_saved_links' ) ) {
 
 		$updated = wp_mem_feature_24_rewrite_anchors(
 			$content,
-			static function ( $open_tag, $inner_html, array $attrs, $full_match, $after_mask ) use ( $source_snapshot, $audience_override ) {
+			static function ( mixed $open_tag, mixed $inner_html, array $attrs, mixed $full_match, mixed $after_mask ) use ( $source_snapshot, $audience_override ): mixed {
 				$classes = ' ' . strtolower( (string) ( $attrs['class'] ?? '' ) ) . ' ';
 
 				if ( false !== strpos( $classes, ' wp-mem-mention ' )
@@ -1638,7 +1637,7 @@ if ( ! function_exists( 'wp_mem_feature_24_protect_saved_links' ) ) {
 			}
 		);
 
-		if ( is_string( $updated ) && $updated !== $content ) {
+		if ( $updated !== $content ) {
 			$data['post_content'] = function_exists( 'wp_slash' ) ? wp_slash( $updated ) : $updated;
 		}
 
@@ -1667,11 +1666,7 @@ if ( ! function_exists( 'wp_mem_feature_24_rest_permission' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_feature_24_rest_search' ) ) {
-	/**
-	 * REST callback for GET /wp-mem/v1/link-targets.
-	 *
-	 * @param WP_REST_Request $request REST request.
-	 */
+	
 	function wp_mem_feature_24_rest_search( WP_REST_Request $request ): WP_REST_Response {
 		$exclude_ids = array_keys( wp_mem_feature_24_parse_exclude_ids( $request->get_param( 'exclude' ) ) );
 		$result      = wp_mem_feature_24_search_link_targets(
@@ -1690,9 +1685,7 @@ if ( ! function_exists( 'wp_mem_feature_24_rest_search' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_feature_24_register_rest_routes' ) ) {
-	/**
-	 * Register the authenticated block-editor link target lookup route.
-	 */
+	
 	function wp_mem_feature_24_register_rest_routes(): void {
 		register_rest_route(
 			'wp-mem/v1',
@@ -1719,7 +1712,7 @@ if ( ! function_exists( 'wp_mem_feature_24_register_rest_routes' ) ) {
 					),
 					'exclude'   => array(
 						'default'           => '',
-						'sanitize_callback' => static function ( $value ) {
+						'sanitize_callback' => static function ( mixed $value ): mixed {
 							return array_keys( wp_mem_feature_24_parse_exclude_ids( $value ) );
 						},
 					),
@@ -1739,10 +1732,7 @@ if ( ! function_exists( 'wp_mem_feature_24_register_rest_routes' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_feature_24_enqueue_editor_assets' ) ) {
-	/**
-	 * Enqueue the block editor integration connecting Gutenberg's `[[` shortcut
-	 * and link picker to permission-checked workspace page lookup.
-	 */
+	
 	function wp_mem_feature_24_enqueue_editor_assets(): void {
 		if ( ! defined( 'WP_MEM_URL' ) || ! defined( 'WP_MEM_DIR' ) ) {
 			return;

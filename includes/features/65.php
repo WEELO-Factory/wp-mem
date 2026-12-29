@@ -262,7 +262,6 @@ if ( ! function_exists( 'wp_mem_core_notes_capture_anchors_for_post' ) ) {
 	 * on a post. Never deletes an existing preserved anchor when core strips
 	 * `<mark class="wp-note">` on resolve.
 	 *
-	 * @param int     $post_id Post ID.
 	 * @param WP_Post $post    Post object.
 	 */
 	function wp_mem_core_notes_capture_anchors_for_post( int $post_id, mixed $post ): void {
@@ -330,7 +329,6 @@ if ( ! function_exists( 'wp_mem_core_notes_on_status_change' ) ) {
 	 * Track resolution metadata and preserve anchor state when a core Note
 	 * transitions between open ('hold') and resolved ('approve') via native WP REST/UI.
 	 *
-	 * @param int|string $comment_id Comment ID.
 	 * @param string     $status     New status ('approve', 'hold', '1', '0', ...).
 	 */
 	function wp_mem_core_notes_on_status_change( int|string $comment_id, string $status ): void {
@@ -726,17 +724,13 @@ if ( ! function_exists( 'wp_mem_core_notes_set_status' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_core_notes_register_rest' ) ) {
-	/**
-	 * Expose preserved core Note anchor metadata strictly to editors of that post
-	 * and provide an editor-only route for saving a minimal quote before core removes
-	 * `<mark class="wp-note">` on resolve.
-	 */
+	
 	function wp_mem_core_notes_register_rest(): void {
 		register_rest_field(
 			'comment',
 			'wp_mem_note_anchor',
 			array(
-				'get_callback' => static function ( $comment_arr ) {
+				'get_callback' => static function ( mixed $comment_arr ): mixed {
 					$cid     = absint( $comment_arr['id'] ?? 0 );
 					$comment = $cid > 0 ? get_comment( $cid ) : null;
 					if ( ! ( $comment instanceof WP_Comment ) || 'note' !== $comment->comment_type || (int) $comment->comment_parent !== 0 ) {
@@ -784,14 +778,7 @@ if ( ! function_exists( 'wp_mem_core_notes_register_rest' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_core_notes_rest_save_anchor' ) ) {
-	/**
-	 * POST /wp-mem/v1/sharing/pages/{id}/notes/{note_id}/anchor
-	 *
-	 * Editor-only persistence of minimal quote/context for a core Note so resolving
-	 * before the first post save still retains the exact quoted selection.
-	 *
-	 * @param WP_REST_Request $request REST request.
-	 */
+	
 	function wp_mem_core_notes_rest_save_anchor( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 		$page_id = absint( $request['id'] );
 		$user_id = get_current_user_id();
@@ -843,9 +830,7 @@ if ( ! function_exists( 'wp_mem_core_notes_rest_save_anchor' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_core_notes_enqueue_editor_assets' ) ) {
-	/**
-	 * Enqueue the core Notes anchor preservation & reopen restoration helper in the block editor.
-	 */
+	
 	function wp_mem_core_notes_enqueue_editor_assets(): void {
 		if ( ! current_user_can( 'edit_posts' ) ) {
 			return;
@@ -955,7 +940,7 @@ if ( ! function_exists( 'wp_mem_core_notes_query_type_scope' ) ) {
 		$private_types = wp_mem_core_notes_private_comment_types();
 		$legacy_types  = array( 'wp_mem_note', 'wp_mem_editorial_note', 'editorial_note' );
 
-		$normalize = static function ( $raw ) {
+		$normalize = static function ( mixed $raw ): mixed {
 			$out = array();
 			foreach ( (array) $raw as $item ) {
 				$val = trim( (string) $item );
@@ -1013,15 +998,15 @@ if ( ! function_exists( 'wp_mem_core_notes_filter_comment_query' ) ) {
 		static $filtering = false;
 		$bypassing        = function_exists( 'wp_mem_comment_query_bypass' ) && wp_mem_comment_query_bypass( 0, $query );
 		if ( $filtering || $bypassing || ( function_exists( 'wp_doing_cron' ) && wp_doing_cron() ) ) {
-			return;
+			return ;
 		}
 
 		$vars = $query->query_vars;
 		if ( is_array( $vars['comment__in'] ?? null ) && array( 0 ) === array_map( 'intval', $vars['comment__in'] ) ) {
-			return;
+			return ;
 		}
 		if ( function_exists( 'wp_mem_record_query_allows_admin_trashed' ) && wp_mem_record_query_allows_admin_trashed( $vars ) ) {
-			return;
+			return ;
 		}
 
 		$scope = wp_mem_core_notes_query_type_scope(
@@ -1030,7 +1015,7 @@ if ( ! function_exists( 'wp_mem_core_notes_filter_comment_query' ) ) {
 			$vars['type__not_in'] ?? array()
 		);
 		if ( empty( $scope['privateTypes'] ) && empty( $scope['canMatchMetaFlag'] ) ) {
-			return;
+			return ;
 		}
 
 		$filtering = true;
@@ -1046,7 +1031,7 @@ if ( ! function_exists( 'wp_mem_core_notes_filter_comment_query' ) ) {
 			$denied_comment_ids = array();
 			$access_cache       = array();
 
-			$can_access_post = static function ( $pid ) use ( $user_id, &$access_cache ) {
+			$can_access_post = static function ( mixed $pid ) use ( $user_id, &$access_cache ): mixed {
 				$pid = (int) $pid;
 				if ( ! array_key_exists( $pid, $access_cache ) ) {
 					$access_cache[ $pid ] = wp_mem_core_notes_user_can_access_post( $pid, $user_id );
@@ -1057,7 +1042,7 @@ if ( ! function_exists( 'wp_mem_core_notes_filter_comment_query' ) ) {
 			$prime_posts = static function ( array $pids ): void {
 				$pids = array_values( array_unique( array_filter( array_map( 'intval', $pids ) ) ) );
 				if ( empty( $pids ) || ! function_exists( '_prime_post_caches' ) ) {
-					return;
+					return ;
 				}
 				_prime_post_caches( $pids, false, true );
 				$parent_dbs = array();
@@ -1084,7 +1069,7 @@ if ( ! function_exists( 'wp_mem_core_notes_filter_comment_query' ) ) {
 					if ( $scope['privateOnly'] ) {
 						$vars['comment__in'] = array( 0 );
 						$query->query_vars   = $vars;
-						return;
+						return ;
 					}
 					$add_type_not_in( $scope['privateTypes'] );
 				} elseif ( $post_id > 0 ) {
@@ -1092,7 +1077,7 @@ if ( ! function_exists( 'wp_mem_core_notes_filter_comment_query' ) ) {
 						if ( $scope['privateOnly'] ) {
 							$vars['comment__in'] = array( 0 );
 							$query->query_vars   = $vars;
-							return;
+							return ;
 						}
 						$add_type_not_in( $scope['privateTypes'] );
 					}
@@ -1111,7 +1096,7 @@ if ( ! function_exists( 'wp_mem_core_notes_filter_comment_query' ) ) {
 						if ( empty( $editable ) ) {
 							$vars['comment__in'] = array( 0 );
 							$query->query_vars   = $vars;
-							return;
+							return ;
 						}
 						if ( ! empty( $non_editable ) ) {
 							$vars['post__in'] = $editable;
@@ -1163,12 +1148,12 @@ if ( ! function_exists( 'wp_mem_core_notes_filter_comment_query' ) ) {
 						if ( $scope['privateOnly'] && 0 === $allowed_count ) {
 							$vars['comment__in'] = array( 0 );
 							$query->query_vars   = $vars;
-							return;
+							return ;
 						}
 					} elseif ( $scope['privateOnly'] ) {
 						$vars['comment__in'] = array( 0 );
 						$query->query_vars   = $vars;
-						return;
+						return ;
 					}
 				}
 			}
@@ -1235,7 +1220,6 @@ if ( ! function_exists( 'wp_mem_core_notes_rest_access' ) ) {
 	 *
 	 * @param mixed           $response Existing REST response or WP_Error.
 	 * @param array           $handler  Matched route handler.
-	 * @param WP_REST_Request $request  REST request.
 	 */
 	function wp_mem_core_notes_rest_access( mixed $response, array $handler, WP_REST_Request $request ): mixed {
 		if ( is_wp_error( $response ) || 'OPTIONS' === $request->get_method() ) {

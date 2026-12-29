@@ -34,9 +34,7 @@ function wp_mem_mcp_backup_counts_schema(): array {
 	);
 }
 
-/**
- * Shared permission callback requiring a signed-in workspace administrator.
- */
+
 function wp_mem_mcp_backup_can_manage( array $input = array() ): bool {
 	return function_exists( 'wp_mem_backup_can_manage' ) && wp_mem_backup_can_manage();
 }
@@ -49,7 +47,7 @@ wp_mem_mcp_register(
 	'read',
 	array(),
 	array(),
-	static function () {
+	static function (): mixed {
 		return wp_mem_mcp_request( 'GET', '/backup/status' );
 	},
 	'wp_mem_mcp_backup_can_manage',
@@ -84,7 +82,7 @@ wp_mem_mcp_register(
 		),
 	),
 	array(),
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		$params = array();
 		if ( isset( $input['label'] ) ) {
 			$params['label'] = (string) $input['label'];
@@ -148,7 +146,7 @@ wp_mem_mcp_register(
 		),
 	),
 	array(),
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		$params = array();
 		if ( isset( $input['snapshotId'] ) && '' !== (string) $input['snapshotId'] ) {
 			$params['snapshotId'] = (string) $input['snapshotId'];
@@ -208,7 +206,7 @@ wp_mem_mcp_register(
 		),
 	),
 	array( 'confirm', 'confirmationToken' ),
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		$params = array(
 			'confirm'           => true === ( $input['confirm'] ?? false ),
 			'confirmationToken' => (string) ( $input['confirmationToken'] ?? '' ),
@@ -252,7 +250,7 @@ wp_mem_mcp_register(
 		'snapshotId' => wp_mem_mcp_string( 'Snapshot ID to remove from private storage.' ),
 	),
 	array( 'snapshotId' ),
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		$snapshot_id = (string) ( $input['snapshotId'] ?? '' );
 		if ( ! function_exists( 'wp_mem_backup_is_valid_snapshot_id' ) || ! wp_mem_backup_is_valid_snapshot_id( $snapshot_id ) ) {
 			return new WP_Error( 'wp_mem_invalid_snapshot_id', __( 'Invalid snapshot identifier.', 'wp-mem' ), array( 'status' => 400 ) );

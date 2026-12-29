@@ -242,7 +242,7 @@ if ( ! function_exists( 'wp_mem_feature_25_resolve_post_by_rewrite_path' ) ) {
 				? WP_MatchesMapRegex::apply( $query, $matches )
 				: preg_replace_callback(
 					'/\$matches\[(\d+)\]/',
-					static function ( $m ) use ( $matches ) {
+					static function ( mixed $m ) use ( $matches ): mixed {
 						$idx = (int) $m[1];
 						return isset( $matches[ $idx ] ) ? (string) $matches[ $idx ] : '';
 					},
@@ -553,7 +553,6 @@ if ( ! function_exists( 'wp_mem_feature_25_resolve_reference' ) ) {
 	 *
 	 * @param int      $target_id        Referenced page ID (0 if target deleted).
 	 * @param string   $saved_label      Saved label text.
-	 * @param string   $saved_url        Saved URL.
 	 * @param string   $kind             'page-link' or 'button'.
 	 * @param int|null $user_id          Optional viewer user ID (defaults to current viewer).
 	 * @param bool     $explicit_default Whether the block explicitly uses a default label.
@@ -612,7 +611,7 @@ if ( ! function_exists( 'wp_mem_feature_25_nav_link_allowed_statuses' ) ) {
 	 * @param array    $attributes       Block attributes.
 	 * @param WP_Block $block            Block instance.
 	 */
-	function wp_mem_feature_25_nav_link_allowed_statuses( array $allowed_statuses, mixed $attributes, WP_Block $block ): array {
+	function wp_mem_feature_25_nav_link_allowed_statuses( mixed $allowed_statuses, mixed $attributes, WP_Block $block ): mixed {
 		if ( ! is_user_logged_in() || ! is_array( $attributes ) ) {
 			return $allowed_statuses;
 		}
@@ -643,7 +642,7 @@ if ( ! function_exists( 'wp_mem_feature_25_filter_navigation_link_data' ) ) {
 	 *
 	 * @param array $parsed_block Parsed block array.
 	 */
-	function wp_mem_feature_25_filter_navigation_link_data( mixed $parsed_block ): array {
+	function wp_mem_feature_25_filter_navigation_link_data( mixed $parsed_block ): mixed {
 		if ( ! is_array( $parsed_block ) || 'core/navigation-link' !== ( $parsed_block['blockName'] ?? '' ) ) {
 			return $parsed_block;
 		}
@@ -705,7 +704,7 @@ if ( ! function_exists( 'wp_mem_feature_25_render_navigation_link' ) ) {
 	 * @param string $block_content Rendered HTML.
 	 * @param array  $block         Parsed block array.
 	 */
-	function wp_mem_feature_25_render_navigation_link( string $block_content, array $block ): string {
+	function wp_mem_feature_25_render_navigation_link( mixed $block_content, array $block ): mixed {
 		if ( ! empty( $block['attrs']['_wpMemOmit'] ) ) {
 			return '';
 		}
@@ -720,7 +719,7 @@ if ( ! function_exists( 'wp_mem_feature_25_render_navigation' ) ) {
 	 * @param string $block_content Rendered HTML.
 	 * @param array  $block         Parsed block array.
 	 */
-	function wp_mem_feature_25_render_navigation( string $block_content, array $block ): string {
+	function wp_mem_feature_25_render_navigation( mixed $block_content, array $block ): mixed {
 		if ( '' === trim( (string) $block_content ) || ! empty( $block['attrs']['ref'] ) ) {
 			return $block_content;
 		}
@@ -739,7 +738,7 @@ if ( ! function_exists( 'wp_mem_feature_25_render_button' ) ) {
 	 * @param string $block_content Rendered button HTML.
 	 * @param array  $block         Parsed block array.
 	 */
-	function wp_mem_feature_25_render_button( mixed $block_content, array $block ): string {
+	function wp_mem_feature_25_render_button( mixed $block_content, array $block ): mixed {
 		if ( ! is_string( $block_content ) || '' === trim( $block_content ) ) {
 			return $block_content;
 		}
@@ -834,7 +833,7 @@ if ( ! function_exists( 'wp_mem_feature_25_render_buttons' ) ) {
 	 * @param string $block_content Rendered HTML.
 	 * @param array  $block         Parsed block array.
 	 */
-	function wp_mem_feature_25_render_buttons( string $block_content, array $block ): string {
+	function wp_mem_feature_25_render_buttons( mixed $block_content, array $block ): mixed {
 		if ( '' === trim( (string) $block_content ) ) {
 			return $block_content;
 		}

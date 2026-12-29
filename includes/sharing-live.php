@@ -499,7 +499,7 @@ function wp_mem_live_serialize_inline_spans( array $chars, array $spans, bool $c
 
 	usort(
 		$clean,
-		static function ( $a, $b ) {
+		static function ( mixed $a, mixed $b ): mixed {
 			if ( $a['start'] !== $b['start'] ) {
 				return $a['start'] <=> $b['start'];
 			}
@@ -543,7 +543,7 @@ function wp_mem_live_serialize_inline_spans( array $chars, array $spans, bool $c
 		$stack[]                            = $node_idx;
 	}
 
-	$render = static function ( $node_idx ) use ( &$render, &$nodes, &$chars, $convert_newlines ) {
+	$render = static function ( mixed $node_idx ) use ( &$render, &$nodes, &$chars, $convert_newlines ): mixed {
 		$node   = $nodes[ $node_idx ];
 		$out    = '';
 		$cursor = $node['start'];
@@ -717,10 +717,10 @@ function wp_mem_live_walk_block(
 	$has_inner  = ! empty( $block['innerBlocks'] ) && is_array( $block['innerBlocks'] );
 
 	if ( '' === $name && '' === trim( $inner_html ) ) {
-		return;
+		return ;
 	}
 
-	$make_label = static function ( $label ) use ( $label_prefix ) {
+	$make_label = static function ( mixed $label ) use ( $label_prefix ): mixed {
 		return '' !== $label_prefix ? $label_prefix . ' · ' . $label : $label;
 	};
 
@@ -732,7 +732,7 @@ function wp_mem_live_walk_block(
 			$parsed = wp_mem_live_parse_inline_html( $parts[3] );
 			if ( ! $parsed['supported'] ) {
 				$unsupported[] = wp_mem_live_describe_unsupported_block( $block, $top_index, $parsed['reason'], $make_label( $label ) );
-				return;
+				return ;
 			}
 			$id   = wp_mem_live_allocate_id( $base_key, $seen_ids );
 			$text = $parsed['text'];
@@ -754,10 +754,10 @@ function wp_mem_live_walk_block(
 				'formatted' => ! empty( $parsed['formats'] ),
 				'formats'   => $parsed['formats'] ?? array(),
 			);
-			return;
+			return ;
 		}
 		$unsupported[] = wp_mem_live_describe_unsupported_block( $block, $top_index );
-		return;
+		return ;
 	}
 
 	// Lists (modern core/list-item innerBlocks including nested lists, plus legacy <ul>/<ol> lists).
@@ -858,7 +858,7 @@ function wp_mem_live_walk_block(
 				}
 			}
 			unset( $child );
-			return;
+			return ;
 		}
 
 		// Legacy core/list without innerBlocks: <ul><li>...</li></ul>.
@@ -871,7 +871,7 @@ function wp_mem_live_walk_block(
 					__( 'Nested legacy lists stay unchanged here. Open the block editor to edit them.', 'wp-mem' ),
 					$make_label( $ordered ? 'Numbered list' : 'List' )
 				);
-				return;
+				return ;
 			}
 			$matched = preg_match_all( '~(<li(?:\s[^>]*)?>)(.*?)(</li>)~is', $body, $li_matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE );
 			if ( $matched > 0 ) {
@@ -899,7 +899,7 @@ function wp_mem_live_walk_block(
 				$trailing = substr( $body, $cursor );
 				if ( ! $valid_body || '' !== trim( $trailing ) ) {
 					$unsupported[] = wp_mem_live_describe_unsupported_block( $block, $top_index, '', $make_label( $ordered ? 'Numbered list' : 'List' ) );
-					return;
+					return ;
 				}
 
 				foreach ( $segments as $ci => $seg ) {
@@ -936,19 +936,19 @@ function wp_mem_live_walk_block(
 					$block['innerHTML']    = $list_m[1] . $rebuilt . $trailing . $list_m[4];
 					$block['innerContent'] = array( $block['innerHTML'] );
 				}
-				return;
+				return ;
 			}
 		}
 
 		$unsupported[] = wp_mem_live_describe_unsupported_block( $block, $top_index, '', $make_label( $ordered ? 'Numbered list' : 'List' ) );
-		return;
+		return ;
 	}
 
 	// wp-mem/checklist (attribute-backed items preserving id, checked state, and inline formatting).
 	if ( 'wp-mem/checklist' === $name ) {
 		if ( ! isset( $block['attrs']['items'] ) || ! is_array( $block['attrs']['items'] ) ) {
 			$unsupported[] = wp_mem_live_describe_unsupported_block( $block, $top_index, '', $make_label( 'Checklist' ) );
-			return;
+			return ;
 		}
 		foreach ( $block['attrs']['items'] as $ci => &$item ) {
 			if ( ! is_array( $item ) ) {
@@ -984,7 +984,7 @@ function wp_mem_live_walk_block(
 			);
 		}
 		unset( $item );
-		return;
+		return ;
 	}
 
 	// core/quote (modern innerBlocks + optional <cite>, or legacy <blockquote><p>...</p><cite>...</cite></blockquote>).
@@ -1038,7 +1038,7 @@ function wp_mem_live_walk_block(
 					break;
 				}
 			}
-			return;
+			return ;
 		}
 
 		// Legacy core/quote without innerBlocks.
@@ -1110,12 +1110,12 @@ function wp_mem_live_walk_block(
 						$block['innerHTML']    = $q_m[1] . $rebuilt . $trailing . $q_m[3];
 						$block['innerContent'] = array( $block['innerHTML'] );
 					}
-					return;
+					return ;
 				}
 			}
 		}
 		$unsupported[] = wp_mem_live_describe_unsupported_block( $block, $top_index, '', $make_label( 'Quote' ) );
-		return;
+		return ;
 	}
 
 	// wp-mem/callout (HTML-backed <p>...</p> or attribute-backed attrs.text, or innerBlocks).
@@ -1129,14 +1129,14 @@ function wp_mem_live_walk_block(
 				wp_mem_live_walk_block( $child, $top_index, $child_base, $callout_prefix, $list_depth, $rows, $unsupported, $changes, $seen_ids );
 			}
 			unset( $child );
-			return;
+			return ;
 		}
 		$callout_label = $make_label( 'Callout' );
 		if ( preg_match( '~^(\s*<p(?:\s[^>]*)?>)(.*)(</p>\s*)$~isD', $inner_html, $c_m ) ) {
 			$parsed = wp_mem_live_parse_inline_html( $c_m[2] );
 			if ( ! $parsed['supported'] ) {
 				$unsupported[] = wp_mem_live_describe_unsupported_block( $block, $top_index, $parsed['reason'], $callout_label );
-				return;
+				return ;
 			}
 			$id   = wp_mem_live_allocate_id( $base_key, $seen_ids );
 			$text = $parsed['text'];
@@ -1158,13 +1158,13 @@ function wp_mem_live_walk_block(
 				'formatted' => ! empty( $parsed['formats'] ),
 				'formats'   => $parsed['formats'] ?? array(),
 			);
-			return;
+			return ;
 		}
 		if ( '' === trim( $inner_html ) && isset( $block['attrs']['text'] ) && is_string( $block['attrs']['text'] ) ) {
 			$parsed = wp_mem_live_parse_inline_html( $block['attrs']['text'] );
 			if ( ! $parsed['supported'] ) {
 				$unsupported[] = wp_mem_live_describe_unsupported_block( $block, $top_index, $parsed['reason'], $callout_label );
-				return;
+				return ;
 			}
 			$id   = wp_mem_live_allocate_id( $base_key, $seen_ids );
 			$text = $parsed['text'];
@@ -1185,10 +1185,10 @@ function wp_mem_live_walk_block(
 				'formatted' => ! empty( $parsed['formats'] ),
 				'formats'   => $parsed['formats'] ?? array(),
 			);
-			return;
+			return ;
 		}
 		$unsupported[] = wp_mem_live_describe_unsupported_block( $block, $top_index, '', $callout_label );
-		return;
+		return ;
 	}
 
 	// core/details (Toggle summary + nested body blocks).
@@ -1246,7 +1246,7 @@ function wp_mem_live_walk_block(
 		} elseif ( ! $summary_handled ) {
 			$unsupported[] = wp_mem_live_describe_unsupported_block( $block, $top_index, '', $make_label( 'Toggle' ) );
 		}
-		return;
+		return ;
 	}
 
 	// core/code (literal escaped text preserving newlines and angle brackets).
@@ -1274,10 +1274,10 @@ function wp_mem_live_walk_block(
 				'formatted' => false,
 				'formats'   => array(),
 			);
-			return;
+			return ;
 		}
 		$unsupported[] = wp_mem_live_describe_unsupported_block( $block, $top_index, '', $code_label );
-		return;
+		return ;
 	}
 
 	// Layout container blocks (traverse innerBlocks without hiding nested content).
@@ -1289,7 +1289,7 @@ function wp_mem_live_walk_block(
 			wp_mem_live_walk_block( $child, $top_index, $child_base, $label_prefix, $list_depth, $rows, $unsupported, $changes, $seen_ids );
 		}
 		unset( $child );
-		return;
+		return ;
 	}
 
 	// All other blocks stay untouched and are explicitly explained to the editor.
@@ -1411,7 +1411,7 @@ function wp_mem_live_get_editable_post( int $id ): ?WP_Post {
 	return $post;
 }
 
-function wp_mem_live_session( $request ) {
+function wp_mem_live_session( mixed $request ): mixed {
 	$id   = absint( $request['id'] );
 	$post = wp_mem_live_get_editable_post( $id );
 	if ( ! $post ) {

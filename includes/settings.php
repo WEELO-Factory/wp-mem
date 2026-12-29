@@ -6,7 +6,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 const WP_MEM_DEFAULT_MODE_OPTION = 'wp_mem_default_admin_mode';
 
-function wp_mem_default_admin_mode() {
+function wp_mem_default_admin_mode(): mixed {
 	return 'native' === get_option( WP_MEM_DEFAULT_MODE_OPTION, 'workspace' ) ? 'native' : 'workspace';
 }
 
@@ -63,7 +63,7 @@ function wp_mem_settings_assets(): void {
 	wp_enqueue_script( 'wp-mem-settings', WP_MEM_URL . 'assets/admin/settings.js', array( 'wp-element', 'wp-components' ), WP_MEM_VERSION, true );
 }
 
-function wp_mem_settings_render() {
+function wp_mem_settings_render(): void {
 	if ( ! current_user_can( 'manage_options' ) ) {
 		wp_die( esc_html__( 'You cannot change settings for this site.', 'wp-mem' ), '', array( 'response' => 403 ) );
 	}
@@ -128,7 +128,7 @@ function wp_mem_settings_render() {
 	<?php
 }
 
-/** Save only the site default opening mode, preserving explicit personal user preferences. */
+
 function wp_mem_settings_save(): void {
 	$method = ( isset( $_SERVER['REQUEST_METHOD'] ) && is_string( $_SERVER['REQUEST_METHOD'] ) ) ? strtoupper( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) ) : '';
 	if ( 'POST' !== $method ) {

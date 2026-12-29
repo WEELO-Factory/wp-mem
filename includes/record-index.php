@@ -18,7 +18,7 @@ add_action( 'updated_post_meta', 'wp_mem_index_on_meta', 10, 3 );
 add_action( 'deleted_post_meta', 'wp_mem_index_on_meta', 10, 3 );
 add_action( 'deleted_post', 'wp_mem_index_delete', 10, 2 );
 
-function wp_mem_schema_version( $db_id ) {
+function wp_mem_schema_version( int $db_id ): mixed {
 	return max( 1, (int) get_post_meta( $db_id, '_wp_mem_db_schema_version', true ) );
 }
 
@@ -268,16 +268,16 @@ function wp_mem_schema_rollback_entry( array $entry ): bool {
 	return $restored;
 }
 
-function wp_mem_index_installed() {
+function wp_mem_index_installed(): mixed {
 	return WP_MEM_INDEX_VERSION === (int) get_option( 'wp_mem_index_version' );
 }
 
-function wp_mem_index_ready( $db_id ) {
+function wp_mem_index_ready( int $db_id ): mixed {
 	return wp_mem_index_installed() && false === get_option( 'wp_mem_index_cursor' )
 		&& '' === get_post_meta( $db_id, '_wp_mem_index_cursor', true );
 }
 
-function wp_mem_migrate_record_pages() {
+function wp_mem_migrate_record_pages(): mixed {
 	global $wpdb;
 	// Change only the post type. A wp_update_post() here would write new
 	// modification dates, trigger content filters and possibly make revisions.
@@ -390,7 +390,7 @@ function wp_mem_index_batch( int $db_id = 0 ): void {
 	wp_schedule_single_event( time() + ( $ok ? 1 : 300 ), 'wp_mem_reindex', array( $db_id ) );
 }
 
-function wp_mem_index_on_meta( $meta_id, $id, $key ): void {
+function wp_mem_index_on_meta( int|array $meta_id, mixed $id, string $key ): void {
 	if ( '_wp_mem_db_schema' === $key ) {
 		$db_id = (int) $id;
 		if ( ! empty( $GLOBALS['wp_mem_schema_version_cas_active'][ $db_id ] ) ) {
@@ -423,14 +423,14 @@ function wp_mem_index_on_meta( $meta_id, $id, $key ): void {
 	}
 }
 
-function wp_mem_index_delete( $id, $post ): void {
+function wp_mem_index_delete( mixed $id, mixed $post ): void {
 	global $wpdb;
 	if ( 'wp_mem_record' === $post->post_type && wp_mem_index_installed() ) {
 		$wpdb->delete( $wpdb->prefix . 'wp_mem_values', array( 'record_id' => $id ), array( '%d' ) );
 	}
 }
 
-function wp_mem_index_record( $id ) {
+function wp_mem_index_record( mixed $id ): mixed {
 	global $wpdb;
 	$table = $wpdb->prefix . 'wp_mem_values';
 	$db_id = (int) get_post_meta( $id, '_wp_mem_db', true );

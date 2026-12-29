@@ -20,9 +20,7 @@ function wp_mem_mcp_workspace_export_non_negative_int( string $description ): ar
 	);
 }
 
-/**
- * Shared permission callback for complete workspace export abilities.
- */
+
 function wp_mem_mcp_workspace_export_can_export(): bool {
 	return function_exists( 'wp_mem_workspace_export_can_export' ) && wp_mem_workspace_export_can_export();
 }
@@ -121,9 +119,7 @@ function wp_mem_mcp_workspace_export_output_properties(): array {
 	);
 }
 
-/**
- * Validate an exportId input before dispatching to REST.
- */
+
 function wp_mem_mcp_workspace_export_validate_id( array $input ): string|WP_Error {
 	$export_id = trim( (string) ( $input['exportId'] ?? '' ) );
 	if ( ! function_exists( 'wp_mem_workspace_export_valid_id' ) || ! wp_mem_workspace_export_valid_id( $export_id ) ) {

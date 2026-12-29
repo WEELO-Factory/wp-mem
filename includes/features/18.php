@@ -37,9 +37,7 @@ if ( ! function_exists( 'wp_mem_feature_18_get_tokens' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_feature_18_is_embed_editor' ) ) {
-	/**
-	 * Determine whether the current request is the native block editor embedded in the workspace.
-	 */
+	
 	function wp_mem_feature_18_is_embed_editor(): bool {
 		if ( ! is_admin() ) {
 			return false;
@@ -237,10 +235,7 @@ if ( ! function_exists( 'wp_mem_feature_18_admin_enqueue_scripts' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_feature_18_enqueue_block_assets' ) ) {
-	/**
-	 * Inject high-contrast content styles into the iframed native block editor canvas
-	 * strictly when loaded inside the workspace (?wp_mem_embed=1).
-	 */
+	
 	function wp_mem_feature_18_enqueue_block_assets(): void {
 		if ( ! wp_mem_feature_18_is_embed_editor() ) {
 			return;
@@ -251,9 +246,7 @@ if ( ! function_exists( 'wp_mem_feature_18_enqueue_block_assets' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_feature_18_wp_enqueue_scripts' ) ) {
-	/**
-	 * Enqueue high-contrast styles on front-end workspace reading requests.
-	 */
+	
 	function wp_mem_feature_18_wp_enqueue_scripts(): void {
 		if ( ! wp_mem_feature_18_is_workspace_reading() ) {
 			return;
@@ -269,7 +262,7 @@ if ( ! function_exists( 'wp_mem_feature_18_admin_body_class' ) ) {
 	 *
 	 * @param string $classes Space-separated body classes.
 	 */
-	function wp_mem_feature_18_admin_body_class( string $classes ): string {
+	function wp_mem_feature_18_admin_body_class( mixed $classes ): mixed {
 		$is_embed   = wp_mem_feature_18_is_embed_editor();
 		$is_reading = wp_mem_feature_18_is_workspace_reading();
 
@@ -300,7 +293,7 @@ if ( ! function_exists( 'wp_mem_feature_18_body_class' ) ) {
 	 * @param string[] $classes Existing body classes.
 	 * @return string[]
 	 */
-	function wp_mem_feature_18_body_class( array $classes ): array {
+	function wp_mem_feature_18_body_class( mixed $classes ): mixed {
 		if ( ! wp_mem_feature_18_is_workspace_reading() ) {
 			return $classes;
 		}
@@ -562,9 +555,7 @@ if ( ! function_exists( 'wp_mem_feature_18_resolve_redirect' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_feature_18_handle_contrast_post' ) ) {
-	/**
-	 * Handle signed POST preference changes for per-site high-contrast mode.
-	 */
+	
 	function wp_mem_feature_18_handle_contrast_post(): void {
 		if ( ! is_user_logged_in() || ( function_exists( 'current_user_can' ) && ! current_user_can( 'read' ) ) ) {
 			wp_die( esc_html__( 'You must be signed in to update display preferences.', 'wp-mem' ), 403 );
@@ -602,7 +593,7 @@ if ( function_exists( 'add_action' ) ) {
 	add_action( 'admin_post_wp_mem_set_high_contrast', 'wp_mem_feature_18_handle_contrast_post' );
 }
 
-/** Provide a signed preference control even when JavaScript is unavailable. */
+
 function wp_mem_feature_18_control(): void {
 	$active = wp_mem_feature_18_is_high_contrast_enabled();
 	?>

@@ -25,6 +25,13 @@ function runPhp(code, payload = {}) {
             function apply_filters($name, $value) { return $value; }
             function add_action() {}
             function add_filter() {}
+            class WP_Post {
+                public function __construct(object $props) {
+                    foreach ($props as $key => $value) {
+                        $this->$key = $value;
+                    }
+                }
+            }
             $input = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
             ${code}
             `,
@@ -43,7 +50,7 @@ test('#537 unused grant keys do not classify an owner draft as shared', () => {
             return $meta[$key] ?? '';
         }
         require $input['tree'];
-        $post = (object) ['ID' => 24, 'post_author' => 7, 'post_status' => 'draft', 'post_type' => 'page'];
+        $post = new WP_Post((object) ['ID' => 24, 'post_author' => 7, 'post_status' => 'draft', 'post_type' => 'page']);
         echo json_encode([
             'legacyGrants' => wp_mem_tree_page_has_other_grants($post, 7),
         ], JSON_THROW_ON_ERROR);
@@ -68,7 +75,7 @@ test('#537 canonical sharing grants still classify an owner draft as shared', ()
             return $meta[$key] ?? '';
         }
         require $input['tree'];
-        $post = (object) ['ID' => 24, 'post_author' => 7, 'post_status' => 'draft', 'post_type' => 'page'];
+        $post = new WP_Post((object) ['ID' => 24, 'post_author' => 7, 'post_status' => 'draft', 'post_type' => 'page']);
         echo json_encode([
             'canonical' => wp_mem_tree_page_has_other_grants($post, 7),
             'selfOnly' => (function () use ($post) {

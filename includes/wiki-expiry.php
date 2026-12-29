@@ -39,11 +39,7 @@ if ( ! defined( 'WP_MEM_WIKI_EXPIRY_CRON_HOOK' ) ) {
 	define( 'WP_MEM_WIKI_EXPIRY_CRON_HOOK', 'wp_mem_wiki_verification_expiry' );
 }
 
-/**
- * Return the current Unix timestamp for verification expiry evaluation.
- *
- * Filterable via `wp_mem_wiki_expiry_now` for deterministic clock tests.
- */
+
 function wp_mem_wiki_expiry_now(): int {
 	$now = time();
 	if ( function_exists( 'apply_filters' ) ) {
@@ -55,9 +51,7 @@ function wp_mem_wiki_expiry_now(): int {
 	return $now;
 }
 
-/**
- * Return the WordPress site's DateTimeZone instance (falls back to UTC).
- */
+
 function wp_mem_wiki_expiry_timezone(): DateTimeZone {
 	if ( function_exists( 'wp_timezone' ) ) {
 		$tz = wp_timezone();
@@ -68,9 +62,7 @@ function wp_mem_wiki_expiry_timezone(): DateTimeZone {
 	return new DateTimeZone( 'UTC' );
 }
 
-/**
- * Return a concise human-readable label for the site's time zone.
- */
+
 function wp_mem_wiki_expiry_timezone_label(): string {
 	if ( function_exists( 'wp_timezone_string' ) ) {
 		$label = trim( (string) wp_timezone_string() );
@@ -402,7 +394,6 @@ function wp_mem_wiki_expiry_evaluate( string $stored_status, ?string $expires_at
 /**
  * Evaluate the effective review status and expiry metadata for a page ID.
  *
- * @param int      $page_id Page ID.
  * @param int|null $now     Optional controlled Unix timestamp.
  * @return array{effectiveStatus: string|null, expired: bool, statusReason: string|null, expiresAt: string|null, expiresAtLocal: string|null, expiresAtInput: string|null, siteTimezone: string}
  */
@@ -417,10 +408,7 @@ function wp_mem_wiki_expiry_get_page_state( int $page_id, ?int $now = null ): ar
 	return $state;
 }
 
-/**
- * Generate a unique verification cycle token so scheduled jobs and deduplication
- * belong strictly to one explicit verification.
- */
+
 function wp_mem_wiki_expiry_generate_token(): string {
 	if ( function_exists( 'wp_generate_uuid4' ) ) {
 		return 'vr_' . str_replace( '-', '', wp_generate_uuid4() );
@@ -435,7 +423,6 @@ function wp_mem_wiki_expiry_generate_token(): string {
 /**
  * Unschedule any pending WP-Cron expiry events targeting a page.
  *
- * @param int $page_id Page ID.
  * @return int Number of unscheduled events.
  */
 function wp_mem_wiki_expiry_unschedule_page( int $page_id ): int {
@@ -485,7 +472,6 @@ function wp_mem_wiki_expiry_unschedule_page( int $page_id ): int {
  * Removes active `verification_expired` items for `$page_id` from the recorded
  * reminder recipient and current post author (plus any extra candidate users).
  *
- * @param int   $page_id        Page ID.
  * @param int[] $extra_user_ids Optional additional user IDs to clean up.
  * @return int Number of resolved inbox items.
  */
@@ -548,7 +534,6 @@ function wp_mem_wiki_expiry_resolve_inbox_reminders( int $page_id, array $extra_
  * the primary review endpoint.
  *
  * @param array<string, mixed> $entry   Raw inbox entry.
- * @param int                  $page_id Page ID.
  */
 function wp_mem_wiki_expiry_is_inbox_reminder_active( array $entry, int $page_id ): bool {
 	$page_id = absint( $page_id );
@@ -591,7 +576,6 @@ function wp_mem_wiki_expiry_is_inbox_reminder_active( array $entry, int $page_id
  * `UNIQUE (option_name)` index across both MySQL and SQLite, and scoping by `(page_id, token)`
  * keeps obsolete jobs from interfering with a renewed verification cycle.
  *
- * @param int    $page_id     Page ID.
  * @param string $claim_token Verification cycle token.
  */
 function wp_mem_wiki_expiry_claim_option_name( int $page_id, string $claim_token ): string {
@@ -605,7 +589,6 @@ function wp_mem_wiki_expiry_claim_option_name( int $page_id, string $claim_token
  * `UNIQUE (option_name)` constraint so strictly one concurrent worker can win per
  * `(page_id, claim_token)` verification cycle in both MySQL and SQLite.
  *
- * @param int    $page_id     Page ID.
  * @param string $claim_token Verification cycle token.
  * @param int    $now         Current Unix timestamp.
  * @return bool True for the single winning worker, false if already claimed.
@@ -642,7 +625,6 @@ function wp_mem_wiki_expiry_claim_reminder( int $page_id, string $claim_token, i
 /**
  * Delete a verification cycle's claim row from `wp_options` after the cycle is superseded or aborted.
  *
- * @param int    $page_id     Page ID.
  * @param string $claim_token Verification cycle token.
  */
 function wp_mem_wiki_expiry_release_claim( int $page_id, string $claim_token ): void {
@@ -676,7 +658,6 @@ function wp_mem_wiki_expiry_release_claim( int $page_id, string $claim_token ): 
 /**
  * Resolve the effective claim token for a page's currently stored verification metadata.
  *
- * @param int $page_id Page ID.
  * @return string Empty string if no claimable expiry exists.
  */
 function wp_mem_wiki_expiry_current_claim_token( int $page_id ): string {
@@ -689,11 +670,7 @@ function wp_mem_wiki_expiry_current_claim_token( int $page_id ): string {
 	return null !== $expires_ts ? 'exp_' . $expires_ts : '';
 }
 
-/**
- * Flush in-request post and post-meta object cache so concurrent state re-checks hit fresh storage.
- *
- * @param int $page_id Page ID.
- */
+
 function wp_mem_wiki_expiry_refresh_post_cache( int $page_id ): void {
 	$page_id = absint( $page_id );
 	if ( $page_id <= 0 || ! function_exists( 'wp_cache_delete' ) ) {
@@ -710,11 +687,10 @@ function wp_mem_wiki_expiry_refresh_post_cache( int $page_id ): void {
  * Writes the new verification token and deadline before releasing any superseded
  * cycle's database claim so an obsolete job can never see the old token as current.
  *
- * @param int                                       $page_id         Page ID.
  * @param string                                    $clean_status    'verified' or 'needs_review'.
  * @param array{iso: string, timestamp: int}|null   $parsed_deadline Validated future deadline or null (indefinite).
  */
-function wp_mem_wiki_expiry_apply_review( int $page_id, string $clean_status, mixed $parsed_deadline = null ): void {
+function wp_mem_wiki_expiry_apply_review( int $page_id, string $clean_status, ?array $parsed_deadline = null ): void {
 	$page_id = absint( $page_id );
 	if ( $page_id <= 0 ) {
 		return;
@@ -760,11 +736,7 @@ function wp_mem_wiki_expiry_apply_review( int $page_id, string $clean_status, mi
 	}
 }
 
-/**
- * Clear all verification expiry metadata, scheduled cron events, and reminders for a page.
- *
- * @param int $page_id Page ID.
- */
+
 function wp_mem_wiki_expiry_clear_page( int $page_id ): void {
 	$page_id = absint( $page_id );
 	if ( $page_id <= 0 ) {
@@ -791,11 +763,7 @@ function wp_mem_wiki_expiry_clear_page( int $page_id ): void {
 	}
 }
 
-/**
- * Build workspace URL for opening a page in the reader.
- *
- * @param int $page_id Page ID.
- */
+
 function wp_mem_wiki_expiry_workspace_url( int $page_id ): string {
 	$base = function_exists( 'wp_mem_entry_workspace_url' )
 		? rtrim( (string) wp_mem_entry_workspace_url(), '/' ) . '/'
@@ -985,13 +953,12 @@ function wp_mem_wiki_expiry_send_email_reminder( WP_User $owner, WP_Post $post, 
  * WordPress `post_author` and verifies object-level read access at delivery time before
  * sending through enabled Inbox and email channels.
  *
- * @param int    $page_id        Page ID.
  * @param string $expected_token Verification cycle token passed by WP-Cron (optional for manual sweep).
  * @return array{status: string, pageId: int, ownerId: int, inboxSent: bool, emailSent: bool}
  */
-function wp_mem_wiki_expiry_handle_cron( int $page_id, mixed $expected_token = '' ): array {
+function wp_mem_wiki_expiry_handle_cron( int $page_id, string $expected_token = '' ): array {
 	$page_id        = absint( $page_id );
-	$expected_token = is_string( $expected_token ) ? trim( $expected_token ) : '';
+	$expected_token = trim( $expected_token );
 
 	$result = array(
 		'status'    => 'ignored',
@@ -1185,15 +1152,7 @@ function wp_mem_wiki_expiry_register_meta(): void {
 	);
 }
 
-/**
- * Clean up scheduled expiry work when review status meta is changed externally (e.g. #495)
- * to any state other than `verified`.
- *
- * @param int    $meta_id    Meta ID.
- * @param int    $object_id  Post ID.
- * @param string $meta_key   Meta key.
- * @param mixed  $meta_value New meta value.
- */
+
 function wp_mem_wiki_expiry_on_status_meta_change( int $meta_id, int $object_id, string $meta_key, mixed $meta_value ): void {
 	unset( $meta_id );
 	if ( '_wp_mem_wiki_review_status' !== $meta_key ) {
@@ -1209,8 +1168,6 @@ function wp_mem_wiki_expiry_on_status_meta_change( int $meta_id, int $object_id,
  * Clean up scheduled expiry work when review status meta is deleted.
  *
  * @param string[] $meta_ids   Deleted meta IDs.
- * @param int      $object_id  Post ID.
- * @param string   $meta_key   Meta key.
  * @param mixed    $meta_value Deleted meta value.
  */
 function wp_mem_wiki_expiry_on_status_meta_delete( array $meta_ids, int $object_id, string $meta_key, mixed $meta_value ): void {
@@ -1232,10 +1189,9 @@ function wp_mem_wiki_expiry_on_status_meta_delete( array $meta_ids, int $object_
  *
  * @param string  $new_status New post status.
  * @param string  $old_status Old post status.
- * @param WP_Post $post       Post object.
  */
-function wp_mem_wiki_expiry_on_status_transition( string $new_status, string $old_status, mixed $post ): void {
-	if ( ! ( $post instanceof WP_Post ) || 'page' !== $post->post_type ) {
+function wp_mem_wiki_expiry_on_status_transition( string $new_status, string $old_status, WP_Post $post ): void {
+	if ( 'page' !== $post->post_type ) {
 		return;
 	}
 

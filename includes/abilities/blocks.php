@@ -793,8 +793,8 @@ function wp_mem_mcp_blocks_allowed_inline_html(): array {
  * @param string $html Inline HTML fragment.
  */
 function wp_mem_mcp_blocks_sanitize_inline_html( string $html ): string {
-	$style_props = static fn(): array => array( 'color', 'background-color' );
-	$style_allow = static function ( $allow_css, $css_test_string ): bool {
+	$style_props = static fn( mixed $props ): array => array( 'color', 'background-color' );
+	$style_allow = static function ( mixed $allow_css, mixed $css_test_string ): bool {
 		if ( $allow_css ) {
 			return true;
 		}
@@ -2200,7 +2200,7 @@ function wp_mem_mcp_blocks_build_table( array $head, array $body, array $foot = 
 	);
 }
 
-/** A stored link can outlive the editor's grant and reach a wider audience. */
+
 function wp_mem_mcp_blocks_reference( WP_Post $target ): array {
 	if ( function_exists( 'wp_mem_feature_24_reference_target' ) ) {
 		$ref = wp_mem_feature_24_reference_target( $target, null );
@@ -2591,7 +2591,7 @@ function wp_mem_mcp_blocks_markdown_to_blocks( string $markdown ): array|WP_Erro
 
 	$flush_buffer = static function () use ( &$buffer, &$blocks ): void {
 		if ( empty( $buffer ) ) {
-			return;
+			return ;
 		}
 		$chunk_blocks = wp_mem_mcp_blocks_convert_markdown_chunk( implode( "\n", $buffer ) );
 		foreach ( $chunk_blocks as $cb ) {
@@ -2674,7 +2674,6 @@ function wp_mem_mcp_blocks_markdown_to_blocks( string $markdown ): array|WP_Erro
 /**
  * Collect all DOMText nodes and their UTF-8 character spans under a root element.
  *
- * @param DOMNode $node   Current node.
  * @param int     $offset Running UTF-8 character offset (by ref).
  * @param array   $spans  Collected span entries (by ref).
  */
@@ -3131,7 +3130,7 @@ function wp_mem_mcp_blocks_edit_inline_html( string $html, array $input, ?string
 function wp_mem_mcp_blocks_apply_inline_to_block( array &$block, array $input, ?string $resolved_url = null ): bool|WP_Error {
 	$name = (string) ( $block['blockName'] ?? '' );
 
-	$edit_wrapped_tag = static function ( array &$target_block, string $tag_pattern ) use ( $input, $resolved_url ) {
+	$edit_wrapped_tag = static function ( array &$target_block, string $tag_pattern ) use ( $input, $resolved_url ): mixed {
 		$raw = (string) ( $target_block['innerHTML'] ?? '' );
 		if ( ! preg_match( $tag_pattern, $raw, $m ) ) {
 			return new WP_Error(
@@ -4519,7 +4518,7 @@ function wp_mem_mcp_blocks_exec_edit_table( array $input ): array|WP_Error {
 				if ( $col_idx < 0 || $col_idx > $col_cnt ) {
 					return new WP_Error( 'wp_mem_invalid_table', __( 'Column index is out of bounds.', 'wp-mem' ), array( 'status' => 400 ) );
 				}
-				$insert_col_section = static function ( array $rows, ?array $values, int $at ) {
+				$insert_col_section = static function ( array $rows, ?array $values, int $at ): mixed {
 					if ( null !== $values && count( $values ) !== count( $rows ) ) {
 						return new WP_Error( 'wp_mem_invalid_table', __( 'Column cell list length must match section row count.', 'wp-mem' ), array( 'status' => 400 ) );
 					}

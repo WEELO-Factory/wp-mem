@@ -40,9 +40,7 @@ if ( ! defined( 'WP_MEM_TRANSFER_MAX_CSV_COLS' ) ) {
 add_action( 'init', 'wp_mem_transfer_maybe_register_db_type', 20 );
 add_action( 'rest_api_init', 'wp_mem_transfer_register_routes' );
 
-/**
- * Ensure wp_mem_db CPT exists if the databases module (#85) is not installed yet.
- */
+
 function wp_mem_transfer_maybe_register_db_type(): void {
 	if ( post_type_exists( 'wp_mem_db' ) ) {
 		return;
@@ -237,16 +235,12 @@ function wp_mem_transfer_validate_positive_id( mixed $value ): bool {
 	return is_numeric( $value ) && (int) $value > 0;
 }
 
-/**
- * Baseline workspace access check.
- */
+
 function wp_mem_transfer_can_access_workspace(): bool {
 	return is_user_logged_in() && current_user_can( 'read' );
 }
 
-/**
- * Import permission check.
- */
+
 function wp_mem_transfer_can_import(): bool {
 	return is_user_logged_in() && current_user_can( 'edit_pages' );
 }
@@ -254,7 +248,6 @@ function wp_mem_transfer_can_import(): bool {
 /**
  * Optional sharing grant lookup exposed by #86.
  *
- * @param int    $post_id Post ID.
  * @param string $level   Access level: read, comment, edit.
  */
 function wp_mem_transfer_sharing_can( int $post_id, string $level = 'read' ): bool {
@@ -264,12 +257,7 @@ function wp_mem_transfer_sharing_can( int $post_id, string $level = 'read' ): bo
 	return false;
 }
 
-/**
- * Check whether the current user can read a real page object without leaking protected content.
- *
- * @param mixed $post Post object or ID.
- */
-function wp_mem_transfer_can_read_page( mixed $post ): bool {
+function wp_mem_transfer_can_read_page( WP_Post|int|null $post ): bool {
 	$post = get_post( $post );
 	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, WP_MEM_DOCUMENT_TYPES, true ) ) {
 		return false;
@@ -304,12 +292,7 @@ function wp_mem_transfer_can_read_page( mixed $post ): bool {
 	return false;
 }
 
-/**
- * Check whether the current user can read a workspace database object.
- *
- * @param mixed $db_post Database post object or ID.
- */
-function wp_mem_transfer_can_read_database( mixed $db_post ): bool {
+function wp_mem_transfer_can_read_database( WP_Post|int|null $db_post ): bool {
 	$db_post = get_post( $db_post );
 	if ( ! ( $db_post instanceof WP_Post ) || 'wp_mem_db' !== $db_post->post_type ) {
 		return false;
@@ -337,14 +320,9 @@ function wp_mem_transfer_can_read_database( mixed $db_post ): bool {
 /**
  * Determine supported importer kind from filename.
  *
- * @param string $filename Raw filename.
  * @return string|null One of 'zip', 'markdown', 'text', 'csv', or null.
  */
-function wp_mem_transfer_import_kind( mixed $filename ): ?string {
-	if ( ! is_string( $filename ) ) {
-		return null;
-	}
-
+function wp_mem_transfer_import_kind( string $filename ): ?string {
 	$trimmed = trim( $filename );
 	if ( '' === $trimmed || false !== strpos( $trimmed, "\0" ) ) {
 		return null;
@@ -402,11 +380,7 @@ function wp_mem_transfer_validate_utf8_text( mixed $raw ): string|WP_Error {
 	return $raw;
 }
 
-/**
- * Extract and validate upload input from either multipart/form-data or JSON.
- *
- * @param WP_REST_Request $request REST request.
- */
+
 function wp_mem_transfer_extract_upload( WP_REST_Request $request ): array|WP_Error {
 	$files = $request->get_file_params();
 
@@ -585,11 +559,7 @@ function wp_mem_transfer_join_archive_path( string $dir, string $name ): string 
 	return '' === $dir ? $name : $dir . '/' . $name;
 }
 
-/**
- * Normalize a title for case- and whitespace-insensitive comparison.
- *
- * @param string $title Raw title.
- */
+
 function wp_mem_transfer_normalize_match_title( string $title ): string {
 	$clean = trim( preg_replace( '/\s+/', ' ', (string) $title ) );
 	return function_exists( 'mb_strtolower' ) ? mb_strtolower( $clean, 'UTF-8' ) : strtolower( $clean );
@@ -612,7 +582,6 @@ function wp_mem_transfer_clean_title( string $name ): string {
 /**
  * Sanitize a link or image URL, permitting only safe schemes or relative paths.
  *
- * @param string $url          Raw URL.
  * @param bool   $allow_mailto Whether to allow mailto: URLs (true for links, false for images).
  * @return string Safe URL or empty string.
  */
@@ -876,7 +845,7 @@ function wp_mem_transfer_sanitize_export_html( string $html ): string {
 		// Ensure exported/preview checklist checkboxes are read-only while preserving checked state.
 		$clean = preg_replace_callback(
 			'/<input\b([^>]*?)(\/?)>/i',
-			static function ( $m ) {
+			static function ( mixed $m ): mixed {
 				$attrs = $m[1];
 				if ( 1 !== preg_match( '/\btype\s*=\s*["\']?checkbox["\']?/i', $attrs ) ) {
 					return '';
@@ -1268,7 +1237,7 @@ function wp_mem_transfer_markdown_inline( string $text, ?callable $link_rewriter
 	$i            = 0;
 	$out          = '';
 
-	$add_placeholder = static function ( $html ) use ( &$placeholders ) {
+	$add_placeholder = static function ( string $html ) use ( &$placeholders ): mixed {
 		$key                  = "\x1A" . count( $placeholders ) . "\x1A";
 		$placeholders[ $key ] = $html;
 		return $key;
@@ -1950,7 +1919,7 @@ function wp_mem_transfer_md_build_list_block( array $list_node ): array {
  * @return array<string, mixed>
  */
 function wp_mem_transfer_md_build_table_block( array $headers, array $body_rows, array $alignments ): array {
-	$cell_attrs = static function ( $col_idx ) use ( $alignments ) {
+	$cell_attrs = static function ( mixed $col_idx ) use ( $alignments ): mixed {
 		$align = $alignments[ $col_idx ] ?? '';
 		if ( in_array( $align, array( 'left', 'center', 'right' ), true ) ) {
 			return ' class="has-text-align-' . $align . '" data-align="' . $align . '"';
@@ -3029,7 +2998,6 @@ function wp_mem_transfer_csv_source_line( int $zero_based_data_index ): int {
 /**
  * Create a wp_mem_db database and typed record pages from parsed CSV data.
  *
- * @param string               $title        Database title.
  * @param string[]             $headers      Column names.
  * @param array[]              $rows         Parsed CSV rows.
  * @param array<string,string> $column_types Map of header => field type.
@@ -3446,7 +3414,7 @@ function wp_mem_transfer_deduplicate_zip_databases( array $raw_databases ): arra
 
 	usort(
 		$databases,
-		function ( $a, $b ) {
+		function ( mixed $a, mixed $b ): mixed {
 			if ( $a['depth'] !== $b['depth'] ) {
 				return $a['depth'] <=> $b['depth'];
 			}
@@ -3918,7 +3886,7 @@ function wp_mem_transfer_inspect_zip( string $tmp_path, bool $include_contents =
 	// Sort raw Markdown entries shallowest-first for deterministic classification.
 	usort(
 		$raw_pages,
-		function ( $a, $b ) {
+		function ( mixed $a, mixed $b ): mixed {
 			if ( $a['depth'] !== $b['depth'] ) {
 				return $a['depth'] <=> $b['depth'];
 			}
@@ -4012,7 +3980,7 @@ function wp_mem_transfer_inspect_zip( string $tmp_path, bool $include_contents =
 				if ( ! empty( $db_matches ) ) {
 					usort(
 						$db_matches,
-						function ( $a, $b ) {
+						function ( mixed $a, mixed $b ): mixed {
 							return $b['match']['score'] <=> $a['match']['score'];
 						}
 					);
@@ -4020,7 +3988,7 @@ function wp_mem_transfer_inspect_zip( string $tmp_path, bool $include_contents =
 					$top_score   = $db_matches[0]['match']['score'];
 					$tied_top_db = array_filter(
 						$db_matches,
-						function ( $entry ) use ( $top_score ) {
+						function ( mixed $entry ) use ( $top_score ): mixed {
 							return $entry['match']['score'] === $top_score;
 						}
 					);
@@ -4131,7 +4099,7 @@ function wp_mem_transfer_inspect_zip( string $tmp_path, bool $include_contents =
 		$record_links_by_path[ $rp['path'] ] = $linked;
 	}
 
-	$resolve_owner_page = function ( $item_path, $dir, $warn_on_unresolved ) use (
+	$resolve_owner_page = function ( mixed $item_path, mixed $dir, mixed $warn_on_unresolved ) use (
 		$exact_folder_to_page,
 		$stripped_folder_to_page,
 		$page_links_by_path,
@@ -4146,7 +4114,7 @@ function wp_mem_transfer_inspect_zip( string $tmp_path, bool $include_contents =
 		$unmatched_row_folders,
 		$databases,
 		&$warnings
-	) {
+	): mixed {
 		if ( '' === $dir ) {
 			return null;
 		}
@@ -4551,7 +4519,7 @@ function wp_mem_transfer_inspect_zip( string $tmp_path, bool $include_contents =
 	}
 
 	if ( ! $include_contents ) {
-		$validate_links = function ( $source_path, $markdown ) use (
+		$validate_links = function ( mixed $source_path, mixed $markdown ) use (
 			$known_paths,
 			$unique_page_by_id,
 			$unique_rec_by_id,
@@ -4609,7 +4577,7 @@ function wp_mem_transfer_inspect_zip( string $tmp_path, bool $include_contents =
 		return array(
 			'pages'     => $preview_pages,
 			'databases' => array_map(
-				function ( $d ) {
+				function ( mixed $d ): mixed {
 					return array(
 						'path'     => $d['path'],
 						'title'    => $d['title'],
@@ -4620,7 +4588,7 @@ function wp_mem_transfer_inspect_zip( string $tmp_path, bool $include_contents =
 				$databases
 			),
 			'assets'    => array_map(
-				function ( $a ) {
+				function ( mixed $a ): mixed {
 					return array(
 						'path'      => $a['path'],
 						'fileName'  => $a['fileName'],
@@ -4707,11 +4675,7 @@ function wp_mem_transfer_sideload_asset( array $asset, int $parent_id = 0 ): arr
 	}
 }
 
-/**
- * REST handler: POST /wp-mem/v1/transfer/preview
- *
- * @param WP_REST_Request $request REST request.
- */
+
 function wp_mem_transfer_rest_preview( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$upload = wp_mem_transfer_extract_upload( $request );
 	if ( is_wp_error( $upload ) ) {
@@ -4807,11 +4771,7 @@ function wp_mem_transfer_rest_preview( WP_REST_Request $request ): WP_REST_Respo
 	return new WP_Error( 'wp_mem_unsupported_file', __( 'Unsupported import format.', 'wp-mem' ), array( 'status' => 400 ) );
 }
 
-/**
- * REST handler: POST /wp-mem/v1/transfer/import
- *
- * @param WP_REST_Request $request REST request.
- */
+
 function wp_mem_transfer_rest_import( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$upload = wp_mem_transfer_extract_upload( $request );
 	if ( is_wp_error( $upload ) ) {
@@ -5137,7 +5097,7 @@ function wp_mem_transfer_rest_import( WP_REST_Request $request ): WP_REST_Respon
 		// Pass 3: Rewrite local links & images and persist sanitized block content
 		// (using bodyMarkdown so the leading title H1 is never duplicated).
 		$workspace_base = wp_mem_entry_workspace_url();
-		$make_rewriter  = function ( $source_path ) use (
+		$make_rewriter  = function ( mixed $source_path ) use (
 			$path_to_page_id,
 			$path_to_record_id,
 			$path_to_db_id,
@@ -5148,8 +5108,8 @@ function wp_mem_transfer_rest_import( WP_REST_Request $request ): WP_REST_Respon
 			$db_by_nid,
 			$workspace_base,
 			&$warnings
-		) {
-			return function ( $raw_target ) use (
+		): mixed {
+			return function ( mixed $raw_target ) use (
 				$source_path,
 				$path_to_page_id,
 				$path_to_record_id,
@@ -5161,7 +5121,7 @@ function wp_mem_transfer_rest_import( WP_REST_Request $request ): WP_REST_Respon
 				$db_by_nid,
 				$workspace_base,
 				&$warnings
-			) {
+			): mixed {
 				$detail = wp_mem_transfer_resolve_archive_target_detail( $source_path, $raw_target );
 				if ( 'external' === $detail['kind'] ) {
 					return $raw_target;
@@ -5407,7 +5367,7 @@ function wp_mem_transfer_dom_table_to_markdown( DOMElement $table ): string {
 	$body_rows   = array();
 	$alignments  = array();
 
-	$collect_tr = static function ( DOMElement $tr, $is_header_section ) use ( &$header_rows, &$body_rows, &$alignments ): void {
+	$collect_tr = static function ( DOMElement $tr, mixed $is_header_section ) use ( &$header_rows, &$body_rows, &$alignments ): void {
 		$cells       = array();
 		$all_th      = true;
 		$col_idx     = 0;
@@ -5433,7 +5393,7 @@ function wp_mem_transfer_dom_table_to_markdown( DOMElement $table ): string {
 			$col_idx++;
 		}
 		if ( empty( $cells ) ) {
-			return;
+			return ;
 		}
 		if ( $is_header_section || ( empty( $header_rows ) && empty( $body_rows ) && $all_th ) ) {
 			$header_rows[] = $cells;
@@ -5753,7 +5713,7 @@ function wp_mem_transfer_dom_node_to_markdown( DOMNode $node, array $ctx = array
 				return '';
 			}
 			$quoted = array_map(
-				static function ( $line ) {
+				static function ( mixed $line ): mixed {
 					return '' === trim( $line ) ? '>' : '> ' . $line;
 				},
 				explode( "\n", $inner )
@@ -5791,7 +5751,7 @@ function wp_mem_transfer_list_block_to_markdown( array $block, string $indent = 
 		return implode(
 			"\n",
 			array_map(
-				static function ( $line ) use ( $indent ) {
+				static function ( mixed $line ) use ( $indent ): mixed {
 					return $indent . $line;
 				},
 				explode( "\n", $legacy )
@@ -5851,7 +5811,7 @@ function wp_mem_transfer_list_block_to_markdown( array $block, string $indent = 
 						$indented = implode(
 							"\n",
 							array_map(
-								static function ( $line ) use ( $indent, $sub_pad ) {
+								static function ( mixed $line ) use ( $indent, $sub_pad ): mixed {
 									return '' === trim( $line ) ? '' : $indent . $sub_pad . $line;
 								},
 								explode( "\n", $other_md )
@@ -5935,7 +5895,7 @@ function wp_mem_transfer_block_to_markdown( array $block ): string {
 				return '';
 			}
 			$quoted = array_map(
-				static function ( $line ) {
+				static function ( mixed $line ): mixed {
 					return '' === trim( $line ) ? '>' : '> ' . $line;
 				},
 				explode( "\n", $body )
@@ -5973,7 +5933,7 @@ function wp_mem_transfer_block_to_markdown( array $block ): string {
 				return '';
 			}
 			$quoted = array_map(
-				static function ( $line ) {
+				static function ( mixed $line ): mixed {
 					return '' === trim( $line ) ? '>' : '> ' . $line;
 				},
 				explode( "\n", $body )
@@ -6071,11 +6031,7 @@ function wp_mem_transfer_blocks_to_markdown( string $content ): string {
 	return wp_mem_transfer_html_to_markdown( wp_mem_transfer_sanitize_export_html( $content ) );
 }
 
-/**
- * REST handler: GET /wp-mem/v1/transfer/export/page/<id>?format=markdown|html
- *
- * @param WP_REST_Request $request REST request.
- */
+
 function wp_mem_transfer_rest_export_page( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id = (int) $request->get_param( 'id' );
 	$format  = sanitize_key( (string) $request->get_param( 'format' ) );
@@ -6353,7 +6309,7 @@ function wp_mem_transfer_build_database_csv( array $schema, array $records, arra
 	}
 
 	$columns   = array_map(
-		static function ( $spec ) {
+		static function ( mixed $spec ): mixed {
 			return $spec['label'];
 		},
 		$column_specs
@@ -6388,11 +6344,7 @@ function wp_mem_transfer_build_database_csv( array $schema, array $records, arra
 	);
 }
 
-/**
- * REST handler: GET /wp-mem/v1/transfer/export/database/<id>
- *
- * @param WP_REST_Request $request REST request.
- */
+
 function wp_mem_transfer_rest_export_database( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$db_id   = (int) $request->get_param( 'id' );
 	$db_post = get_post( $db_id );
@@ -6437,7 +6389,7 @@ function wp_mem_transfer_rest_export_database( WP_REST_Request $request ): WP_RE
 			}
 		}
 	}
-	$person_resolver = static function ( $uid ) use ( $people_map ) {
+	$person_resolver = static function ( mixed $uid ) use ( $people_map ): mixed {
 		$uid = (int) $uid;
 		if ( isset( $people_map[ $uid ] ) && '' !== trim( $people_map[ $uid ] ) ) {
 			return $people_map[ $uid ];
@@ -6492,9 +6444,7 @@ function wp_mem_transfer_rest_export_database( WP_REST_Request $request ): WP_RE
 	);
 }
 
-/**
- * Determine WordPress trash retention window in days.
- */
+
 function wp_mem_transfer_trash_retention_days(): int {
 	if ( defined( 'EMPTY_TRASH_DAYS' ) ) {
 		return max( 0, (int) EMPTY_TRASH_DAYS );
@@ -6502,9 +6452,7 @@ function wp_mem_transfer_trash_retention_days(): int {
 	return 30;
 }
 
-/**
- * REST handler: GET /wp-mem/v1/transfer/trash
- */
+
 function wp_mem_transfer_rest_list_trash(): WP_REST_Response {
 	$retention_days = wp_mem_transfer_trash_retention_days();
 	$trashed        = get_posts(
@@ -6560,11 +6508,7 @@ function wp_mem_transfer_rest_list_trash(): WP_REST_Response {
 	);
 }
 
-/**
- * REST handler: POST /wp-mem/v1/transfer/trash/<id>
- *
- * @param WP_REST_Request $request REST request.
- */
+
 function wp_mem_transfer_rest_trash_page( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id = (int) $request->get_param( 'id' );
 	$post    = get_post( $page_id );
@@ -6594,11 +6538,7 @@ function wp_mem_transfer_rest_trash_page( WP_REST_Request $request ): WP_REST_Re
 	);
 }
 
-/**
- * REST handler: POST /wp-mem/v1/transfer/trash/<id>/restore
- *
- * @param WP_REST_Request $request REST request.
- */
+
 function wp_mem_transfer_rest_restore_trash( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id = (int) $request->get_param( 'id' );
 	$post    = get_post( $page_id );
@@ -6729,11 +6669,7 @@ function wp_mem_transfer_diff_lines( string $old_text, string $new_text ): array
 	return $diff;
 }
 
-/**
- * Resolve a readable author name for a post or revision.
- *
- * @param int $user_id User ID.
- */
+
 function wp_mem_transfer_author_name( int $user_id ): string {
 	$user = get_userdata( (int) $user_id );
 	if ( $user instanceof WP_User && '' !== trim( $user->display_name ) ) {
@@ -6753,11 +6689,7 @@ function wp_mem_transfer_revision_plain_text( string $content ): string {
 	return $md;
 }
 
-/**
- * REST handler: GET /wp-mem/v1/transfer/revisions/<id>
- *
- * @param WP_REST_Request $request REST request.
- */
+
 function wp_mem_transfer_rest_list_revisions( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id = (int) $request->get_param( 'id' );
 	$post    = get_post( $page_id );
@@ -6801,11 +6733,7 @@ function wp_mem_transfer_rest_list_revisions( WP_REST_Request $request ): WP_RES
 	);
 }
 
-/**
- * REST handler: GET /wp-mem/v1/transfer/revisions/<id>/compare?from=<revId>&to=<revId|current>
- *
- * @param WP_REST_Request $request REST request.
- */
+
 function wp_mem_transfer_rest_compare_revisions( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id = (int) $request->get_param( 'id' );
 	$post    = get_post( $page_id );
@@ -6869,11 +6797,7 @@ function wp_mem_transfer_rest_compare_revisions( WP_REST_Request $request ): WP_
 	);
 }
 
-/**
- * REST handler: POST /wp-mem/v1/transfer/revisions/<id>/restore
- *
- * @param WP_REST_Request $request REST request.
- */
+
 function wp_mem_transfer_rest_restore_revision( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id     = (int) $request->get_param( 'id' );
 	$revision_id = (int) $request->get_param( 'revisionId' );

@@ -47,7 +47,6 @@ function wp_mem_resharing_normalize_mode( mixed $mode ): string {
 /**
  * Normalize a grant level ('view', 'comment', 'edit') for resharing policy caps.
  *
- * @param mixed $level Raw level value.
  * @return string Empty string if invalid.
  */
 function wp_mem_resharing_normalize_level( mixed $level ): string {
@@ -378,7 +377,7 @@ function wp_mem_resharing_allowed_grant_levels( WP_Post|int $post_or_id, int $us
 		$levels = array_values(
 			array_filter(
 				$levels,
-				static function ( $lvl ) {
+				static function ( mixed $lvl ): mixed {
 					return 'comment' !== $lvl;
 				}
 			)
@@ -641,7 +640,7 @@ function wp_mem_resharing_filter_items_for_actor( WP_Post|int $post_or_id, int $
 	return array_values(
 		array_filter(
 			$items,
-			static function ( mixed $item ) use ( $owner_field, $user_id ) {
+			static function ( mixed $item ) use ( $owner_field, $user_id ): mixed {
 				return is_array( $item ) && absint( $item[ $owner_field ] ?? 0 ) === $user_id;
 			}
 		)
@@ -725,7 +724,7 @@ function wp_mem_resharing_eligible_collaborators( WP_Post|int $post_or_id ): arr
 	$list = array_values( $by_id );
 	usort(
 		$list,
-		static function ( $a, $b ) {
+		static function ( mixed $a, mixed $b ): mixed {
 			return strcasecmp( $a['name'], $b['name'] );
 		}
 	);
@@ -950,9 +949,7 @@ function wp_mem_resharing_update_policy( WP_Post|int $post_or_id, int $actor_id,
 	return wp_mem_resharing_get_summary( $post, $actor_id );
 }
 
-/**
- * Register REST routes for inspecting and updating per-document resharing policy.
- */
+
 function wp_mem_resharing_register_routes(): void {
 	register_rest_route(
 		'wp-mem/v1',
@@ -975,11 +972,7 @@ if ( function_exists( 'add_action' ) ) {
 	add_action( 'rest_api_init', 'wp_mem_resharing_register_routes' );
 }
 
-/**
- * GET /wp-mem/v1/sharing/pages/{id}/resharing-policy
- *
- * @param WP_REST_Request $request REST request.
- */
+
 function wp_mem_resharing_rest_get_policy( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id = absint( $request['id'] );
 	$user_id = get_current_user_id();
@@ -992,11 +985,7 @@ function wp_mem_resharing_rest_get_policy( WP_REST_Request $request ): WP_REST_R
 	return rest_ensure_response( array_merge( array( 'pageId' => $page_id ), $summary ) );
 }
 
-/**
- * POST /wp-mem/v1/sharing/pages/{id}/resharing-policy
- *
- * @param WP_REST_Request $request REST request.
- */
+
 function wp_mem_resharing_rest_set_policy( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id = absint( $request['id'] );
 	$user_id = get_current_user_id();

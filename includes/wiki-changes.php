@@ -2,8 +2,8 @@
 
 defined( 'ABSPATH' ) || exit;
 
-/** A missing or invalid site option defaults to review on any edit. */
-function wp_mem_wiki_change_threshold() {
+
+function wp_mem_wiki_change_threshold(): int {
 	return (int) filter_var(
 		get_option( 'wp_mem_verification_change_threshold', 0 ),
 		FILTER_VALIDATE_INT,
@@ -11,12 +11,8 @@ function wp_mem_wiki_change_threshold() {
 	);
 }
 
-/**
- * Linear comparison of saved bytes, including markup and block attributes.
- * Count substitutions at equal length. For insertions/deletions measure the
- * longer changed span between the common prefix and non-overlapping suffix.
- */
-function wp_mem_wiki_exceeds_threshold( $base, $current, $percent ) {
+
+function wp_mem_wiki_exceeds_threshold( string $base, string $current, int $percent ): bool {
 	if ( $base === $current ) {
 		return false;
 	}
@@ -43,14 +39,14 @@ function wp_mem_wiki_exceeds_threshold( $base, $current, $percent ) {
 }
 
 /** Never use an autosave or another page's revision, including after an import. */
-function wp_mem_wiki_verified_revision( $id ) {
+function wp_mem_wiki_verified_revision( mixed $id ): mixed {
 	$revision_id = (int) get_post_meta( $id, '_wp_mem_verified_revision', true );
 	$revision    = $revision_id ? wp_get_post_revision( $revision_id ) : null;
 	return $revision && (int) $revision->post_parent === $id && ! wp_is_post_autosave( $revision ) ? $revision : null;
 }
 
-/** Only an explicit, authorized review may advance the baseline. */
-function wp_mem_wiki_record_baseline( $post, $status ): void {
+
+function wp_mem_wiki_record_baseline( mixed $post, string $status ): void {
 	$id = (int) $post->ID;
 	delete_post_meta( $id, '_wp_mem_wiki_review_reason' );
 	delete_post_meta( $id, '_wp_mem_verified_revision' );
@@ -72,8 +68,8 @@ function wp_mem_wiki_record_baseline( $post, $status ): void {
 	}
 }
 
-/** Apply the same cumulative threshold to saves overlapping the review. */
-function wp_mem_wiki_confirm_verification( $post ): void {
+
+function wp_mem_wiki_confirm_verification( mixed $post ): void {
 	$id = (int) $post->ID;
 	wp_mem_wiki_expiry_refresh_post_cache( $id );
 	$current = get_post( $id );
@@ -82,16 +78,16 @@ function wp_mem_wiki_confirm_verification( $post ): void {
 	}
 }
 
-/** Retain the last human review and attribution, retiring only its deadline. */
-function wp_mem_wiki_invalidate_verification( $id ): void {
+
+function wp_mem_wiki_invalidate_verification( mixed $id ): void {
 	if ( update_post_meta( $id, '_wp_mem_wiki_review_status', 'needs_review', 'verified' ) ) {
 		update_post_meta( $id, '_wp_mem_wiki_review_reason', 'content_changed' );
 		wp_mem_wiki_expiry_clear_page( $id );
 	}
 }
 
-/** post_updated sees the actual saved page, including restores and collaborative edits. */
-function wp_mem_wiki_check_page_change( $id, $after, $before ): void {
+
+function wp_mem_wiki_check_page_change( mixed $id, mixed $after, mixed $before ): void {
 	if ( 'page' !== $after->post_type || ( $after->post_title === $before->post_title && $after->post_content === $before->post_content ) ) {
 		return;
 	}

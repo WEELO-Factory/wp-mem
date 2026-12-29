@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { WORDPRESS_ARCHIVE, extract } from './e2e/setup.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
@@ -66,3 +70,19 @@ test('#534 ability permission callback still denies a non-array input', () => {
         allowed: true,
     });
 });
+
+test('#534 registered filter callbacks accept null as the first argument', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wp-mem-filter-null-'));
+    try {
+        extract(WORDPRESS_ARCHIVE.url, WORDPRESS_ARCHIVE.checksum, dir);
+        const output = execFileSync(
+            'php',
+            [fileURLToPath(new URL('./integration/filter-null.php', import.meta.url)), join(dir, 'wordpress')],
+            { encoding: 'utf8' },
+        );
+        assert.match(output, /saw no TypeError/);
+    } finally {
+        rmSync(dir, { force: true, recursive: true });
+    }
+});
+

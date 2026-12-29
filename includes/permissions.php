@@ -333,7 +333,6 @@ function wp_mem_permissions_record_db_id( mixed $post_or_id ): int {
  *   records or inaccessible parent databases.
  *
  * @param WP_Post|int $post_or_id Record post or ID.
- * @param int         $user_id    Optional user ID.
  * @return string '' | 'view' | 'edit'
  */
 function wp_mem_permissions_record_scoped_level( WP_Post|int $post_or_id, int $user_id = 0 ): string {
@@ -384,7 +383,6 @@ function wp_mem_permissions_record_scoped_level( WP_Post|int $post_or_id, int $u
  * escalating a narrower direct view grant on a private record).
  *
  * @param WP_Post|int $post_or_id Record post or ID.
- * @param int         $user_id    Optional user ID.
  */
 function wp_mem_permissions_can_edit_record( WP_Post|int $post_or_id, int $user_id = 0 ): bool {
 	$post = wp_mem_permissions_get_object( $post_or_id );
@@ -506,7 +504,6 @@ function wp_mem_permissions_can_access_attachment( mixed $attachment, int $user_
  * Recursively remove Gutenberg media blocks referencing attachments the viewer cannot access.
  *
  * @param array<int, array<string, mixed>> $blocks   Parsed blocks.
- * @param int                              $user_id  Optional user ID.
  * @param WP_Post|null                     $document Optional containing readable document.
  * @return array<int, array<string, mixed>>
  */
@@ -572,7 +569,6 @@ function wp_mem_permissions_filter_parsed_blocks( array $blocks, int $user_id = 
  * before rendering, searching, or exporting.
  *
  * @param string       $content  Raw post content.
- * @param int          $user_id  Optional user ID.
  * @param WP_Post|null $document Optional containing readable document.
  */
 function wp_mem_permissions_filter_blocks_for_viewer( string $content, int $user_id = 0, ?WP_Post $document = null ): string {
@@ -654,11 +650,10 @@ function wp_mem_permissions_attachment_cap_decision( array $context ): string {
  *
  * @param string[] $caps    Mapped primitive capabilities.
  * @param string   $cap     Capability being checked.
- * @param int      $user_id User ID.
  * @param array    $args    Additional context arguments (attachment ID in $args[0]).
  * @return string[]
  */
-function wp_mem_permissions_map_attachment_cap( array $caps, string $cap, int $user_id, array $args ): array {
+function wp_mem_permissions_map_attachment_cap( mixed $caps, string $cap, int $user_id, array $args ): mixed {
 	static $checking = array();
 
 	if ( 'read_post' !== $cap || empty( $args[0] ) ) {

@@ -13,9 +13,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
-/**
- * Maximum raw byte size accepted for JSON base64 media uploads (10 MB, capped by WP limit).
- */
+
 function wp_mem_mcp_content_max_upload_bytes(): int {
 	$hard_cap = 10 * 1024 * 1024;
 	$wp_max   = function_exists( 'wp_max_upload_size' ) ? (int) wp_max_upload_size() : $hard_cap;
@@ -108,7 +106,6 @@ function wp_mem_mcp_content_allowed_upload_mimes(): array {
 /**
  * Classify a MIME type into a wp-mem media kind.
  *
- * @param string $mime_type MIME type string.
  * @return string One of image, audio, video, pdf, file.
  */
 function wp_mem_mcp_content_media_kind_for_mime( string $mime_type ): string {
@@ -249,7 +246,6 @@ function wp_mem_mcp_content_get_accessible_attachment( int $attachment_id ): WP_
 /**
  * Build a safe, structured descriptor for an accessible attachment.
  *
- * @param WP_Post     $attachment Attachment post object.
  * @param string|null $sha256     Optional precomputed SHA-256 digest.
  * @return array<string, mixed>
  */
@@ -507,7 +503,7 @@ function wp_mem_mcp_content_upload_local_media( array $upload, int $parent_id = 
 		}
 
 		$force_private = ( 0 === $parent_id && ! $explicit_public && ! wp_mem_media_uses_wpcom_uploads() );
-		$sideload      = static function () use ( $file_array, $parent_id, $post_data ) {
+		$sideload      = static function () use ( $file_array, $parent_id, $post_data ): mixed {
 			return media_handle_sideload( $file_array, $parent_id, null, $post_data );
 		};
 		$att_id = function_exists( 'wp_mem_media_with_private_upload' )
@@ -961,7 +957,7 @@ function wp_mem_mcp_content_build_video_block( WP_Post $attachment, array $optio
  * @param WP_Post|null                     $document Optional readable containing document.
  */
 function wp_mem_mcp_content_collect_page_media( array $blocks, array &$output, ?WP_Post $document = null ): void {
-	$can_view = static function ( $att_post ) use ( $document ): bool {
+	$can_view = static function ( mixed $att_post ) use ( $document ): bool {
 		if ( function_exists( 'wp_mem_media_can_view_in_document' ) ) {
 			return wp_mem_media_can_view_in_document( $att_post, $document );
 		}
@@ -1296,9 +1292,7 @@ function wp_mem_mcp_content_is_unsynced_pattern( mixed $post ): bool {
 	return 'unsynced' === (string) get_post_meta( $pattern->ID, 'wp_pattern_sync_status', true );
 }
 
-/**
- * Check whether the current user may list reusable unsynced patterns.
- */
+
 function wp_mem_mcp_content_can_list_patterns(): bool {
 	if ( ! is_user_logged_in() || ! current_user_can( 'read' ) ) {
 		return false;
@@ -1331,9 +1325,7 @@ function wp_mem_mcp_content_can_read_pattern( mixed $post ): bool {
 	return current_user_can( 'read_post', $pattern->ID );
 }
 
-/**
- * Check whether the current user can create unsynced WordPress patterns.
- */
+
 function wp_mem_mcp_content_can_create_pattern(): bool {
 	if ( ! is_user_logged_in() || ! current_user_can( 'read' ) ) {
 		return false;
@@ -1358,9 +1350,7 @@ function wp_mem_mcp_content_can_edit_pattern( mixed $post ): bool {
 	return current_user_can( 'edit_post', $pattern->ID );
 }
 
-/**
- * Generate a fresh persistent wp-mem block ID.
- */
+
 function wp_mem_mcp_content_generate_block_id(): string {
 	if ( function_exists( 'wp_mem_feature_27_generate_block_id' ) ) {
 		return (string) wp_mem_feature_27_generate_block_id();
@@ -2373,7 +2363,7 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 			'public'        => array( 'type' => 'boolean', 'description' => $warning ?: 'When pageId is omitted, explicitly opt in to standard public Media Library storage. Defaults to protected storage.' ),
 		),
 		array( 'filename', 'contentBase64' ),
-		static function ( array $input ) {
+		static function ( array $input ): mixed {
 			$parent_id = 0;
 			if ( isset( $input['pageId'] ) ) {
 				$page = wp_mem_document_get_page( (int) $input['pageId'] );
@@ -2425,7 +2415,7 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 			'position'           => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Optional 0-based top-level block index where the File block is inserted.' ),
 		),
 		array( 'pageId' ),
-		static function ( array $input ) {
+		static function ( array $input ): mixed {
 			$page = wp_mem_document_get_page( (int) $input['pageId'] );
 			if ( null === $page || ! wp_mem_document_can_edit( $page ) ) {
 				return new WP_Error(
@@ -2564,7 +2554,7 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 			'position'           => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Optional 0-based top-level block index for insertion.' ),
 		),
 		array( 'pageId' ),
-		static function ( array $input ) {
+		static function ( array $input ): mixed {
 			$page = wp_mem_document_get_page( (int) $input['pageId'] );
 			if ( null === $page || ! wp_mem_document_can_edit( $page ) ) {
 				return new WP_Error(
@@ -2820,7 +2810,7 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 			'pageId' => wp_mem_mcp_id( 'Readable workspace page ID.' ),
 		),
 		array( 'pageId' ),
-		static function ( array $input ) {
+		static function ( array $input ): mixed {
 			$page = wp_mem_document_get_page( (int) $input['pageId'] );
 			if ( null === $page || ! wp_mem_document_can_read( $page ) ) {
 				return new WP_Error(
@@ -2865,7 +2855,7 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 			'includeContentBase64' => array( 'type' => 'boolean', 'description' => 'When true and the file is within the 5 MB inline limit, include raw base64-encoded bytes.' ),
 		),
 		array( 'attachmentId' ),
-		static function ( array $input ) {
+		static function ( array $input ): mixed {
 			$att_id   = (int) $input['attachmentId'];
 			$att_post = get_post( $att_id );
 			$document = null;
@@ -2989,7 +2979,7 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 		'read',
 		array(),
 		array(),
-		static function () {
+		static function (): mixed {
 			return wp_mem_mcp_content_contrast_payload();
 		},
 		null,
@@ -3009,7 +2999,7 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 			),
 		),
 		array( 'enabled' ),
-		static function ( array $input ) {
+		static function ( array $input ): mixed {
 			$user_id = get_current_user_id();
 			if ( $user_id <= 0 ) {
 				return new WP_Error(
@@ -3044,7 +3034,7 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 			'page'    => array( 'type' => 'integer', 'minimum' => 1, 'description' => '1-based page number (default 1).' ),
 		),
 		array(),
-		static function ( array $input ) {
+		static function ( array $input ): mixed {
 			$search   = isset( $input['search'] ) && is_string( $input['search'] ) ? trim( sanitize_text_field( $input['search'] ) ) : '';
 			$per_page = isset( $input['perPage'] ) ? max( 1, min( 100, (int) $input['perPage'] ) ) : 50;
 			$page_num = isset( $input['page'] ) ? max( 1, (int) $input['page'] ) : 1;
@@ -3107,7 +3097,7 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 			'templateId' => wp_mem_mcp_id( 'Accessible unsynced pattern (wp_block) ID.' ),
 		),
 		array( 'templateId' ),
-		static function ( array $input ) {
+		static function ( array $input ): mixed {
 			$pattern = get_post( (int) $input['templateId'] );
 			if ( ! ( $pattern instanceof WP_Post ) || ! wp_mem_mcp_content_can_read_pattern( $pattern ) ) {
 				return new WP_Error(
@@ -3136,7 +3126,7 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 			'status'       => wp_mem_mcp_string( 'Pattern visibility status (default publish).', array( 'publish', 'private', 'draft' ) ),
 		),
 		array( 'title' ),
-		static function ( array $input ) {
+		static function ( array $input ): mixed {
 			if ( ! wp_mem_mcp_content_can_create_pattern() ) {
 				return new WP_Error(
 					'wp_mem_mcp_template_forbidden',
@@ -3262,7 +3252,7 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 			'status'     => wp_mem_mcp_string( 'Updated pattern status.', array( 'publish', 'private', 'draft' ) ),
 		),
 		array( 'templateId' ),
-		static function ( array $input ) {
+		static function ( array $input ): mixed {
 			$pattern = get_post( (int) $input['templateId'] );
 			if ( ! ( $pattern instanceof WP_Post ) || ! wp_mem_mcp_content_can_edit_pattern( $pattern ) ) {
 				return new WP_Error(
@@ -3362,7 +3352,7 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 			'position'   => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Optional 0-based top-level block index when applying into an existing pageId.' ),
 		),
 		array( 'templateId' ),
-		static function ( array $input ) {
+		static function ( array $input ): mixed {
 			$pattern = get_post( (int) $input['templateId'] );
 			if ( ! ( $pattern instanceof WP_Post ) || ! wp_mem_mcp_content_can_read_pattern( $pattern ) ) {
 				return new WP_Error(

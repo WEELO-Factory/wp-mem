@@ -43,9 +43,7 @@ function wp_mem_meta_cas_set_test_backend( ?array $backend ): void {
 	$GLOBALS['wp_mem_meta_cas_test_backend'] = $backend;
 }
 
-/**
- * Whether `$wpdb` can run postmeta CAS statements.
- */
+
 function wp_mem_meta_cas_wpdb_ready(): bool {
 	global $wpdb;
 	return is_object( $wpdb )
@@ -55,21 +53,12 @@ function wp_mem_meta_cas_wpdb_ready(): bool {
 		&& method_exists( $wpdb, 'get_results' );
 }
 
-/**
- * Build the per-row first-write lock key.
- *
- * @param int    $post_id  Post ID.
- * @param string $meta_key Meta key.
- */
+
 function wp_mem_meta_cas_lock_key( int $post_id, string $meta_key ): string {
 	return 'wp_mem_meta_cas_' . (int) $post_id . '_' . md5( (string) $meta_key );
 }
 
-/**
- * Forget cached post meta after a direct write.
- *
- * @param int $post_id Post ID.
- */
+
 function wp_mem_meta_cas_forget_cache( int $post_id ): void {
 	if ( function_exists( 'wp_cache_delete' ) ) {
 		wp_cache_delete( (int) $post_id, 'post_meta' );
@@ -79,8 +68,6 @@ function wp_mem_meta_cas_forget_cache( int $post_id ): void {
 /**
  * Read every stored row for one post meta key.
  *
- * @param int    $post_id  Post ID.
- * @param string $meta_key Meta key.
  * @return list<array{meta_id: int, meta_value: string}>|null Stored rows, or null on failure.
  */
 function wp_mem_meta_cas_read_rows( int $post_id, string $meta_key ): ?array {
@@ -146,8 +133,6 @@ function wp_mem_meta_cas_read_rows( int $post_id, string $meta_key ): ?array {
 /**
  * Insert the first postmeta row for a key.
  *
- * @param int    $post_id  Post ID.
- * @param string $meta_key Meta key.
  * @param string $value    Raw meta value.
  * @return int Inserted meta ID, -1 when the insert succeeded without an ID, or 0 on failure.
  */
@@ -187,8 +172,6 @@ function wp_mem_meta_cas_insert_row( int $post_id, string $meta_key, string $val
 /**
  * Delete one postmeta row created by a lost first-write race.
  *
- * @param int    $post_id  Post ID.
- * @param string $meta_key Meta key.
  * @param int    $meta_id  Exact row ID to delete.
  */
 function wp_mem_meta_cas_delete_row( int $post_id, string $meta_key, int $meta_id ): bool {
@@ -219,8 +202,6 @@ function wp_mem_meta_cas_delete_row( int $post_id, string $meta_key, int $meta_i
 /**
  * Confirm a first-write row without deleting metadata this request did not insert.
  *
- * @param int    $post_id  Post ID.
- * @param string $meta_key Meta key.
  * @param string $next     Value this request inserted.
  * @param int    $meta_id  Row ID inserted by this request.
  */
@@ -259,8 +240,6 @@ function wp_mem_meta_cas_confirm_first_write( int $post_id, string $meta_key, st
 /**
  * Compare-and-swap one existing postmeta row.
  *
- * @param int    $post_id  Post ID.
- * @param string $meta_key Meta key.
  * @param string $expected Exact current raw meta value.
  * @param string $next     Replacement raw meta value.
  * @param int    $meta_id  Exact row ID to update.
@@ -313,8 +292,6 @@ function wp_mem_meta_cas_update_row( int $post_id, string $meta_key, string $exp
  * the canonical option lock so two concurrent initializers cannot insert
  * duplicate `wp_postmeta` rows.
  *
- * @param int         $post_id  Post ID.
- * @param string      $meta_key Meta key.
  * @param string|null $expected Expected raw value, or null when the row must be absent.
  * @param string      $next     Replacement raw value.
  */
@@ -399,8 +376,6 @@ function wp_mem_meta_cas_blob( int $post_id, string $meta_key, ?string $expected
  *
  * Pass `null` as `$expected` to initialize a missing row.
  *
- * @param int      $post_id  Post ID.
- * @param string   $meta_key Meta key.
  * @param int|null $expected Expected integer, or null when the row must be absent.
  * @param int      $next     Replacement integer.
  */

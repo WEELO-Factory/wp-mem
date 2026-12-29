@@ -572,14 +572,14 @@ function wp_mem_feature_5_rest_toggle_checklist( WP_REST_Request $request ): WP_
 	);
 }
 
-function wp_mem_feature_5_register_rest_routes() {
+function wp_mem_feature_5_register_rest_routes(): void {
 	register_rest_route(
 		'wp-mem/v1',
 		'/checklist/toggle',
 		array(
 			'methods'             => WP_REST_Server::CREATABLE,
 			'callback'            => 'wp_mem_feature_5_rest_toggle_checklist',
-			'permission_callback' => function ( WP_REST_Request $request ) {
+			'permission_callback' => function ( WP_REST_Request $request ): mixed {
 				$post_id = (int) $request->get_param( 'post_id' );
 				return $post_id > 0 && is_user_logged_in() && (
 					function_exists( 'wp_mem_sharing_can' )
@@ -613,7 +613,7 @@ function wp_mem_feature_5_register_rest_routes() {
 }
 add_action( 'rest_api_init', 'wp_mem_feature_5_register_rest_routes' );
 
-/** The workspace inserts rendered blocks after the initial document loads. */
+
 function wp_mem_feature_5_workspace_assets(): void {
 	if ( ! function_exists( 'wp_mem_is_workspace_request' ) || ! wp_mem_is_workspace_request() ) {
 		return;

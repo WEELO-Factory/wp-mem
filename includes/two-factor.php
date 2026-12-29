@@ -27,11 +27,7 @@ const WP_MEM_TWO_FACTOR_ENABLED_META         = '_two_factor_enabled_providers';
 const WP_MEM_TWO_FACTOR_PRIMARY_META         = '_two_factor_provider';
 const WP_MEM_TWO_FACTOR_BACKUP_META          = '_two_factor_backup_codes';
 
-/**
- * Normalize a user-entered verification or recovery code by stripping spaces and hyphens.
- *
- * @param mixed $code Raw code value.
- */
+
 function wp_mem_two_factor_normalize_code( mixed $code ): string {
 	if ( ! is_scalar( $code ) ) {
 		return '';
@@ -54,7 +50,6 @@ function wp_mem_two_factor_hash_recovery_code( string $code, string $salt = '' )
  * Verify a submitted recovery code against a stored hash (never plaintext).
  *
  * @param string $code        Submitted recovery code.
- * @param string $stored_hash Stored hash string.
  * @param int    $user_id     Optional WordPress user ID for wp_check_password().
  * @param string $salt        Optional salt used for sha256: hashes.
  */
@@ -72,11 +67,7 @@ function wp_mem_two_factor_verify_recovery_hash( string $code, string $stored_ha
 	return false;
 }
 
-/**
- * Defense-in-depth scrub ensuring no secret fields can leak into REST or ability output.
- *
- * @param array $payload Output array.
- */
+
 function wp_mem_two_factor_sanitize_output( array $payload ): array {
 	static $forbidden = array(
 		'secret',
@@ -821,9 +812,7 @@ function wp_mem_two_factor_map_generation_error( array $error, string $revalidat
 	);
 }
 
-/**
- * Whether the maintained WordPress Two-Factor plugin is active.
- */
+
 function wp_mem_two_factor_is_plugin_active(): bool {
 	return class_exists( 'Two_Factor_Core' );
 }
@@ -851,7 +840,7 @@ function wp_mem_two_factor_track_app_password_auth( mixed $user ): void {
  *
  * @param WP_User|WP_Error|null $user Authenticated user or error.
  */
-function wp_mem_two_factor_fail_closed_authenticate( mixed $user ): WP_User|WP_Error|null {
+function wp_mem_two_factor_fail_closed_authenticate( mixed $user ): mixed {
 	if ( wp_mem_two_factor_is_plugin_active() || ! ( $user instanceof WP_User ) ) {
 		return $user;
 	}
@@ -881,7 +870,7 @@ function wp_mem_two_factor_fail_closed_authenticate( mixed $user ): WP_User|WP_E
  * @param bool|WP_Error $can_edit Current permission result from Two_Factor_Core.
  * @param int           $user_id  Target user ID.
  */
-function wp_mem_two_factor_guard_rest_disable( mixed $can_edit, int $user_id ): bool|WP_Error {
+function wp_mem_two_factor_guard_rest_disable( mixed $can_edit, int $user_id ): mixed {
 	if ( ! $can_edit || is_wp_error( $can_edit ) ) {
 		return $can_edit;
 	}
@@ -1122,10 +1111,7 @@ function wp_mem_two_factor_start_flow( int $user_id, string $action ): array|WP_
 	return $plan['data'];
 }
 
-/**
- * Share the two-factor status and optional Profile link with the account menu
- * and the server-rendered fallback.
- */
+
 function wp_mem_two_factor_render_workspace_control(): void {
 	if ( ! function_exists( 'is_user_logged_in' ) || ! is_user_logged_in() || ! current_user_can( 'read' ) ) {
 		return;
@@ -1162,23 +1148,19 @@ function wp_mem_two_factor_render_workspace_control(): void {
 	echo '</p>';
 }
 
-/**
- * Permission callback for self-only wp-mem two-factor REST routes.
- */
+
 function wp_mem_two_factor_rest_permission(): bool {
 	return is_user_logged_in() && current_user_can( 'read' );
 }
 
-/**
- * Register self-only REST routes backing both workspace clients and WP Abilities.
- */
+
 function wp_mem_two_factor_register_rest_routes(): void {
 	register_rest_route(
 		'wp-mem/v1',
 		'/two-factor/status',
 		array(
 			'methods'             => WP_REST_Server::READABLE,
-			'callback'            => static function () {
+			'callback'            => static function (): mixed {
 				return wp_mem_two_factor_get_user_status( get_current_user_id() );
 			},
 			'permission_callback' => 'wp_mem_two_factor_rest_permission',
@@ -1190,7 +1172,7 @@ function wp_mem_two_factor_register_rest_routes(): void {
 		'/two-factor/flow',
 		array(
 			'methods'             => WP_REST_Server::CREATABLE,
-			'callback'            => static function ( WP_REST_Request $request ) {
+			'callback'            => static function ( WP_REST_Request $request ): mixed {
 				$action = $request->get_param( 'action' );
 				$action = is_string( $action ) ? sanitize_key( $action ) : '';
 				return wp_mem_two_factor_start_flow( get_current_user_id(), $action );

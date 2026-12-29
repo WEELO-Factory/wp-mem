@@ -341,9 +341,7 @@ function wp_mem_backup_normalize_duplicate_handling( mixed $raw ): string|WP_Err
 	return $mode;
 }
 
-/**
- * Check whether the current user is an authorized workspace operator for backup/restore.
- */
+
 function wp_mem_backup_can_manage(): bool {
 	if ( ! function_exists( 'is_user_logged_in' ) || ! function_exists( 'current_user_can' ) ) {
 		return false;
@@ -474,11 +472,7 @@ function wp_mem_backup_is_valid_snapshot_id( string $snapshot_id ): bool {
 	return 1 === preg_match( '/^snap_[a-zA-Z0-9_-]{8,64}$/', $snapshot_id );
 }
 
-/**
- * Resolve the file path of a stored private snapshot safely within the private storage dir.
- *
- * @param string $snapshot_id Snapshot ID.
- */
+
 function wp_mem_backup_snapshot_path( string $snapshot_id ): string|WP_Error {
 	if ( ! wp_mem_backup_is_valid_snapshot_id( $snapshot_id ) ) {
 		return wp_mem_backup_error( 'wp_mem_invalid_snapshot_id', 'Invalid snapshot identifier.', 400 );
@@ -564,7 +558,6 @@ function wp_mem_backup_record_stored_snapshot( array $record ): void {
 /**
  * Delete a stored private snapshot archive and its metadata entry.
  *
- * @param string $snapshot_id Snapshot ID.
  * @return array<string,mixed>|WP_Error
  */
 function wp_mem_backup_delete_snapshot( string $snapshot_id ): array|WP_Error {
@@ -907,7 +900,6 @@ function wp_mem_backup_attachment_requires_private_storage( array $att, array $d
 /**
  * Collect safe non-secret post metadata for a workspace object (page, post, database or record).
  *
- * @param int      $post_id               Post ID.
  * @param int|null $excluded_secret_count Optional counter incremented for each omitted secret-like meta key.
  * @return array<string,mixed>
  */
@@ -1984,7 +1976,6 @@ function wp_mem_backup_create_snapshot( array $options = array() ): array|WP_Err
 /**
  * Retrieve a stored private snapshot archive after verifying permissions and integrity.
  *
- * @param string $snapshot_id Snapshot ID.
  * @return array<string,mixed>|WP_Error
  */
 function wp_mem_backup_download_snapshot( string $snapshot_id ): array|WP_Error {
@@ -2551,7 +2542,6 @@ function wp_mem_backup_find_restored_post( string $source_key, string $post_type
  * @param int    $user_id            Current administrator user ID.
  * @param string $entries_digest     Verified archive entries SHA-256 digest.
  * @param string $duplicate_handling Duplicate handling strategy.
- * @return string Confirmation token.
  */
 function wp_mem_backup_issue_confirmation_token( int $user_id, string $entries_digest, string $duplicate_handling ): string {
 	try {
@@ -3316,10 +3306,7 @@ function wp_mem_backup_remap_url( string $raw_url, array $maps ): string {
 	return $raw_url;
 }
 
-/**
- * Keep only core Note anchor fields understood by the editor. A restored anchor
- * always belongs to its new comment, even when core has removed the live marker.
- */
+
 function wp_mem_backup_note_anchor( mixed $anchor, int $comment_id ): array {
 	if ( ! is_array( $anchor ) || ! is_string( $anchor['quote'] ?? null ) || '' === trim( $anchor['quote'] ) ) {
 		return array();
@@ -3445,7 +3432,6 @@ function wp_mem_backup_remap_blocks( array $blocks, array $maps ): array {
  * Remap attachment URLs, recognized internal workspace/WordPress links and CSS attachment
  * classes in HTML/text while preserving external URLs untouched.
  *
- * @param string              $content Content string.
  * @param array<string,mixed> $maps    Remapping tables.
  */
 function wp_mem_backup_remap_string_references( string $content, array $maps ): string {
@@ -3626,7 +3612,7 @@ function wp_mem_backup_restore_archive_file( string $zip_path, array $options = 
 	);
 
 	// Helper to allow deterministic test interruption simulation via standard WP filter.
-	$check_step_error = static function ( string $phase, int $source_id ) {
+	$check_step_error = static function ( string $phase, int $source_id ): mixed {
 		if ( ! function_exists( 'apply_filters' ) ) {
 			return null;
 		}
@@ -3739,7 +3725,7 @@ function wp_mem_backup_restore_archive_file( string $zip_path, array $options = 
 			continue;
 		}
 
-		$do_restore_att  = static function () use ( $fname, $bytes, $mime, $att, $resolve_author ) {
+		$do_restore_att  = static function () use ( $fname, $bytes, $mime, $att, $resolve_author ): mixed {
 			$uploaded = wp_upload_bits( $fname, null, $bytes );
 			if ( ! is_array( $uploaded ) || ! empty( $uploaded['error'] ) || empty( $uploaded['file'] ) ) {
 				return new WP_Error(
@@ -4961,7 +4947,6 @@ function wp_mem_backup_restore_archive_file( string $zip_path, array $options = 
  * Extract an archive source (uploaded multipart file, base64 payload, or stored snapshotId)
  * into a temporary file path with cleanup callback.
  *
- * @param WP_REST_Request $request REST request.
  * @return array{path:string,cleanup:callable}|WP_Error
  */
 function wp_mem_backup_extract_request_archive( WP_REST_Request $request ): array|WP_Error {
@@ -5067,9 +5052,7 @@ function wp_mem_backup_extract_request_archive( WP_REST_Request $request ): arra
 	);
 }
 
-/**
- * Register wp-mem/v1 backup and restore REST routes.
- */
+
 function wp_mem_backup_register_routes(): void {
 	$ns = 'wp-mem/v1';
 
@@ -5134,7 +5117,7 @@ function wp_mem_backup_register_routes(): void {
 	);
 }
 
-function wp_mem_backup_rest_status() {
+function wp_mem_backup_rest_status(): mixed {
 	$response = rest_ensure_response( wp_mem_backup_get_status() );
 	if ( $response instanceof WP_REST_Response ) {
 		$response->header( 'Cache-Control', 'no-store, private' );
@@ -5142,7 +5125,7 @@ function wp_mem_backup_rest_status() {
 	return $response;
 }
 
-function wp_mem_backup_rest_create( WP_REST_Request $request ) {
+function wp_mem_backup_rest_create( WP_REST_Request $request ): mixed {
 	$options = array(
 		'label'                => (string) ( $request->get_param( 'label' ) ?? '' ),
 		'storePrivate'         => null === $request->get_param( 'storePrivate' ) ? true : (bool) $request->get_param( 'storePrivate' ),
@@ -5159,7 +5142,7 @@ function wp_mem_backup_rest_create( WP_REST_Request $request ) {
 	return $response;
 }
 
-function wp_mem_backup_rest_download( WP_REST_Request $request ) {
+function wp_mem_backup_rest_download( WP_REST_Request $request ): mixed {
 	$result = wp_mem_backup_download_snapshot( (string) $request->get_param( 'id' ) );
 	if ( wp_mem_backup_is_error( $result ) ) {
 		return $result;
@@ -5171,7 +5154,7 @@ function wp_mem_backup_rest_download( WP_REST_Request $request ) {
 	return $response;
 }
 
-function wp_mem_backup_rest_delete( WP_REST_Request $request ) {
+function wp_mem_backup_rest_delete( WP_REST_Request $request ): mixed {
 	$result = wp_mem_backup_delete_snapshot( (string) $request->get_param( 'id' ) );
 	if ( wp_mem_backup_is_error( $result ) ) {
 		return $result;
@@ -5179,7 +5162,7 @@ function wp_mem_backup_rest_delete( WP_REST_Request $request ) {
 	return rest_ensure_response( $result );
 }
 
-function wp_mem_backup_rest_validate( WP_REST_Request $request ) {
+function wp_mem_backup_rest_validate( WP_REST_Request $request ): mixed {
 	$source = wp_mem_backup_extract_request_archive( $request );
 	if ( wp_mem_backup_is_error( $source ) ) {
 		return $source;
@@ -5200,7 +5183,7 @@ function wp_mem_backup_rest_validate( WP_REST_Request $request ) {
 	}
 }
 
-function wp_mem_backup_rest_restore( WP_REST_Request $request ) {
+function wp_mem_backup_rest_restore( WP_REST_Request $request ): mixed {
 	$source = wp_mem_backup_extract_request_archive( $request );
 	if ( wp_mem_backup_is_error( $source ) ) {
 		return $source;
@@ -5235,7 +5218,7 @@ function wp_mem_backup_rest_restore( WP_REST_Request $request ) {
  * @param array<string,mixed> $config Workspace config.
  * @return array<string,mixed>
  */
-function wp_mem_backup_filter_entry_config( array $config ): array {
+function wp_mem_backup_filter_entry_config( mixed $config ): mixed {
 	$config['canManageBackups'] = wp_mem_backup_can_manage();
 	return $config;
 }

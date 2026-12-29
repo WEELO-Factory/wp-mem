@@ -13,9 +13,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_feature_14_enqueue_block_editor_assets' ) ) {
-	/**
-	 * Enqueue the scoped core/table keyboard traversal helper on block editor screens.
-	 */
+	
 	function wp_mem_feature_14_enqueue_block_editor_assets(): void {
 		$base_dir = defined( 'WP_MEM_DIR' )
 			? WP_MEM_DIR

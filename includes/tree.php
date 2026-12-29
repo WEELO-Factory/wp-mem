@@ -30,9 +30,7 @@ if ( function_exists( 'add_action' ) ) {
 	add_action( 'rest_api_init', 'wp_mem_tree_register_routes' );
 }
 
-/**
- * Register wp-mem/v1 tree REST routes.
- */
+
 function wp_mem_tree_register_routes(): void {
 	register_rest_route(
 		'wp-mem/v1',
@@ -75,9 +73,7 @@ function wp_mem_tree_register_routes(): void {
 	);
 }
 
-/**
- * Permission callback for authenticated workspace members.
- */
+
 function wp_mem_tree_rest_permission(): bool|WP_Error {
 	if ( ! is_user_logged_in() || ! current_user_can( 'read' ) ) {
 		return new WP_Error(
@@ -114,7 +110,6 @@ function wp_mem_tree_is_record( int $post_id ): bool {
  * Check whether the current user can edit a given page post.
  *
  * @param WP_Post $post    Page post object.
- * @param int     $user_id User ID.
  */
 function wp_mem_tree_can_edit_page( mixed $post, int $user_id = 0 ): bool {
 	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, WP_MEM_DOCUMENT_TYPES, true ) ) {
@@ -231,13 +226,8 @@ function wp_mem_tree_can_read_favorite( mixed $post, int $user_id = 0 ): bool {
 	return true;
 }
 
-/**
- * Check whether an owner's non-public page has active sharing grants to other people.
- *
- * @param WP_Post $post    Page post object.
- * @param int     $user_id Current user ID.
- */
-function wp_mem_tree_page_has_other_grants( object $post, int $user_id ): bool {
+
+function wp_mem_tree_page_has_other_grants( WP_Post $post, int $user_id ): bool {
 	$is_shared = false;
 
 	if ( function_exists( 'wp_mem_sharing_is_shared' ) ) {
@@ -321,12 +311,10 @@ function wp_mem_tree_page_has_other_grants( object $post, int $user_id ): bool {
  * Published pages and pages authored by someone else go under 'shared'.
  * Owner-only private/draft/pending/future pages go under 'personal' until shared.
  *
- * @param WP_Post   $post       Page post object.
- * @param int       $user_id    Current user ID.
  * @param bool|null $has_shares Active grants or links, when already checked for Recent.
  * @return string 'personal'|'shared'
  */
-function wp_mem_tree_classify_section( object $post, int $user_id, ?bool $has_shares = null ): string {
+function wp_mem_tree_classify_section( WP_Post $post, int $user_id, ?bool $has_shares = null ): string {
 	if ( 'publish' === $post->post_status || ( function_exists( 'wp_mem_is_internal_document' ) && wp_mem_is_internal_document( $post ) ) ) {
 		return 'shared';
 	}
@@ -344,10 +332,8 @@ function wp_mem_tree_classify_section( object $post, int $user_id, ?bool $has_sh
 
 /**
  * Produce a clean plain-text page title without WordPress Private:/Protected: prefixes.
- *
- * @param WP_Post $post Page post object.
  */
-function wp_mem_tree_page_title( object $post ): string {
+function wp_mem_tree_page_title( WP_Post $post ): string {
 	$raw = isset( $post->post_title ) ? (string) $post->post_title : '';
 	if ( isset( $post->post_type ) && 'wp_mem_record' === $post->post_type ) {
 		$title = function_exists( 'wp_mem_databases_sanitize_text_value' )
@@ -371,7 +357,6 @@ function wp_mem_tree_page_title( object $post ): string {
  * callers can fall back to the bounded candidate scan instead of emitting an
  * incomplete SQL IN() clause.
  *
- * @param int      $user_id   WordPress user ID.
  * @param int|null $limit     Hard cap on distinct positive IDs (defaults to WP_MEM_WORKSPACE_SHARED_IDS_LIMIT).
  * @param bool     $truncated Optional output flag set to true when distinct positive IDs exceed $limit.
  * @return int[]
@@ -592,7 +577,7 @@ function wp_mem_workspace_posts_fetch_batch( array $args, string $extra_where = 
 	$args['suppress_filters']    = false;
 	$args['wp_mem_scoped_batch'] = true;
 
-	$where_filter = static function ( $where, mixed $query = null ) use ( $extra_where ) {
+	$where_filter = static function ( mixed $where, mixed $query = null ) use ( $extra_where ): mixed {
 		if ( class_exists( 'WP_Query' ) && $query instanceof WP_Query && ! $query->get( 'wp_mem_scoped_batch' ) ) {
 			return $where;
 		}
@@ -615,7 +600,7 @@ function wp_mem_workspace_posts_fetch_batch( array $args, string $extra_where = 
  * @param array<string, mixed> $options Optional scan controls (batch_size, max_batches, max_rows, user_id, scope_for_user, extra_where, state).
  * @return Generator<int, int|WP_Post>
  */
-function wp_mem_workspace_posts( array $args, array $options = array() ) {
+function wp_mem_workspace_posts( array $args, array $options = array() ): Generator {
 	$default_batch_size  = defined( 'WP_MEM_WORKSPACE_POSTS_BATCH_SIZE' ) ? (int) WP_MEM_WORKSPACE_POSTS_BATCH_SIZE : 250;
 	$default_max_batches = defined( 'WP_MEM_WORKSPACE_POSTS_MAX_BATCHES' ) ? (int) WP_MEM_WORKSPACE_POSTS_MAX_BATCHES : 20;
 
@@ -722,7 +707,6 @@ function wp_mem_workspace_posts( array $args, array $options = array() ) {
 /**
  * Load all accessible pages for the current user, separated into readable lookup and tree documents.
  *
- * @param int $user_id Current user ID.
  * @return array{readable: array<int, WP_Post>, documents: WP_Post[], document_ids: array<int, bool>}
  */
 function wp_mem_tree_query_accessible_pages( int $user_id ): array {
@@ -802,9 +786,7 @@ function wp_mem_tree_normalize_id_list( mixed $raw, int $limit = 500 ): array {
 	return $out;
 }
 
-/**
- * Explain role-based WordPress access next to the Personal sidebar section (#30).
- */
+
 function wp_mem_tree_personal_section_note(): string {
 	return __( 'Unshared drafts and private items. Site Administrators and Editors can still access them through their WordPress role.', 'wp-mem' );
 }
@@ -852,7 +834,7 @@ function wp_mem_tree_normalize_recents( mixed $raw, int $limit = 15 ): array {
 	$list = array_values( $by_id );
 	usort(
 		$list,
-		static function ( $a, $b ) {
+		static function ( mixed $a, mixed $b ): mixed {
 			if ( $b['visitedAt'] !== $a['visitedAt'] ) {
 				return $b['visitedAt'] <=> $a['visitedAt'];
 			}
@@ -974,7 +956,6 @@ function wp_mem_tree_is_empty_draft( mixed $post, int $user_id = 0 ): bool {
  * Resolve a sidebar item even when it is a record outside the page hierarchy.
  *
  * @param int                 $id             Document or record ID.
- * @param int                 $user_id        Current user ID.
  * @param array<int, WP_Post> $known_readable Preloaded readable pages and posts keyed by ID.
  */
 function wp_mem_tree_readable_item( int $id, int $user_id, array $known_readable = array() ): ?WP_Post {
@@ -993,7 +974,6 @@ function wp_mem_tree_readable_item( int $id, int $user_id, array $known_readable
  *
  * @param array<int, array{id: int, visitedAt: int}> $recents        Normalized recents.
  * @param int                                        $last_page_id   Last opened document ID.
- * @param int                                        $user_id        Current user ID.
  * @param array<int, WP_Post>                        $known_readable Preloaded readable pages and posts keyed by ID.
  * @return array<int, WP_Post>
  */
@@ -1015,7 +995,6 @@ function wp_mem_tree_readable_recent_posts( array $recents, int $last_page_id, i
  *
  * @param array<int, array{id: int, visitedAt: int}> $recents  Normalized recents.
  * @param array<int, WP_Post>                        $readable Accessible posts keyed by ID.
- * @param int                                        $user_id  Current user ID.
  * @return array{stored: array<int, array{id: int, visitedAt: int}>, items: array<int, array<string, mixed>>}
  */
 function wp_mem_tree_resolve_recents( array $recents, array $readable, int $user_id ): array {
@@ -1112,14 +1091,13 @@ function wp_mem_tree_reconcile_pins( mixed $raw_pins, callable $resolve_post, in
  * out of the page tree.
  *
  * @param mixed               $raw_pins       Stored pin IDs.
- * @param int                 $user_id        User ID.
  * @param array<int, WP_Post> $known_readable Optional preloaded readable non-record posts keyed by ID.
  * @return array{pins: int[], pinItems: array<int, array<string, mixed>>}
  */
 function wp_mem_tree_resolve_pins_for_user( mixed $raw_pins, int $user_id, array $known_readable = array() ): array {
 	$reconciled = wp_mem_tree_reconcile_pins(
 		$raw_pins,
-		static function ( $id ) use ( $user_id, $known_readable ) {
+		static function ( mixed $id ) use ( $user_id, $known_readable ): mixed {
 			return wp_mem_tree_readable_item( $id, $user_id, $known_readable );
 		},
 		100
@@ -1136,7 +1114,6 @@ function wp_mem_tree_resolve_pins_for_user( mixed $raw_pins, int $user_id, array
  *
  * @param int[]               $pins     Permitted pin IDs.
  * @param array<int, WP_Post> $readable Accessible posts keyed by ID.
- * @param int                 $user_id  Current user ID.
  * @return array<int, array<string, mixed>>
  */
 function wp_mem_tree_resolve_pin_items( array $pins, array $readable, int $user_id ): array {
@@ -1163,7 +1140,6 @@ function wp_mem_tree_resolve_pin_items( array $pins, array $readable, int $user_
  *
  * @param WP_Post[]       $documents    Accessible document posts.
  * @param array<int,bool> $document_ids Accessible page IDs eligible as parents.
- * @param int             $user_id      Current user ID.
  * @return array<int, array<string, mixed>>
  */
 function wp_mem_tree_serialize_pages( array $documents, array $document_ids, int $user_id ): array {
@@ -1348,9 +1324,7 @@ function wp_mem_tree_resolve_wiki_homes( int $user_id = 0, ?array $documents = n
 	return wp_mem_tree_normalize_wiki_homes( array_diff_key( $candidates, $needs_page ) );
 }
 
-/**
- * GET /wp-mem/v1/tree — return accessible pages and reconciled per-user navigation state.
- */
+
 function wp_mem_tree_rest_get(): WP_REST_Response {
 	$user_id = (int) get_current_user_id();
 	$data    = wp_mem_tree_query_accessible_pages( $user_id );
@@ -1402,13 +1376,7 @@ function wp_mem_tree_rest_get(): WP_REST_Response {
 	);
 }
 
-/**
- * POST /wp-mem/v1/tree/expanded — save expanded branch IDs for the current user and site.
- *
- * Accepts either `{ "expanded": [1, 2] }` or `{ "pageId": 1, "expanded": true|false }`.
- *
- * @param WP_REST_Request $request REST request.
- */
+
 function wp_mem_tree_rest_set_expanded( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$user_id = (int) get_current_user_id();
 	$params  = $request->get_json_params();
@@ -1462,8 +1430,6 @@ function wp_mem_tree_rest_set_expanded( WP_REST_Request $request ): WP_REST_Resp
  * POST /wp-mem/v1/tree/pin — pin or unpin a favorite page for the current user and site.
  *
  * Rejects pinning inaccessible pages without modifying saved favorites.
- *
- * @param WP_REST_Request $request REST request.
  */
 function wp_mem_tree_rest_set_pin( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$user_id = (int) get_current_user_id();
@@ -1516,11 +1482,7 @@ function wp_mem_tree_rest_set_pin( WP_REST_Request $request ): WP_REST_Response|
 	);
 }
 
-/**
- * POST /wp-mem/v1/tree/visit — record a page visit in personal recents and last selection.
- *
- * @param WP_REST_Request $request REST request.
- */
+
 function wp_mem_tree_rest_record_visit( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$user_id = (int) get_current_user_id();
 	$params  = $request->get_json_params();

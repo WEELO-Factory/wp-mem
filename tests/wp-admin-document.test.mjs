@@ -1784,6 +1784,13 @@ test('#20 #38 preserve a credited network super admin without accepting other no
     const owners = execFileSync('php', ['-r', `
         define('ABSPATH', '/');
         class WP_User { public $display_name = 'An <b>editor</b>'; }
+        class WP_Post {
+            public function __construct(object $props) {
+                foreach ($props as $key => $value) {
+                    $this->$key = $value;
+                }
+            }
+        }
         function get_userdata($id) { return $id <= 4 ? new WP_User() : false; }
         function is_user_member_of_blog($id) { return $id === 2; }
         function is_multisite() { return $GLOBALS['network']; }
@@ -1793,12 +1800,12 @@ test('#20 #38 preserve a credited network super admin without accepting other no
         require ${JSON.stringify(source)};
         $network = true;
         foreach ([2, 4, 0, -2, 3, 42] as $author) {
-            $post = (object) ['post_author' => $author, 'reviewedBy' => 1];
+            $post = new WP_Post((object) ['post_author' => $author, 'reviewedBy' => 1]);
             $values[] = wp_mem_page_owner($post);
             if ($post->post_author !== $author) exit(1);
         }
         $network = false;
-        $values[] = wp_mem_page_owner((object) ['post_author' => 4]);
+        $values[] = wp_mem_page_owner(new WP_Post((object) ['post_author' => 4]));
         echo json_encode($values);
     `], { encoding: 'utf8' });
     const [valid, networkAdmin, ...missing] = JSON.parse(owners);

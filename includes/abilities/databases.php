@@ -396,11 +396,7 @@ function wp_mem_mcp_databases_permission_record( int $db_id, int $record_id, str
 		: wp_mem_databases_can_read_post( $post );
 }
 
-/**
- * Dispatch an internal REST request to wp-mem's database endpoints.
- * Schema reciprocal capability checks, template reconciliation and object-level
- * relation filtering are enforced inside the shared wp-mem/v1 REST handlers.
- */
+
 function wp_mem_mcp_databases_request( string $method, string $path, array $params = array() ): array|WP_Error {
 	return wp_mem_mcp_request( $method, $path, $params );
 }

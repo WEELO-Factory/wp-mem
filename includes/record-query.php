@@ -1,11 +1,8 @@
 <?php
 defined( 'ABSPATH' ) || exit;
 
-/**
- * Calendar uses the same Sunday-to-Saturday grid as buildCalendarMonth.
- * A board has a separate cursor for each lane, including the unassigned lane.
- */
-function wp_mem_record_window( $view, $schema, $args, $export ) {
+
+function wp_mem_record_window( array $view, array $schema, array $args, mixed $export ): mixed {
 	$layout = $export ? 'table' : wp_mem_databases_resolve_layout( ( $args['layout'] ?? '' ) ?: ( $view['layout'] ?? 'table' ), $schema );
 	$window = array( 'layout' => $layout, 'field' => '', 'lanes' => array() );
 	if ( ! in_array( $layout, array( 'calendar', 'board' ), true ) ) {
@@ -33,8 +30,8 @@ function wp_mem_record_window( $view, $schema, $args, $export ) {
 	return $window;
 }
 
-/** Slice only after authorization. Keep full exports independent of display windows. */
-function wp_mem_record_page( $matches, $window, $args, $view, $export ) {
+
+function wp_mem_record_page( array $matches, array $window, array $args, array $view, mixed $export ): mixed {
 	$size = (int) ( $args['perPage'] ?? 0 );
 	$size = min( 100, max( 1, $size > 0 ? $size : (int) ( $view['pageSize'] ?? 25 ) ) );
 	$page = max( 1, (int) ( $args['page'] ?? 1 ) );
@@ -92,7 +89,7 @@ function wp_mem_record_page( $matches, $window, $args, $view, $export ) {
  * Compile only a fixed set of operators. Field ids, values and patterns are
  * parameters. Multi-value comparisons use EXISTS so a tag cannot duplicate a row.
  */
-function wp_mem_index_predicate( $rule, $type ) {
+function wp_mem_index_predicate( array $rule, string $type ): mixed {
 	global $wpdb;
 	$table = $wpdb->prefix . 'wp_mem_values';
 	$op = $rule['op'];
@@ -189,11 +186,8 @@ function wp_mem_index_predicate( $rule, $type ) {
 	return ( $negative ? 'NOT ' : '' ) . "EXISTS (SELECT 1 FROM $table v WHERE $condition)";
 }
 
-/**
- * Only project IDs and the active date/status. Keep object-level checks (including
- * grants supplied by other plugins) ahead of pagination and all reported totals.
- */
-function wp_mem_index_matches( $db_id, $schema, $filters, $sort, $search, $window ) {
+
+function wp_mem_index_matches( int $db_id, array $schema, array $filters, array $sort, string $search, array $window ): mixed {
 	global $wpdb;
 	$table = $wpdb->prefix . 'wp_mem_values';
 	$map = wp_mem_databases_schema_map( $schema );

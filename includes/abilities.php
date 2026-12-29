@@ -100,7 +100,7 @@ function wp_mem_mcp_register(
 			'input_schema'          => $input_schema,
 			'output_schema'         => $output_schema,
 			'required_capabilities' => array( 'read' ),
-			'permission_callback'   => static function ( mixed $input = array() ) use ( $permission ) {
+			'permission_callback'   => static function ( mixed $input = array() ) use ( $permission ): mixed {
 				if ( ! is_user_logged_in() || ! current_user_can( 'read' ) || ! is_array( $input ) ) {
 					return false;
 				}

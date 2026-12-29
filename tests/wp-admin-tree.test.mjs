@@ -198,12 +198,19 @@ test('#32 Recent checks grants against the author and drops inaccessible visits 
         function wp_mem_sharing_get_grants($id) {
             return $id === 8 ? [['user_id' => 3, 'level' => 'view']] : [];
         }
+        class WP_Post {
+            public function __construct(object $props) {
+                foreach ($props as $key => $value) {
+                    $this->$key = $value;
+                }
+            }
+        }
         $readable = [];
         foreach ([7, 8] as $id) {
-            $readable[$id] = (object) [
+            $readable[$id] = new WP_Post((object) [
                 'ID' => $id, 'post_author' => 1, 'post_status' => 'draft',
                 'post_type' => 'page', 'post_title' => 'Plan ' . $id,
-            ];
+            ]);
         }
         echo json_encode(wp_mem_tree_resolve_recents($input, $readable, 3));
     `, [{ id: 9, visitedAt: 3 }, { id: 8, visitedAt: 2 }, { id: 7, visitedAt: 1 }]);

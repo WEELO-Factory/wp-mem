@@ -15,11 +15,8 @@ if ( ! defined( 'WP_MEM_MODE_OPTION' ) ) {
 	define( 'WP_MEM_MODE_OPTION', 'wp_mem_admin_mode' );
 }
 
-/**
- * Choose the HTML surface after WordPress has resolved the main query.
- * The native query still decides which singular documents the visitor may see.
- */
-function wp_mem_home_route( array $context ) {
+
+function wp_mem_home_route( array $context ): mixed {
 	if ( ! in_array( $context['method'] ?? 'GET', array( 'GET', 'HEAD' ), true ) ) {
 		return 'native';
 	}
@@ -49,9 +46,7 @@ function wp_mem_entry_module_order(): array {
 	);
 }
 
-/**
- * Return the plugin root filesystem directory with a trailing slash.
- */
+
 function wp_mem_entry_plugin_dir(): string {
 	if ( defined( 'WP_MEM_DIR' ) && '' !== WP_MEM_DIR ) {
 		return rtrim( WP_MEM_DIR, '/\\' ) . '/';
@@ -59,9 +54,7 @@ function wp_mem_entry_plugin_dir(): string {
 	return rtrim( dirname( __DIR__ ), '/\\' ) . '/';
 }
 
-/**
- * Return the plugin root URL with a trailing slash.
- */
+
 function wp_mem_entry_plugin_url(): string {
 	if ( defined( 'WP_MEM_URL' ) && '' !== WP_MEM_URL ) {
 		return rtrim( WP_MEM_URL, '/' ) . '/';
@@ -72,19 +65,17 @@ function wp_mem_entry_plugin_url(): string {
 	return '';
 }
 
-/**
- * Return the workspace screen URL.
- */
+
 function wp_mem_entry_workspace_url(): string {
 	return home_url( '/' );
 }
 
-function wp_mem_entry_native_url() {
+function wp_mem_entry_native_url(): mixed {
 	return admin_url( 'index.php' );
 }
 
-/** Only allow the existing, scoped invitation parameters to survive a login. */
-function wp_mem_entry_link_url() {
+
+function wp_mem_entry_link_url(): mixed {
 	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only allowlisted query parameter extraction for login redirect.
 	$query = $_GET;
 	if ( function_exists( 'wp_mem_login_workspace_destination' ) ) {
@@ -99,9 +90,7 @@ function wp_mem_entry_link_url() {
 	return $args ? add_query_arg( $args, wp_mem_entry_workspace_url() ) : wp_mem_entry_workspace_url();
 }
 
-/**
- * Build the window.wpMemConfig payload exposed to the workspace script.
- */
+
 function wp_mem_entry_build_config(): array {
 	$site_name = '';
 	if ( function_exists( 'get_bloginfo' ) ) {
@@ -192,8 +181,8 @@ function wp_mem_entry_legacy_redirect(): void {
 	exit;
 }
 
-/** Do not treat arbitrary page requests that happen to use the root path as Home. */
-function wp_mem_entry_is_home() {
+
+function wp_mem_entry_is_home(): bool {
 	if ( is_front_page() || ( is_home() && ! is_paged() && empty( $GLOBALS['wp_query']->is_posts_page ) ) ) {
 		return true;
 	}
@@ -210,7 +199,7 @@ function wp_mem_entry_is_home() {
 		&& ! array_intersect( $query_keys, array( 'p', 'name', 'page_id', 'pagename', 's', 'attachment_id' ) );
 }
 
-function wp_mem_is_workspace_request() {
+function wp_mem_is_workspace_request(): bool {
 	return isset( $GLOBALS['wp_mem_initial_document'] ) && is_user_logged_in() && current_user_can( 'read' );
 }
 
@@ -635,23 +624,18 @@ function wp_mem_entry_frontend(): void {
 	add_filter( 'template_include', 'wp_mem_entry_template', PHP_INT_MAX );
 }
 
-function wp_mem_entry_template( $template ) {
+function wp_mem_entry_template( mixed $template ): mixed {
 	return wp_mem_is_workspace_request() ? WP_MEM_DIR . 'includes/templates/workspace.php' : $template;
 }
 
-/**
- * Render the standalone server-side native dashboard escape link when #79 is not active.
- */
+
 function wp_mem_entry_render_fallback_switch(): void {
 	echo '<a class="button wp-mem-native-link" href="' . esc_url( wp_mem_entry_native_url() ) . '">'
 		. esc_html__( 'WordPress admin', 'wp-mem' )
 		. '</a>';
 }
 
-/**
- * Share the host's actual menu SVGs across rows. The menu keeps Dashicon
- * names even when WordPress replaces them at render time (since 7.2).
- */
+
 function wp_mem_entry_render_admin_icons(): void {
 	if ( ! method_exists( 'WP_Icons_Registry', 'get_admin_icon_name_for_dashicon' ) ) {
 		return;
@@ -712,11 +696,7 @@ function wp_mem_entry_render_admin_icons(): void {
 	echo '</defs></svg>';
 }
 
-/**
- * Render the wp-mem workspace screen markup.
- *
- * Provide a server-rendered way to reach wp-admin even if scripts fail.
- */
+
 function wp_mem_entry_render_page(): void {
 	if ( ! function_exists( 'current_user_can' ) || ! current_user_can( 'read' ) ) {
 		if ( function_exists( 'wp_die' ) ) {
@@ -741,7 +721,7 @@ function wp_mem_entry_render_page(): void {
 	echo '</div>';
 }
 
-/** The native editor has its own narrowly scoped bridge in document.php. */
+
 function wp_mem_entry_enqueue_assets(): void {
 	if ( ! wp_mem_is_workspace_request() ) {
 		return;
@@ -799,7 +779,7 @@ function wp_mem_entry_enqueue_assets(): void {
 	wp_add_inline_script( 'wp-mem-workspace', 'window.wpMemConfig = ' . ( $config ?: '{}' ) . ';', 'before' );
 }
 
-/** Share one palette between the workspace, embedded editor and its block canvas. */
+
 function wp_mem_entry_enqueue_appearance(): void {
 	if ( ! wp_mem_is_workspace_request() && ! ( function_exists( 'wp_mem_document_is_embed_request' ) && wp_mem_document_is_embed_request() ) ) {
 		return;

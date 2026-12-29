@@ -476,9 +476,7 @@ function wp_mem_roles_evaluate_transition( array $context ): array {
 	);
 }
 
-/**
- * Ensure WordPress core's get_editable_roles() is available during REST and ability requests.
- */
+
 function wp_mem_roles_ensure_user_admin_loaded(): void {
 	if ( ! function_exists( 'get_editable_roles' ) && defined( 'ABSPATH' ) ) {
 		$user_admin = ABSPATH . 'wp-admin/includes/user.php';
@@ -545,7 +543,6 @@ function wp_mem_roles_editable_role_slugs(): array {
  * Matches WordPress multisite's site-capability meta membership check on both
  * single-site and multisite installs.
  *
- * @param int      $user_id User ID.
  * @param int|null $blog_id Optional site ID.
  */
 function wp_mem_roles_is_site_member( int $user_id, ?int $blog_id = null ): bool {
@@ -579,7 +576,6 @@ function wp_mem_roles_is_site_member( int $user_id, ?int $blog_id = null ): bool
 /**
  * Read a live WP_User's effective capabilities via WordPress core user_can().
  *
- * @param WP_User $user WordPress user object.
  * @return array<string, bool>
  */
 function wp_mem_roles_user_effective_caps( WP_User $user ): array {
@@ -605,14 +601,7 @@ function wp_mem_roles_user_effective_caps( WP_User $user ): array {
 	return $caps;
 }
 
-/**
- * Check whether a user is a multisite network super admin.
- *
- * On single-site WordPress, is_super_admin() aliases has_cap('delete_users'), so it must
- * only be treated as network-level elevation when multisite is actually active.
- *
- * @param int $user_id User ID.
- */
+
 function wp_mem_roles_is_network_super_admin( int $user_id ): bool {
 	return $user_id > 0
 		&& function_exists( 'is_multisite' )
@@ -690,8 +679,6 @@ function &wp_mem_roles_lock_state(): array {
 /**
  * Mark or unmark a user's capability write as already verified under the active site owner lock.
  *
- * @param int  $site_id Site ID.
- * @param int  $user_id User ID.
  * @param bool $active  True to mark verified, false to unmark.
  */
 function wp_mem_roles_mark_verified_write( int $site_id, int $user_id, bool $active ): void {
@@ -709,12 +696,7 @@ function wp_mem_roles_mark_verified_write( int $site_id, int $user_id, bool $act
 	}
 }
 
-/**
- * Check whether the current process still owns the site owner lock and has verified a write for a user.
- *
- * @param int $site_id Site ID.
- * @param int $user_id User ID.
- */
+
 function wp_mem_roles_has_verified_write( int $site_id, int $user_id ): bool {
 	$state = &wp_mem_roles_lock_state();
 	$key   = max( 1, $site_id ) . ':' . max( 0, $user_id );
@@ -873,7 +855,6 @@ function wp_mem_roles_with_owner_lock( ?int $blog_id, callable $callback, array 
 /**
  * Load a fresh WP_User directly from the database, bypassing in-process user and meta caches.
  *
- * @param int      $user_id User ID.
  * @param int|null $blog_id Optional site ID.
  */
 function wp_mem_roles_refresh_user( int $user_id, ?int $blog_id = null ): ?WP_User {
@@ -1102,7 +1083,6 @@ function wp_mem_roles_format_member( WP_User $user, array $owner_ids = array(), 
  * Updates only the user's WordPress site role; individual page sharing grants in post meta
  * are never modified.
  *
- * @param int      $target_user_id    Target WordPress user ID.
  * @param string   $new_role          Target editable role slug.
  * @param int|null $requested_site_id Optional site ID guard.
  * @return array<string, mixed>|WP_Error
@@ -1124,7 +1104,7 @@ function wp_mem_roles_change_user_role( int $target_user_id, string $new_role, ?
 
 	return wp_mem_roles_with_owner_lock(
 		$site_id,
-		static function ( $lock_handle ) use ( $actor_id, $target_user_id, $new_role, $requested_site_id, $site_id ) {
+		static function ( mixed $lock_handle ) use ( $actor_id, $target_user_id, $new_role, $requested_site_id, $site_id ): mixed {
 			$actor  = wp_mem_roles_refresh_user( $actor_id, $site_id );
 			$target = wp_mem_roles_refresh_user( $target_user_id, $site_id );
 
@@ -1223,7 +1203,7 @@ function wp_mem_roles_change_user_role( int $target_user_id, string $new_role, ?
  * @param array    $args    Additional context arguments (target user ID in $args[0]).
  * @return string[]
  */
-function wp_mem_roles_protect_last_owner_cap( array $caps, string $cap, int $user_id, array $args ): array {
+function wp_mem_roles_protect_last_owner_cap( mixed $caps, string $cap, int $user_id, array $args ): mixed {
 	static $checking = false;
 
 	if ( $checking || ! in_array( $cap, array( 'delete_user', 'remove_user' ), true ) ) {
@@ -1433,7 +1413,7 @@ function wp_mem_roles_protect_last_owner_rest_dispatch( mixed $dispatch_result, 
 
 	return wp_mem_roles_with_owner_lock(
 		$site_id,
-		static function ( $lock_handle ) use ( $actor_id, $target_id, $site_id, $is_delete, $request, $handler ) {
+		static function ( mixed $lock_handle ) use ( $actor_id, $target_id, $site_id, $is_delete, $request, $handler ): mixed {
 			$actor  = wp_mem_roles_refresh_user( $actor_id, $site_id );
 			$target = wp_mem_roles_refresh_user( $target_id, $site_id );
 
@@ -1546,7 +1526,6 @@ function wp_mem_roles_protect_last_owner_rest_dispatch( mixed $dispatch_result, 
  * an unauthorized or last-owner capability write/delete.
  *
  * @param int $user_id Target user ID.
- * @param int $site_id Site ID.
  */
 function wp_mem_roles_reset_blocked_user_cache( int $user_id, int $site_id ): void {
 	if ( function_exists( 'clean_user_cache' ) ) {
@@ -1571,7 +1550,7 @@ function wp_mem_roles_reset_blocked_user_cache( int $user_id, int $site_id ): vo
  * @param mixed     $meta_value Proposed unslashed meta value.
  * @param mixed     $prev_value Previous value constraint.
  */
-function wp_mem_roles_protect_last_owner_cap_meta_update( ?bool $check, int $object_id, string $meta_key, mixed $meta_value, mixed $prev_value ): ?bool {
+function wp_mem_roles_protect_last_owner_cap_meta_update( mixed $check, int $object_id, string $meta_key, mixed $meta_value, mixed $prev_value ): mixed {
 	if ( null !== $check || $object_id <= 0 ) {
 		return $check;
 	}
@@ -1618,7 +1597,7 @@ function wp_mem_roles_protect_last_owner_cap_meta_update( ?bool $check, int $obj
 
 	$locked = wp_mem_roles_with_owner_lock(
 		$site_id,
-		static function ( $lock_handle ) use ( $object_id, $site_id, $meta_key, $meta_value, $prev_value, $will_be_owner, $block_key, &$state ) {
+		static function ( mixed $lock_handle ) use ( $object_id, $site_id, $meta_key, $meta_value, $prev_value, $will_be_owner, $block_key, &$state ): mixed {
 			if ( ! $will_be_owner ) {
 				$target = wp_mem_roles_refresh_user( $object_id, $site_id );
 				if ( $target instanceof WP_User && wp_mem_roles_is_site_member( $object_id, $site_id ) && wp_mem_roles_is_effective_owner( $target ) ) {
@@ -1673,7 +1652,7 @@ function wp_mem_roles_protect_last_owner_cap_meta_update( ?bool $check, int $obj
  * @param mixed     $meta_value Optional value filter.
  * @param bool      $delete_all Whether deleting across all users.
  */
-function wp_mem_roles_protect_last_owner_cap_meta_delete( ?bool $check, int $object_id, string $meta_key, mixed $meta_value, bool $delete_all ): ?bool {
+function wp_mem_roles_protect_last_owner_cap_meta_delete( mixed $check, int $object_id, string $meta_key, mixed $meta_value, bool $delete_all ): mixed {
 	if ( null !== $check ) {
 		return $check;
 	}
@@ -1720,7 +1699,7 @@ function wp_mem_roles_protect_last_owner_cap_meta_delete( ?bool $check, int $obj
 
 	$locked = wp_mem_roles_with_owner_lock(
 		$site_id,
-		static function ( $lock_handle ) use ( $object_id, $site_id, $meta_key, $meta_value, $delete_all, $verified_id, $block_key, &$state ) {
+		static function ( mixed $lock_handle ) use ( $object_id, $site_id, $meta_key, $meta_value, $delete_all, $verified_id, $block_key, &$state ): mixed {
 			if ( $delete_all ) {
 				if ( ! empty( wp_mem_roles_site_owner_ids( $site_id, true ) ) ) {
 					return false;
@@ -1799,8 +1778,6 @@ function wp_mem_roles_restore_blocked_role_sync( int $user_id ): void {
  *
  * Returns the signed-in user's own effective role/capabilities and role capability definitions.
  * Never returns member directories, other users' data, or owner counts.
- *
- * @param WP_REST_Request $request REST request.
  */
 function wp_mem_roles_rest_me( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$user = wp_get_current_user();
@@ -1843,14 +1820,7 @@ function wp_mem_roles_rest_me( WP_REST_Request $request ): WP_REST_Response|WP_E
 	return new WP_REST_Response( $payload, 200 );
 }
 
-/**
- * REST handler: GET /wp-mem/v1/roles/members
- *
- * Returns site members with effective roles/capabilities and editable roles.
- * Strictly requires WordPress core list_users capability.
- *
- * @param WP_REST_Request $request REST request.
- */
+
 function wp_mem_roles_rest_list_members( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	if ( ! current_user_can( 'list_users' ) ) {
 		return new WP_Error( 'wp_mem_forbidden', wp_mem_roles_text( 'You do not have permission to review site members.' ), array( 'status' => 403 ) );
@@ -1939,13 +1909,7 @@ function wp_mem_roles_rest_list_members( WP_REST_Request $request ): WP_REST_Res
 	);
 }
 
-/**
- * REST handler: POST /wp-mem/v1/roles/members/(?P<user_id>\d+)
- *
- * Updates a site member's WordPress role using core promotion and editable-role checks.
- *
- * @param WP_REST_Request $request REST request.
- */
+
 function wp_mem_roles_rest_change_member( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	if ( ! current_user_can( 'promote_users' ) ) {
 		return new WP_Error( 'wp_mem_forbidden', wp_mem_roles_text( 'You do not have permission to change member roles.' ), array( 'status' => 403 ) );
@@ -1964,9 +1928,7 @@ function wp_mem_roles_rest_change_member( WP_REST_Request $request ): WP_REST_Re
 	return new WP_REST_Response( $result, 200 );
 }
 
-/**
- * Register REST routes for workspace role inspection and role management.
- */
+
 function wp_mem_roles_register_routes(): void {
 	register_rest_route(
 		'wp-mem/v1',

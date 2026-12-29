@@ -286,7 +286,6 @@ if ( ! function_exists( 'wp_mem_feature_22_record_moved_paths' ) ) {
 	 *
 	 * @param int     $post_id     Updated post ID.
 	 * @param WP_Post $post_after  Post object after update.
-	 * @param WP_Post $post_before Post object before update.
 	 */
 	function wp_mem_feature_22_record_moved_paths( int $post_id, WP_Post $post_after, WP_Post $post_before ): void {
 		$post_id = absint( $post_id );
@@ -504,7 +503,7 @@ if ( ! function_exists( 'wp_mem_feature_22_pre_redirect_guess_404' ) ) {
 	 * @param null|string|false $pre Existing short-circuit value.
 	 * @return null|string|false
 	 */
-	function wp_mem_feature_22_pre_redirect_guess_404( null|string|bool $pre ): null|string|bool {
+	function wp_mem_feature_22_pre_redirect_guess_404( mixed $pre ): mixed {
 		if ( null !== $pre ) {
 			return $pre;
 		}
@@ -555,7 +554,7 @@ if ( ! function_exists( 'wp_mem_feature_22_guard_canonical_redirect' ) ) {
 	 * @param string       $requested_url Original requested URL.
 	 * @return string|false
 	 */
-	function wp_mem_feature_22_guard_canonical_redirect( string|bool $redirect_url, string $requested_url ): string|bool {
+	function wp_mem_feature_22_guard_canonical_redirect( mixed $redirect_url, string $requested_url ): mixed {
 		if ( function_exists( 'wp_mem_is_workspace_request' ) && wp_mem_is_workspace_request() && is_404() ) {
 			return false;
 		}

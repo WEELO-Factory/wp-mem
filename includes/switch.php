@@ -30,7 +30,6 @@ if ( ! defined( 'WP_MEM_SWITCH_NONCE_ACTION' ) ) {
  * `admin_post_wp_mem_switch_mode` handler. Any user-supplied external redirect
  * target is always ignored in favor of a locally derived destination.
  *
- * @param array $request {
  *     Mode-switch request parameters.
  *
  *     @type string $method     HTTP request method. Must be 'POST'.
@@ -105,7 +104,6 @@ function wp_mem_switch_get_mode( int $user_id = 0 ): string {
  * Uses `update_user_option( ..., false )` so preferences are scoped to the
  * current blog prefix and never leak across sites or users.
  *
- * @param int    $user_id WordPress user ID.
  * @param string $mode    'native' or 'workspace'.
  */
 function wp_mem_switch_set_mode( int $user_id, string $mode ): bool {
@@ -134,11 +132,7 @@ function wp_mem_switch_destination_url( string $destination ): string {
 	return wp_mem_entry_workspace_url();
 }
 
-/**
- * Handle signed POST mode-switch requests via admin-post.php.
- *
- * Hooked exclusively to `admin_post_wp_mem_switch_mode` (authenticated users only).
- */
+
 function wp_mem_switch_handle_post(): void {
 	if ( ! function_exists( 'current_user_can' ) || ! function_exists( 'wp_verify_nonce' ) ) {
 		return;
@@ -226,10 +220,7 @@ function wp_mem_switch_render_to_native_form(): void {
 		. '</a></p></noscript>';
 }
 
-/**
- * Determine whether the current screen is a native single-site wp-admin screen
- * where the return-to-workspace control should be shown.
- */
+
 function wp_mem_switch_is_native_admin_surface(): bool {
 	if ( ! function_exists( 'is_admin' ) || ! is_admin() ) {
 		return false;
@@ -308,7 +299,7 @@ function wp_mem_switch_add_admin_bar_node( mixed $wp_admin_bar ): void {
  * Keep a default destination for logins without an explicit return URL.
  * Visiting the front page or wp-admin directly always wins.
  */
-function wp_mem_switch_login_redirect( $destination, $requested, mixed $user ) {
+function wp_mem_switch_login_redirect( mixed $destination, mixed $requested, mixed $user ): mixed {
 	if ( '' !== $requested || ( '' !== $destination && admin_url() !== $destination ) ) {
 		return $destination;
 	}
@@ -323,9 +314,7 @@ function wp_mem_switch_login_redirect( $destination, $requested, mixed $user ) {
 	return wp_mem_entry_workspace_url();
 }
 
-/**
- * Scope minimal styling for the native admin bar return form on native screens.
- */
+
 function wp_mem_switch_enqueue_native_styles(): void {
 	if ( ! wp_mem_switch_is_native_admin_surface() ) {
 		return;

@@ -24,7 +24,7 @@ if ( function_exists( 'add_action' ) ) {
 // through the record route. A published record still requires database access.
 if ( class_exists( 'WP_REST_Posts_Controller' ) ) {
 	class WP_Mem_Record_Posts_Controller extends WP_REST_Posts_Controller {
-		public function check_read_permission( $post ) {
+		public function check_read_permission( $post ): bool {
 			return wp_mem_databases_can_read_post( $post ) && parent::check_read_permission( $post );
 		}
 	}
@@ -197,7 +197,7 @@ function wp_mem_record_parse_id_list( mixed $raw ): array {
 	if ( ! is_array( $raw ) ) {
 		return array();
 	}
-	return array_values( array_unique( array_filter( array_map( 'intval', $raw ), static function ( $id ) { return $id > 0; } ) ) );
+	return array_values( array_unique( array_filter( array_map( 'intval', $raw ), static function ( mixed $id ): mixed { return $id > 0; } ) ) );
 }
 
 /**
@@ -208,7 +208,7 @@ function wp_mem_record_parse_id_list( mixed $raw ): array {
  */
 function wp_mem_record_parse_type_list( mixed $raw ): array {
 	if ( function_exists( 'wp_parse_list' ) ) {
-		return array_values( array_filter( array_map( 'strval', wp_parse_list( $raw ) ), static function ( $type ) { return '' !== $type; } ) );
+		return array_values( array_filter( array_map( 'strval', wp_parse_list( $raw ) ), static function ( string $type ): mixed { return '' !== $type; } ) );
 	}
 	if ( is_string( $raw ) ) {
 		$raw = preg_split( '/[\s,]+/', $raw, -1, PREG_SPLIT_NO_EMPTY );
@@ -216,7 +216,7 @@ function wp_mem_record_parse_type_list( mixed $raw ): array {
 	if ( ! is_array( $raw ) ) {
 		return array();
 	}
-	return array_values( array_unique( array_filter( array_map( 'strval', $raw ), static function ( $type ) { return '' !== $type; } ) ) );
+	return array_values( array_unique( array_filter( array_map( 'strval', $raw ), static function ( string $type ): mixed { return '' !== $type; } ) ) );
 }
 
 /**
@@ -285,8 +285,8 @@ function wp_mem_record_filter_comment_query_vars( array $query_vars, array $cont
 	return $query_vars;
 }
 
-/** Exclude inaccessible workspace database and record discussions from comment queries and counts. */
-function wp_mem_record_public_comments( $query ): void {
+
+function wp_mem_record_public_comments( mixed $query ): void {
 	if ( wp_mem_comment_query_bypass( 0, $query ) || ( function_exists( 'wp_doing_cron' ) && wp_doing_cron() ) ) {
 		return;
 	}
@@ -655,8 +655,8 @@ function wp_mem_record_increment_revision( int $record_id ): int|bool {
 	return false;
 }
 
-/** Invalidate open property editors when Gutenberg saves a title or body. */
-function wp_mem_record_saved( $id, $post, $update ): void {
+
+function wp_mem_record_saved( mixed $id, mixed $post, mixed $update ): void {
 	if ( ! $update || ( defined( 'DOING_AUTOSAVE' ) && DOING_AUTOSAVE ) ) {
 		return;
 	}
@@ -698,7 +698,7 @@ function wp_mem_register_records(): void {
 	);
 }
 
-function wp_mem_record_has_parent_access( $record_id, $user_id ) {
+function wp_mem_record_has_parent_access( int $record_id, int $user_id ): bool {
 	$db_id = (int) get_post_meta( $record_id, '_wp_mem_db', true );
 	$db    = $db_id ? get_post( $db_id ) : null;
 	if ( ! $user_id || ! $db || 'wp_mem_db' !== $db->post_type || ! in_array( $db->post_status, array( 'publish', 'private', 'draft', 'pending', 'future' ), true ) ) {
@@ -714,7 +714,7 @@ function wp_mem_record_has_parent_access( $record_id, $user_id ) {
 	return function_exists( 'wp_mem_sharing_can' ) && wp_mem_sharing_can( $db_id, 'read', $user_id );
 }
 
-function wp_mem_record_has_parent_edit_access( $record_id, $user_id ) {
+function wp_mem_record_has_parent_edit_access( int $record_id, int $user_id ): bool {
 	if ( ! wp_mem_record_has_parent_access( $record_id, $user_id ) ) {
 		return false;
 	}
@@ -729,7 +729,7 @@ function wp_mem_record_has_parent_edit_access( $record_id, $user_id ) {
 }
 
 // Gate editor, revision, trash and direct post.php requests as well as wp-mem.
-function wp_mem_record_parent_caps( $caps, $cap, $user_id, $args ) {
+function wp_mem_record_parent_caps( mixed $caps, mixed $cap, int $user_id, array $args ): mixed {
 	if ( ! empty( $args[0] ) && in_array( $cap, array( 'edit_post', 'read_post', 'delete_post', 'edit_page', 'read_page', 'delete_page' ), true )
 		&& 'wp_mem_record' === get_post_type( (int) $args[0] ) ) {
 		$requires_edit = in_array( $cap, array( 'edit_post', 'delete_post', 'edit_page', 'delete_page' ), true );
@@ -743,12 +743,8 @@ function wp_mem_record_parent_caps( $caps, $cap, $user_id, $args ) {
 	return $caps;
 }
 
-/**
- * Gutenberg needs the item and autosave routes. Core otherwise treats published
- * items as readable to anonymous REST clients, even on a non-public post type.
- * Collection reads go through the database endpoint with its own view policy.
- */
-function wp_mem_record_rest_access( mixed $response, $handler, $request ) {
+
+function wp_mem_record_rest_access( mixed $response, mixed $handler, mixed $request ): mixed {
 	if ( is_wp_error( $response ) || 'OPTIONS' === $request->get_method() ) {
 		return $response;
 	}
@@ -805,9 +801,9 @@ function wp_mem_register_record_action(): void {
 	);
 }
 
-function wp_mem_register_record_attributes() {
+function wp_mem_register_record_attributes(): void {
 	if ( ! function_exists( 'register_rest_field' ) ) {
-		return;
+		return ;
 	}
 	foreach ( array( 'wp_mem_database', 'wp_mem_record_url' ) as $field ) {
 		register_rest_field(
@@ -815,7 +811,7 @@ function wp_mem_register_record_attributes() {
 			$field,
 			array(
 				'schema'       => array( 'type' => 'string', 'readonly' => true, 'context' => array( 'edit' ) ),
-				'get_callback' => static function ( $item ) use ( $field ) {
+				'get_callback' => static function ( mixed $item ) use ( $field ): mixed {
 					$id = (int) ( $item['id'] ?? 0 );
 					if ( ! $id || ! current_user_can( 'edit_post', $id ) ) {
 						return '';

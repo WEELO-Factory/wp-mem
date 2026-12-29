@@ -287,6 +287,11 @@ test('#35 search results format sharing status consistently with Recently visite
                 define('ABSPATH', dirname($argv[1]) . '/');
                 function absint($v) { return abs((int) $v); }
                 function __($t) { return $t; }
+                class WP_Post {
+                    public function __construct(object $props) {
+                        foreach ($props as $key => $value) { $this->$key = $value; }
+                    }
+                }
                 function apply_filters($name, $value) { return $value; }
                 function wp_mem_permissions_record_db_id($post) { return (int) ($post->db_id ?? 0); }
                 function wp_mem_document_visibility($post) { return $post->audience ?? ($post->post_status === 'publish' ? 'public' : 'private'); }
@@ -311,15 +316,15 @@ test('#35 search results format sharing status consistently with Recently visite
                 require $argv[2];
                 require $argv[1];
                 $posts = [
-                    'sharedGrant'  => (object) ['ID' => 10, 'post_type' => 'page', 'post_status' => 'draft', 'post_author' => 1],
-                    'selfOnly'     => (object) ['ID' => 11, 'post_type' => 'page', 'post_status' => 'draft', 'post_author' => 1],
-                    'revokedGrant' => (object) ['ID' => 12, 'post_type' => 'page', 'post_status' => 'draft', 'post_author' => 1],
-                    'expiredGrant' => (object) ['ID' => 13, 'post_type' => 'page', 'post_status' => 'draft', 'post_author' => 1],
-                    'activeLink'   => (object) ['ID' => 14, 'post_type' => 'post', 'post_status' => 'draft', 'post_author' => 1],
-                    'revokedLink'  => (object) ['ID' => 15, 'post_type' => 'page', 'post_status' => 'private', 'post_author' => 1],
-                    'internal'     => (object) ['ID' => 16, 'post_type' => 'page', 'post_status' => 'private', 'post_author' => 1, 'audience' => 'internal'],
-                    'record'       => (object) ['ID' => 17, 'post_type' => 'wp_mem_record', 'post_status' => 'private', 'post_author' => 1],
-                    'pageRecord'   => (object) ['ID' => 18, 'post_type' => 'page', 'post_status' => 'private', 'post_author' => 1, 'db_id' => 99],
+                    'sharedGrant'  => new WP_Post((object) ['ID' => 10, 'post_type' => 'page', 'post_status' => 'draft', 'post_author' => 1]),
+                    'selfOnly'     => new WP_Post((object) ['ID' => 11, 'post_type' => 'page', 'post_status' => 'draft', 'post_author' => 1]),
+                    'revokedGrant' => new WP_Post((object) ['ID' => 12, 'post_type' => 'page', 'post_status' => 'draft', 'post_author' => 1]),
+                    'expiredGrant' => new WP_Post((object) ['ID' => 13, 'post_type' => 'page', 'post_status' => 'draft', 'post_author' => 1]),
+                    'activeLink'   => new WP_Post((object) ['ID' => 14, 'post_type' => 'post', 'post_status' => 'draft', 'post_author' => 1]),
+                    'revokedLink'  => new WP_Post((object) ['ID' => 15, 'post_type' => 'page', 'post_status' => 'private', 'post_author' => 1]),
+                    'internal'     => new WP_Post((object) ['ID' => 16, 'post_type' => 'page', 'post_status' => 'private', 'post_author' => 1, 'audience' => 'internal']),
+                    'record'       => new WP_Post((object) ['ID' => 17, 'post_type' => 'wp_mem_record', 'post_status' => 'private', 'post_author' => 1]),
+                    'pageRecord'   => new WP_Post((object) ['ID' => 18, 'post_type' => 'page', 'post_status' => 'private', 'post_author' => 1, 'db_id' => 99]),
                 ];
                 $out = [];
                 foreach ($posts as $key => $post) {
@@ -352,8 +357,13 @@ test('#35 search results format sharing status consistently with Recently visite
                 '-r',
                 `
                 define('ABSPATH', dirname($argv[1]) . '/');
+                class WP_Post {
+                    public function __construct(object $props) {
+                        foreach ($props as $key => $value) { $this->$key = $value; }
+                    }
+                }
                 require $argv[1];
-                $draft = (object) ['ID' => 20, 'post_type' => 'page', 'post_status' => 'draft', 'post_author' => 1];
+                $draft = new WP_Post((object) ['ID' => 20, 'post_type' => 'page', 'post_status' => 'draft', 'post_author' => 1]);
                 echo json_encode(wp_mem_commands_result_sharing_meta($draft), JSON_THROW_ON_ERROR);
                 `,
                 commandsFile,

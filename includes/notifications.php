@@ -199,7 +199,6 @@ function wp_mem_notifications_parse_legacy_option( mixed $value ): ?bool {
  * Preserves current delivery defaults for existing accounts, including prior
  * site-level or per-user reply-email and email opt-outs.
  *
- * @param int $user_id WordPress user ID.
  * @return array{mentions: array{inbox: bool, email: bool}, replies: array{inbox: bool, email: bool}}
  */
 function wp_mem_notifications_get_preferences( int $user_id ): array {
@@ -265,7 +264,6 @@ function wp_mem_notifications_get_preferences( int $user_id ): array {
  * reply channel when an older stored option lacks that explicit pageOwner channel,
  * while keeping fresh-account defaults and the core 2x2 mentions/replies matrix separate.
  *
- * @param int $user_id WordPress user ID.
  * @return array{inbox: bool, email: bool}
  */
 function wp_mem_notifications_get_page_owner_preferences( int $user_id ): array {
@@ -374,7 +372,6 @@ function wp_mem_notifications_effective_preferences( array $prefs, mixed $site =
 /**
  * Build the API response payload for a user's notification preferences.
  *
- * @param int $user_id WordPress user ID.
  * @return array<string, mixed>
  */
 function wp_mem_notifications_payload( int $user_id ): array {
@@ -481,7 +478,6 @@ function wp_mem_notifications_validate_update( mixed $input ): array|WP_Error {
 /**
  * Persist a validated partial or full preference update for the given user on the current site.
  *
- * @param int   $user_id WordPress user ID.
  * @param mixed $input   Raw update payload.
  * @return array<string, mixed>|WP_Error Updated preference payload or WP_Error.
  */
@@ -632,7 +628,6 @@ function wp_mem_notifications_resolve_channels( int $user_id, bool $is_mention, 
  * Reject extraneous query parameters (such as userId/account/site selectors) on self-only
  * notification preference REST routes.
  *
- * @param WP_REST_Request $request REST request.
  * @return true|WP_Error
  */
 function wp_mem_notifications_reject_unexpected_query_params( WP_REST_Request $request ): bool|WP_Error {
@@ -655,9 +650,7 @@ function wp_mem_notifications_reject_unexpected_query_params( WP_REST_Request $r
 	return true;
 }
 
-/**
- * REST permission check: signed-in user with read capability (self-only).
- */
+
 function wp_mem_notifications_rest_can_read(): bool|WP_Error {
 	if ( ! is_user_logged_in() || ! current_user_can( 'read' ) ) {
 		return new WP_Error(
@@ -669,11 +662,7 @@ function wp_mem_notifications_rest_can_read(): bool|WP_Error {
 	return true;
 }
 
-/**
- * GET /wp-mem/v1/notifications/preferences
- *
- * @param WP_REST_Request $request REST request.
- */
+
 function wp_mem_notifications_rest_get( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$query_check = wp_mem_notifications_reject_unexpected_query_params( $request );
 	if ( is_wp_error( $query_check ) ) {
@@ -683,11 +672,7 @@ function wp_mem_notifications_rest_get( WP_REST_Request $request ): WP_REST_Resp
 	return rest_ensure_response( wp_mem_notifications_payload( get_current_user_id() ) );
 }
 
-/**
- * POST / PUT / PATCH /wp-mem/v1/notifications/preferences
- *
- * @param WP_REST_Request $request REST request.
- */
+
 function wp_mem_notifications_rest_update( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$query_check = wp_mem_notifications_reject_unexpected_query_params( $request );
 	if ( is_wp_error( $query_check ) ) {
@@ -717,9 +702,7 @@ function wp_mem_notifications_rest_update( WP_REST_Request $request ): WP_REST_R
 	return rest_ensure_response( $result );
 }
 
-/**
- * Register self-only notification preference REST routes.
- */
+
 function wp_mem_notifications_register_routes(): void {
 	register_rest_route(
 		'wp-mem/v1',

@@ -1316,7 +1316,7 @@ function wp_mem_mcp_views_can_mutate_view( array $input ): bool|WP_Error {
  * Repair an unavailable view without removing its block. Resolve the old view
  * server-side so callers never need the ID of an inaccessible saved view.
  */
-function wp_mem_mcp_views_repair_embed( WP_Post $page, array $input, string $next_view_id ) {
+function wp_mem_mcp_views_repair_embed( WP_Post $page, array $input, string $next_view_id ): mixed {
 	if ( '' === $next_view_id || isset( $input['position'] ) || isset( $input['perPage'] ) || isset( $input['layout'] ) ) {
 		return new WP_Error( 'invalid_embed_repair', __( 'Select a replacement view and omit insertion settings.', 'wp-mem' ), array( 'status' => 422 ) );
 	}

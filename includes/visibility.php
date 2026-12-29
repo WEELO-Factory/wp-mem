@@ -4,7 +4,7 @@ defined( 'ABSPATH' ) || exit;
 const WP_MEM_DOCUMENT_VISIBILITIES = array( 'private', 'internal', 'public' );
 
 /** A saved choice on a draft or scheduled page is for publication, never a read grant. */
-function wp_mem_document_visibility( $post ) {
+function wp_mem_document_visibility( mixed $post ): mixed {
 	if ( 'publish' === $post->post_status ) {
 		return 'public';
 	}
@@ -19,18 +19,15 @@ function wp_mem_document_visibility( $post ) {
 		? 'public' : 'private';
 }
 
-function wp_mem_is_internal_document( mixed $post ) {
+function wp_mem_is_internal_document( mixed $post ): bool {
 	return $post instanceof WP_Post && 'private' === $post->post_status
 		&& in_array( $post->post_type, array( 'page', 'post' ), true )
 		&& 'internal' === get_post_meta( $post->ID, '_wp_mem_audience', true )
 		&& ! wp_mem_permissions_record_db_id( $post );
 }
 
-/**
- * Grant read access to this document only. Core still checks the site's read
- * capability. The page-only guest restriction runs afterwards at priority 20.
- */
-function wp_mem_internal_read_caps( $caps, $cap, $user_id, $args ) {
+
+function wp_mem_internal_read_caps( mixed $caps, mixed $cap, int $user_id, array $args ): mixed {
 	if ( ! in_array( $cap, array( 'read_post', 'read_page' ), true ) || empty( $args[0] ) || ! $user_id
 		|| ( array( 'read_private_pages' ) !== $caps && array( 'read_private_posts' ) !== $caps ) ) {
 		return $caps;
@@ -49,7 +46,7 @@ add_filter( 'map_meta_cap', 'wp_mem_internal_read_caps', 10, 4 );
  * independent of the choice. Never store an Internal publication as public.
  * Core saves meta_input before dispatching its status transitions and scheduling.
  */
-function wp_mem_apply_document_visibility( array $args, $audience ) {
+function wp_mem_apply_document_visibility( array $args, string $audience ): mixed {
 	$status = $args['post_status'] ?? ( ! empty( $args['ID'] ) ? get_post_status( $args['ID'] ) : 'draft' );
 	// Only an explicit Public choice can lift an existing private status.
 	if ( 'private' === $status && 'public' === $audience ) {
@@ -60,12 +57,8 @@ function wp_mem_apply_document_visibility( array $args, $audience ) {
 	return $args;
 }
 
-/**
- * An ordinary first Publish is private. A publisher can opt in before
- * publishing or change an existing private item's visibility in WordPress.
- * Core owns drafts, pending reviews, auto-saves and the future status.
- */
-function wp_mem_default_visibility( $data, $postarr ) {
+
+function wp_mem_default_visibility( mixed $data, array $postarr ): mixed {
 	if ( ! in_array( $data['post_type'], array( 'page', 'post' ), true )
 		|| ! in_array( $data['post_status'], array( 'publish', 'private' ), true ) ) {
 		return $data;
@@ -114,8 +107,8 @@ function wp_mem_default_visibility( $data, $postarr ) {
 }
 add_filter( 'wp_insert_post_data', 'wp_mem_default_visibility', 20, 2 );
 
-/** Synchronize after core has written the REST metadata as well as the post. */
-function wp_mem_track_visibility( $id, $post, $update, $before ): void {
+
+function wp_mem_track_visibility( mixed $id, mixed $post, mixed $update, mixed $before ): void {
 	if ( ! in_array( $post->post_type, array( 'page', 'post' ), true ) ) {
 		return;
 	}
@@ -135,7 +128,7 @@ function wp_mem_track_visibility( $id, $post, $update, $before ): void {
 }
 add_action( 'wp_after_insert_post', 'wp_mem_track_visibility', 10, 4 );
 
-function wp_mem_restricted_schedule( mixed $post ) {
+function wp_mem_restricted_schedule( mixed $post ): mixed {
 	return $post instanceof WP_Post && 'future' === $post->post_status
 		&& in_array( $post->post_type, array( 'page', 'post' ), true )
 		&& 'public' !== wp_mem_document_visibility( $post );
@@ -147,7 +140,7 @@ function wp_mem_restricted_schedule( mixed $post ) {
  * restricted events to a private transition. If the plugin is disabled the
  * event has no callback, so it cannot make the content public.
  */
-function wp_mem_schedule_visibility( $event ) {
+function wp_mem_schedule_visibility( mixed $event ): mixed {
 	if ( $event && 'publish_future_post' === $event->hook && isset( $event->args[0] )
 		&& wp_mem_restricted_schedule( get_post( $event->args[0] ) ) ) {
 		$event->hook = 'wp_mem_publish_restricted';
@@ -156,7 +149,7 @@ function wp_mem_schedule_visibility( $event ) {
 }
 add_filter( 'schedule_event', 'wp_mem_schedule_visibility' );
 
-function wp_mem_prepare_visibility_transition( $new, $old, $post ): void {
+function wp_mem_prepare_visibility_transition( mixed $new, mixed $old, mixed $post ): void {
 	if ( ! in_array( $post->post_type, array( 'page', 'post' ), true ) ) {
 		return;
 	}
@@ -176,7 +169,7 @@ function wp_mem_prepare_visibility_transition( $new, $old, $post ): void {
 }
 add_action( 'transition_post_status', 'wp_mem_prepare_visibility_transition', 10, 3 );
 
-function wp_mem_publish_restricted( $id ): void {
+function wp_mem_publish_restricted( mixed $id ): void {
 	global $wpdb;
 	$before = get_post( $id );
 	if ( ! wp_mem_restricted_schedule( $before ) || strtotime( $before->post_date_gmt . ' GMT' ) > time() ) {
@@ -210,14 +203,14 @@ add_action( 'wp_mem_publish_restricted', 'wp_mem_publish_restricted' );
 // Transition first so core's subsequent check finds the post no longer scheduled.
 add_action( 'publish_future_post', 'wp_mem_publish_restricted', 1 );
 
-/** Only a publisher with edit access can change this choice in the editor. */
-function wp_mem_can_choose_visibility( $post_id, $user_id ) {
+
+function wp_mem_can_choose_visibility( int $post_id, int $user_id ): bool {
 	$type = get_post_type_object( get_post_type( $post_id ) );
 	return $type && in_array( $type->name, array( 'page', 'post' ), true ) && ! wp_mem_permissions_record_db_id( $post_id )
 		&& user_can( $user_id, $type->cap->publish_posts ) && user_can( $user_id, 'edit_post', $post_id );
 }
 
-function wp_mem_register_visibility() {
+function wp_mem_register_visibility(): void {
 	foreach ( array( 'page', 'post' ) as $type ) {
 		register_post_meta(
 			$type,
@@ -226,7 +219,7 @@ function wp_mem_register_visibility() {
 				'type'          => 'string',
 				'single'        => true,
 				'show_in_rest'  => array( 'schema' => array( 'context' => array( 'edit' ), 'enum' => array_merge( array( '' ), WP_MEM_DOCUMENT_VISIBILITIES ) ) ),
-				'auth_callback' => static function ( $allowed, $key, $id, $user_id ) {
+				'auth_callback' => static function ( mixed $allowed, string $key, mixed $id, int $user_id ): mixed {
 					return wp_mem_can_choose_visibility( $id, $user_id );
 				},
 			)
@@ -238,7 +231,7 @@ function wp_mem_register_visibility() {
 				'type'          => 'boolean',
 				'single'        => true,
 				'show_in_rest'  => array( 'schema' => array( 'context' => array( 'edit' ) ) ),
-				'auth_callback' => static function ( $allowed, $key, $id, $user_id ) {
+				'auth_callback' => static function ( mixed $allowed, string $key, mixed $id, int $user_id ): mixed {
 					return wp_mem_can_choose_visibility( $id, $user_id );
 				},
 			)
@@ -247,8 +240,8 @@ function wp_mem_register_visibility() {
 }
 add_action( 'init', 'wp_mem_register_visibility' );
 
-/** Core writes REST metadata after the post. Read the new choice before that write. */
-function wp_mem_rest_visibility( mixed $prepared, $request ) {
+
+function wp_mem_rest_visibility( mixed $prepared, mixed $request ): mixed {
 	if ( is_wp_error( $prepared ) ) {
 		return $prepared;
 	}
@@ -305,7 +298,7 @@ function wp_mem_visibility_editor(): void {
 }
 add_action( 'enqueue_block_editor_assets', 'wp_mem_visibility_editor' );
 
-function wp_mem_classic_audience( $id ) {
+function wp_mem_classic_audience( mixed $id ): mixed {
 	if ( ! $id || ! isset( $_POST['wp_mem_public_nonce'] ) || ! is_string( $_POST['wp_mem_public_nonce'] )
 		|| ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['wp_mem_public_nonce'] ) ), 'wp_mem_publish_' . $id )
 		|| ! wp_mem_can_choose_visibility( $id, get_current_user_id() ) ) {

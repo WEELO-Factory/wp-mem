@@ -198,11 +198,7 @@ function wp_mem_commands_register_routes(): void {
 	);
 }
 
-/**
- * Base REST permission check: signed-in user with read capability.
- *
- * Per-object capabilities are strictly enforced inside every endpoint callback.
- */
+
 function wp_mem_commands_rest_can_read(): bool|WP_Error {
 	if ( ! is_user_logged_in() || ! current_user_can( 'read' ) ) {
 		return new WP_Error(
@@ -215,9 +211,7 @@ function wp_mem_commands_rest_can_read(): bool|WP_Error {
 	return true;
 }
 
-/**
- * REST permission check for Quick Capture creation and private draft storage (#33, #420).
- */
+
 function wp_mem_commands_rest_can_capture(): bool|WP_Error {
 	$base = wp_mem_commands_rest_can_read();
 	if ( is_wp_error( $base ) ) {
@@ -237,7 +231,6 @@ function wp_mem_commands_rest_can_capture(): bool|WP_Error {
 /**
  * Check whether a specific user may read a workspace database (`wp_mem_db`).
  *
- * @param int         $user_id  WordPress user ID.
  * @param int|WP_Post $db_or_id Database post or ID.
  */
 function wp_mem_commands_user_can_read_db( int $user_id, int|WP_Post $db_or_id ): bool {
@@ -289,7 +282,6 @@ function wp_mem_commands_can_read_db( int|WP_Post $db_or_id ): bool {
 /**
  * Check whether a specific user may create task records inside a database (`wp_mem_db`).
  *
- * @param int         $user_id  WordPress user ID.
  * @param int|WP_Post $db_or_id Database post or ID.
  */
 function wp_mem_commands_user_can_create_in_db( int $user_id, int|WP_Post $db_or_id ): bool {
@@ -401,11 +393,7 @@ function wp_mem_commands_can_edit_page( int|WP_Post $post_or_id ): bool {
 	return current_user_can( 'edit_post', $post->ID ) || $can_shared;
 }
 
-/**
- * Return a plain-text display title for a post.
- *
- * @param WP_Post $post Post object.
- */
+
 function wp_mem_commands_safe_title( WP_Post $post ): string {
 	$raw = isset( $post->post_title ) ? wp_strip_all_tags( (string) $post->post_title ) : '';
 	$raw = trim( html_entity_decode( $raw, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
@@ -505,11 +493,8 @@ function wp_mem_commands_plain_text( string $html ): string {
 	return trim( (string) $text );
 }
 
-/**
- * Ignore empty editor paragraphs in the viewer's filtered body. An empty
- * text excerpt alone could also mean media, a shortcode or a dynamic block.
- */
-function wp_mem_commands_is_empty_draft( $status, $content ) {
+
+function wp_mem_commands_is_empty_draft( string $status, string $content ): bool {
 	if ( 'draft' !== $status ) {
 		return false;
 	}
@@ -542,8 +527,8 @@ function wp_mem_commands_result_sharing_meta( mixed $post ): array {
 	}
 
 	// A missing optional tree/sharing module cannot establish that the page is unshared.
-	if ( function_exists( 'wp_mem_tree_page_has_other_grants' ) ) {
-		$meta['hasShares'] = (bool) wp_mem_tree_page_has_other_grants( $post, (int) ( $post->post_author ?? 0 ) );
+	if ( $post instanceof WP_Post && function_exists( 'wp_mem_tree_page_has_other_grants' ) ) {
+		$meta['hasShares'] = (bool) wp_mem_tree_page_has_other_grants( $post, (int) $post->post_author );
 	} elseif ( function_exists( 'wp_mem_sharing_is_shared' ) ) {
 		$meta['hasShares'] = (bool) wp_mem_sharing_is_shared( (int) ( $post->ID ?? 0 ), (int) ( $post->post_author ?? 0 ) );
 	}
@@ -573,7 +558,6 @@ function wp_mem_commands_stripos( string $haystack, string $needle ): int|bool {
  *
  * @param string   $text   Input text.
  * @param int      $start  Start index.
- * @param int|null $length Optional length.
  */
 function wp_mem_commands_substr( string $text, int $start, ?int $length = null ): string {
 	if ( function_exists( 'mb_substr' ) ) {
@@ -676,7 +660,6 @@ function wp_mem_commands_date_in_range( string $date_ymd, string $from, string $
 /**
  * Resolve a display name for a WordPress user ID.
  *
- * @param int    $user_id  User ID.
  * @param string $fallback Fallback author name.
  */
 function wp_mem_commands_author_name( int $user_id, string $fallback = '' ): string {
@@ -779,7 +762,7 @@ function wp_mem_commands_format_dates( string $gmt_datetime, string $local_dt ):
  *
  * @return WeakMap<WP_Comment_Query, bool>
  */
-function wp_mem_commands_comment_batches() {
+function wp_mem_commands_comment_batches(): mixed {
 	static $queries;
 	return $queries ??= new WeakMap();
 }
@@ -794,7 +777,7 @@ function wp_mem_commands_comment_batches() {
  * @param array<string, mixed> $options    Optional scan controls (batch_size, max_batches, state).
  * @return Generator<int, WP_Comment>
  */
-function wp_mem_commands_search_comments( array $extra_args = array(), array $options = array() ) {
+function wp_mem_commands_search_comments( array $extra_args = array(), array $options = array() ): Generator {
 	$default_batch_size  = defined( 'WP_MEM_SEARCH_COMMENTS_BATCH_SIZE' ) ? (int) WP_MEM_SEARCH_COMMENTS_BATCH_SIZE : 250;
 	$default_max_batches = defined( 'WP_MEM_SEARCH_COMMENTS_MAX_BATCHES' ) ? (int) WP_MEM_SEARCH_COMMENTS_MAX_BATCHES : 20;
 
@@ -819,7 +802,7 @@ function wp_mem_commands_search_comments( array $extra_args = array(), array $op
 	if ( array_key_exists( 'post__in', $extra_args ) ) {
 		$post_ids = array_values( array_unique( array_filter( array_map( 'absint', (array) $extra_args['post__in'] ) ) ) );
 		if ( empty( $post_ids ) ) {
-			return;
+			return null;
 		}
 		$extra_args['post__in'] = $post_ids;
 	}
@@ -862,8 +845,8 @@ function wp_mem_commands_search_comments( array $extra_args = array(), array $op
 		$scan                 = new WP_Comment_Query();
 
 		if ( '' !== $extra_post_where ) {
-			$clauses_filter = static function ( $clauses, $query ) use ( $scan, $extra_post_where ) {
-				if ( $scan === $query && isset( $clauses['where'] ) ) {
+			$clauses_filter = static function ( mixed $clauses, mixed $query ) use ( $scan, $extra_post_where ): mixed {
+				if ( $scan === $query && is_array( $clauses ) && isset( $clauses['where'] ) ) {
 					$clauses['where'] .= $extra_post_where;
 				}
 				return $clauses;
@@ -880,7 +863,7 @@ function wp_mem_commands_search_comments( array $extra_args = array(), array $op
 			}
 		}
 		if ( ! is_array( $ids ) ) {
-			return;
+			return null;
 		}
 
 		$count = count( $ids );
@@ -911,7 +894,7 @@ function wp_mem_commands_search_comments( array $extra_args = array(), array $op
 		$offset += $count;
 
 		if ( $count < $batch_size ) {
-			return;
+			return null;
 		}
 	}
 
@@ -1005,12 +988,7 @@ function wp_mem_commands_get_accessible_wiki_homes(): array {
 	);
 }
 
-/**
- * Check whether the Team Wiki currently exposes at least one readable handbook to the signed-in user (#457, #496).
- *
- * Reuses the permission-filtered wiki destination resolver so empty-search recovery never
- * directs a viewer to an unconfigured, restricted, or blank wiki.
- */
+
 function wp_mem_commands_has_accessible_wiki(): bool {
 	return ! empty( wp_mem_commands_get_accessible_wiki_homes() );
 }
@@ -1167,9 +1145,7 @@ function wp_mem_commands_build_search_recovery( array $context ): array {
 	);
 }
 
-/**
- * Count workspace databases readable by the current signed-in user.
- */
+
 function wp_mem_commands_count_readable_dbs(): int {
 	if ( ! post_type_exists( 'wp_mem_db' ) ) {
 		return 0;
@@ -1197,11 +1173,7 @@ function wp_mem_commands_count_readable_dbs(): int {
 	return $count;
 }
 
-/**
- * Unified permission-checked workspace search across pages, posts, comments, and records.
- *
- * @param WP_REST_Request $request REST request.
- */
+
 function wp_mem_commands_rest_search( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$query  = trim( (string) $request->get_param( 'q' ) );
 	$type   = (string) $request->get_param( 'type' );
@@ -1498,7 +1470,7 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ): WP_REST_Respon
 
 	usort(
 		$results,
-		static function ( $a, $b ) {
+		static function ( mixed $a, mixed $b ): mixed {
 			if ( $a['_ts'] !== $b['_ts'] ) {
 				return $b['_ts'] <=> $a['_ts'];
 			}
@@ -1521,7 +1493,7 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ): WP_REST_Respon
 	$author_list = array_values( $authors );
 	usort(
 		$author_list,
-		static function ( $a, $b ) {
+		static function ( mixed $a, mixed $b ): mixed {
 			return strcasecmp( $a['name'], $b['name'] );
 		}
 	);
@@ -1899,9 +1871,7 @@ function wp_mem_commands_is_valid_owner( int $owner_id ): bool {
 	return true;
 }
 
-/**
- * Return the active WordPress site/blog ID for per-site isolation.
- */
+
 function wp_mem_commands_current_blog_id(): int {
 	return function_exists( 'get_current_blog_id' ) ? (int) get_current_blog_id() : 1;
 }
@@ -1909,7 +1879,6 @@ function wp_mem_commands_current_blog_id(): int {
 /**
  * Reject unsupported caller-supplied user or site selector keys on private draft routes.
  *
- * @param WP_REST_Request $request REST request.
  * @return true|WP_Error
  */
 function wp_mem_commands_reject_draft_scope_overrides( WP_REST_Request $request ): bool|WP_Error {
@@ -2025,7 +1994,6 @@ function wp_mem_commands_normalize_capture_draft( array $input, array $options =
  * Stored via per-site WordPress user option (`update_user_option(..., false)`) and never
  * copied into shared access-request records, inbox items, or emails.
  *
- * @param int                  $user_id WordPress user ID.
  * @param array<string, mixed> $input   Draft fields.
  * @param array<string, mixed> $options Optional validator overrides & timestamp (`now`).
  * @return array<string, mixed>|WP_Error
@@ -2085,7 +2053,6 @@ function wp_mem_commands_save_capture_draft( int $user_id, array $input, array $
  *
  * Verifies per-site and per-account scope and re-checks readable database / owner references.
  *
- * @param int                  $user_id WordPress user ID.
  * @param array<string, mixed> $options Optional validator overrides.
  * @return array<string, mixed>|null
  */
@@ -2137,7 +2104,6 @@ function wp_mem_commands_get_capture_draft( int $user_id, array $options = array
 /**
  * Clear a user's private per-site pending Quick Capture task draft.
  *
- * @param int $user_id WordPress user ID.
  * @return bool True when a stored draft existed and was removed.
  */
 function wp_mem_commands_delete_capture_draft( int $user_id ): bool {
@@ -2157,11 +2123,7 @@ function wp_mem_commands_delete_capture_draft( int $user_id ): bool {
 	return $existed;
 }
 
-/**
- * GET /wp-mem/v1/capture/draft — Read the signed-in user's private pending task draft.
- *
- * @param WP_REST_Request $request REST request.
- */
+
 function wp_mem_commands_rest_get_capture_draft( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$scope_check = wp_mem_commands_reject_draft_scope_overrides( $request );
 	if ( is_wp_error( $scope_check ) ) {
@@ -2175,11 +2137,7 @@ function wp_mem_commands_rest_get_capture_draft( WP_REST_Request $request ): WP_
 	);
 }
 
-/**
- * POST /wp-mem/v1/capture/draft — Save or update the signed-in user's private pending task draft.
- *
- * @param WP_REST_Request $request REST request.
- */
+
 function wp_mem_commands_rest_save_capture_draft( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$scope_check = wp_mem_commands_reject_draft_scope_overrides( $request );
 	if ( is_wp_error( $scope_check ) ) {
@@ -2208,11 +2166,7 @@ function wp_mem_commands_rest_save_capture_draft( WP_REST_Request $request ): WP
 	);
 }
 
-/**
- * DELETE /wp-mem/v1/capture/draft — Discard the signed-in user's private pending task draft.
- *
- * @param WP_REST_Request $request REST request.
- */
+
 function wp_mem_commands_rest_delete_capture_draft( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$scope_check = wp_mem_commands_reject_draft_scope_overrides( $request );
 	if ( is_wp_error( $scope_check ) ) {
@@ -2487,7 +2441,6 @@ function wp_mem_commands_on_ownership_transferred( int $post_id, int $from_user_
  * Reconcile pending access requests when a user's WordPress role changes.
  *
  * @param int             $user_id   Updated user ID.
- * @param string          $role      New role.
  * @param array<int, mixed> $old_roles Previous roles.
  */
 function wp_mem_commands_on_user_role_changed( int $user_id, string $role = '', array $old_roles = array() ): void {
@@ -2495,19 +2448,19 @@ function wp_mem_commands_on_user_role_changed( int $user_id, string $role = '', 
 
 	$user_id = absint( $user_id );
 	if ( $user_id <= 0 ) {
-		return;
+		return ;
 	}
 
 	$stored = get_option( 'wp_mem_capture_access_requests', array() );
 	if ( ! is_array( $stored ) || empty( $stored ) ) {
-		return;
+		return ;
 	}
 
 	$reconciled = wp_mem_commands_reconcile_user_access_requests(
 		$stored,
 		$user_id,
 		static fn( $db_id ) => wp_mem_commands_user_can_create_in_db( $user_id, $db_id ),
-		static function ( $db_id ) {
+		static function ( int $db_id ): mixed {
 			$post = get_post( $db_id );
 			return ( $post instanceof WP_Post )
 				&& 'wp_mem_db' === $post->post_type
@@ -2597,7 +2550,6 @@ function wp_mem_commands_capture_access_recipients( int $exclude_user_id = 0, mi
  *
  * Reconciles fulfilled or closed requests before returning only genuinely live pending items.
  *
- * @param int $user_id Current WordPress user ID.
  * @return array<int, array<string, mixed>>
  */
 function wp_mem_commands_get_user_pending_access_requests( int $user_id ): array {
@@ -2615,7 +2567,7 @@ function wp_mem_commands_get_user_pending_access_requests( int $user_id ): array
 		$stored,
 		$user_id,
 		static fn( $db_id ) => wp_mem_commands_user_can_create_in_db( $user_id, $db_id ),
-		static function ( $db_id ) {
+		static function ( int $db_id ): mixed {
 			$post = get_post( $db_id );
 			return ( $post instanceof WP_Post )
 				&& 'wp_mem_db' === $post->post_type
@@ -2830,11 +2782,7 @@ function wp_mem_commands_send_access_request_email( int $recipient_id, array $re
 	return (bool) wp_mail( $payload['to'], $payload['subject'], $payload['body'] );
 }
 
-/**
- * List permitted destinations, readable databases, people, and pending access requests for Quick Capture (#33, #83, #386).
- *
- * @param WP_REST_Request $request REST request.
- */
+
 function wp_mem_commands_rest_capture_destinations( WP_REST_Request $request ): WP_REST_Response {
 	unset( $request );
 
@@ -2909,13 +2857,7 @@ function wp_mem_commands_rest_capture_destinations( WP_REST_Request $request ): 
 	);
 }
 
-/**
- * Surface relevant accessible existing notes and records for an in-progress Quick Capture draft (#33, #381).
- *
- * Strictly enforces per-object read permissions, filters restricted blocks, and marks editability per match.
- *
- * @param WP_REST_Request $request REST request.
- */
+
 function wp_mem_commands_rest_capture_matches( WP_REST_Request $request ): WP_REST_Response {
 	$title       = trim( sanitize_text_field( (string) $request->get_param( 'title' ) ) );
 	$text        = trim( sanitize_textarea_field( (string) $request->get_param( 'text' ) ) );
@@ -3080,7 +3022,7 @@ function wp_mem_commands_rest_capture_matches( WP_REST_Request $request ): WP_RE
 
 	usort(
 		$matches,
-		static function ( $a, $b ) {
+		static function ( mixed $a, mixed $b ): mixed {
 			if ( $a['_score'] !== $b['_score'] ) {
 				return $b['_score'] <=> $a['_score'];
 			}
@@ -3106,11 +3048,7 @@ function wp_mem_commands_rest_capture_matches( WP_REST_Request $request ): WP_RE
 	);
 }
 
-/**
- * Request edit access to a readable database or a new task database from Quick Capture (#33, #386).
- *
- * @param WP_REST_Request $request REST request.
- */
+
 function wp_mem_commands_rest_capture_access_request( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	if ( ! current_user_can( 'edit_pages' ) ) {
 		return new WP_Error(
@@ -3158,7 +3096,7 @@ function wp_mem_commands_rest_capture_access_request( WP_REST_Request $request )
 		$stored,
 		$user_id,
 		static fn( $db_id ) => wp_mem_commands_user_can_create_in_db( $user_id, $db_id ),
-		static function ( $db_id ) {
+		static function ( int $db_id ): mixed {
 			$post = get_post( $db_id );
 			return ( $post instanceof WP_Post )
 				&& 'wp_mem_db' === $post->post_type
@@ -3266,11 +3204,7 @@ function wp_mem_commands_text_to_blocks( string $text ): string {
 	return implode( "\n\n", $blocks );
 }
 
-/**
- * Create a quick-captured note or project task, or intentionally append to an editable existing item (#33, #83, #381, #386).
- *
- * @param WP_REST_Request $request REST request.
- */
+
 function wp_mem_commands_rest_capture( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	if ( ! current_user_can( 'edit_pages' ) ) {
 		return new WP_Error(
@@ -3724,7 +3658,6 @@ function wp_mem_commands_parse_inbox_target( array $entry ): array {
  *
  * @param array<string, mixed> $entry   Raw inbox entry.
  * @param int                  $page_id Permitted page ID.
- * @param int                  $user_id WordPress user ID.
  * @return array{allowed: bool, scope: string, threadId: string}
  */
 function wp_mem_commands_resolve_inbox_target( array $entry, int $page_id, int $user_id ): array {
@@ -3985,7 +3918,7 @@ function wp_mem_commands_sort_and_paginate_follow_ups( array $items, int $page =
 
 	usort(
 		$items,
-		static function ( $a, $b ) {
+		static function ( mixed $a, mixed $b ): mixed {
 			$ap = (int) ( $a['_priority'] ?? 99 );
 			$bp = (int) ( $b['_priority'] ?? 99 );
 			if ( $ap !== $bp ) {
@@ -4052,7 +3985,6 @@ function wp_mem_commands_sort_and_paginate_follow_ups( array $items, int $page =
  * unchecked checklist items, and pending-review pages — while excluding completed work,
  * revoked items, and unrelated ordinary drafts. Access is checked fresh before counting or paging.
  *
- * @param int $user_id WordPress user ID.
  * @param int $limit   Maximum number of follow-up items to return per page (1..25).
  * @param int $page    1-based page number to return.
  * @return array{items: array<int, array<string, mixed>>, count: int, pagination: array{page: int, perPage: int, total: int, totalPages: int, hasMore: bool}}
@@ -4176,7 +4108,7 @@ function wp_mem_commands_get_follow_ups( int $user_id, int $limit = 12, int $pag
 			if ( ! empty( $open_notes ) ) {
 				usort(
 					$open_notes,
-					static function ( $a, $b ) {
+					static function ( mixed $a, mixed $b ): mixed {
 						$at = (int) ( $a['updated_at'] ?? $a['created_at'] ?? 0 );
 						$bt = (int) ( $b['updated_at'] ?? $b['created_at'] ?? 0 );
 						if ( $at !== $bt ) {
@@ -4255,7 +4187,6 @@ function wp_mem_commands_get_follow_ups( int $user_id, int $limit = 12, int $pag
 /**
  * Load and filter the current user's site-scoped inbox, rechecking page permissions (#83, #86, #67, #68, #397, #421).
  *
- * @param int  $user_id            WordPress user ID.
  * @param bool $include_follow_ups Scan documents for open work only in the full Inbox.
  * @param int  $follow_up_page     1-based page number for follow-ups.
  * @param int  $follow_up_per_page Page size for follow-ups (1..25).
@@ -4416,11 +4347,7 @@ function wp_mem_commands_get_permitted_inbox( int $user_id, bool $include_follow
 	);
 }
 
-/**
- * Return permitted inbox updates for the signed-in user (#83, #421).
- *
- * @param WP_REST_Request $request REST request.
- */
+
 function wp_mem_commands_rest_inbox( WP_REST_Request $request ): WP_REST_Response {
 	$summary  = (bool) $request->get_param( 'summary' );
 	$page     = absint( $request->get_param( 'followUpPage' ) ?: 1 );
@@ -4429,11 +4356,7 @@ function wp_mem_commands_rest_inbox( WP_REST_Request $request ): WP_REST_Respons
 	return rest_ensure_response( $summary ? array( 'unread' => $inbox['unread'] ) : $inbox );
 }
 
-/**
- * Mark one or all permitted inbox notifications as read (or unread) (#83).
- *
- * @param WP_REST_Request $request REST request.
- */
+
 function wp_mem_commands_rest_inbox_read( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$user_id   = get_current_user_id();
 	$mark_all  = (bool) $request->get_param( 'all' );

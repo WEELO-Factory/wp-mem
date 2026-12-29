@@ -237,7 +237,7 @@ wp_mem_mcp_register(
 		),
 	),
 	array( 'pageId', 'audience' ),
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		$payload = array(
 			'audience' => (string) $input['audience'],
 		);
@@ -288,7 +288,7 @@ wp_mem_mcp_register(
 		),
 	),
 	array(),
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		$params = array(
 			'parentId' => isset( $input['parentId'] ) ? (int) $input['parentId'] : 0,
 		);

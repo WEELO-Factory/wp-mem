@@ -29,6 +29,8 @@ jobs:
         run: composer lint:syntax
       - name: Require -- reason on phpcs suppression comments
         run: composer lint:ignores
+      - name: Require native types and reject redundant docblock tags
+        run: composer lint:types
       - name: Run WPCS security, prepared-SQL, and PHP 8.1+ compatibility checks
         run: composer lint:phpcs
       - name: Run PHPStan Level 5 with WordPress stubs

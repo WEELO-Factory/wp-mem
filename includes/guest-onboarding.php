@@ -46,13 +46,7 @@ function wp_mem_guest_supported_object_types(): array {
 	return array_values( array_unique( array_merge( $doc_types, array( 'wp_mem_db' ) ) ) );
 }
 
-/**
- * Pure check for whether a candidate target post type and status are valid for
- * issuing, inspecting, or redeeming a scoped guest invitation.
- *
- * @param mixed $post_type   WordPress post type.
- * @param mixed $post_status WordPress post status.
- */
+
 function wp_mem_guest_is_supported_target( mixed $post_type, mixed $post_status ): bool {
 	if ( ! is_string( $post_type ) || ! is_string( $post_status ) ) {
 		return false;
@@ -83,7 +77,7 @@ function wp_mem_guest_target_route( string $post_type, int $object_id ): string 
  *
  * @param int|WP_Post $object_or_id Candidate post object or ID.
  */
-function wp_mem_guest_resolve_target_object( mixed $object_or_id ): ?object {
+function wp_mem_guest_resolve_target_object( WP_Post|int|null $object_or_id ): ?WP_Post {
 	if ( function_exists( 'wp_mem_permissions_get_object' ) ) {
 		return wp_mem_permissions_get_object( $object_or_id );
 	}
@@ -91,17 +85,14 @@ function wp_mem_guest_resolve_target_object( mixed $object_or_id ): ?object {
 		return null;
 	}
 	$id   = is_object( $object_or_id ) && isset( $object_or_id->ID ) ? abs( (int) $object_or_id->ID ) : abs( (int) $object_or_id );
-	$post = is_object( $object_or_id ) ? $object_or_id : get_post( $id );
-	if ( ! is_object( $post ) ) {
-		return null;
-	}
-	if ( class_exists( 'WP_Post' ) && ! ( $post instanceof WP_Post ) ) {
+	$post = $object_or_id instanceof WP_Post ? $object_or_id : get_post( $id );
+	if ( ! ( $post instanceof WP_Post ) ) {
 		return null;
 	}
 	if ( isset( $post->post_type ) || isset( $post->post_status ) ) {
 		return wp_mem_guest_is_supported_target( (string) ( $post->post_type ?? '' ), (string) ( $post->post_status ?? '' ) ) ? $post : null;
 	}
-	return class_exists( 'WP_Post' ) ? null : $post;
+	return null;
 }
 
 /**
@@ -188,7 +179,7 @@ function wp_mem_guest_generate_username( string $email, ?callable $exists = null
 	}
 
 	if ( null === $exists && function_exists( 'username_exists' ) ) {
-		$exists = static function ( $candidate ) {
+		$exists = static function ( mixed $candidate ): mixed {
 			return (bool) username_exists( $candidate );
 		};
 	}
@@ -748,9 +739,7 @@ function wp_mem_guest_find_invite_by_token( string $raw_token, int $page_id = 0 
 /**
  * Check whether an invite has an active, non-revoked, non-expired grant for a specific user.
  *
- * @param int    $page_id   Page ID.
  * @param string $invite_id Invitation ID.
- * @param int    $user_id   User ID.
  */
 function wp_mem_guest_has_active_invite_grant( int $page_id, string $invite_id, int $user_id ): bool {
 	$page_id   = absint( $page_id );
@@ -1104,7 +1093,7 @@ function wp_mem_guest_handle_login_action(): void {
  *
  * @param string $message Existing login message HTML.
  */
-function wp_mem_guest_login_message( string $message ): string {
+function wp_mem_guest_login_message( mixed $message ): mixed {
 	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Display-only hint flag.
 	$notice = isset( $_GET['wp_mem_invite_notice'] ) ? sanitize_key( wp_unslash( (string) $_GET['wp_mem_invite_notice'] ) ) : '';
 	if ( 'existing' === $notice ) {
@@ -1118,7 +1107,6 @@ function wp_mem_guest_login_message( string $message ): string {
  * Check whether a scoped guest can read an attachment through the unified
  * attachment permission model (falling back to parent grant lookup when loaded standalone).
  *
- * @param WP_Post $attachment Attachment post object.
  * @param int     $user_id    Guest user ID.
  */
 function wp_mem_guest_can_access_attachment( WP_Post $attachment, int $user_id ): bool {
@@ -1138,11 +1126,10 @@ function wp_mem_guest_can_access_attachment( WP_Post $attachment, int $user_id )
  *
  * @param string[] $caps    Mapped primitive capabilities.
  * @param string   $cap     Capability being checked.
- * @param int      $user_id User ID.
  * @param array    $args    Additional context arguments (e.g. post ID).
  * @return string[]
  */
-function wp_mem_guest_map_meta_cap( array $caps, string $cap, int $user_id, array $args ): array {
+function wp_mem_guest_map_meta_cap( mixed $caps, string $cap, int $user_id, array $args ): mixed {
 	static $checking = array();
 
 	if ( ! in_array( $cap, array( 'read_post', 'read_page' ), true ) || empty( $args[0] ) ) {
@@ -1188,7 +1175,6 @@ function wp_mem_guest_map_meta_cap( array $caps, string $cap, int $user_id, arra
  *
  * @param mixed           $response Existing response or error.
  * @param array           $handler  Matched route handler.
- * @param WP_REST_Request $request  REST request.
  */
 function wp_mem_guest_rest_guard( mixed $response, array $handler, WP_REST_Request $request ): mixed {
 	if ( is_wp_error( $response ) || 'OPTIONS' === $request->get_method() ) {
@@ -1259,10 +1245,7 @@ function wp_mem_guest_rest_guard( mixed $response, array $handler, WP_REST_Reque
 	return $response;
 }
 
-/**
- * Only page managers can inspect other people's invitations. A collaborator
- * can inspect their own invitations while they retain permission to share.
- */
+
 function wp_mem_guest_can_inspect_invite( int $page_id, int $user_id, string $invite_id ): bool {
 	if ( $page_id <= 0 || $user_id <= 0 || '' === $invite_id || ! wp_mem_sharing_can( $page_id, 'share', $user_id ) ) {
 		return false;
@@ -1286,8 +1269,6 @@ function wp_mem_guest_can_inspect_invite( int $page_id, int $user_id, string $in
  * Inspect a single page or database invitation's lifecycle and onboarding state for an authorized owner.
  *
  * Never exposes raw tokens or stored token hashes.
- *
- * @param WP_REST_Request $request REST request.
  */
 function wp_mem_guest_rest_inspect_invite( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id   = absint( $request['id'] );
@@ -1359,9 +1340,7 @@ function wp_mem_guest_rest_inspect_invite( WP_REST_Request $request ): WP_REST_R
 	);
 }
 
-/**
- * Register the invitation inspection REST route under wp-mem/v1.
- */
+
 function wp_mem_guest_register_routes(): void {
 	register_rest_route(
 		'wp-mem/v1',

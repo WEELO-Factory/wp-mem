@@ -19,7 +19,6 @@ if ( ! function_exists( 'wp_mem_feature_23_can_read_source_page' ) ) {
 	 * Verify whether a user has read access to a source page without widening access.
 	 *
 	 * @param WP_Post $post    Source page post object.
-	 * @param int     $user_id WordPress user ID.
 	 */
 	function wp_mem_feature_23_can_read_source_page( mixed $post, int $user_id ): bool {
 		if ( ! ( $post instanceof WP_Post ) || 'page' !== $post->post_type ) {
@@ -82,7 +81,6 @@ if ( ! function_exists( 'wp_mem_feature_23_can_duplicate_page' ) ) {
 	 * Check source read access, draft creation capability, and parent access.
 	 *
 	 * @param WP_Post|int $post    Source page object or ID.
-	 * @param int         $user_id WordPress user ID.
 	 */
 	function wp_mem_feature_23_can_duplicate_page( mixed $post, int $user_id = 0 ): bool {
 		$source  = $post instanceof WP_Post ? $post : get_post( absint( $post ) );
@@ -113,9 +111,7 @@ if ( ! function_exists( 'wp_mem_feature_23_can_duplicate_page' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_feature_23_generate_block_id' ) ) {
-	/**
-	 * Generate a fresh persistent block identifier for duplicated blocks.
-	 */
+	
 	function wp_mem_feature_23_generate_block_id(): string {
 		try {
 			return 'b-' . bin2hex( random_bytes( 5 ) );
@@ -341,7 +337,7 @@ if ( ! function_exists( 'wp_mem_feature_23_page_row_actions' ) ) {
 	 * @param array   $actions Existing row action links.
 	 * @param WP_Post $post    Current page object.
 	 */
-	function wp_mem_feature_23_page_row_actions( array $actions, mixed $post ): array {
+	function wp_mem_feature_23_page_row_actions( mixed $actions, mixed $post ): mixed {
 		if ( ! ( $post instanceof WP_Post ) || 'page' !== $post->post_type ) {
 			return $actions;
 		}
@@ -408,9 +404,7 @@ if ( ! function_exists( 'wp_mem_feature_23_handle_admin_duplicate' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_feature_23_register_rest_routes' ) ) {
-	/**
-	 * Register REST API route for one-action page duplication.
-	 */
+	
 	function wp_mem_feature_23_register_rest_routes(): void {
 		register_rest_route(
 			'wp-mem/v1',
@@ -422,7 +416,7 @@ if ( ! function_exists( 'wp_mem_feature_23_register_rest_routes' ) ) {
 				'args'                => array(
 					'id' => array(
 						'required'          => true,
-						'validate_callback' => static function ( mixed $param ) {
+						'validate_callback' => static function ( mixed $param ): mixed {
 							return is_numeric( $param ) && (int) $param > 0;
 						},
 						'sanitize_callback' => 'absint',
@@ -437,7 +431,6 @@ if ( ! function_exists( 'wp_mem_feature_23_rest_duplicate_permission' ) ) {
 	/**
 	 * Permission callback for POST /wp-mem/v1/pages/{id}/duplicate.
 	 *
-	 * @param WP_REST_Request $request REST request.
 	 * @return true|WP_Error
 	 */
 	function wp_mem_feature_23_rest_duplicate_permission( WP_REST_Request $request ): bool|WP_Error {
@@ -463,11 +456,7 @@ if ( ! function_exists( 'wp_mem_feature_23_rest_duplicate_permission' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_feature_23_rest_duplicate_page' ) ) {
-	/**
-	 * REST handler to duplicate a page and return the new draft details.
-	 *
-	 * @param WP_REST_Request $request REST request.
-	 */
+	
 	function wp_mem_feature_23_rest_duplicate_page( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 		$source_id   = absint( $request['id'] );
 		$new_post_id = wp_mem_feature_23_duplicate_page( $source_id, get_current_user_id() );
@@ -499,9 +488,7 @@ if ( ! function_exists( 'wp_mem_feature_23_rest_duplicate_page' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_feature_23_register_script_module' ) ) {
-	/**
-	 * Register the ES script module backing the WordPress 7.2 Page Actions menu item.
-	 */
+	
 	function wp_mem_feature_23_register_script_module(): void {
 		if ( ! function_exists( 'wp_register_script_module' ) || ! defined( 'WP_MEM_URL' ) || ! defined( 'WP_MEM_DIR' ) ) {
 			return;
@@ -522,9 +509,7 @@ if ( ! function_exists( 'wp_mem_feature_23_register_script_module' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_feature_23_register_entity_actions' ) ) {
-	/**
-	 * Register Duplicate page in WordPress 7.2's native Page Actions menu via the Entity Actions API.
-	 */
+	
 	function wp_mem_feature_23_register_entity_actions(): void {
 		if ( ! function_exists( 'wp_register_entity_actions' ) ) {
 			return;
@@ -551,9 +536,7 @@ if ( ! function_exists( 'wp_mem_feature_23_register_entity_actions' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_feature_23_enqueue_editor_assets' ) ) {
-	/**
-	 * Enqueue the block editor script for one-action page duplication.
-	 */
+	
 	function wp_mem_feature_23_enqueue_editor_assets(): void {
 		if ( ! defined( 'WP_MEM_URL' ) || ! defined( 'WP_MEM_DIR' ) ) {
 			return;
