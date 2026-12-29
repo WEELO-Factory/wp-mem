@@ -33,6 +33,10 @@ mcp_assert( 'native' === $native['destination']['surface'] && str_contains( $nat
 $local_admin = mcp_call( 'get-sign-in-options', array( 'redirect' => admin_url( 'plugins.php' ) ) );
 mcp_assert( 'native' === $local_admin['destination']['surface'] && admin_url( 'plugins.php' ) === $local_admin['destination']['url'], 'Local wp-admin redirect must be preserved.' );
 
+$local_home = mcp_call( 'get-sign-in-options', array( 'redirect' => home_url( '/' ) ) );
+mcp_assert( home_url( '/' ) === $local_home['destination']['url'], 'Same-origin workspace redirect must be preserved.' );
+mcp_assert( str_starts_with( $local_home['destination']['url'], wp_parse_url( home_url( '/' ), PHP_URL_SCHEME ) . '://' ), 'Resolved destination must keep the site origin scheme.' );
+
 $login_filter = static fn( $url ) => str_replace( 'wp-login.php', 'custom-login.php', $url );
 $lost_filter  = static fn( $url ) => str_replace( 'wp-login.php', 'custom-recover.php', $url );
 add_filter( 'login_url', $login_filter );
@@ -49,6 +53,7 @@ try {
 foreach ( array(
 	array( 'redirect' => 'https://evil.example/phish' ),
 	array( 'redirect' => '//evil.example/phish' ),
+	array( 'redirect' => '//workspace.example/' ),
 	array( 'redirect' => 'javascript:alert(1)' ),
 	array( 'redirect' => 'http://user:pass@127.0.0.1/' ),
 	array( 'redirect' => home_url( '/?wp_mem_page=5&wp_mem_invite=secretinvite12345' ) ),

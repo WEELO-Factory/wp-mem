@@ -69,7 +69,7 @@
     "includes/guests.php": 29,
     "includes/initial-access.php": 7,
     "includes/locks.php": 2,
-    "includes/login.php": 7,
+    "includes/login.php": 5,
     "includes/media.php": 16,
     "includes/meta-cas.php": 3,
     "includes/notifications.php": 3,

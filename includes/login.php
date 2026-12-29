@@ -262,6 +262,64 @@ function wp_mem_login_parse_base( $url ) {
 }
 
 /**
+ * Canonical origin for a parsed site base. Redirect builders must use this
+ * value so a supplied scheme never appears in an emitted URL.
+ *
+ * @param mixed $base Parsed base URL.
+ * @return string
+ */
+function wp_mem_login_origin( $base ) {
+	if ( ! is_array( $base ) || ! isset( $base['origin'] ) || ! is_string( $base['origin'] ) || '' === $base['origin'] ) {
+		return '';
+	}
+
+	$origin = $base['origin'];
+	$scheme = isset( $base['scheme'] ) ? strtolower( (string) $base['scheme'] ) : '';
+	if ( 'https' === $scheme && str_starts_with( strtolower( $origin ), 'http://' ) ) {
+		return '';
+	}
+	if ( '' !== $scheme && ! str_starts_with( strtolower( $origin ), $scheme . '://' ) ) {
+		return '';
+	}
+
+	return $origin;
+}
+
+/**
+ * Whether a parsed redirect URL belongs to a parsed site origin.
+ *
+ * Hosts must match. An explicit port must match the site port. On an HTTPS
+ * site, an HTTP URL for the same host is accepted so the resolver can rebuild
+ * it from the HTTPS site origin.
+ *
+ * @param array $parts Parsed candidate URL.
+ * @param array $base  Parsed site base.
+ * @return bool
+ */
+function wp_mem_login_redirect_matches_origin( array $parts, array $base ) {
+	if ( empty( $parts['host'] ) ) {
+		return true;
+	}
+	if ( empty( $base['host'] ) || strtolower( (string) $parts['host'] ) !== $base['host'] ) {
+		return false;
+	}
+
+	$site_port = isset( $base['port'] ) ? (int) $base['port'] : 0;
+	if ( isset( $parts['port'] ) ) {
+		return (int) $parts['port'] === $site_port;
+	}
+
+	$site_scheme      = isset( $base['scheme'] ) ? strtolower( (string) $base['scheme'] ) : '';
+	$candidate_scheme = isset( $parts['scheme'] ) ? strtolower( (string) $parts['scheme'] ) : $site_scheme;
+	$default_port     = 'https' === $candidate_scheme ? 443 : 80;
+	if ( $default_port === $site_port ) {
+		return true;
+	}
+
+	return 'https' === $site_scheme && 'http' === $candidate_scheme && 443 === $site_port;
+}
+
+/**
  * Determine whether a normalized path falls within an install path prefix on a
  * strict segment boundary (so `/notes` matches `/notes/` and `/notes/a`, never `/notes-evil/`).
  *
@@ -403,8 +461,12 @@ function wp_mem_login_resolve_destination( array $context = array() ) {
 	$admin_base = wp_mem_login_parse_base( $admin_url );
 	$site_base  = wp_mem_login_parse_base( $site_url );
 
-	$workspace_default = rtrim( $home_url, '/' ) . '/';
-	$native_default    = rtrim( $admin_url, '/' ) . '/index.php';
+	$workspace_default = ( null !== $home_base )
+		? wp_mem_login_origin( $home_base ) . $home_base['path']
+		: rtrim( $home_url, '/' ) . '/';
+	$native_default    = ( null !== $admin_base )
+		? wp_mem_login_origin( $admin_base ) . rtrim( $admin_base['path'], '/' ) . '/index.php'
+		: rtrim( $admin_url, '/' ) . '/index.php';
 	$fallback_url      = 'native' === $fallback_surface ? $native_default : $workspace_default;
 
 	$reject = static function ( $reason ) use ( $fallback_url, $fallback_surface ) {
@@ -483,15 +545,8 @@ function wp_mem_login_resolve_destination( array $context = array() ) {
 			return $reject( 'login_loop' );
 		}
 
-		// Match origin and install path against native wp-admin or workspace home.
 		$matches_origin = static function ( array $base ) use ( $parts ) {
-			if ( empty( $parts['host'] ) ) {
-				return true;
-			}
-			$host   = strtolower( $parts['host'] );
-			$scheme = strtolower( $parts['scheme'] ?? $base['scheme'] );
-			$port   = isset( $parts['port'] ) ? (int) $parts['port'] : ( 'https' === $scheme ? 443 : 80 );
-			return $host === $base['host'] && $port === $base['port'];
+			return wp_mem_login_redirect_matches_origin( $parts, $base );
 		};
 
 		$is_native    = $matches_origin( $admin_base ) && wp_mem_login_path_within_prefix( $path, $admin_base['path'] );
@@ -553,11 +608,9 @@ function wp_mem_login_resolve_destination( array $context = array() ) {
 			unset( $query['wp_mem_invite'], $query['wp_mem_share'], $query['wp_mem_page'], $query['wp_mem_scope'], $query['wp_mem_thread'], $query['wp_mem_message'] );
 		}
 
-		// Keep the supplied scheme when host and port already match; otherwise use the site base origin.
-		$origin = $base['origin'];
-		if ( ! empty( $parts['scheme'] ) && ! empty( $parts['host'] ) ) {
-			$origin = strtolower( $parts['scheme'] ) . '://' . $base['host']
-				. ( isset( $parts['port'] ) ? ':' . (int) $parts['port'] : '' );
+		$origin = wp_mem_login_origin( $base );
+		if ( '' === $origin ) {
+			return $reject( 'invalid_site_url' );
 		}
 
 		$resolved_url = $origin . $path;
@@ -693,6 +746,8 @@ function wp_mem_login_build_actions( array $context = array() ) {
 
 	$login_url    = wp_mem_login_strip_credentials( $login_url, $allow_invitation );
 	$recovery_url = wp_mem_login_strip_credentials( $recovery_url, false );
+	$home_base    = wp_mem_login_parse_base( $home_url );
+	$admin_base   = wp_mem_login_parse_base( $admin_url );
 
 	return array(
 		'valid'        => $resolved['valid'],
@@ -703,8 +758,12 @@ function wp_mem_login_build_actions( array $context = array() ) {
 		),
 		'loginUrl'     => $login_url,
 		'recoveryUrl'  => $recovery_url,
-		'workspaceUrl' => rtrim( $home_url, '/' ) . '/',
-		'nativeUrl'    => rtrim( $admin_url, '/' ) . '/index.php',
+		'workspaceUrl' => ( null !== $home_base )
+			? wp_mem_login_origin( $home_base ) . $home_base['path']
+			: rtrim( $home_url, '/' ) . '/',
+		'nativeUrl'    => ( null !== $admin_base )
+			? wp_mem_login_origin( $admin_base ) . rtrim( $admin_base['path'], '/' ) . '/index.php'
+			: rtrim( $admin_url, '/' ) . '/index.php',
 	);
 }
 
@@ -764,13 +823,34 @@ function wp_mem_login_resolve_login_redirect( array $args ) {
 
 	if ( '' === trim( $requested ) ) {
 		if ( '' !== $destination ) {
+			$home_base = wp_mem_login_parse_base( $home_url );
+			if ( null !== $home_base && 'https' === $home_base['scheme'] && str_starts_with( strtolower( $destination ), 'http://' ) ) {
+				$resolved_destination = wp_mem_login_resolve_destination(
+					array(
+						'redirect'        => $destination,
+						'homeUrl'         => $home_url,
+						'adminUrl'        => $admin_url,
+						'siteUrl'         => $site_url,
+						'allowInvitation' => true,
+						'fallback'        => ( $authenticated && $can_read && 'workspace' === $user_mode ) ? 'workspace' : 'native',
+					)
+				);
+				return $resolved_destination['url'];
+			}
 			return $destination;
 		}
 		if ( ! $authenticated ) {
 			return '';
 		}
-		return ( $can_read && 'workspace' === $user_mode )
-			? rtrim( $home_url, '/' ) . '/'
+		$home_base  = wp_mem_login_parse_base( $home_url );
+		$admin_base = wp_mem_login_parse_base( $admin_url );
+		if ( $can_read && 'workspace' === $user_mode ) {
+			return ( null !== $home_base )
+				? wp_mem_login_origin( $home_base ) . $home_base['path']
+				: rtrim( $home_url, '/' ) . '/';
+		}
+		return ( null !== $admin_base )
+			? wp_mem_login_origin( $admin_base ) . rtrim( $admin_base['path'], '/' ) . '/index.php'
 			: rtrim( $admin_url, '/' ) . '/index.php';
 	}
 
@@ -884,9 +964,7 @@ function wp_mem_login_lostpassword_redirect_value( array $args ) {
 	if ( is_array( $parts ) && isset( $parts['path'] ) && str_ends_with( strtolower( rtrim( $parts['path'], '/' ) ), '/wp-login.php' ) ) {
 		$same_origin = empty( $parts['host'] );
 		if ( ! $same_origin && null !== $site_base ) {
-			$scheme      = strtolower( $parts['scheme'] ?? $site_base['scheme'] );
-			$port        = isset( $parts['port'] ) ? (int) $parts['port'] : ( 'https' === $scheme ? 443 : 80 );
-			$same_origin = strtolower( $parts['host'] ) === $site_base['host'] && $port === $site_base['port'];
+			$same_origin = wp_mem_login_redirect_matches_origin( $parts, $site_base );
 		}
 		if ( ! $same_origin ) {
 			return '';
