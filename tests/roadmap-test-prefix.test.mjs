@@ -270,6 +270,41 @@ test('#539 parsers ignore comment markers inside PHP, JavaScript, TypeScript and
         ['/* after paren string */'],
     );
     assert.deepEqual(
+        extractJsComments('if (ok === "\\"") /["\']/.test(value); // after escaped quote\n').comments.map(
+            (comment) => comment.text,
+        ),
+        ['// after escaped quote'],
+    );
+    assert.deepEqual(
+        extractJsComments('const quote = /["\']/; if (ok) /foo/.test(value); // after regex quote\n').comments.map(
+            (comment) => comment.text,
+        ),
+        ['// after regex quote'],
+    );
+    assert.deepEqual(
+        extractJsComments('if (ok) /* " */ /["\']/.test(value); // after comment quote\n').comments.map(
+            (comment) => comment.text,
+        ),
+        ['/* " */', '// after comment quote'],
+    );
+    assert.deepEqual(
+        extractJsComments(
+            'const view = <p title=\'"\'>quote</p>; if (ok) /foo/.test(value); // after jsx quote\n',
+            0,
+            false,
+            true,
+        ).comments.map((comment) => comment.text),
+        ['// after jsx quote'],
+    );
+    assert.deepEqual(
+        extractJsComments('const n = total() / count; // after call division\n').comments.map((comment) => comment.text),
+        ['// after call division'],
+    );
+    assert.deepEqual(
+        extractJsComments('() => /["\']/.test(value); // after arrow regex\n').comments.map((comment) => comment.text),
+        ['// after arrow regex'],
+    );
+    assert.deepEqual(
         extractYamlComments("run: echo Don't hide this\n# real yaml after apostrophe\n").map((comment) => comment.text),
         ['# real yaml after apostrophe'],
     );

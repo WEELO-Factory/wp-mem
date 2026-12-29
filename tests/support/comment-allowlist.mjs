@@ -57,6 +57,8 @@ const JS_REGEX_PREFIX_KEYWORDS = new Set([
     'do',
 ]);
 
+const JS_CONTROL_PAREN_KEYWORDS = new Set(['if', 'while', 'for', 'with', 'switch']);
+
 /**
  * @param {string} root
  * @returns {string[]}
@@ -116,101 +118,55 @@ function skipJsString(contents, start) {
 }
 
 /**
- * @param {string} contents
- * @param {number} index
- * @returns {string}
+ * @param {string} token
+ * @returns {boolean}
  */
-function previousJsToken(contents, index) {
-    let cursor = index - 1;
-    while (cursor >= 0 && /\s/.test(contents[cursor])) cursor -= 1;
-    if (cursor < 0) return '';
-    if (/[A-Za-z0-9_$]/.test(contents[cursor])) {
-        let start = cursor;
-        while (start >= 0 && /[A-Za-z0-9_$]/.test(contents[start])) start -= 1;
-        return contents.slice(start + 1, cursor + 1);
-    }
-    return contents[cursor];
+function isJsValueToken(token) {
+    if (!token || token === '=>' || token === '++' || token === '--' || token === '!') return false;
+    if (token === 'value') return true;
+    if (token.length > 1) return !JS_REGEX_PREFIX_KEYWORDS.has(token);
+    return /[A-Za-z0-9_$)\]\}'"`]/.test(token);
+}
+
+/**
+ * @param {string} lastToken
+ * @param {boolean} lastClosedParenWasControl
+ * @returns {boolean}
+ */
+function jsRegexCanFollow(lastToken, lastClosedParenWasControl) {
+    if (!lastToken) return true;
+    if (JS_REGEX_PREFIX_KEYWORDS.has(lastToken)) return true;
+    if (lastToken === '=>') return true;
+    if (lastToken === ')') return lastClosedParenWasControl;
+    if (lastToken === '>') return false;
+    return lastToken.length === 1 && !/[A-Za-z0-9_$)'"`\]\}>]/.test(lastToken);
+}
+
+/**
+ * @param {string} contents
+ * @param {number} start
+ * @returns {number}
+ */
+function skipJsNumber(contents, start) {
+    let index = start;
+    while (index < contents.length && /[0-9A-Fa-fXxNn._]/.test(contents[index])) index += 1;
+    return index;
 }
 
 /**
  * @param {string} contents
  * @param {number} index
+ * @param {string} lastToken
  * @returns {boolean}
  */
-function isJsRegexStart(contents, index) {
-    const token = previousJsToken(contents, index);
-    if (!token) return true;
-    if (JS_REGEX_PREFIX_KEYWORDS.has(token)) return true;
-    if (token === '!') {
-        let cursor = index - 1;
-        while (cursor >= 0 && /\s/.test(contents[cursor])) cursor -= 1;
-        cursor -= 1;
-        while (cursor >= 0 && /\s/.test(contents[cursor])) cursor -= 1;
-        return cursor < 0 || !/[A-Za-z0-9_$)\]]/.test(contents[cursor]);
-    }
-    if (token === '+' || token === '-') {
-        let cursor = index - 1;
-        while (cursor >= 0 && /\s/.test(contents[cursor])) cursor -= 1;
-        if (contents[cursor] === token && contents[cursor - 1] === token) return false;
-    }
-    if (token === ')') return closesControlParen(contents, index);
-    if (token === '>') {
-        let cursor = index - 1;
-        while (cursor >= 0 && /\s/.test(contents[cursor])) cursor -= 1;
-        return contents[cursor - 1] === '=';
-    }
-    return token.length === 1 && !/[A-Za-z0-9_$)'"`\]\}>]/.test(token);
-}
-
-/**
- * @param {string} contents
- * @param {number} index
- * @returns {boolean}
- */
-function closesControlParen(contents, index) {
-    let cursor = index - 1;
-    while (cursor >= 0 && /\s/.test(contents[cursor])) cursor -= 1;
-    if (contents[cursor] !== ')') return false;
-    let depth = 0;
-    for (; cursor >= 0; cursor -= 1) {
-        const char = contents[cursor];
-        if (char === "'" || char === '"' || char === '`') {
-            const quote = char;
-            cursor -= 1;
-            while (cursor >= 0) {
-                if (contents[cursor] === '\\') {
-                    cursor -= 1;
-                    continue;
-                }
-                if (contents[cursor] === quote) break;
-                cursor -= 1;
-            }
-            continue;
-        }
-        if (char === ')') depth += 1;
-        else if (char === '(') {
-            depth -= 1;
-            if (depth === 0) break;
-        }
-    }
-    if (cursor < 0) return false;
-    const before = previousJsToken(contents, cursor);
-    return before === 'if' || before === 'while' || before === 'for' || before === 'with' || before === 'switch';
-}
-
-/**
- * @param {string} contents
- * @param {number} index
- * @returns {boolean}
- */
-function looksLikeJsxStart(contents, index) {
+function looksLikeJsxStart(contents, index, lastToken) {
     if (contents[index] !== '<') return false;
     const next = contents[index + 1];
     if (next !== '>' && !/[A-Za-z]/.test(next || '')) return false;
-    const token = previousJsToken(contents, index);
-    if (!token) return true;
-    if (JS_REGEX_PREFIX_KEYWORDS.has(token)) return true;
-    return token.length === 1 && /[({[=,:;!?&|+\-*%^~<>]/.test(token);
+    if (!lastToken) return true;
+    if (JS_REGEX_PREFIX_KEYWORDS.has(lastToken)) return true;
+    if (lastToken === '=>') return true;
+    return lastToken.length === 1 && /[({[=,:;!?&|+\-*%^~<>]/.test(lastToken);
 }
 
 /**
@@ -318,29 +274,44 @@ export function extractJsComments(contents, start = 0, stopAtUnmatchedBrace = fa
     const comments = [];
     let index = start;
     let braceDepth = 0;
+    let lastToken = '';
+    let previousToken = '';
+    let lastClosedParenWasControl = false;
+    const parenStack = [];
+    const remember = (token) => {
+        previousToken = lastToken;
+        lastToken = token;
+    };
     if (start === 0 && contents.startsWith('#!')) {
         const lineEnd = contents.indexOf('\n');
         index = lineEnd === -1 ? contents.length : lineEnd + 1;
     }
     while (index < contents.length) {
         const char = contents[index];
+        if (/\s/.test(char)) {
+            index += 1;
+            continue;
+        }
         if (stopAtUnmatchedBrace && char === '}' && braceDepth === 0) {
             return { comments, index };
         }
         if (char === "'" || char === '"') {
             index = skipJsString(contents, index);
+            remember('value');
             continue;
         }
         if (char === '`') {
             const nested = extractJsTemplate(contents, index, jsx);
             comments.push(...nested.comments);
             index = nested.index;
+            remember('value');
             continue;
         }
-        if (jsx && looksLikeJsxStart(contents, index)) {
+        if (jsx && looksLikeJsxStart(contents, index, lastToken)) {
             const nested = skipJsxElement(contents, index, jsx);
             comments.push(...nested.comments);
             index = nested.index;
+            remember('value');
             continue;
         }
         if (char === '/' && contents[index + 1] === '/') {
@@ -357,12 +328,55 @@ export function extractJsComments(contents, start = 0, stopAtUnmatchedBrace = fa
             index = end;
             continue;
         }
-        if (char === '/' && isJsRegexStart(contents, index)) {
+        if (char === '/' && jsRegexCanFollow(lastToken, lastClosedParenWasControl)) {
             index = skipJsRegex(contents, index);
+            remember('value');
+            continue;
+        }
+        if (/[A-Za-z_$]/.test(char)) {
+            let end = index + 1;
+            while (end < contents.length && /[A-Za-z0-9_$]/.test(contents[end])) end += 1;
+            remember(contents.slice(index, end));
+            index = end;
+            continue;
+        }
+        if (/[0-9]/.test(char) || (char === '.' && /[0-9]/.test(contents[index + 1] || ''))) {
+            index = skipJsNumber(contents, index);
+            remember('value');
+            continue;
+        }
+        if (char === '(') {
+            const opensControl =
+                JS_CONTROL_PAREN_KEYWORDS.has(lastToken) || (lastToken === 'await' && previousToken === 'for');
+            parenStack.push(opensControl);
+            remember('(');
+            index += 1;
+            continue;
+        }
+        if (char === ')') {
+            lastClosedParenWasControl = parenStack.pop() === true;
+            remember(')');
+            index += 1;
+            continue;
+        }
+        if (char === '!') {
+            remember(isJsValueToken(lastToken) ? 'value' : '!');
+            index += 1;
+            continue;
+        }
+        if ((char === '+' || char === '-') && contents[index + 1] === char) {
+            remember(isJsValueToken(lastToken) ? 'value' : char + char);
+            index += 2;
+            continue;
+        }
+        if (char === '>' && lastToken === '=') {
+            remember('=>');
+            index += 1;
             continue;
         }
         if (char === '{') braceDepth += 1;
         else if (char === '}') braceDepth -= 1;
+        remember(char);
         index += 1;
     }
     return { comments, index };
