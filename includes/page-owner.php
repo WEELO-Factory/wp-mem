@@ -24,10 +24,14 @@ function wp_mem_page_owner_unchecked( WP_Post $post ): array {
 	);
 }
 
-function wp_mem_page_owner( WP_Post $post ): array {
-	$can_read = function_exists( 'wp_mem_document_can_read' )
-		? wp_mem_document_can_read( $post )
-		: ( function_exists( 'current_user_can' ) && current_user_can( 'read_post', $post->ID ) );
+function wp_mem_page_owner( WP_Post $post, int $user_id = 0 ): array {
+	if ( class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
+		$can_read = WP_Mem_Feature_38_Wiki::can_read_page( $post, $user_id );
+	} elseif ( function_exists( 'wp_mem_document_can_read' ) ) {
+		$can_read = wp_mem_document_can_read( $post );
+	} else {
+		$can_read = function_exists( 'current_user_can' ) && current_user_can( 'read_post', $post->ID );
+	}
 	if ( ! $can_read ) {
 		return array(
 			'ownerId'   => 0,
