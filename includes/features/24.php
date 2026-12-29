@@ -683,8 +683,6 @@ if ( ! function_exists( 'wp_mem_feature_24_protect_link_attributes' ) ) {
 			}
 			foreach ( $processor->get_attribute_names_with_prefix( '' ) ?? array() as $name ) {
 				$value = $processor->get_attribute( $name );
-				// A numeric title or a page called "Page" or "Post" must not break the
-				// saved link's canonical WordPress identity.
 				if ( $outer && (
 					'href' === $name ||
 					( 'data-type' === $name && in_array( strtolower( (string) $value ), array( 'page', 'post' ), true ) ) ||

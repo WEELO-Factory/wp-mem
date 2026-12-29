@@ -1196,7 +1196,6 @@ function wp_mem_initial_access_apply_for_new_page( WP_Post $post, int $creator_i
 							if ( $already_has ) {
 								continue;
 							}
-							// Issue an independent direct page grant — never reuse link_id or invite_id.
 							$current_grants[] = array(
 								'id'         => wp_mem_sharing_generate_id( 'grt' ),
 								'page_id'    => $post_id,
@@ -1239,7 +1238,6 @@ function wp_mem_initial_access_apply_for_new_page( WP_Post $post, int $creator_i
 					if ( $already_has ) {
 						continue;
 					}
-					// Issue an independent direct page grant — never reuse link_id or invite_id.
 					$grants[]     = array(
 						'id'         => wp_mem_sharing_generate_id( 'grt' ),
 						'page_id'    => $post_id,

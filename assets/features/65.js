@@ -366,7 +366,6 @@
 			if ( ! parsed || ! parsed.record.text ) continue;
 			const resolved = resolveQuoteInText( parsed.record.text, anchor );
 			if ( resolved.status !== 'anchored' ) {
-				// Never reattach to unrelated or ambiguous words.
 				continue;
 			}
 

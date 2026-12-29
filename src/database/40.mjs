@@ -123,7 +123,6 @@ export function createDatabaseRecord({ database, record, viewerId } = /** @type 
 
 /**
  * Updates a record's structured fields and/or page body blocks together inside its database.
- * Missing records are never created; optional revision and edit permissions are enforced.
  */
 export function updateRecordPage({
     database,

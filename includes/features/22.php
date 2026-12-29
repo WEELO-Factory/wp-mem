@@ -465,7 +465,6 @@ if ( ! function_exists( 'wp_mem_feature_22_should_block_404_guess' ) ) {
 			return false;
 		}
 
-		// Any hierarchical path (parent/child) must never guess a flat same-slug page under another parent.
 		if ( false !== strpos( $rel_path, '/' ) ) {
 			return true;
 		}

@@ -295,10 +295,6 @@ function wp_mem_switch_add_admin_bar_node( mixed $wp_admin_bar ): void {
 	);
 }
 
-/**
- * Keep a default destination for logins without an explicit return URL.
- * Visiting the front page or wp-admin directly always wins.
- */
 function wp_mem_switch_login_redirect( mixed $destination, mixed $requested, mixed $user ): mixed {
 	if ( '' !== $requested || ( '' !== $destination && admin_url() !== $destination ) ) {
 		return $destination;

@@ -664,7 +664,6 @@ export function queryWikiInventory({
         };
     }
 
-    // Identify all wiki home boundaries so outer inventories never enter another wiki's subtree.
     const wikiHomeIds = new Set();
     for (const candidate of pages) {
         if (candidate && (candidate.isWikiHome || candidate.id === rootPageId)) {
@@ -672,9 +671,6 @@ export function queryWikiInventory({
         }
     }
 
-    // Object-level permissions applied BEFORE generating rows, owner choices, totals, or pagination.
-    // Never cross a restricted ancestor or enter another wiki home's subtree; include a readable nested
-    // home itself while keeping its descendants scoped strictly to that nested home.
     const readableMembers = [];
     for (const candidate of pages) {
         if (!candidate || candidate.id === rootPageId || !isReadablePage(candidate, viewerId)) {

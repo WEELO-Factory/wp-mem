@@ -105,7 +105,7 @@ function parseMarkupToBlocks(markup) {
 /**
  * Create a new page, optionally attaching it to a user-defined collection.
  * Validates collection existence and permissions before committing either the page
- * or collection membership so failures never leave an orphaned page.
+ * or collection membership.
  */
 export function createPage({
     pages = [],

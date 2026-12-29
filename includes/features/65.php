@@ -409,8 +409,6 @@ if ( ! function_exists( 'wp_mem_core_notes_resolve_anchor' ) ) {
 			'suffix'  => (string) ( $saved['suffix'] ?? '' ),
 		);
 
-		// When core metadata.noteId ties this note to a specific block, check that
-		// owning block first so a deleted quote NEVER reattaches to an unrelated block.
 		if ( is_array( $live ) && array_key_exists( 'blockText', $live ) ) {
 			$block_res = wp_mem_sharing_resolve_anchor( $candidate, (string) $live['blockText'] );
 			if ( ! is_array( $block_res ) ) {

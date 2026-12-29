@@ -153,7 +153,6 @@ function wp_mem_databases_can_read_post( mixed $post ): bool {
 		return false;
 	}
 
-	// Never leak password-protected pages to non-editors through REST or embeds.
 	if ( ! empty( $post->post_password ) ) {
 		return current_user_can( 'edit_post', $post->ID );
 	}
@@ -1546,7 +1545,6 @@ function wp_mem_databases_can_mutate_preset( WP_Post $db, array $existing, mixed
 	return true;
 }
 
-/** A private view cannot serve as the database-wide default. */
 function wp_mem_databases_save_views( int $db_id, array $views ): mixed {
 	$shared = wp_mem_databases_shared_view_ids( $views );
 	if ( ! $shared ) {
@@ -2842,7 +2840,6 @@ function wp_mem_databases_query_accessible_record_posts( int $db_id ): array {
  * @return array<int, array{id: int, name: string}>
  */
 function wp_mem_databases_list_people(): array {
-	// Never expose the site member directory to scoped guest accounts.
 	if ( function_exists( 'wp_mem_guest_is_scoped_guest' ) && wp_mem_guest_is_scoped_guest() ) {
 		$current = wp_get_current_user();
 		if ( ! ( $current instanceof WP_User ) || (int) $current->ID <= 0 ) {
@@ -3719,7 +3716,6 @@ function wp_mem_databases_sync_reciprocal_relations( int $record_id, array $old_
 
 function wp_mem_databases_register_rest_routes(): void {
 	$ns = 'wp-mem/v1';
-	// Older workspace clients omitted visibility. MCP always sends its own choice.
 	$creation_args = array( 'visibility' => wp_mem_databases_creation_visibility_schema( 'workspace' ) );
 
 	register_rest_route(
@@ -6077,7 +6073,6 @@ function wp_mem_databases_rest_update_embed( WP_REST_Request $request ): WP_REST
  * @param array<string, mixed> $attributes Block attributes.
  */
 function wp_mem_databases_render_block( array $attributes ): string {
-	// A public document never publishes its linked workspace database.
 	if ( ! is_user_logged_in() ) {
 		return '';
 	}

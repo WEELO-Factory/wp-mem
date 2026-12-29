@@ -2812,8 +2812,6 @@ function wp_mem_workspace_export_generate( array $args = array() ): array|WP_Err
 			'limits'        => $limits,
 		);
 
-		// Always write manifest.json and index.html even when content hit a size cap so the
-		// archive explicitly reports its own incompleteness!
 		$manifest_json = wp_json_encode( $manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) . "\n";
 		if ( ! $zip->addFromString( 'manifest.json', $manifest_json ) ) {
 			throw new RuntimeException( 'Failed to write manifest.json.' );

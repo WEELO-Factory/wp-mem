@@ -1112,7 +1112,6 @@ function wp_mem_transfer_md_apply_emphasis( string $text, array $placeholders ):
 			$right_flanking = ! $before_space && ( ! $before_punct || $after_space || $after_punct );
 
 			if ( '_' === $ch ) {
-				// CommonMark rule: underscores cannot open or close emphasis intraword.
 				$can_open  = $left_flanking && ( ! $right_flanking || $before_punct );
 				$can_close = $right_flanking && ( ! $left_flanking || $after_punct );
 			} else {
@@ -1154,8 +1153,6 @@ function wp_mem_transfer_md_apply_emphasis( string $text, array $placeholders ):
 				if ( 'delim' !== $nodes[ $search ]['kind'] || $nodes[ $search ]['char'] !== $d_char || ! $nodes[ $search ]['canOpen'] || $nodes[ $search ]['count'] <= 0 ) {
 					continue;
 				}
-				// CommonMark rule 9/10: when either delimiter can both open and close,
-				// sum of original lengths cannot be a multiple of 3 unless both are multiples of 3.
 				if (
 					'~' !== $d_char &&
 					( $nodes[ $search ]['canClose'] || $nodes[ $closer_idx ]['canOpen'] ) &&
@@ -1419,7 +1416,6 @@ function wp_mem_transfer_strip_leading_md_title( string $markdown ): string {
 			continue;
 		}
 		if ( preg_match( '/^#\s+(.+?)(?:\s+#+)?\s*$/', $trimmed, $m ) ) {
-			// Keep an H1 that contains a Markdown link or image so references are never lost.
 			if ( 1 === preg_match( '/!?\[[^\]]*\]\([^)]+\)/', $m[1] ) ) {
 				return $markdown;
 			}
@@ -5790,7 +5786,6 @@ function wp_mem_transfer_list_block_to_markdown( array $block, string $indent = 
 		if ( $ordered ) {
 			$num++;
 		} elseif ( null !== wp_mem_transfer_md_match_task_line( $prefix . $item_md ) ) {
-			// A literal checkbox in a normal list must not become an interactive task on import.
 			$item_md = '\\' . $item_md;
 		}
 

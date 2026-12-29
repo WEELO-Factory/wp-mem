@@ -6,9 +6,8 @@ function isPlainObject(value) {
 }
 
 /**
- * Plots database records for a single calendar month using the selected date field
- * (never falling back to publication dates). Records without a valid date in that field
- * are excluded from day cells and listed in `undatedIds`.
+ * Plots database records for a single calendar month using the selected date field.
+ * Records without a valid date in that field are excluded from day cells and listed in `undatedIds`.
  */
 export function buildCalendarMonth({ dateField, year, month, records = [], viewerId } = /** @type {any} */ ({})) {
     if (typeof dateField !== 'string' || dateField.length === 0) {

@@ -113,8 +113,8 @@ export function transitionThreadStatus(input) {
  *
  * Prefers a surviving core marker whenever present. When core stripped the
  * marker on resolve, re-verifies the preserved minimal quote and context
- * against the owning block text and restores the highlight ONLY on a unique
- * match. Never reattaches to unrelated or ambiguous words.
+ * against the owning block text and restores the highlight only on a unique
+ * match.
  */
 export function resolveReopenedNoteAnchor(input) {
     const empty = {
@@ -155,8 +155,6 @@ export function resolveReopenedNoteAnchor(input) {
 
     const quote = preservedAnchor.quote.trim();
     const blockRef = preservedAnchor.blockRef ?? null;
-    // When a block reference scopes the note, resolve strictly against that owning block
-    // so an edited/deleted phrase never reattaches to unrelated text elsewhere on the page.
     const searchText = typeof blockText === 'string' && blockRef !== null ? blockText : String(blockText || documentText || '');
     const resolution = resolveQuoteAnchor({
         text: searchText,

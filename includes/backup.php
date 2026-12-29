@@ -21,6 +21,9 @@ require_once __DIR__ . '/shared.php';
 if ( ! defined( 'WP_MEM_BACKUP_FORMAT' ) ) {
 	define( 'WP_MEM_BACKUP_FORMAT', 'wp-mem-workspace-snapshot' );
 }
+if ( ! defined( 'WP_MEM_BACKUP_USER_FIELDS' ) ) {
+	define( 'WP_MEM_BACKUP_USER_FIELDS', array( 'id', 'login', 'email', 'displayName', 'roles' ) );
+}
 if ( ! defined( 'WP_MEM_BACKUP_SCHEMA_VERSION' ) ) {
 	define( 'WP_MEM_BACKUP_SCHEMA_VERSION', 1 );
 }
@@ -1270,13 +1273,15 @@ function wp_mem_backup_collect_users( array $user_ids ): array {
 		if ( ! ( $user instanceof WP_User ) ) {
 			continue;
 		}
-		// Never include user_pass, user_activation_key, session_tokens or application passwords.
-		$users[] = array(
-			'id'          => (int) $user->ID,
-			'login'       => (string) $user->user_login,
-			'email'       => (string) $user->user_email,
-			'displayName' => (string) $user->display_name,
-			'roles'       => array_values( array_map( 'strval', (array) $user->roles ) ),
+		$users[] = array_intersect_key(
+			array(
+				'id'          => (int) $user->ID,
+				'login'       => (string) $user->user_login,
+				'email'       => (string) $user->user_email,
+				'displayName' => (string) $user->display_name,
+				'roles'       => array_values( array_map( 'strval', (array) $user->roles ) ),
+			),
+			array_fill_keys( WP_MEM_BACKUP_USER_FIELDS, true )
 		);
 	}
 	return $users;
@@ -3451,8 +3456,6 @@ function wp_mem_backup_remap_string_references( string $content, array $maps ): 
 		$content = $html->get_updated_html();
 	}
 
-	// Single-pass token scanner: absolute URLs are handled as complete tokens so external
-	// URLs containing ?page_id=N or #/read/N are NEVER partially rewritten.
 	$pattern = '/(?P<abs>https?:\/\/[^\s"\'<>()]+)|(?P<rel>(?:(?<=["\'(\s\[])|^)(?:\/wp-admin\/admin\.php\?[^\s"\'<>()]*#\/(?:read|edit|database)\/\d+[^\s"\'<>()]*|\/?(?:index\.php)?\?(?:[^\s"\'<>()#]*&)?(?:page_id|p)=\d+[^\s"\'<>()]*|#\/(?:read|edit|database)\/\d+(?:\/[a-zA-Z0-9_-]+)?))/';
 	$content = (string) preg_replace_callback(
 		$pattern,

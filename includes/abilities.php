@@ -122,11 +122,6 @@ function wp_mem_mcp_register(
 	);
 }
 
-/**
- * Dispatch an internal request to a fixed plugin route. The caller supplies
- * validated values, never a URL, method, authentication header or route name.
- * Core runs the normal validation, permission callbacks and response filters.
- */
 function wp_mem_mcp_request( string $method, string $path, array $params = array(), array $files = array() ): array|WP_Error {
 	if ( ! preg_match( '~^(?:/[a-zA-Z0-9_-]+)+$~D', $path ) ) {
 		return new WP_Error( 'wp_mem_invalid_path', __( 'Invalid workspace resource.', 'wp-mem' ), array( 'status' => 400 ) );

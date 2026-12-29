@@ -530,7 +530,6 @@ function wp_mem_login_resolve_destination( array $context = array() ): array {
 			return $reject( 'outside_install_path' );
 		}
 
-		// Reject login loops (wp-login.php is never a valid post-login destination).
 		$trimmed_path = rtrim( strtolower( $path ), '/' );
 		if ( str_ends_with( $trimmed_path, '/wp-login.php' ) || 'wp-login.php' === ltrim( $trimmed_path, '/' ) ) {
 			return $reject( 'login_loop' );
@@ -840,7 +839,6 @@ function wp_mem_login_resolve_login_redirect( array $args ): string {
 		return $resolved['url'];
 	}
 
-	// Never echo an untrusted/off-site redirect_to back into the login form on GET.
 	if ( ! $authenticated ) {
 		return '';
 	}

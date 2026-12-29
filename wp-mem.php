@@ -20,11 +20,6 @@ if ( ! defined( 'WP_MEM_VERSION' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_version' ) ) {
-	/**
-	 * Return the active wp-mem plugin version.
-	 *
-	 * Centralizes the single fallback so callers never hardcode semver strings.
-	 */
 	function wp_mem_version(): string {
 		return defined( 'WP_MEM_VERSION' ) ? (string) WP_MEM_VERSION : '0.0.0-dev';
 	}

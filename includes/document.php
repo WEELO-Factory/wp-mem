@@ -7,7 +7,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 require_once __DIR__ . '/page-owner.php';
 require_once __DIR__ . '/shared.php';
 
-// Never expose arbitrary post types, revisions, or attachments as workspace documents.
 const WP_MEM_DOCUMENT_TYPES             = array( 'page', 'post', 'wp_mem_record' );
 const WP_MEM_DOCUMENT_CHILD_BATCH_SIZE  = 250;
 const WP_MEM_DOCUMENT_CHILD_MAX_BATCHES = 40;
@@ -897,7 +896,6 @@ function wp_mem_document_sanitize_html( string $html ): string {
 		$clean = $processor->get_updated_html();
 	}
 
-	// Ensure external links opening in a new tab always include rel="noopener noreferrer".
 	$clean = (string) preg_replace_callback(
 		'/<a\b([^>]*?)>/i',
 		function ( array $matches ): mixed {

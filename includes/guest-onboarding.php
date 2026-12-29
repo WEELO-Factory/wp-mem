@@ -322,7 +322,6 @@ function wp_mem_guest_evaluate_invite( array $context ): array {
 	$accepted_by   = (int) ( $invite['accepted_by'] ?? 0 );
 
 	if ( 'accepted' === $status ) {
-		// Unauthenticated visitors can never replay an already-accepted invitation.
 		if ( $current_uid <= 0 || $accepted_by <= 0 || $accepted_by !== $current_uid ) {
 			return array(
 				'allowed' => false,
@@ -967,7 +966,6 @@ function wp_mem_guest_handle_login_action(): void {
 		)
 	);
 
-	// Existing account holders must authenticate with their existing credentials.
 	if ( $decision['allowed'] && 'sign_in_existing' === $decision['action'] ) {
 		$redirect_back = wp_mem_sharing_build_token_url( $found['pageId'], 'wp_mem_invite', $raw_token );
 		$login_target  = add_query_arg( 'wp_mem_invite_notice', 'existing', wp_login_url( $redirect_back ) );

@@ -73,7 +73,6 @@ function wp_mem_sharing_level_satisfies( string $granted_level, string $requeste
 	$granted   = strtolower( trim( (string) $granted_level ) );
 	$requested = strtolower( trim( (string) $requested_level ) );
 
-	// Scoped grants never elevate to 'share'/'manage' (owner/core manager privilege only).
 	if ( in_array( $requested, array( 'share', 'manage', 'manage_sharing' ), true ) ) {
 		return false;
 	}
@@ -3346,7 +3345,6 @@ function wp_mem_sharing_format_grants( array $grants, int $page_id = 0, int $act
 	return $out;
 }
 
-/** Search and discussion must agree on core notes, legacy notes and restored private comments. */
 function wp_mem_sharing_comment_is_private( mixed $comment ): bool {
 	return in_array( (string) $comment->comment_type, array( 'note', 'reaction', 'wp_mem_note', 'wp_mem_editorial_note', 'editorial_note' ), true )
 		|| (bool) get_comment_meta( $comment->comment_ID, '_wp_mem_private', true );
@@ -3489,9 +3487,6 @@ function wp_mem_sharing_format_notes_for_editor( WP_Post $post, int $user_id ): 
 	return $formatted;
 }
 
-/**
- * REST permission helper: user must be signed in.
- */
 function wp_mem_sharing_perm_logged_in(): bool|WP_Error {
 	if ( ! is_user_logged_in() || ! current_user_can( 'read' ) ) {
 		return new WP_Error( 'wp_mem_unauthorized', __( 'Authentication required.', 'wp-mem' ), array( 'status' => 401 ) );

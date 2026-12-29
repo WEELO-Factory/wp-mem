@@ -652,7 +652,6 @@ export function importNotionZip(input) {
         });
     }
 
-    // Pass 2: Build hierarchy & unique slugs, shallowest depth first so parent folders always exist.
     const usedPageAndDbSlugs = new Set();
     const usedFolderSlugs = new Set();
     const usedAssetPaths = new Set();

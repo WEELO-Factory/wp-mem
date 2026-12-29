@@ -1079,7 +1079,6 @@ function wp_mem_two_factor_start_flow( int $user_id, string $action ): array|WP_
 
 	$status = wp_mem_two_factor_get_user_status( $user_id );
 
-	// Explicitly confirm agents can never directly disable protection.
 	if ( 'disable' === $action ) {
 		$agent_check = wp_mem_two_factor_authorize_disable(
 			array(
