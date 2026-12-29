@@ -173,8 +173,22 @@ function closesControlParen(contents, index) {
     if (contents[cursor] !== ')') return false;
     let depth = 0;
     for (; cursor >= 0; cursor -= 1) {
-        if (contents[cursor] === ')') depth += 1;
-        else if (contents[cursor] === '(') {
+        const char = contents[cursor];
+        if (char === "'" || char === '"' || char === '`') {
+            const quote = char;
+            cursor -= 1;
+            while (cursor >= 0) {
+                if (contents[cursor] === '\\') {
+                    cursor -= 1;
+                    continue;
+                }
+                if (contents[cursor] === quote) break;
+                cursor -= 1;
+            }
+            continue;
+        }
+        if (char === ')') depth += 1;
+        else if (char === '(') {
             depth -= 1;
             if (depth === 0) break;
         }
@@ -582,7 +596,10 @@ export function isAllowedComment(text, context = {}) {
     const file = context.file || '';
     if (/translators\s*:/i.test(body)) return true;
     if (file === 'wp-mem.php' && /Plugin Name\s*:/i.test(text)) return true;
-    if (/^(?:\/\*!|\/\*\*?|\/\/|<!--)\s*(?:@license\b|SPDX-License-Identifier\b|License:\s*GPL|Bundled license information)/i.test(text.trim())) {
+    if (
+        /(?:^|\n)\s*(?:\*\s*)?(?:@license\b|SPDX-License-Identifier\b|License:\s*GPL)/i.test(commentBody(text)) ||
+        /Bundled license information/i.test(text)
+    ) {
         return true;
     }
     if (/^\/\*!/.test(text) || /^\/\*\s*REPORT\s*\*\/$/.test(text.trim())) return true;
