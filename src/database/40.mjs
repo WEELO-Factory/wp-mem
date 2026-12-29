@@ -67,9 +67,6 @@ export function canEditDatabase(database, viewerId) {
     return !Array.isArray(database.allowedViewerIds);
 }
 
-/**
- * Checks whether a viewer is permitted to access an individual record.
- */
 export function canViewRecord(record, viewerId) {
     if (!isPlainObject(record)) {
         return false;
@@ -85,9 +82,6 @@ export function canViewRecord(record, viewerId) {
     return true;
 }
 
-/**
- * Adds a new record with structured fields and editable page blocks to a database.
- */
 export function createDatabaseRecord({ database, record, viewerId } = /** @type {any} */ ({})) {
     if (!isPlainObject(database)) {
         throw new TypeError('database must be an object.');

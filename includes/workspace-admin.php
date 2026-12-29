@@ -719,10 +719,6 @@ function wp_mem_admin_validate_member_removal( array $context ): array {
 	return array( 'ok' => true );
 }
 
-/* ============================================================================
- * WordPress runtime capability helpers
- * ========================================================================== */
-
 function wp_mem_admin_user_has_cap( string $cap, int $user_id = 0, ...$args ): bool {
 	if ( $user_id > 0 ) {
 		return function_exists( 'user_can' ) && user_can( $user_id, $cap, ...$args );
@@ -794,10 +790,6 @@ function wp_mem_admin_extend_config( array $config ): array {
 	);
 	return $config;
 }
-
-/* ============================================================================
- * WordPress core data helpers
- * ========================================================================== */
 
 /**
  * Load wp-admin/includes/user.php when REST requests call core user helpers.
@@ -911,9 +903,6 @@ function wp_mem_admin_get_settings_payload(): array {
 	);
 }
 
-/**
- * Count administrators (manage_options) on the current site.
- */
 function wp_mem_admin_count_administrators( int $site_id ): int {
 	$query = new WP_User_Query(
 		array(
@@ -979,10 +968,6 @@ function wp_mem_admin_format_wp_user( WP_User $user, array $role_labels, int $ac
 		)
 	);
 }
-
-/* ============================================================================
- * REST API registration and callbacks
- * ========================================================================== */
 
 function wp_mem_admin_rest_error( string $code, string $message, int $status ): WP_Error {
 	return new WP_Error( $code, $message, array( 'status' => $status ) );

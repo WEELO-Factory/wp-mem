@@ -1,10 +1,4 @@
 <?php
-/**
- * WordPress Abilities API registrations for reviewing signed-in devices and
- * ending individual or other sessions (#350 / Notion 269).
- *
- * @package wp-mem
- */
 
 defined( 'ABSPATH' ) || exit;
 

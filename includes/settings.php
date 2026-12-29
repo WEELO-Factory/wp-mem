@@ -1,9 +1,4 @@
 <?php
-/**
- * Site dashboard preference under Settings → wp-mem.
- *
- * @package wp-mem
- */
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;

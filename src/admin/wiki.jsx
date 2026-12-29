@@ -128,7 +128,6 @@ export function Wiki() {
     const tabRefs = useRef(/** @type {Record<string, HTMLElement | null>} */ ({}));
     const pendingFocusRef = useRef(null);
 
-    // Re-hydrate view state when navigating back to Wiki or switching to a specific wiki route.
     useEffect(() => {
         setWikiState(initialStateFromRoute(route));
         setLocalRefresh((n) => n + 1);

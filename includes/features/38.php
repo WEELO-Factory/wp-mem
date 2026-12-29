@@ -22,9 +22,6 @@ if ( ! function_exists( 'wp_mem_lock_acquire' ) ) {
 }
 
 if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
-	/**
-	 * Shared wiki index, per-handbook custom sections, and review workflow runtime.
-	 */
 	final class WP_Mem_Feature_38_Wiki {
 		const OPTION_ROOT_PAGE_ID = 'wp_mem_wiki_root_page_id';
 
@@ -64,9 +61,6 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			'decisions' => 'decision',
 		);
 
-		/**
-		 * Register all WordPress hooks for the wiki feature.
-		 */
 		public static function init() {
 			add_action( 'init', array( __CLASS__, 'register_meta' ) );
 			add_action( 'init', array( __CLASS__, 'register_shortcode' ) );
@@ -2261,7 +2255,6 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				);
 			}
 
-			// Sort matching readable items deterministically before pagination.
 			$sorted_entries = $filtered_entries;
 			if ( '' !== $sort_by ) {
 				usort(
@@ -2553,7 +2546,6 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 
 				update_post_meta( $home_id, self::META_SECTIONS, $stored_list );
 			} else {
-				// Remove section.
 				$raw_key = self::sanitize_section_key( $args['section_key'] ?? ( $args['sectionKey'] ?? '' ) );
 				$mapped  = self::canonical_section_key( $raw_key );
 
@@ -2873,9 +2865,6 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			return self::format_page_entry( $post, array( self::safe_page_title( $post ) ), $resolved_user_id, $owning_home_id );
 		}
 
-		/**
-		 * Register REST API endpoints for the wiki index, sections, review actions, and wiki root selection.
-		 */
 		public static function register_rest_routes() {
 			register_rest_route(
 				self::REST_NAMESPACE,
@@ -3439,9 +3428,6 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			return $parent;
 		}
 
-		/**
-		 * Register the Wiki Review meta box on the Page editor screen.
-		 */
 		public static function register_meta_box() {
 			add_meta_box(
 				'wp-mem-wiki-review',
@@ -3947,9 +3933,6 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			);
 		}
 
-		/**
-		 * Handle non-JS admin-post submission to update a page's review status.
-		 */
 		public static function handle_admin_post_review() {
 			check_admin_referer( 'wp_mem_wiki_set_review' );
 
@@ -3980,9 +3963,6 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			exit;
 		}
 
-		/**
-		 * Handle non-JS admin-post submission to update a page's wiki section independently of review status.
-		 */
 		public static function handle_admin_post_section() {
 			check_admin_referer( 'wp_mem_wiki_set_section' );
 
@@ -4009,9 +3989,6 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			exit;
 		}
 
-		/**
-		 * Handle non-JS admin-post submission to add, rename, or remove wiki sections.
-		 */
 		public static function handle_admin_post_manage_sections() {
 			check_admin_referer( 'wp_mem_wiki_manage_sections' );
 
@@ -4046,9 +4023,6 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			exit;
 		}
 
-		/**
-		 * Handle non-JS admin-post submission to change the configured wiki root page.
-		 */
 		public static function handle_admin_post_root() {
 			check_admin_referer( 'wp_mem_wiki_set_root' );
 
@@ -4074,9 +4048,6 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			exit;
 		}
 
-		/**
-		 * Handle non-JS admin-post submission to enable or undo wiki home mode on a page.
-		 */
 		public static function handle_admin_post_home() {
 			check_admin_referer( 'wp_mem_wiki_set_home' );
 
@@ -4104,9 +4075,6 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			exit;
 		}
 
-		/**
-		 * Render the Team Wiki admin screen.
-		 */
 		public static function render_admin_page() {
 			$requested_root = isset( $_GET['root_page_id'] ) ? absint( wp_unslash( $_GET['root_page_id'] ) ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only view selector.
 			$index          = self::build_index( $requested_root );

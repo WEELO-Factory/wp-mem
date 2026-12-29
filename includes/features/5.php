@@ -113,9 +113,6 @@ function wp_mem_feature_5_asset_version( $relative_path ) {
 	return wp_mem_version();
 }
 
-/**
- * Register shared assets and the checklist and callout blocks.
- */
 function wp_mem_feature_5_register_blocks() {
 	if ( ! defined( 'WP_MEM_DIR' ) || ! defined( 'WP_MEM_URL' ) ) {
 		return;
@@ -579,9 +576,6 @@ function wp_mem_feature_5_rest_toggle_checklist( WP_REST_Request $request ) {
 	);
 }
 
-/**
- * Register the REST endpoint for persisting front-end checklist toggles.
- */
 function wp_mem_feature_5_register_rest_routes() {
 	register_rest_route(
 		'wp-mem/v1',

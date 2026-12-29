@@ -1,9 +1,4 @@
 <?php
-/**
- * Bind page verification to a saved WordPress revision (#38, #495).
- *
- * @package wp-mem
- */
 
 defined( 'ABSPATH' ) || exit;
 

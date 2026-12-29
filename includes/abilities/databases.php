@@ -1,11 +1,4 @@
 <?php
-/**
- * WordPress Abilities API operations for workspace databases, typed schemas,
- * database records, relations, reciprocal links and entry templates
- * (roadmap #4, #40–42, #54–57).
- *
- * @package wp-mem
- */
 
 defined( 'ABSPATH' ) || exit;
 

@@ -120,10 +120,6 @@ function normalizeAddedBlock(addition, assignedId) {
     }
 }
 
-/**
- * Append structured blocks to an existing document, assigning sequential IDs
- * and consistent default properties per block type.
- */
 export function buildBlockDocument({ existingBlocks = [], nextBlockNumber, additions = [] } = /** @type {any} */ ({})) {
     const documentBlocks = structuredClone(existingBlocks);
     let blockCounter = Number.isInteger(nextBlockNumber)
@@ -141,10 +137,6 @@ export function buildBlockDocument({ existingBlocks = [], nextBlockNumber, addit
     return documentBlocks;
 }
 
-/**
- * Toggle a single checklist item's checked state without modifying neighboring
- * items, item text, or adjacent blocks.
- */
 export function toggleChecklistItem({ blocks = [], blockId, itemId } = /** @type {any} */ ({})) {
     return structuredClone(blocks).map((block) => {
         if (block.id !== blockId || block.type !== 'checklist' || !Array.isArray(block.items)) {
@@ -524,10 +516,6 @@ function toStructuredBlock(rawBlock, editable) {
     };
 }
 
-/**
- * Reopen serialized WordPress block markup containing structured blocks
- * (checklists, callouts, and core blocks) for both editing and reading views.
- */
 export function reopenStructuredDocument({ savedMarkup = '' } = /** @type {any} */ ({})) {
     const parsed = parseSerializedBlocks(String(savedMarkup ?? ''));
     return {

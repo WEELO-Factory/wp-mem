@@ -1,5 +1,4 @@
 <?php
-/** Shared layout windows and indexed candidate selection for database views. */
 defined( 'ABSPATH' ) || exit;
 
 /**

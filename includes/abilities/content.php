@@ -2280,10 +2280,6 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 	return $data;
 }
 
-// ============================================================================
-// Ability registrations (#15, #16, #18, #19)
-// ============================================================================
-
 ( static function (): void {
 	$attachment_schema = wp_mem_mcp_object(
 		array(
@@ -2381,9 +2377,6 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 		'authorId'   => array( 'type' => 'integer', 'minimum' => 0 ),
 	);
 
-	// ------------------------------------------------------------------------
-	// upload-media (#15, #16)
-	// ------------------------------------------------------------------------
 	$warning = wp_mem_media_upload_warning();
 	wp_mem_mcp_register(
 		'upload-media',
@@ -2437,9 +2430,6 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 		$attachment_schema['properties']
 	);
 
-	// ------------------------------------------------------------------------
-	// attach-file (#15)
-	// ------------------------------------------------------------------------
 	wp_mem_mcp_register(
 		'attach-file',
 		array( 15 ),
@@ -2552,9 +2542,6 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 		)
 	);
 
-	// ------------------------------------------------------------------------
-	// insert-media (#16)
-	// ------------------------------------------------------------------------
 	$resolved_media_item_schema = wp_mem_mcp_object(
 		array(
 			'id'       => wp_mem_mcp_id( 'Attachment ID.' ),
@@ -2663,7 +2650,6 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 				);
 			}
 
-			// Enforce MIME compatibility before modifying the page.
 			if ( 'image' === $kind ) {
 				if ( 'image' !== $payloads[0]['mediaKind'] ) {
 					return new WP_Error(
@@ -2802,9 +2788,6 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 		)
 	);
 
-	// ------------------------------------------------------------------------
-	// list-page-media (#15, #16)
-	// ------------------------------------------------------------------------
 	$gallery_child_schema = wp_mem_mcp_object(
 		array(
 			'attachmentId' => array( 'type' => 'integer', 'minimum' => 0 ),
@@ -2892,9 +2875,7 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 		)
 	);
 
-	// ------------------------------------------------------------------------
 	// 4b. get-media (#15, #16)
-	// ------------------------------------------------------------------------
 	wp_mem_mcp_register(
 		'get-media',
 		array( 15, 16 ),
@@ -3024,9 +3005,6 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 		)
 	);
 
-	// ------------------------------------------------------------------------
-	// get-contrast (#18)
-	// ------------------------------------------------------------------------
 	wp_mem_mcp_register(
 		'get-contrast',
 		array( 18 ),
@@ -3042,9 +3020,6 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 		$contrast_output
 	);
 
-	// ------------------------------------------------------------------------
-	// set-contrast (#18)
-	// ------------------------------------------------------------------------
 	wp_mem_mcp_register(
 		'set-contrast',
 		array( 18 ),
@@ -3081,9 +3056,6 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 		$contrast_output
 	);
 
-	// ------------------------------------------------------------------------
-	// list-page-templates (#19)
-	// ------------------------------------------------------------------------
 	wp_mem_mcp_register(
 		'list-page-templates',
 		array( 19 ),
@@ -3149,9 +3121,6 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 		)
 	);
 
-	// ------------------------------------------------------------------------
-	// get-page-template (#19)
-	// ------------------------------------------------------------------------
 	wp_mem_mcp_register(
 		'get-page-template',
 		array( 19 ),
@@ -3178,9 +3147,6 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 		$template_detail_output
 	);
 
-	// ------------------------------------------------------------------------
-	// create-page-template (#19)
-	// ------------------------------------------------------------------------
 	wp_mem_mcp_register(
 		'create-page-template',
 		array( 19 ),
@@ -3307,9 +3273,6 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 		$template_detail_output
 	);
 
-	// ------------------------------------------------------------------------
-	// update-page-template (#19)
-	// ------------------------------------------------------------------------
 	wp_mem_mcp_register(
 		'update-page-template',
 		array( 19 ),
@@ -3390,7 +3353,6 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 				);
 			}
 
-			// Guarantee the pattern remains unsynced.
 			update_post_meta( (int) $pattern->ID, 'wp_pattern_sync_status', 'unsynced' );
 
 			$updated = get_post( (int) $pattern->ID );
@@ -3408,9 +3370,6 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 		$template_detail_output
 	);
 
-	// ------------------------------------------------------------------------
-	// apply-page-template (#19)
-	// ------------------------------------------------------------------------
 	wp_mem_mcp_register(
 		'apply-page-template',
 		array( 19 ),

@@ -560,7 +560,6 @@ function wp_mem_guests_build_inventory( array $pages, array $options = array() )
 		}
 	}
 
-	// Apply state filter for items & guest aggregation.
 	$filtered = array();
 	foreach ( $scoped as $entry ) {
 		if ( 'open' === $state_f && 'ended' === $entry['state'] ) {
@@ -714,14 +713,12 @@ function wp_mem_guests_build_inventory( array $pages, array $options = array() )
 		}
 	);
 
-	// Distinct guests across all scoped records for the counts badge.
 	$all_guest_keys = array();
 	foreach ( $scoped as $entry ) {
 		$all_guest_keys[ $entry['guestKey'] ] = true;
 	}
 	$counts['guests'] = count( $all_guest_keys );
 
-	// Paginate filtered items.
 	$total_items = count( $filtered );
 	$total_pages = $total_items > 0 ? (int) ceil( $total_items / $per_page ) : 1;
 	$offset      = ( $page_num - 1 ) * $per_page;
@@ -976,7 +973,6 @@ function wp_mem_guests_revoke_single( array $page, $record_kind, $record_id, $no
 		);
 	}
 
-	// Revoking an invitation record.
 	$found_index = -1;
 	foreach ( $invites as $idx => $invite ) {
 		if ( is_array( $invite ) && (string) ( $invite['id'] ?? '' ) === $record_id ) {
@@ -1507,9 +1503,7 @@ function wp_mem_guests_revoke_all( array $pages, array $target, callable $persis
 	);
 }
 
-// =========================================================================
 // WordPress runtime integration (hooks, queries, persistence, REST routes)
-// =========================================================================
 
 /** Guest administration is an owner action, separate from delegated resharing. */
 function wp_mem_guests_can_manage_page( int $page_id, int $user_id ): bool {

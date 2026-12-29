@@ -6,9 +6,6 @@ function isPlainObject(value) {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/**
- * Resolves multiple linked views against a single source database without duplicating records.
- */
 export function resolveLinkedDatabaseViews({ database, views, viewerId } = /** @type {any} */ ({})) {
     if (!isPlainObject(database)) {
         throw new TypeError('database must be an object.');
