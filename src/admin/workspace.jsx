@@ -52,7 +52,7 @@ import {
     titleOf,
     treeAccessDenied,
 } from './tree.mjs';
-import { COMPACT_BREAKPOINT, drawerState, preferenceKey } from './responsive.mjs';
+import { COMPACT_BREAKPOINT, compactActionLabel, drawerState, preferenceKey, shouldCloseCompactOptions } from './responsive.mjs';
 import { Workspace, useWorkspace, useResource, Loading, post } from './ui.jsx';
 import { Commands, Inbox, CoreCommands } from './commands.jsx';
 import { Document } from './document.jsx';
@@ -177,7 +177,7 @@ function AccountMenu({ dismiss, canAdmin }) {
             label="Account menu"
             icon={commentAuthorAvatar}
             toggleProps={{ id: 'wp-mem-account-control' }}
-            popoverProps={{ placement: 'top-start', offset: 4, inline: !!dismiss }}
+            popoverProps={{ placement: 'top-start', offset: 4, flip: true, resize: false, shift: true, inline: !!dismiss }}
         >
             {({ onClose }) => {
                 const action = (id, label, icon, navigate = false) => (
@@ -250,7 +250,7 @@ function AppearanceMenu({ dismiss }) {
                 accessibleWhenDisabled: true,
             }}
             menuProps={{ 'aria-label': 'Appearance' }}
-            popoverProps={{ placement: 'top', shift: true, offset: 4, inline: !!dismiss }}
+            popoverProps={{ placement: 'top', flip: true, resize: false, shift: true, offset: 4, inline: !!dismiss }}
         >
             {({ onClose }) => (
                 <MenuGroup label="Appearance">
@@ -280,7 +280,7 @@ function PersonalInfo({ note, inline }) {
         <Dropdown
             className="wm-personal-info"
             focusOnMount
-            popoverProps={{ placement: 'top-start', shift: true, offset: 4, inline, constrainTabbing: false }}
+            popoverProps={{ placement: 'top-start', flip: true, resize: false, shift: true, offset: 4, inline, constrainTabbing: false }}
             renderToggle={({ isOpen, onToggle }) => (
                 <Button
                     icon={info}
@@ -564,7 +564,7 @@ function Navigation({ dismiss } = {}) {
                                     <DropdownMenu
                                         icon={moreVertical}
                                         label={'Views for ' + titleOf(db)}
-                                        popoverProps={{ inline: !!dismiss }}
+                                        popoverProps={{ flip: true, resize: false, shift: true, inline: !!dismiss }}
                                         controls={db.views.map((view) => ({
                                             title: view.name,
                                             onClick: () => app.go('database', db.id, view.id),
@@ -682,24 +682,43 @@ function Home() {
 }
 
 function Toolbar() {
-    const { app, header, compact, toggle, route, drawer, tree, setPin, treeBusy } = useWorkspace();
+    const { app, header, compact, toggle, route, drawer, tree, setPin, treeBusy, dialog } = useWorkspace();
     const { title, ancestors, actions, page, database } = header;
+    const closeOptionsRef = useRef(null);
     const pinsReady = Array.isArray(tree.data?.pins);
     const isPinned = Boolean(page?.id && pinsReady && tree.data.pins.includes(page.id));
-    const controls = (
+    const pinLabel = isPinned ? 'Unpin from favorites' : 'Pin to favorites';
+    const pinText = compactActionLabel(compact, pinLabel);
+
+    useEffect(() => {
+        if (dialog) closeOptionsRef.current?.();
+    }, [dialog]);
+
+    useEffect(() => {
+        closeOptionsRef.current?.();
+    }, [route.generation]);
+
+    useEffect(() => {
+        if (!compact) closeOptionsRef.current = null;
+    }, [compact]);
+
+    const renderControls = (onAction) => (
         <>
             {page?.id && pinsReady && (
                 <Button
                     icon={isPinned ? starFilled : starEmpty}
                     isPressed={isPinned}
                     disabled={treeBusy}
-                    label={isPinned ? 'Unpin from favorites' : 'Pin to favorites'}
+                    label={pinLabel}
+                    showTooltip={compact ? false : undefined}
                     onClick={() => setPin(page.id, !isPinned)}
-                />
+                >
+                    {pinText}
+                </Button>
             )}
             {actions}
             {(page || database) && <SharingActions />}
-            {(page || database) && <TransferActions />}
+            {(page || database) && <TransferActions onAction={onAction} />}
         </>
     );
     return (
@@ -711,7 +730,13 @@ function Toolbar() {
                 aria-expanded={compact ? drawer.open : !drawer.collapsed}
                 onClick={() => toggle('toggle')}
             />
-            <Flex id="wm-breadcrumbs" justify="flex-start" wrap>
+            <Flex
+                id="wm-breadcrumbs"
+                className={compact ? 'wm-breadcrumbs--compact' : undefined}
+                justify="flex-start"
+                wrap={!compact}
+                gap={compact ? 1 : undefined}
+            >
                 {ancestors?.map((a) => (
                     <Button variant="link" key={a.id} title={titleOf(a)} onClick={() => app.go('read', a.id)}>
                         {titleOf(a)}
@@ -721,6 +746,11 @@ function Toolbar() {
             </Flex>
             {compact && !actions && !page && !database ? null : compact ? (
                 <Dropdown
+                    contentClassName="wm-page-options-popover"
+                    popoverProps={{ placement: 'bottom-end', shift: true }}
+                    onClose={() => {
+                        closeOptionsRef.current = null;
+                    }}
                     renderToggle={({ isOpen, onToggle }) => (
                         <Button
                             id="wm-page-options"
@@ -730,26 +760,30 @@ function Toolbar() {
                             aria-expanded={isOpen}
                         />
                     )}
-                    renderContent={({ onClose }) => (
-                        <Flex
-                            direction="column"
-                            expanded={false}
-                            justify="flex-start"
-                            align="stretch"
-                            id="wm-page-actions"
-                            onClick={(event) => {
-                                const button = event.target.closest('button');
-                                if (button && !button.hasAttribute('aria-haspopup')) onClose();
-                            }}
-                        >
-                            {controls}
-                        </Flex>
-                    )}
+                    renderContent={({ onClose }) => {
+                        closeOptionsRef.current = onClose;
+                        return (
+                            <Flex
+                                direction="column"
+                                expanded={false}
+                                justify="flex-start"
+                                align="stretch"
+                                gap={1}
+                                id="wm-page-actions"
+                                className="wm-page-actions--compact"
+                                onClick={(event) => {
+                                    if (shouldCloseCompactOptions(event.target)) onClose();
+                                }}
+                            >
+                                {renderControls(onClose)}
+                            </Flex>
+                        );
+                    }}
                 />
             ) : (
                 <FlexItem>
                     <Flex id="wm-page-actions" wrap justify="flex-end">
-                        {controls}
+                        {renderControls()}
                     </Flex>
                 </FlexItem>
             )}

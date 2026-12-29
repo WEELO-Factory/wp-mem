@@ -4,6 +4,61 @@ import { runWikiInventoryScenario } from './wiki-inventory-497.mjs';
 import { runWikiHomesScenario } from './wiki-homes-492.mjs';
 import { checkClassicIndexSections, checkPrivateSectionSave, checkSectionMoves } from './wiki-sections-498.mjs';
 
+function coreAdminIcons(server, slugs) {
+    const php = [
+        "$_SERVER['HTTP_HOST'] = '127.0.0.1';",
+        "$_SERVER['SERVER_PORT'] = 80;",
+        "$_SERVER['REQUEST_URI'] = '/';",
+        "require 'wordpress/wp-load.php';",
+        '$slugs = json_decode( $argv[1], true );',
+        '$icons = array();',
+        'foreach ( $slugs as $slug ) {',
+        "  $name = WP_Icons_Registry::get_instance()->get_admin_icon_name_for_dashicon( 'dashicons-' . $slug );",
+        '  $icons[ $slug ] = wp_get_icon( $name );',
+        '}',
+        'echo json_encode( $icons );',
+    ].join('\n');
+    return JSON.parse(
+        execFileSync('php', ['-r', php, JSON.stringify(slugs)], {
+            cwd: process.env.WP_MEM_E2E_ROOT,
+            env: { ...process.env, WP_MEM_E2E_STATE: server.state },
+            encoding: 'utf8',
+        })
+    );
+}
+
+async function renderedAdminIconTrees(page, core) {
+    return page.evaluate((icons) => {
+        const canonical = (node) => {
+            if (node.nodeType === Node.TEXT_NODE) return node.textContent.trim() || null;
+            if (node.nodeType !== Node.ELEMENT_NODE) return null;
+            return {
+                tag: node.localName,
+                attrs: [...node.attributes]
+                    .map((attr) => [attr.name.toLowerCase() === 'viewbox' ? 'viewbox' : attr.name, attr.value])
+                    .sort(([a], [b]) => a.localeCompare(b)),
+                children: [...node.childNodes].map(canonical).filter(Boolean),
+            };
+        };
+        return Object.fromEntries(
+            Object.entries(icons).map(([slug, html]) => {
+                const doc = new DOMParser().parseFromString(
+                    '<svg xmlns="http://www.w3.org/2000/svg">' + html + '</svg>',
+                    'text/html'
+                );
+                const actual = document.getElementById('wp-mem-icon-' + slug);
+                return [
+                    slug,
+                    {
+                        actual: actual ? [...actual.childNodes].map(canonical).filter(Boolean) : null,
+                        expected: [...doc.querySelector('svg').childNodes].map(canonical).filter(Boolean),
+                    },
+                ];
+            })
+        );
+    }, core);
+}
+
 function sidebarPanel(page, title) {
     return page
         .locator('#wm-sidebar .components-panel__body')
@@ -751,7 +806,7 @@ test('#30 moves Personal pages to Shared on live share links, honors independent
 });
 
 
-test('#31 pinned pages and posts keep their wp-admin icons in every sidebar list and on Home', async ({ page, site }) => {
+test('#31 pinned pages and posts keep their wp-admin icons in every sidebar list and on Home', async ({ page, site, server }) => {
     const pageId = await site.createPage('Planning guide');
     await site.createPage('Milestones', '', { parent: pageId });
     const { id: postId } = await site.post('/wp/v2/posts', { title: 'Release notes', status: 'draft' });
@@ -788,20 +843,18 @@ test('#31 pinned pages and posts keep their wp-admin icons in every sidebar list
     }
 
     // Compare the actual artwork. WordPress 7.2 maps legacy names to SVGs when rendering wp-admin.
-    const paths = (selector) => page.locator(selector + ' svg path').evaluateAll(
-        (nodes) => nodes.map((node) => node.getAttribute('d'))
+    const slugs = await page.locator('#wp-mem-admin-icons g[id^="wp-mem-icon-"]').evaluateAll((nodes) =>
+        nodes.map((node) => node.id.slice('wp-mem-icon-'.length))
     );
-    const menus = { pages: 'admin-page', posts: 'admin-post', users: 'admin-users', settings: 'admin-settings' };
-    const icons = {};
-    for (const [menu, slug] of Object.entries(menus)) {
-        icons[menu] = await paths('#wp-mem-icon-' + slug);
-        expect(icons[menu].length).toBeGreaterThan(0);
-    }
-    await nav.locator('[data-wm-switch="native"]').click();
-    await expect(page.locator('#adminmenu')).toBeVisible();
-    for (const menu of Object.keys(menus)) {
-        expect(await paths('#menu-' + menu + ' .wp-menu-image')).toEqual(icons[menu]);
-    }
+    expect(slugs.length).toBeGreaterThan(0);
+    const core = coreAdminIcons(server, slugs);
+    const compare = async () => {
+        const result = await renderedAdminIconTrees(page, core);
+        for (const [slug, pair] of Object.entries(result)) expect.soft(pair.actual, slug).toEqual(pair.expected);
+    };
+    await compare();
+    await chooseDarkWithKeyboard(page);
+    await compare();
 });
 
 test('#31 pins and unpins favorites in order, opens from Favorites, and isolates pins per user', async ({
