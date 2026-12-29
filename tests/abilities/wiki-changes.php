@@ -1,5 +1,4 @@
 <?php
-/** #38 (#495) Editing a verified page through core, Abilities REST and MCP. */
 
 defined( 'ABSPATH' ) || exit;
 

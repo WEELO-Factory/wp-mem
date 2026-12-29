@@ -56,7 +56,6 @@ test('#32 Home Pages and Recently visited identify empty drafts without dropping
     assert.deepEqual(pageRowParts(emptyUnshared), { title, suffix: '' }, 'Sidebar Personal/Shared stays title-only; Sidebar Recent keeps only sharing status for narrow width.');
     assert.deepEqual(pageRowParts(emptyUnshared, { recent: true }), { title, suffix: ' · Not shared' });
 
-    // Home Pages shows Empty draft only on empty drafts.
     assert.deepEqual(pageRowParts(emptyUnshared, { emptyDraft: true }), { title, suffix: ' · Empty draft' });
     assert.deepEqual(pageRowParts(emptyShared, { emptyDraft: true }), { title, suffix: ' · Empty draft' });
     assert.deepEqual(pageRowParts(populatedDraft, { emptyDraft: true }), { title, suffix: '' });
@@ -294,7 +293,6 @@ test('#29 collapsing an auto-expanded parent hides its active child without savi
     });
     assert.deepEqual(collapsedRows, [{ id: 1, depth: 0, active: false, expanded: false }]);
 
-    // Re-expanding removes override and saves [1].
     const afterExpand = toggleBranchState({
         expanded: afterCollapse.expanded,
         collapsed: afterCollapse.collapsed,
@@ -404,7 +402,6 @@ test('#30 effective sharing counts active links, drops expired/revoked links and
     assert.equal(hasEffectiveSharing({ grants: [], links: [activeLink], ownerId: 1, pageId: 42, now }), true, 'Active unredeemed link moves page to Shared immediately.');
     assert.equal(classifySidebarSection({ page: draft, viewerId: 1, grants: [], links: [activeLink], now }), 'shared');
 
-    // Expired or revoked link alone keeps page Personal.
     assert.equal(classifySidebarSection({ page: draft, viewerId: 1, grants: [], links: [expiredLink], now }), 'personal');
     assert.equal(classifySidebarSection({ page: draft, viewerId: 1, grants: [], links: [revokedLink], now }), 'personal');
 
@@ -518,7 +515,6 @@ test('#31 favoriteRows tracks active selection and setPinState handles idempoten
 
     const unpinnedOnce = setPinState(pinnedOnce, 10, false, visible);
     assert.deepEqual(unpinnedOnce, [11]);
-    // Idempotent second unpin keeps remaining order untouched.
     assert.deepEqual(setPinState(unpinnedOnce, 10, false, visible), [11]);
 });
 
@@ -666,7 +662,6 @@ test('#32 frozen-time A, B, A visits preserve A, B order across PHP tree helper 
         afterReload: [10, 11],
     });
 
-    // Admin JS helpers with frozen timestamps and higher ID on B.
     let jsRecents = [];
     jsRecents = recordRecentVisit(jsRecents, { id: 10, title: 'Page A', visitedAt: frozenUnix }, 15);
     jsRecents = recordRecentVisit(jsRecents, { id: 11, title: 'Page B', visitedAt: frozenUnix }, 15);
@@ -680,7 +675,6 @@ test('#32 frozen-time A, B, A visits preserve A, B order across PHP tree helper 
         [10, 11]
     );
 
-    // Roadmap #32 module with identical ISO timestamps.
     let history = {};
     history = recordPageVisit({ viewerId: 'alice', pageId: 'a', visitedAt: frozenIso, historyByUser: history });
     history = recordPageVisit({ viewerId: 'alice', pageId: 'b', visitedAt: frozenIso, historyByUser: history });
@@ -1038,7 +1032,6 @@ test('#29 #38 visibleWikiShortcuts and wikiCommandItems omit empty wikis, suppor
         'Multiple explicit homes open their actual pages and deduplicate against Favorites pins.'
     );
 
-    // Pinning Engineering Handbook removes the duplicate top-level shortcut while keeping Design Handbook.
     assert.deepEqual(
         visibleWikiShortcuts({ wikiHomes: twoHomes, pins: [10], current: 10 }).map((item) => item.id),
         [20]

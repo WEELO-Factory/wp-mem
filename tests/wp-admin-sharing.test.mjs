@@ -143,19 +143,15 @@ test('#35 canOpenDiscussionTarget rechecks permissions and fails closed on datab
     assert.equal(canOpenDiscussionTarget({ read: false, comment: true, edit: true }, commentTarget), false);
     assert.equal(canOpenDiscussionTarget({ read: false, edit: true }, noteTarget), false);
 
-    // Databases never open Discuss.
     assert.equal(canOpenDiscussionTarget({ read: true, comment: true, edit: true }, commentTarget, true), false);
 
-    // Readable comment targets open for view-only readers, commenters, and editors.
     assert.equal(canOpenDiscussionTarget({ read: true, comment: false, edit: false }, commentTarget), true);
     assert.equal(canOpenDiscussionTarget({ read: true, comment: true, edit: false }, commentTarget), true);
     assert.equal(canOpenDiscussionTarget({ read: true, comment: true, edit: true }, commentTarget), true);
 
-    // Private notes require edit permission; non-editors are denied.
     assert.equal(canOpenDiscussionTarget({ read: true, comment: true, edit: false }, noteTarget), false);
     assert.equal(canOpenDiscussionTarget({ read: true, comment: false, edit: true }, noteTarget), true);
 
-    // Unknown or missing targets are ignored.
     assert.equal(canOpenDiscussionTarget({ read: true, edit: true }, null), false);
     assert.equal(canOpenDiscussionTarget({ read: true, edit: true }, { scope: 'unknown', threadId: '1' }), false);
 });
@@ -181,7 +177,6 @@ test('#35 resolveDiscussionTarget locates comments, nested replies, resolved not
         ],
     };
 
-    // Exact top-level comment match (plain ID and comment- prefix).
     assert.deepEqual(resolveDiscussionTarget(data, { scope: 'comment', threadId: '22' }), {
         allowed: true,
         tab: 'comments',
@@ -199,7 +194,6 @@ test('#35 resolveDiscussionTarget locates comments, nested replies, resolved not
         missing: false,
     });
 
-    // Nested reply and deeply nested reply match exact reply node.
     assert.deepEqual(resolveDiscussionTarget(data, { scope: 'comment', threadId: '15' }), {
         allowed: true,
         tab: 'comments',
@@ -217,7 +211,6 @@ test('#35 resolveDiscussionTarget locates comments, nested replies, resolved not
         missing: false,
     });
 
-    // Deleted / missing comment flags missing safely without throwing.
     assert.deepEqual(resolveDiscussionTarget(data, { scope: 'comment', threadId: '999' }), {
         allowed: true,
         tab: 'comments',
@@ -227,7 +220,6 @@ test('#35 resolveDiscussionTarget locates comments, nested replies, resolved not
         missing: true,
     });
 
-    // Editor note target finds resolved notes and note replies.
     assert.deepEqual(resolveDiscussionTarget(data, { scope: 'note', threadId: 'note_done' }), {
         allowed: true,
         tab: 'notes',
@@ -292,7 +284,6 @@ test('#35 focusDiscussionItem scopes lookup to Discuss container, scrolls into v
         ['focus', 'comment:15', { preventScroll: true }],
     ]);
 
-    // Missing target or missing container safely returns false without throwing.
     assert.equal(focusDiscussionItem(container, 'comment:999'), false);
     assert.equal(focusDiscussionItem(null, 'comment:15'), false);
     assert.equal(focusDiscussionItem(container, ''), false);
@@ -321,7 +312,6 @@ test('#67 read route carries ephemeral route.discussion while preserving databas
     assert.equal(boot.normalizeDiscussionTarget({ scope: 'note', threadId: '../bad' }), null);
     assert.equal(boot.normalizeDiscussionTarget(null), null);
 
-    // Lightweight window/document stub for createWorkspace router checks.
     const listeners = new Map();
     const location = {
         origin: 'https://demo.invalid',
@@ -367,7 +357,6 @@ test('#67 read route carries ephemeral route.discussion while preserving databas
     assert.deepEqual(seen.at(-1), { view: 'read', id: 14 }, 'Browser history popstate/reload drops ephemeral route.discussion.');
     assert.equal('discussion' in seen.at(-1), false);
 
-    // Private note target on read route works, while invalid target is ignored.
     await app.go('read', 14, { scope: 'note', threadId: 'note_xyz789' });
     assert.deepEqual(seen.at(-1), {
         view: 'read',
@@ -377,7 +366,6 @@ test('#67 read route carries ephemeral route.discussion while preserving databas
     await app.go('read', 14, { scope: 'invalid', threadId: '1' });
     assert.deepEqual(seen.at(-1), { view: 'read', id: 14 });
 
-    // Existing database savedView behavior stays intact.
     await app.go('database', 17, 'board-view');
     assert.equal(location.hash, '#/database/17/board-view');
     assert.deepEqual(seen.at(-1), { view: 'database', id: 17, savedView: 'board-view' });
@@ -1052,7 +1040,6 @@ test('#61 chooseLiveEditingMode prefers native WordPress collaborative editing w
         'fallback',
         'Standard WordPress 7.2 installs without active native collaboration use the structured fallback.'
     );
-    // Users without edit access never see live editing controls.
     assert.equal(
         chooseLiveEditingMode({
             nativeCollab: { supported: true, active: true },
@@ -1104,7 +1091,6 @@ test('#61 live block labels, formatting help, and reconcileText handle rich edit
         'Q4 Launch plan with a <strong>bolder</strong> word and <a href="https://example.test">link</a> &lt;script&gt;&#91;tag&#93;&lt;/script&gt;.',
         'Inline formatting projection preserves tags around multi-spot edits and escapes unsafe text.'
     );
-    // Deleting a formatted word drops the empty tag cleanly.
     assert.equal(
         applyFormattedTextUpdate('Keep <strong>bold</strong> clean.', 'Keep clean.'),
         'Keep clean.',
@@ -1332,7 +1318,6 @@ test('#61 PHP structured live block engine preserves formatting, list items, che
         data.codeHtml,
         '<pre class="wp-block-code"><code>const x = 1 &lt; 3;\nconst y = &#91;2&#93;;</code></pre>',
     );
-    // Unsupported blocks remain untouched and explicitly explained.
     assert.equal(data.unsupported.length, 3);
     assert.deepEqual(
         data.unsupported.map((u) => u.label),

@@ -186,7 +186,6 @@ test('#15.2 #16.1 displays inline Image, Gallery, and Video blocks in context ac
         });
         expect(ordered).toBe(true);
 
-        // Check public frontend renders all media blocks as well.
         const frontPage = await visitPublicPage(site, id);
         await expect(frontPage.locator('img[alt="System diagram"]')).toBeVisible();
         await expect(frontPage.locator('.wp-block-gallery img')).toHaveCount(2);

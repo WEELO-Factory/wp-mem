@@ -1,5 +1,4 @@
 <?php
-/** Check discovery independently from the per-feature execution tests. */
 defined( 'ABSPATH' ) || exit;
 
 $base   = '/wp-abilities/v1/abilities';

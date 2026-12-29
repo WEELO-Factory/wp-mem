@@ -148,7 +148,6 @@ test('#360 backs up a populated workspace, simulates loss on the disposable inst
         `
     );
 
-    // Confirm data is actually gone before restoring.
     await site.open(page);
     await expect(page.locator('#wm-sidebar'), 'Simulate catastrophic workspace loss on this disposable install.').not.toContainText('Recovery Root 360');
     await expect(page.locator('#wm-sidebar')).not.toContainText('Recovery Tasks 360');
@@ -249,7 +248,6 @@ test('#360 rejects a corrupted archive with an actionable error without mutating
         dialog.getByRole('button', { name: 'Create & download snapshot' }).click()
     );
 
-    // Corrupt bytes inside the ZIP payload and attempt to validate.
     const corrupted = Buffer.from(downloaded.buffer);
     corrupted[corrupted.length - 12] ^= 0xff;
     corrupted[corrupted.length - 11] ^= 0xff;
@@ -285,12 +283,10 @@ test('#360 rejects a corrupted archive with an actionable error without mutating
     await expect(dialog.getByRole('button', { name: 'Restore workspace' })).toHaveCount(0);
     await dialog.getByRole('button', { name: 'Close' }).click();
 
-    // Confirm existing workspace data is unchanged.
     await site.open(page, 'read/' + sentinelId);
     await expect(page.locator('#wm-content > article > h1')).toHaveText('Sentinel Page 360');
     await expect(page.locator('.wm-doc-body')).toContainText('Must stay unchanged.');
 
-    // Non-owner (editor) must not see Backup & restore and must be denied via REST.
     const editor = await site.login('editor');
     await site.open(editor);
     await expect((await openAccountMenu(editor)).getByRole('menuitem', { name: 'Backup & restore', exact: true })).toHaveCount(0);
@@ -309,7 +305,6 @@ test('#360 rejects a corrupted archive with an actionable error without mutating
         expect(res.status(), `Editor ${method} ${route}`).toBe(403);
     }
 
-    // Anonymous visitor must be denied REST access and cannot fetch any public backup file.
     const visitor = await site.visitor();
     const anonStatus = await visitor.request.get('/?rest_route=' + encodeURIComponent('/wp-mem/v1/backup/status'));
     expect(anonStatus.status()).toBe(401);
@@ -562,7 +557,6 @@ test('#360 restores onto a second fresh site with remapped internal links, prese
         await expect(formatErr).toContainText(/wp-mem-workspace-export/i);
         await expect(dialogB.getByRole('button', { name: 'Restore workspace' })).toHaveCount(0);
 
-        // 4. Validate, confirm and restore Site A's snapshot onto Site B.
         await chooseSnapshotFile(pageB, dialogB, {
             name: snapshot.filename,
             mimeType: 'application/zip',

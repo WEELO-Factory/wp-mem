@@ -1,5 +1,4 @@
 <?php
-/** Disposable WordPress Playground tests for first publication and access. */
 defined( 'ABSPATH' ) || exit;
 
 function wp_mem_privacy_assert( $ok, $why ): void {

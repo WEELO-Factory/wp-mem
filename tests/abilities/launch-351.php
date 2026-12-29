@@ -1,13 +1,4 @@
 <?php
-/**
- * Integration tests for wp-mem notification preference abilities (#351).
- *
- * Exercises WordPress Abilities REST and MCP discovery/execution, per-user and per-site
- * persistence, delivery-time channel filtering, mention/reply overlap, legacy opt-outs,
- * site delivery settings, invitation email preservation, revocation, and denied inputs.
- *
- * @package wp-mem
- */
 
 defined( 'ABSPATH' ) || exit;
 
@@ -122,7 +113,6 @@ $root_comment = mcp_call(
 $reader_root_id = (int) ( $root_comment['commentId'] ?? 0 );
 mcp_assert( $reader_root_id > 0, 'Reader starts a thread so reader is a participant on that root comment. #351 reader fixture comment created.');
 
-// Clear inboxes before testing delivery.
 delete_user_option( 2, 'wp_mem_inbox' );
 delete_user_option( 3, 'wp_mem_inbox' );
 
@@ -144,7 +134,6 @@ mcp_assert(
 $reread = mcp_call( 'get-notification-preferences' );
 mcp_assert( $reread['preferences'] === $opposite['preferences'], '#351 saved preferences persist on readback.' );
 
-// Editor remains completely unaffected.
 wp_set_current_user( 2 );
 $editor_prefs = mcp_call( 'get-notification-preferences' );
 mcp_assert(
@@ -178,7 +167,6 @@ mcp_call(
 	)
 );
 
-// Inspect reader inbox & intercepted mail.
 wp_set_current_user( 3 );
 $reader_inbox = mcp_call( 'get-inbox' );
 mcp_assert( 1 === count( $reader_inbox['items'] ?? array() ), 'Collaborator (admin) triggers:. B) Reply-only to reader\\\'s thread (no @mention). #351 reader inbox receives only the mention, not the reply.');
@@ -433,7 +421,6 @@ mcp_denied( 'set-notification-preferences', array( 'mentions' => array( 'sms' =>
 mcp_denied( 'set-notification-preferences', array( 'mentions' => array( 'email' => 'maybe' ) ), 400 );
 mcp_denied( 'set-notification-preferences', array( 'replies' => array( 'inbox' => 2 ) ), 400 );
 
-// Wrong HTTP verbs rejected.
 mcp_assert( 405 === mcp_response( 'get-notification-preferences', array(), 'POST' )->get_status(), 'Cannot target another user or pass invalid keys/values. #351 GET ability rejects POST.');
 mcp_assert( 405 === mcp_response( 'set-notification-preferences', array(), 'GET' )->get_status(), '#351 set ability rejects GET.' );
 
@@ -465,7 +452,6 @@ foreach (
 	mcp_assert( 400 === rest_do_request( $rest_bad_post )->get_status(), '#351 REST POST rejects non-boolean channel value.' );
 }
 
-// Failed writes leave stored preferences unchanged.
 $after_denied = mcp_call( 'get-notification-preferences' );
 mcp_assert( $before_denied['preferences'] === $after_denied['preferences'], '#351 rejected inputs do not modify preferences.' );
 
@@ -577,7 +563,6 @@ $thread_reply_mails = array_values(
 mcp_assert( 1 === count( $thread_reply_mails ) && false !== strpos( (string) $thread_reply_mails[0]['subject'], 'New reply' ), 'C) Editor starts a real thread, then admin replies mentioning editor -> genuine overlap: inbox=mention, email=New reply. #351 real threaded reply still delivers New reply email via enabled replies.email.');
 mcp_assert( false !== strpos( (string) $thread_reply_mails[0]['message'], 'wp_mem_scope=comment' ), '#351/#69 reply email links to authorized comment thread.' );
 
-// Restore editor defaults before #419 replay checks.
 wp_set_current_user( 2 );
 mcp_call(
 	'set-notification-preferences',
@@ -617,7 +602,6 @@ mcp_assert(
 	true === ( $fresh419_after_replies['pageOwner']['inbox'] ?? null )
 		&& true === ( $fresh419_after_replies['pageOwner']['email'] ?? null ),
 	'Partial update of replies on a fresh account must retain fresh pageOwner defaults. #419 fresh account retains pageOwner defaults after disabling replies.');
-// Cross-account write is rejected and leaves editor untouched.
 mcp_denied( 'set-notification-preferences', array( 'userId' => 2, 'pageOwner' => array( 'email' => false ) ), 400 );
 
 foreach (
@@ -789,7 +773,6 @@ mcp_assert( 0 === count( $revoked_author_mails ), '#419 revoked private page aut
 $revoked_author_inbox = get_user_option( 'wp_mem_inbox', $revoked_author_uid );
 mcp_assert( empty( $revoked_author_inbox ), '#419 revoked private page author receives zero inbox items.' );
 
-// Restore editor defaults for remaining negative tests.
 wp_set_current_user( 2 );
 mcp_call(
 	'set-notification-preferences',
@@ -821,7 +804,6 @@ if ( function_exists( 'mcp_adapter_execute' ) ) {
 	mcp_assert( 403 === rest_do_request( $nocap_mcp )->get_status(), '#351 no-cap user denied MCP server access.' );
 }
 
-// Anonymous caller is denied (401).
 wp_set_current_user( 0 );
 mcp_denied( 'get-notification-preferences', array(), 401 );
 mcp_denied( 'set-notification-preferences', array( 'mentions' => array( 'email' => false ) ), 401 );

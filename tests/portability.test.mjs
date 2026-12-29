@@ -623,7 +623,6 @@ test('#70 WordPress importer restores real Notion export hierarchy, deduplicates
         .sort();
     assert.deepStrictEqual(recordTitles, ['Check permissions', 'Verify links']);
 
-    // Leading H1 title is stripped, while secondary H1 headings remain intact.
     assert.ok(!atlas.content.includes('>WMQA19 Atlas</h1>'), 'Atlas must not duplicate its page title H1');
     assert.ok(atlas.content.includes('>Release plan</h1>'), 'Atlas must keep secondary H1 heading');
     assert.ok(atlas.content.includes('#/database/' + dbId), 'Atlas links to Atlas Tasks database');
@@ -1270,10 +1269,8 @@ test('#412 WordPress importer isolates identically named rows across databases, 
     assert.ok(betaVerify.content.includes('#/read/' + byPath[betaChild].id));
     assert.ok(!betaVerify.content.includes('#/read/' + byPath[alphaChild].id));
 
-    // Ambiguous record asset must not attach to an unrelated record.
     assert.deepStrictEqual(Object.values(out.attachments).map((a) => a.parent), [0]);
 
-    // Explicit parentId pointing to a wp_mem_record or legacy record page is rejected with 403.
     assert.deepStrictEqual(out.recParentErr, ['wp_mem_invalid_parent', 403]);
     assert.deepStrictEqual(out.legacyParentErr, ['wp_mem_invalid_parent', 403]);
 });

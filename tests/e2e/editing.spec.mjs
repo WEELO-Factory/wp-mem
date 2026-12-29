@@ -12,9 +12,6 @@ async function focusEmptyParagraph(canvas) {
     }
 }
 
-/**
- * Select an exact substring inside a RichText element inside the Gutenberg canvas.
- */
 async function selectTextIn(locator, phrase) {
     await locator.click();
     await locator.evaluate((el, target) => {
@@ -39,9 +36,6 @@ async function selectTextIn(locator, phrase) {
     }, phrase);
 }
 
-/**
- * Open the block toolbar "Options" menu for the currently selected block.
- */
 async function openBlockOptions(page) {
     const toolbar = page.locator('.block-editor-block-toolbar');
     await expect(toolbar).toBeVisible();
@@ -51,9 +45,6 @@ async function openBlockOptions(page) {
     return menu;
 }
 
-/**
- * Transform the currently selected block using the block switcher in the toolbar.
- */
 async function transformBlockTo(page, currentBlockLabel, targetBlockLabel) {
     const toolbar = page.locator('.block-editor-block-toolbar');
     await expect(toolbar).toBeVisible();
@@ -89,13 +80,11 @@ test('#4 creates a record inside a database without affecting sibling databases'
     await expect(page.locator('#wm-content').getByRole('button', { name: 'Sprint Tasks' })).toBeVisible();
     await expect(page.locator('#wm-content')).toContainText('Review shipped milestones.');
 
-    // Reloading preserves collection membership and field values.
     await page.reload();
     await expect(page.locator('#wm-sidebar')).toBeVisible();
     await expect(page.locator('#wm-content h1')).toHaveText('Sprint Retro');
     await expect(page.locator('#wm-content').getByRole('button', { name: 'Sprint Tasks' })).toBeVisible();
 
-    // Sibling database remains unaffected.
     await site.open(page, `database/${docsDb.id}`);
     await expect(page.getByRole('heading', { name: 'Team Docs' })).toBeVisible();
     await expect(page.locator('#wm-content').getByRole('button', { name: 'Sprint Retro', exact: true })).toHaveCount(0);
@@ -135,7 +124,6 @@ test('#4 creates a database record with open editor enabled and persists body co
     await expect(page.locator('.wm-doc-body')).toContainText('Verify staging deploy.');
     await expect(page.locator('#wm-content').getByRole('button', { name: 'Product Releases' })).toBeVisible();
 
-    // Navigating back to the collection lists the newly created record.
     await page.locator('#wm-content').getByRole('button', { name: 'Product Releases' }).click();
     await expect(page).toHaveURL(new RegExp(`#/database/${releaseDb.id}`));
     await expect(page.locator('#wm-content').getByRole('button', { name: 'Release Checklist', exact: true })).toBeVisible();
@@ -168,7 +156,6 @@ test('#5 authors and persists headings, lists, toggles, quotes, dividers, checkl
     await page.keyboard.press('Enter');
     await page.keyboard.type('Notify stakeholders');
 
-    // Insert a Callout block and switch its tone to Warning.
     if (!(await inserterSearch.isVisible())) {
         await inserterToggle.click();
     }
@@ -483,7 +470,6 @@ test('#5 preserves callout icons, custom colors, nested callout content, and che
         expect(editorColors.color).toBe('rgb(20, 83, 45)');
         await expect(editorCallouts.nth(0).locator('ul li')).toHaveText(['Notify release lead']);
 
-        // Split "Draft launch notes" at the caret after "Draft " with Enter.
         checklist = canvas.locator('.wp-mem-checklist');
         const firstRow = checklist.locator('.wp-mem-checklist__text').first();
         await firstRow.click();
@@ -544,16 +530,13 @@ test('#5 preserves callout icons, custom colors, nested callout content, and che
             }
         };
 
-        // Signed-in editor workspace reader.
         await site.open(page, `read/${id}`);
         await assertRendered(page, '.wm-doc-body');
 
-        // Signed-in read-only subscriber workspace reader.
         readerPage = await site.login('reader');
         await site.open(readerPage, `read/${id}`);
         await assertRendered(readerPage, '.wm-doc-body', true);
 
-        // Logged-out published page.
         visitor = await site.visitor();
         await visitor.goto('/?page_id=' + id);
         await assertRendered(visitor, '.entry-content, main');
@@ -571,15 +554,12 @@ test('#6 applies bold, italic, highlight, link and inline code in one paragraph 
 
     const toolbar = page.locator('.block-editor-block-toolbar');
 
-    // Bold "Review"
     await selectTextIn(paragraph, 'Review');
     await toolbar.getByRole('button', { name: 'Bold' }).click();
 
-    // Italic "launch brief"
     await selectTextIn(paragraph, 'launch brief');
     await toolbar.getByRole('button', { name: 'Italic' }).click();
 
-    // Highlight "urgent risks"
     await selectTextIn(paragraph, 'urgent risks');
     await toolbar.getByRole('button', { name: 'More', exact: true }).click();
     await page.getByRole('menuitemcheckbox', { name: 'Highlight' }).or(page.getByRole('menuitem', { name: 'Highlight' })).click();
@@ -587,7 +567,6 @@ test('#6 applies bold, italic, highlight, link and inline code in one paragraph 
     await page.locator('.components-popover .components-circular-option-picker__option').first().click();
     await page.keyboard.press('Escape');
 
-    // Link "Design Hub"
     await selectTextIn(paragraph, 'Design Hub');
     await toolbar.getByRole('button', { name: 'Link' }).click();
     const urlInput = page.locator('.block-editor-link-control input[type="text"], .block-editor-url-input input').first();
@@ -595,7 +574,6 @@ test('#6 applies bold, italic, highlight, link and inline code in one paragraph 
     await urlInput.fill('https://docs.example.com/design');
     await page.keyboard.press('Enter');
 
-    // Inline code "wp eval"
     await selectTextIn(paragraph, 'wp eval');
     await toolbar.getByRole('button', { name: 'More', exact: true }).click();
     await page.getByRole('menuitemcheckbox', { name: 'Inline code' }).or(page.getByRole('menuitem', { name: 'Inline code' })).click();
@@ -621,7 +599,6 @@ test('#6 edits and removes an inline link without disturbing adjacent bold and c
         '<!-- wp:paragraph --><p><strong>Release</strong> notes for <a href="https://docs.example.com/old">API Guide</a> and <code>wp eval</code>.</p><!-- /wp:paragraph -->';
     const id = await site.createPage('Edit Inline Link', content);
 
-    // Edit the existing link destination.
     let canvas = await site.editor(page, id);
     let paragraph = canvas.locator('p[data-type="core/paragraph"]').first();
     await paragraph.locator('a', { hasText: 'API Guide' }).click();
@@ -639,7 +616,6 @@ test('#6 edits and removes an inline link without disturbing adjacent bold and c
     await expect(readP.locator('strong')).toHaveText('Release');
     await expect(readP.locator('code')).toHaveText('wp eval');
 
-    // Remove the link while preserving text and sibling inline styles.
     canvas = await site.editor(page, id);
     paragraph = canvas.locator('p[data-type="core/paragraph"]').first();
     await paragraph.locator('a', { hasText: 'API Guide' }).click();
@@ -681,7 +657,6 @@ test('#6 preserves distinct highlight background colors and text-color-only styl
         await applyHighlightSwatch('ocean note', 'Background', 5);
         await applyHighlightSwatch('crimson ink', 'Text', 3);
 
-        // Adjacent link.
         await selectTextIn(paragraph, 'Release Docs');
         await toolbar.getByRole('button', { name: 'Link' }).click();
         const urlInput = page.locator('.block-editor-link-control input[type="text"], .block-editor-url-input input').first();
@@ -731,16 +706,13 @@ test('#6 preserves distinct highlight background colors and text-color-only styl
             expect(actual.href).toBe('https://docs.example.com/release');
         };
 
-        // Signed-in workspace reader (admin).
         await site.open(page, `read/${id}`);
         await assertColorsMatch(page.locator('.wm-doc-body p').first());
 
-        // Signed-in workspace reader (read-only subscriber).
         readerPage = await site.login('reader');
         await site.open(readerPage, `read/${id}`);
         await assertColorsMatch(readerPage.locator('.wm-doc-body p').first());
 
-        // Logged-out published page.
         const visitor = await site.visitor();
         await visitor.goto('/?page_id=' + id);
         await assertColorsMatch(visitor.locator('p', { hasText: 'Compare amber alert' }).first());
@@ -837,7 +809,6 @@ test('#7 inserts a quote and a checklist from the keyboard slash menu and preser
     await expect(canvas.locator('blockquote')).toBeVisible();
     await page.keyboard.type('Stay focused.');
 
-    // Exit quote into a new empty paragraph and insert Checklist via slash command.
     await page.keyboard.press('Enter');
     await page.keyboard.press('Enter');
     await page.keyboard.type('/checklist');
@@ -898,22 +869,18 @@ test('#8 transforms Markdown prefixes into heading, bullet list, numbered list a
     const canvas = await site.editor(page, id);
     await focusEmptyParagraph(canvas);
 
-    // Heading (## )
     await page.keyboard.type('## Agenda');
     await expect(canvas.locator('h2[data-type="core/heading"]')).toHaveText('Agenda');
 
-    // Unordered list (- )
     await page.keyboard.press('Enter');
     await page.keyboard.type('- Budget');
     await expect(canvas.locator('ul[data-type="core/list"]')).toContainText('Budget');
 
-    // Exit unordered list and start ordered list (1. )
     await page.keyboard.press('Enter');
     await page.keyboard.press('Enter');
     await page.keyboard.type('1. First step');
     await expect(canvas.locator('ol[data-type="core/list"]')).toContainText('First step');
 
-    // Exit ordered list and start quote (> )
     await page.keyboard.press('Enter');
     await page.keyboard.press('Enter');
     await page.keyboard.type('> Ship small increments.');
@@ -985,7 +952,6 @@ test('#8 transforms task Markdown shortcuts with undo and matches task blocks in
         await expect(canvas.locator('.wp-mem-checklist').first().locator('.wp-mem-checklist__text')).toHaveText(['Open task']);
         await expect(canvas.locator('.wp-mem-checklist').first().locator('input[type="checkbox"]')).not.toBeChecked();
 
-        // Exit first checklist into a paragraph, then type [x] shortcut.
         await page.keyboard.press('Enter');
         await page.keyboard.press('Enter');
         await page.keyboard.type('[x] Done task');
@@ -1066,7 +1032,6 @@ test('#9 duplicates, moves and deletes individual blocks from the block toolbar'
 
     const canvas = await site.editor(page, id);
 
-    // Duplicate the formatted paragraph.
     await canvas.locator('p[data-type="core/paragraph"]', { hasText: 'Launch day plan.' }).click();
     let menu = await openBlockOptions(page);
     await menu.getByRole('menuitem', { name: /Duplicate/ }).click();
@@ -1113,7 +1078,6 @@ test('#9 copies a block from the block options menu and pastes it elsewhere in t
     await page.keyboard.press('Escape');
     await expect(menu).toBeHidden();
 
-    // Paste into the trailing empty paragraph.
     await canvas.locator('p[data-type="core/paragraph"]').last().click();
     await page.keyboard.press('ControlOrMeta+v');
     await expect(canvas.locator('ul[data-type="core/list"]')).toHaveCount(2);
@@ -1134,7 +1098,6 @@ test('#10 converts a paragraph to a heading and back while preserving text and i
         '<!-- wp:paragraph --><p>See <a href="https://docs.example.com/api">API Guide</a> for token setup.</p><!-- /wp:paragraph -->';
     const id = await site.createPage('Transform Heading', content);
 
-    // Paragraph -> Heading
     let canvas = await site.editor(page, id);
     await canvas.locator('p[data-type="core/paragraph"]', { hasText: 'API Guide' }).click();
     await transformBlockTo(page, 'Paragraph', 'Heading');
@@ -1149,7 +1112,6 @@ test('#10 converts a paragraph to a heading and back while preserving text and i
     await expect(readHeading).toHaveText('See API Guide for token setup.');
     await expect(readHeading.locator('a')).toHaveAttribute('href', 'https://docs.example.com/api');
 
-    // Heading -> Paragraph
     canvas = await site.editor(page, id);
     await canvas.locator('h2[data-type="core/heading"]', { hasText: 'API Guide' }).click();
     await transformBlockTo(page, 'Heading 2', 'Paragraph');
@@ -1174,7 +1136,6 @@ test('#10 converts a list to an interactive checklist while preserving text and 
 
     const canvas = await site.editor(page, id);
 
-    // List -> Checklist
     await canvas.locator('li', { hasText: 'Draft agenda' }).click();
     await page.getByRole('button', { name: 'Select parent block: List' }).click();
     await transformBlockTo(page, 'List', 'Checklist');
@@ -1261,7 +1222,6 @@ test('#10 preserves quote citations, nested lists and ordered lists across block
         await page.getByRole('button', { name: 'Undo', exact: true }).click();
         await expect(canvas.locator('blockquote[data-type="core/quote"] cite')).toHaveText('Team Handbook');
 
-        // Transform Quote -> Callout again, and Ordered Nested List -> Checklist.
         await canvas.locator('blockquote p', { hasText: 'Second point.' }).click();
         await page.getByRole('button', { name: 'Select parent block: Quote' }).click();
         await transformBlockTo(page, 'Quote', 'Callout');
@@ -1287,7 +1247,6 @@ test('#10 preserves quote citations, nested lists and ordered lists across block
         await expect(body.locator('aside.wp-mem-callout a', { hasText: 'Guide' })).toHaveAttribute('href', 'https://docs.example.com/guide');
         await expect(body.locator('.wp-mem-checklist__sublist a', { hasText: 'Spec' })).toHaveAttribute('href', 'https://docs.example.com/sub');
 
-        // Reopen in editor and round-trip Callout -> Quote and Checklist -> List.
         canvas = await site.editor(page, id);
         await canvas.locator('.wp-mem-callout p', { hasText: 'Second point.' }).click();
         await page.getByRole('button', { name: 'Select parent block: Callout' }).click();
@@ -1340,7 +1299,6 @@ test('#11 drags a block to a new position on the editor canvas and persists the 
     expect(handleBox).not.toBeNull();
     expect(headingBox).not.toBeNull();
 
-    // Drag the paragraph handle to the top edge of the heading on the canvas.
     await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
     await page.mouse.down();
     const targetX = headingBox.x + headingBox.width / 2;
@@ -1398,7 +1356,6 @@ test('#11 reorders blocks by dragging in List View and preserves nested toggle c
     const closingBox = await closingRow.boundingBox();
     expect(closingBox).not.toBeNull();
 
-    // Drag the List block below the Closing note paragraph in List View.
     await listRow.dragTo(closingRow, {
         targetPosition: { x: Math.round(closingBox.width / 2), y: Math.max(1, Math.round(closingBox.height - 2)) },
     });

@@ -81,7 +81,6 @@ check(
     true,
 );
 
-// Minimal zero-dependency DOM harness for pure #34 selection/caret/focus/scroll unit tests.
 function createFakeDom() {
     class FakeNode {
         constructor(nodeType) {
@@ -676,7 +675,6 @@ test('#27 plain permalink with manual anchor preserves anchor across workspace n
     await Promise.resolve();
     assert.deepStrictEqual(seen.at(-1), { view: 'read', id: 42, anchor: 'block-b-9988776655' }, 'Same-document hash jump to another block anchor stays on the document instead of falling back to home.');
 
-    // Navigate away to Home on workspace root.
     await app.go('home');
     assert.equal(win.location.href, 'https://demo.invalid/#/home');
     assert.deepStrictEqual(seen.at(-1), { view: 'home', id: 0 });
@@ -929,7 +927,6 @@ test('#38 wiki inventory state, query params, DataViews mapping, dynamic section
         { field: 'reviewStatus', operator: 'is', value: 'needs_review' },
     ]);
 
-    // Changing search, filter, sort, or perPage resets page to 1.
     const next = wikiInventoryModule.nextWikiInventoryState(
         { tab: 'all_pages', page: 3, perPage: 20, sortBy: 'title', sortDirection: 'asc' },
         { search: 'deploy', page: 3, perPage: 20, sort: { field: 'owner', direction: 'desc' }, filters: [] }
@@ -981,7 +978,6 @@ test('#38 wiki inventory state, query params, DataViews mapping, dynamic section
         [{ id: 10, title: 'Support Wiki' }]
     );
 
-    // Owner and reviewer formatting stay distinct.
     assert.equal(wikiInventoryModule.wikiOwnerLabel({ ownerName: 'Maya' }), 'Maya');
     assert.equal(wikiInventoryModule.wikiOwnerLabel({ ownerName: null, reviewedByName: 'Bob' }), 'Unassigned');
     assert.equal(wikiInventoryModule.wikiReviewerLabel({ ownerName: 'Maya', reviewedByName: null }), '—');
@@ -991,7 +987,6 @@ test('#38 wiki inventory state, query params, DataViews mapping, dynamic section
         'Back to Pages I own (Needs review)'
     );
 
-    // Keyboard tab navigation supports LTR and RTL.
     assert.equal(wikiInventoryModule.nextWikiTabForKey('home', 'ArrowRight', 'ltr'), 'all_pages');
     assert.equal(wikiInventoryModule.nextWikiTabForKey('home', 'ArrowLeft', 'ltr'), 'owned');
     assert.equal(wikiInventoryModule.nextWikiTabForKey('home', 'ArrowRight', 'rtl'), 'owned');
@@ -1041,7 +1036,6 @@ test('#38 workspace router preserves wiki view state and origin across read and 
     assert.equal(seen.at(-1).wikiOrigin.tab, 'owned');
     assert.equal(seen.at(-1).wikiOrigin.reviewStatus, 'needs_review');
 
-    // Editing the same page carries wikiOrigin forward.
     await app.go('edit', 77);
     assert.equal(seen.at(-1).view, 'edit');
     assert.equal(seen.at(-1).wikiOrigin.tab, 'owned');

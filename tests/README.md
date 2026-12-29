@@ -6,7 +6,7 @@ These are test-first examples for the [wp-mem roadmap](https://github.com/orgs/W
 
 ## Run the tests
 
-From the repository root, use Node.js 22 or newer and PHP CLI 8.1 or newer. The unit suite uses the built-in test runner. The comment ratchet and the assert-arity check read JavaScript and TypeScript with the `typescript` package from `scripts/dataviews`, so install that package first with `npm --prefix scripts/dataviews ci --ignore-scripts`. Type-check the test files that currently pass `checkJs` with `npm --prefix scripts/dataviews run typecheck`.
+From the repository root, use Node.js 22 or newer and PHP CLI 8.1 or newer. The unit suite uses the built-in test runner. The comment ratchet and the assert-arity check read JavaScript and TypeScript with the `typescript` package from `scripts/dataviews`, so install that package first with `npm --prefix scripts/dataviews ci --ignore-scripts`. The same ratchet reads XML comments with PHP `DOMDocument`. Type-check the test files that currently pass `checkJs` with `npm --prefix scripts/dataviews run typecheck`.
 
 ```sh
 # All roadmap tests

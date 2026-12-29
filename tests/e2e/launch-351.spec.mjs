@@ -93,7 +93,6 @@ test('#351 recipient sets opposite mention and reply channels, reloads, and veri
             replies: { inbox: false, email: true },
         });
 
-        // Reload browser and confirm persisted toggles.
         await reader.reload();
         await expect(reader.locator('#wm-sidebar')).toBeVisible();
         const reloadedDialog = await openNotificationSettings(reader);
@@ -116,7 +115,6 @@ test('#351 recipient sets opposite mention and reply channels, reloads, and veri
         await adminDiscuss.getByRole('button', { name: 'Post comment' }).click();
         await expect(adminDiscuss.locator('p', { hasText: 'Mention check for @reader' })).toBeVisible();
 
-        // Reply to reader's original root comment without mentioning reader.
         threadBlock = adminDiscuss.locator('p', { hasText: 'Starting a thread for channel testing.' }).locator('..');
         await threadBlock.getByRole('button', { name: 'Reply', exact: true }).click();
         await adminDiscuss.getByRole('textbox', { name: 'Send reply' }).fill('Reply check without mention.');
@@ -159,7 +157,6 @@ test('#351 changing preferences applies to subsequent events without affecting a
     await readerDiscuss.getByRole('button', { name: 'Post comment' }).click();
     await expect(readerDiscuss.locator('p', { hasText: 'Initial reader thread for flip test.' })).toBeVisible();
 
-    // Flip reader to: mentions -> email only; replies -> inbox only.
     await site.open(reader, 'inbox');
     await saveNotificationPreferences(reader, {
         mentions: { inbox: false, email: true },
@@ -243,7 +240,6 @@ test('#351 revoked recipient receives no private inbox or email alert and prefer
         comment_status: 'open',
     });
 
-    // Grant reader comment access to the private page.
     const grantResponse = await site.post('/wp-mem/v1/sharing/pages/' + privateId + '/grants', {
         user_id: 3,
         level: 'comment',

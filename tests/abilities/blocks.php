@@ -648,12 +648,10 @@ $t1_back = mcp_call( 'transform-block', array( 'pageId' => $p10, 'blockRef' => $
 mcp_assert( 'core/paragraph' === $t1_back['toBlockName'] && $p_id_before === $t1_back['block']['blockId'], '#10 heading converted back to paragraph with same ID' );
 mcp_assert( false !== strpos( $t1_back['block']['innerHtml'], 'href="https://docs.example.com/api"' ), '#10 inline link preserved on heading->paragraph' );
 
-// List -> Checklist (retains items and inline link).
 $t2 = mcp_call( 'transform-block', array( 'pageId' => $p10, 'blockRef' => $r10['blocks'][1]['blockRef'], 'targetType' => 'checklist' ) );
 mcp_assert( 'wp-mem/checklist' === $t2['toBlockName'] && 2 === count( $t2['block']['attrs']['items'] ), '#10 list converted to checklist with 2 items' );
 mcp_assert( false !== strpos( $t2['block']['attrs']['items'][1]['html'], 'https://docs.example.com/releases' ), '#10 inline link preserved in checklist item' );
 
-// Quote -> Callout.
 $t3 = mcp_call( 'transform-block', array( 'pageId' => $p10, 'blockRef' => $r10['blocks'][2]['blockRef'], 'targetType' => 'callout' ) );
 mcp_assert( 'wp-mem/callout' === $t3['toBlockName'] && 'Keep customer feedback visible.' === $t3['block']['text'], '#10 quote converted to callout preserving text' );
 
@@ -919,7 +917,6 @@ $tbl_create = mcp_call(
 $tbl_ref = $tbl_create['blockRef'];
 mcp_assert( 3 === $tbl_create['table']['columnCount'] && 2 === $tbl_create['table']['rowCount'], 'Create structured table with head, body, foot and special HTML characters in a cell. #14 table created with 3 columns and 2 body rows');
 
-// Reject inserting a row with wrong column count.
 mcp_denied(
 	'edit-table-block',
 	array(
@@ -1053,7 +1050,6 @@ $guide = $blocks_make_page( 'Shipping Guide', '<!-- wp:paragraph --><p>Read the 
 $rg    = mcp_call( 'get-document-blocks', array( 'pageId' => $guide ) );
 $gb    = $rg['blocks'][0]['blockRef'];
 
-// Reject linking to trashed target.
 mcp_denied(
 	'format-inline-text',
 	array(
@@ -1332,7 +1328,6 @@ $ad_other_map = array_column( $ad_res_other['pages'] ?? array(), null, 'id' );
 mcp_assert( ! isset( $ad_other_map[ $ed_autodraft ] ), 'Another user (admin, user 1) passing user 2\'s auto-draft ID cannot use it as source context. #491 another user auto-draft never appears as link target');
 mcp_assert( 'Restricted page' === ( $ad_other_map[ $prefix_private ]['completionLabel'] ?? '' ), '#491 another user auto-draft source_id is rejected conservatively' );
 
-// Comma-separated exclude parameter on /wp-mem/v1/link-targets excludes all specified IDs.
 $excl_req = new WP_REST_Request( 'GET', '/wp-mem/v1/link-targets' );
 $excl_req->set_param( 'search', 'Link491' );
 $excl_req->set_param( 'exclude', $prefix_internal . ',' . $prefix_private );
@@ -1667,7 +1662,6 @@ mcp_denied( 'insert-page-reference', array( 'pageId' => $index_page, 'targetPage
 mcp_denied( 'insert-page-reference', array( 'pageId' => $index_page, 'targetPageId' => $trashed_p, 'kind' => 'button' ), 403 );
 mcp_assert( get_post( $index_page )->post_content === $raw25_before, 'Verify caller with edit grant on index page CANNOT insert a standalone reference to a private page they cannot read. #25 denied references must not modify saved document');
 
-// Private document read isolation check.
 mcp_denied( 'get-document-blocks', array( 'pageId' => $private_p ), 403 );
 
 wp_set_current_user( 1 );
@@ -1733,7 +1727,6 @@ mcp_call( 'insert-page-reference', array( 'pageId' => $dyn_index, 'targetPageId'
 mcp_call( 'insert-page-reference', array( 'pageId' => $dyn_index, 'targetPageId' => $dyn_target, 'kind' => 'button', 'label' => 'Open Custom Arch' ) );
 mcp_call( 'insert-page-reference', array( 'pageId' => $dyn_index, 'targetPageId' => $trash_btn_p, 'kind' => 'button', 'label' => 'Read Retired Playbook' ) );
 
-// Rename target without editing Dynamic Index, and trash Retired Playbook.
 mcp_call( 'update-document', array( 'pageId' => $dyn_target, 'title' => 'Renamed Platform Architecture' ) );
 wp_trash_post( $trash_btn_p );
 

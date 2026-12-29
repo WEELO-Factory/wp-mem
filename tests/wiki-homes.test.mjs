@@ -690,7 +690,6 @@ test('#38 PHP nested wiki homes, restricted homes/ancestors, and legacy curated 
         ]);
     `);
 
-    // Legacy curated root excludes uncategorized child.
     assert.equal(result.legacyIncludeUncat, false);
     assert.equal(result.legacyTotal, 1);
     assert.equal(result.filteredGuides, 0);
@@ -712,7 +711,6 @@ test('#38 PHP nested wiki homes, restricted homes/ancestors, and legacy curated 
     assert.equal(result.companyReaderJson.includes('Granted Inside Secret Sub-Wiki'), false);
     assert.equal(result.companyReaderJson.includes('Runbook Inside Sub-Wiki'), false);
 
-    // Engineering Sub-Wiki owns its own descendant.
     assert.deepEqual(result.subReaderEntryIds, [203]);
 
     assert.deepEqual(result.lockedReader, { rootPageId: 0, rootTitle: null, totalPages: 0 }, 'Restricted homes expose zero ID, title, entries, or count even with a direct grant on a child.');
@@ -720,10 +718,8 @@ test('#38 PHP nested wiki homes, restricted homes/ancestors, and legacy curated 
     assert.equal(result.ctxGrantedExecChild, null);
     assert.equal(result.ctxGrantedSecretSubChild, null);
 
-    // Embedded shortcode detection.
     assert.equal(result.embeddedHasIndex, true);
 
-    // Permissions.
     assert.deepEqual(result.perms, {
         adminOnAdminPage: true,
         editorOnAdminPage: false,

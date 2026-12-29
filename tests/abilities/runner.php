@@ -1,5 +1,4 @@
 <?php
-/** Run one integration suite inside a disposable, activated WordPress install. */
 if ( 'cli' !== PHP_SAPI || getcwd() !== realpath( getenv( 'WP_MEM_E2E_ROOT' ) ) || ! preg_match( '/^(?:[a-z-]+|launch-[0-9]+)$/D', $argv[1] ?? '' ) ) {
 	exit( 1 );
 }

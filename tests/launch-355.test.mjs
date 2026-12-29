@@ -17,11 +17,6 @@ import {
 const resharingPhp = fileURLToPath(new URL('../includes/resharing.php', import.meta.url));
 const sharingPhp = fileURLToPath(new URL('../includes/sharing.php', import.meta.url));
 
-/**
- * Execute real includes/resharing.php + includes/sharing.php logic inside a
- * clean in-memory WordPress PHP shim so unit tests exercise the exact PHP
- * permission and policy functions without mocking their decisions.
- */
 function runPhpScenario(scenarioScript) {
     const harness = String.raw`
         define('ABSPATH', __DIR__ . '/');

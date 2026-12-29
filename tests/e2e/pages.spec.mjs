@@ -174,7 +174,6 @@ test('#20 creates a page from workspace, publishes it, and shows it in sidebar a
         await expect(page.locator('#wm-content h1')).toHaveText('Onboarding Guide');
         await expect(page.locator('.wm-doc-body')).toContainText('Welcome to the team handbook.');
 
-        // Verify public frontend rendering persists.
         visitor = await site.visitor();
         await visitor.goto(`/?page_id=${pageId}`);
         await expect(visitor.getByRole('heading', { name: 'Onboarding Guide' })).toBeVisible();
@@ -257,7 +256,6 @@ test('#20 searches pages, publishes a draft via Quick Edit, and trashes and rest
     await expect(page.locator('#the-list')).toContainText('Launch Draft');
     await expect(page.locator('#the-list')).not.toContainText('Billing Policy');
 
-    // Promote Launch Draft out of draft via Quick Edit.
     const inlineRow = await openQuickEdit(page, draftId);
     await inlineRow.locator('select[name="_status"]').selectOption('publish');
     await saveQuickEdit(page, draftId);
@@ -403,7 +401,6 @@ test('#20 hides draft, private, and trashed pages from readers in workspace and 
         await expect(page.locator('#wm-content h1')).toHaveText('Launch Vault');
         await expect(page.locator('#wm-content')).toContainText('Password protected launch details.');
 
-        // Frontend hides draft and private pages from reader.
         await readerPage.goto(`/?page_id=${draftId}`);
         await expect(readerPage.locator('body')).not.toContainText('Secret draft notes.');
 
@@ -418,12 +415,10 @@ test('#21 nests pages three levels deep via Gutenberg and navigates through subp
     const childId = await site.createPage('Atlas Brief', paragraphBlock('Brief overview.'), { parent: rootId });
     const grandchildId = await site.createPage('Kickoff Notes', paragraphBlock('First meeting summary.'));
 
-    // Nest Kickoff Notes under Atlas Brief using Gutenberg Page settings.
     await site.editor(page, grandchildId);
     await setGutenbergParent(page, 'Atlas Brief');
     await saveEditor(page);
 
-    // Navigate down the 3-level hierarchy in wp-mem workspace.
     await site.open(page, `read/${rootId}`);
     await expect(page.locator('#wm-content h2', { hasText: 'Subpages' })).toBeVisible();
     await page.locator('#wm-content').getByRole('menuitem', { name: 'Atlas Brief' }).click();
@@ -483,7 +478,6 @@ test('#21 orders nested siblings by menu order then title, hides trashed childre
         ]);
         expect(visibleTitles).not.toContain('Retired Spec');
 
-        // Persisted expansion survives reload.
         await page.reload();
         await expect(page.locator('#wm-sidebar')).toBeVisible();
         await expect(page.locator('#wm-tree [data-wm-action="tree-open"]', { hasText: 'Atlas Brief' })).toBeVisible();
@@ -575,12 +569,10 @@ test('#22 moves a page and its child subtree to a new parent via Quick Edit', as
     await inlineRow.locator('select[name="post_parent"]').selectOption(String(engId));
     await saveQuickEdit(page, apiSpecId);
 
-    // Product keeps Roadmap and no longer lists API Spec.
     await site.open(page, `read/${productId}`);
     const productSubpages = page.locator('#wm-content section').filter({ hasText: 'Subpages' }).getByRole('menuitem');
     await expect(productSubpages).toHaveText(['Roadmap']);
 
-    // Engineering now lists API Spec.
     await site.open(page, `read/${engId}`);
     const engSubpages = page.locator('#wm-content section').filter({ hasText: 'Subpages' }).getByRole('menuitem');
     await expect(engSubpages).toHaveText(['API Spec']);
@@ -610,7 +602,6 @@ test('#22 promotes a nested page to top level in Gutenberg and prevents circular
         expect(parentOptionValues).not.toContain(String(apiSpecId));
         expect(parentOptionValues).not.toContain(String(authFlowId));
 
-        // Promote API Spec to top-level in Gutenberg.
         await site.editor(page, apiSpecId);
         await setGutenbergParent(page, null);
         await saveEditor(page);
@@ -683,14 +674,12 @@ test('#22 redirects moved child and descendant URLs under post-name permalinks w
         await expect(readerPage.locator('#wm-breadcrumbs button')).toHaveCount(0);
         await expect(readerPage.locator('#wm-breadcrumbs span')).toHaveText('Overview');
 
-        // Following old descendant URL loads Metrics with its updated parent breadcrumb trail.
         await readerPage.goto(oldMetricsUrl);
         await expect(readerPage.locator('#wm-content h1')).toHaveText('Metrics');
         await expect(readerPage.locator('.wm-doc-body')).toContainText('Quarterly metrics body.');
         await expect(readerPage.locator('#wm-breadcrumbs button')).toHaveText(['Overview']);
         await expect(readerPage.locator('#wm-breadcrumbs span')).toHaveText('Metrics');
 
-        // Plain page_id URL still reaches the exact moved object.
         await readerPage.goto(`/?page_id=${prodOverviewId}`);
         await expect(readerPage.locator('#wm-content h1')).toHaveText('Overview');
         await expect(readerPage.locator('.wm-doc-body')).toContainText('Product overview body.');
@@ -712,7 +701,6 @@ test('#22 redirects moved child and descendant URLs under post-name permalinks w
         const deniedRest = await restFetchAsCurrentUser(readerPage, `/wp-mem/v1/document/${prodOverviewId}`);
         expect(deniedRest.status).toBe(403);
 
-        // Granting explicit page access restores single-hop redirect and workspace read access for reader.
         readerId = await getUserIdByLogin(site, 'reader');
         await grantPageAccess(site, prodOverviewId, readerId, 'view');
         const privateOverview = await site.api('GET', `/wp/v2/pages/${prodOverviewId}`);
@@ -779,7 +767,6 @@ test('#23 duplicates a nested page from Pages list preserving blocks, parent, ex
             expect(sourceBlockIds).not.toContain(id);
         }
 
-        // Original page stays published and unchanged.
         sourceAfter = await site.api('GET', `/wp/v2/pages/${sourceId}?context=edit`);
         expect(sourceAfter.status).toBe('publish');
         expect(sourceAfter.title.raw).toBe('Q3 Brief');
@@ -789,7 +776,6 @@ test('#23 duplicates a nested page from Pages list preserving blocks, parent, ex
 test('#23 duplicates a page from the Gutenberg editor action and assigns unique slugs to repeated copies', async ({ page, site }) => {
     const sourceId = await site.createPage('Design Doc', paragraphBlock('Initial architecture spec.'));
 
-    // First copy via the Page settings sidebar Duplicate page button.
     await site.editor(page, sourceId);
     await ensurePageSidebarOpen(page);
     await page.getByRole('button', { name: 'Duplicate page', exact: true }).click();
@@ -821,7 +807,6 @@ test('#23 duplicates a page from the Gutenberg editor action and assigns unique 
         expect(copy1.slug).toBe('design-doc-copy');
         expect(copy2.slug).toBe('design-doc-copy-2');
 
-        // Editing copy 1 leaves original Design Doc unchanged.
         const canvas1 = await site.editor(page, copy1Id);
         await canvas1.getByRole('textbox', { name: 'Add title' }).fill('Revised Copy');
         await saveEditor(page);
@@ -848,11 +833,9 @@ test('#23 preserves privacy when duplicating a private page and blocks readers f
     await expect(readerPage.locator('#wm-tree')).not.toContainText('Salary Bands');
     await expect(readerPage.locator('#wm-tree')).not.toContainText('Copy of Salary Bands');
 
-    // Reader cannot view duplicated private page on frontend.
     await readerPage.goto(`/?page_id=${copyId}`);
     await expect(readerPage.locator('body')).not.toContainText('Confidential compensation bands.');
 
-    // Reader cannot invoke the duplicate REST endpoint on the private page.
     await site.open(readerPage, 'home');
     const res = await restFetchAsCurrentUser(readerPage, `/wp-mem/v1/pages/${privateId}/duplicate`, 'POST');
     expect(res.status).toBe(403);
@@ -903,7 +886,6 @@ test('#23 duplicates a shared page inside the workspace editor without native ch
         canvas = editorFrame.frameLocator('iframe[name="editor-canvas"]');
         await expect(canvas.locator('.block-editor-block-list__layout.is-root-container')).toBeVisible({ timeout: 20_000 });
 
-        // Embedded editor hides native wp-admin chrome.
         await expect(editorFrame.locator('#wpadminbar')).toBeHidden();
         await expect(editorFrame.locator('#adminmenumain')).toBeHidden();
 
@@ -964,7 +946,6 @@ test('#23 duplicates a shared page inside the workspace editor without native ch
         expect(copyDiscussions.comments || []).toHaveLength(0);
         expect(copyDiscussions.notes || []).toHaveLength(0);
 
-        // Edit the copy independently and confirm source keeps its title, grant, and discussion intact.
         await copyCanvas.getByRole('textbox', { name: 'Add title' }).fill('Q4 Agenda Draft');
         await saveEditor(copyFrame);
 
@@ -1038,7 +1019,6 @@ test('#24 searches pages in Gutenberg link picker, excludes trashed pages, and i
     await suggestion.click();
     await saveEditor(page);
 
-    // Frontend renders the inline link with surrounding text intact and navigates to Release Checklist.
     await page.goto(`/?page_id=${guideId}`);
     const renderedPara = page.locator('p', { hasText: 'Read the release guide before shipping.' });
     await expect(renderedPara).toBeVisible();
@@ -1123,7 +1103,6 @@ test('#24 finds readable Public, Internal, Private, and Draft pages with [[ and 
             { status: 'private' }
         );
 
-        // Editor opens and verifies readability of Public, Internal, Private, and Draft pages with no wiki configured.
         editorPage = await site.login('editor');
         for (const [id, title] of [
             [publicId, 'LinkScope Public'],
@@ -1155,7 +1134,6 @@ test('#24 finds readable Public, Internal, Private, and Draft pages with [[ and 
         await expect(autocomplete).toContainText('LinkScope Blog Post');
         await expect(autocomplete).not.toContainText('LinkScope Trashed');
 
-        // Cancel [[ suggestion with Escape and confirm keyboard focus remains in the paragraph.
         await editorPage.keyboard.press('Escape');
         await expect(autocomplete).toBeHidden();
         await editorPage.keyboard.press('ControlOrMeta+a');
@@ -1163,7 +1141,6 @@ test('#24 finds readable Public, Internal, Private, and Draft pages with [[ and 
         await editorPage.keyboard.type('See [[LinkScope');
         const internalOpt = autocomplete.getByRole('option', { name: /LinkScope Internal/i }).first();
         await expect(internalOpt).toBeVisible();
-        // Choose LinkScope Internal via keyboard navigation + Enter.
         for (let step = 0; step < 6; step += 1) {
             if ((await internalOpt.getAttribute('aria-selected')) === 'true') {
                 break;
@@ -1216,7 +1193,6 @@ test('#24 finds readable Public, Internal, Private, and Draft pages with [[ and 
         await linkPopover.locator('.block-editor-link-control__search-item', { hasText: 'LinkScope Private' }).click();
         await expect(secondPara.getByRole('link', { name: 'secret plan' })).toBeVisible();
 
-        // Cancel retargeting via Escape: link text and target stay intact.
         if (!(await linkPopover.isVisible())) {
             await secondPara.getByRole('link', { name: 'secret plan' }).click();
             await expect(linkPopover).toBeVisible();
@@ -1227,7 +1203,6 @@ test('#24 finds readable Public, Internal, Private, and Draft pages with [[ and 
         await editorPage.keyboard.press('Escape');
         await expect(secondPara.getByRole('link', { name: 'secret plan' })).toHaveAttribute('href', new RegExp(`page_id=${privateId}\\b`));
 
-        // Retarget "secret plan" to LinkScope Internal while keeping its custom visible text.
         if (!(await linkPopover.isVisible())) {
             await secondPara.getByRole('link', { name: 'secret plan' }).click();
             await expect(linkPopover).toBeVisible();
@@ -1241,7 +1216,6 @@ test('#24 finds readable Public, Internal, Private, and Draft pages with [[ and 
         }
         await expect(secondPara.getByRole('link', { name: 'secret plan' })).toHaveAttribute('href', new RegExp(`page_id=${internalId}\\b`));
 
-        // External URL linking still works in the same paragraph.
         await selectPhrase('external docs');
         await editorPage.locator('.block-editor-block-toolbar').getByRole('button', { name: 'Link', exact: true }).click();
         const extInput = linkPopover.locator('input[type="text"], input[type="url"], input[role="combobox"]').first();
@@ -1275,7 +1249,6 @@ test('#24 finds readable Public, Internal, Private, and Draft pages with [[ and 
         await expect(related).toBeVisible();
         await expect(related.getByRole('menuitem', { name: /LinkScope Hub/ })).toBeVisible();
 
-        // Follow the automatic backlink back to LinkScope Hub in the workspace.
         await backlinksAside.locator('li a').first().click();
         await expect(editorPage.locator('#wm-content h1')).toHaveText('LinkScope Hub');
 
@@ -1291,7 +1264,6 @@ test('#24 finds readable Public, Internal, Private, and Draft pages with [[ and 
         await expect(editorPage.locator('#wm-breadcrumbs button')).toHaveText(['LinkScope Area']);
         await expect(editorPage.locator('aside.wp-mem-backlinks li a')).toHaveCount(1);
 
-        // Unlink from LinkScope Hub -> backlink and Related pages update immediately.
         await site.post(`/wp/v2/pages/${sourceId}`, { content: paragraphBlock('All internal links removed.') });
         await site.open(editorPage, `read/${internalId}`);
         await expect(editorPage.locator('aside.wp-mem-backlinks')).toHaveCount(0);
@@ -1368,7 +1340,6 @@ test('#24 enforces workspace read checks, wider-audience label/path protection, 
         await expect(guardSecretOpt).toBeVisible();
         await guardSecretOpt.click();
 
-        // Add custom link text to the Private target via Link picker.
         const p2 = canvas.locator('[data-type="core/paragraph"]').nth(1);
         await p2.click();
         await p2.evaluate((el) => {
@@ -1411,7 +1382,6 @@ test('#24 enforces workspace read checks, wider-audience label/path protection, 
         const anonTargetsRes = await visitor.request.get('/index.php?rest_route=%2Fwp-mem%2Fv1%2Flink-targets&search=Guard491');
         expect(anonTargetsRes.status()).toBe(401);
 
-        // Authorized editor sees live titles and clickable links on Guard491 Public Hub.
         await site.open(editorPage, `read/${publicSourceId}`);
         await expect(editorPage.locator('.wm-doc-body').getByRole('link', { name: 'Guard491 Internal' })).toBeVisible();
         await expect(editorPage.locator('.wm-doc-body').getByRole('link', { name: 'Guard491 Secret Budget' })).toBeVisible();
@@ -1498,7 +1468,6 @@ test('#24 enforces workspace read checks, wider-audience label/path protection, 
         expect(rdPostBacklinks.status).toBe(403);
         await site.open(readerPage, `read/${publicSourceId}`);
 
-        // Reader clicks the Internal link and sees Guard491 Public Hub in Backlinks and Related pages.
         await readerBody.getByRole('link', { name: 'Guard491 Internal' }).click();
         await expect(readerPage.locator('#wm-content h1')).toHaveText('Guard491 Internal');
         await expect(readerPage.locator('aside.wp-mem-backlinks li a')).toHaveText(['Guard491 Public Hub']);
@@ -1666,7 +1635,6 @@ test('#25 inserts a standalone linked Button block in Gutenberg and activates it
     await linkPopover.getByRole('option', { name: /^Rollout Plan\b/ }).click();
     await saveEditor(page);
 
-    // Visit frontend, focus the button link and activate with Enter.
     await page.goto(`/?page_id=${indexId}`);
     const buttonLink = page.locator('a.wp-block-button__link', { hasText: 'Open Rollout Plan' });
     await expect(buttonLink).toBeVisible();
@@ -1718,7 +1686,6 @@ test('#25 renders standalone Navigation Page Link references in order and omits 
         await expect(rolloutLink).toBeVisible();
         await expect(contentArea.getByRole('link', { name: 'Legacy Notes' })).toHaveCount(0);
 
-        // Document order: Architecture Overview precedes Open Rollout Plan inside page content.
         order = await contentArea.evaluate((root) => {
             const links = [...root.querySelectorAll('a')].map((a) => a.textContent.trim());
             return [links.indexOf('Architecture Overview'), links.indexOf('Open Rollout Plan')];
@@ -1726,7 +1693,6 @@ test('#25 renders standalone Navigation Page Link references in order and omits 
         expect(order[0]).toBeGreaterThanOrEqual(0);
         expect(order[1]).toBeGreaterThan(order[0]);
 
-        // Also visible in wp-mem workspace reader.
         await site.open(readerPage, `read/${indexId}`);
         await expect(readerPage.locator('.wm-doc-body')).toContainText('Architecture Overview');
         await expect(readerPage.locator('.wm-doc-body')).toContainText('Open Rollout Plan');
@@ -1871,7 +1837,6 @@ test('#25 navigates related planning pages via contextual links in the reader wi
     await expect(page.locator('#wm-content h1')).toHaveText('Working Draft');
     expect(visitedRoutes.some((u) => u.includes('#/home'))).toBe(false);
 
-    // Reader sees only permitted related pages and never restricted sibling titles.
     const readerPage = await site.login('reader');
     await site.open(readerPage, `read/${planningHandoffId}`);
     const readerRelated = readerPage.locator('[data-wp-mem-related-pages]');
@@ -1896,7 +1861,6 @@ test('#26 shows deduplicated backlinks in Gutenberg panel and Page Backlinks blo
     );
     const target = await site.api('GET', `/wp/v2/pages/${targetId}`);
 
-    // Add a self-link to ADR 014 Caching to confirm self-references are excluded.
     await site.api('POST', `/wp/v2/pages/${targetId}`, {
         content: [
             paragraphBlock(`Top of <a href="/${target.slug}">this document</a>.`),
@@ -1916,23 +1880,19 @@ test('#26 shows deduplicated backlinks in Gutenberg panel and Page Backlinks blo
             ].join('\n')
         );
 
-        // Perf Review cites ADR 014 Caching via a path link.
         await site.createPage(
             'Perf Review',
             paragraphBlock(`See <a href="/${target.slug}">Caching ADR</a> for latency targets.`)
         );
 
-        // Dynamic wp-mem/backlinks block renders deduplicated backlinks in reading view, excluding self-link.
         await page.goto(`/?page_id=${targetId}`);
         backlinksAside = page.locator('aside.wp-mem-backlinks');
         await expect(backlinksAside).toBeVisible();
         await expect(backlinksAside.locator('li a')).toHaveText(['Checkout Brief', 'Perf Review']);
 
-        // Clicking a backlink navigates to the citing page.
         await backlinksAside.getByRole('link', { name: 'Checkout Brief' }).click();
         await expect(page.locator('main, article, body').first()).toContainText('Checkout Brief');
 
-        // Gutenberg Backlinks sidebar panel displays the same count and entries.
         await site.editor(page, targetId);
         await ensurePageSidebarOpen(page);
         const panelButton = page.getByRole('button', { name: /Backlinks \(2\)/ });
@@ -1976,7 +1936,6 @@ test('#26 indexes inline internal links using WordPress plain permalink URLs', a
         'Worker Notes',
         paragraphBlock(`Refer to <a href="${target.link}">ADR 015 Queues</a> before changing retries.`)
     );
-    // Workspace reader links (#/read/{id}) are also indexed as backlinks.
     await site.createPage(
         'Workspace Runbook',
         paragraphBlock(`Open <a href="#/read/${targetId}">ADR 015 Queues</a> in workspace.`)
@@ -2057,7 +2016,6 @@ test('#26 reconciles backlinks when a citing page is trashed, restored, or its l
     await page.goto(`/?page_id=${targetId}`);
     await expect(page.locator('aside.wp-mem-backlinks li a')).toHaveText(['Checkout Brief', 'Perf Review']);
 
-    // Trash Perf Review in wp-admin Pages list.
     await page.goto('/wp-admin/edit.php?post_type=page');
     const perfRow = page.locator(`#post-${perfId}`);
     await perfRow.hover();
@@ -2067,7 +2025,6 @@ test('#26 reconciles backlinks when a citing page is trashed, restored, or its l
     await page.goto(`/?page_id=${targetId}`);
     await expect(page.locator('aside.wp-mem-backlinks li a')).toHaveText(['Checkout Brief']);
 
-    // Restore Perf Review from Trash -> re-indexed for admin.
     await page.goto('/wp-admin/edit.php?post_status=trash&post_type=page');
     const trashedRow = page.locator(`#post-${perfId}`);
     await trashedRow.hover();
@@ -2077,7 +2034,6 @@ test('#26 reconciles backlinks when a citing page is trashed, restored, or its l
     await page.goto(`/?page_id=${targetId}`);
     await expect(page.locator('aside.wp-mem-backlinks li a')).toHaveText(['Checkout Brief', 'Perf Review']);
 
-    // Remove the outgoing link from Checkout Brief and save -> disappears from backlinks.
     await site.api('POST', `/wp/v2/pages/${checkoutId}`, {
         content: paragraphBlock('Updated after cache removal.'),
     });
@@ -2109,21 +2065,18 @@ test('#26 hides private and draft citing pages from readers without disclosing t
         'Private: Executive Budget',
     ]);
 
-    // Reader sees only published Checkout Brief; restricted pages are completely undisclosed.
     const readerPage = await site.login('reader');
     await readerPage.goto(`/?page_id=${targetId}`);
     await expect(readerPage.locator('aside.wp-mem-backlinks li a')).toHaveText(['Checkout Brief']);
     await expect(readerPage.locator('body')).not.toContainText('Executive Budget');
     await expect(readerPage.locator('body')).not.toContainText('Draft Postmortem');
 
-    // REST backlinks endpoint also filters count and items for reader.
     await site.open(readerPage, 'home');
     const restRes = await restFetchAsCurrentUser(readerPage, `/wp-mem/v1/pages/${targetId}/backlinks`);
     expect(restRes.status).toBe(200);
     expect(restRes.body.count).toBe(1);
     expect(restRes.body.backlinks.map((b) => b.title)).toEqual(['Checkout Brief']);
 
-    // Granting reader access to private citing page Executive Budget makes it appear; revoking hides it again.
     const readerId = await getUserIdByLogin(site, 'reader');
     const grantId = await grantPageAccess(site, execBudgetId, readerId, 'view');
 
@@ -2178,7 +2131,6 @@ test('#27 copies a stable block deep link from Gutenberg and lands on that block
     expect(parsed.hash).toMatch(/^#block-b-[a-z0-9]+$/i);
     const anchorId = parsed.hash.slice(1);
 
-    // Navigate to the copied deep link on the frontend and verify target block anchor.
     await page.goto(copiedUrl);
     const targetEl = page.locator(`#${anchorId}`);
     await expect(targetEl).toBeVisible();
@@ -2306,7 +2258,6 @@ test('#27 scrolls a separate reader to copied block and manual anchors before an
         paraAnchor = new URL(paraUrl).hash.slice(1);
         expect(paraAnchor).toMatch(/^block-b-[a-z0-9]+$/i);
 
-        // Copy link for a manual HTML anchor further below the fold.
         const enterpriseHeading = canvas.locator('h2', { hasText: 'Enterprise Terms' });
         await openBlockOptionsMenu(page, enterpriseHeading);
         await page.getByRole('menuitem', { name: 'Copy link', exact: true }).click();
@@ -2324,7 +2275,6 @@ test('#27 scrolls a separate reader to copied block and manual anchors before an
         await expect(reader.locator(`#${paraAnchor}`)).toBeInViewport();
         await expect(reader.locator('#pricing-faq')).not.toBeInViewport();
 
-        // Navigating to the manual anchor on the same page scrolls to that manual anchor.
         await reader.goto(manualUrl);
         await expect(reader.locator('#enterprise-terms')).toHaveText('Enterprise Terms');
         expect(new URL(reader.url()).hash).toBe('#enterprise-terms');
@@ -2451,7 +2401,6 @@ test('#28 hides inaccessible private ancestors from workspace breadcrumbs for re
     });
     const faqId = await site.createPage('Public FAQ', paragraphBlock('Public answers.'), { parent: secretId });
 
-    // Admin sees full trail including private ancestor.
     await site.open(page, `read/${faqId}`);
     await expect(page.locator('#wm-breadcrumbs button')).toHaveText(['Workspace', 'Secret Dept']);
     await expect(page.locator('#wm-breadcrumbs span')).toHaveText('Public FAQ');
@@ -2482,7 +2431,6 @@ test('#28 renders the WordPress Breadcrumbs block trail on the frontend for nest
     await expect(crumbs.getByRole('link', { name: 'RFCs' })).toBeVisible();
     await expect(crumbs).toContainText('Cache Design');
 
-    // Clicking an ancestor link in the Breadcrumbs block navigates to that parent page.
     await crumbs.getByRole('link', { name: 'Engineering' }).click();
     await expect(page.locator('main, article, body').first()).toContainText('Engineering docs.');
 });

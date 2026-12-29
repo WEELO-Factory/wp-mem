@@ -1,5 +1,4 @@
 <?php
-/** #348 — Reliable workspace sign-in and account recovery through WordPress Abilities REST and MCP. */
 defined( 'ABSPATH' ) || exit;
 
 $mail_file = getenv( 'WP_MEM_E2E_STATE' ) . '/mail.jsonl';
@@ -11,7 +10,6 @@ $read_mail = static function () use ( $mail_file ): array {
 	return array_map( static fn( $line ) => json_decode( $line, true, 512, JSON_THROW_ON_ERROR ), $lines );
 };
 
-// Verify metadata and schemas for both #348 abilities.
 foreach ( array( 'get-sign-in-options', 'request-password-reset' ) as $slug ) {
 	$ability = wp_get_ability( 'wp-mem/' . $slug );
 	mcp_assert( null !== $ability, "Missing wp-mem/$slug ability." );
@@ -89,7 +87,6 @@ mcp_assert( ! str_contains( $serialized_self, 'reader@example.test' ), 'User ema
 $checked_user = check_password_reset_key( $reset_key, 'reader' );
 mcp_assert( $checked_user instanceof WP_User && 3 === (int) $checked_user->ID, 'Dispatched reset key must validate through core check_password_reset_key().' );
 
-// Subscriber cannot trigger password reset for another account (admin user 1).
 mcp_denied( 'request-password-reset', array( 'userId' => 1 ), 403 );
 mcp_assert( count( $read_mail() ) === $mail_before + 1, 'Denied reset request must not send email.' );
 
@@ -113,7 +110,6 @@ mcp_call( 'update-account', array( 'openingPreference' => 'default' ) );
 $default_pref_options = mcp_call( 'get-sign-in-options' );
 mcp_assert( 'workspace' === $default_pref_options['defaultSurface'], 'Site default preference must follow site default mode.' );
 
-// Password reset denied when allow_password_reset is disabled for the account.
 $disallow = static fn() => false;
 add_filter( 'allow_password_reset', $disallow );
 try {

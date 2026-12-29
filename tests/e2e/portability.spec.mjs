@@ -224,7 +224,6 @@ test('#70 imports a Notion ZIP archive with nested folders, database, attachment
         await expect(page.locator('#wm-content > article > h1')).toHaveText('Design Spec');
         await expect(page.locator('#wm-breadcrumbs')).toContainText('Project Hub');
 
-        // Follow breadcrumb back to parent, then follow rewritten link to imported CSV database.
         await page.locator('#wm-breadcrumbs').getByRole('button', { name: 'Project Hub' }).click();
         await expect(page.locator('#wm-content > article > h1')).toHaveText('Project Hub');
         await page.locator('.wm-doc-body a', { hasText: 'Sprint Tasks' }).click();
@@ -537,7 +536,6 @@ test('#70 imports a real Notion export with stripped companion folders, _all CSV
         expect((await imgRes.body()).equals(PNG_BYTES)).toBe(true);
         expect((await pdfRes.body()).equals(PDF_BYTES)).toBe(true);
 
-        // Follow breadcrumb back to Atlas and open the linked Atlas Tasks database.
         await page.locator('#wm-breadcrumbs').getByRole('button', { name: 'WMQA19 Atlas' }).click();
         await page.locator('.wm-doc-body a', { hasText: 'Atlas Tasks' }).first().click();
         await expect(page.locator('#wm-content .wm-database h1')).toHaveText('Atlas Tasks');
@@ -920,7 +918,6 @@ test('#71 imports mixed Markdown with snake_case, formatted links, nested lists,
         await expect(reopenedCanvas.locator('body')).toContainText('edited_suffix');
         await expect(reopenedCanvas.locator('table')).toContainText('a | b');
 
-        // Denied subscriber cannot create a page via REST import.
         readerPage = await site.login('reader');
         await site.open(readerPage);
         const pagesBefore = (await site.api('GET', '/wp/v2/pages', { status: 'any', per_page: 100 })).length;
@@ -1316,7 +1313,6 @@ test('#73 exports a private page with nested lists, GFM table, and checklist wit
     expect(html.content).toContain('<title>Private Spec</title>');
     expect(html.content).not.toContain('Private:');
 
-    // Parse standalone HTML outside WordPress in an isolated blank page.
     const standalone = await page.context().newPage();
     try {
         await standalone.setContent(html.content);
@@ -1549,7 +1545,6 @@ test('#74 preserves multiline writes from UI, REST, and MCP and exports readable
             fields: { notes: 'Restricted body' },
         });
 
-        // Download full CSV as read-only subscriber and parse independently.
         readerPage = await site.login('reader');
         await site.open(readerPage, `database/${dbId}`);
         await expect(readerPage.locator('#wm-content')).toContainText('UI Multiline Row');
@@ -1733,7 +1728,6 @@ test('#76 restores an earlier revision after another user saved a bad edit while
         content: '<!-- wp:paragraph --><p>Approved milestone schedule.</p><!-- /wp:paragraph -->',
     });
 
-    // Another user (editor) opens Gutenberg and saves a bad edit over the page.
     const editorPage = await site.login('editor');
     const canvas = await site.editor(editorPage, pageId);
     const paragraph = canvas.getByText('Approved milestone schedule.');

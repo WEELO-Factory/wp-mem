@@ -114,8 +114,8 @@ test('#354 configured members policy applies only intended grants and skips self
                 audience: 'members',
                 grants: [
                     { userId: 1, level: 'edit' }, // creator self -> skip
-                    { userId: 3, level: 'view' }, // valid
-                    { userId: 4, level: 'comment' }, // valid
+                    { userId: 3, level: 'view' },
+                    { userId: 4, level: 'comment' },
                     { userId: 5, level: 'edit' }, // canRead=false -> stale
                     { userId: 999, level: 'view' }, // deleted user -> stale
                 ],
@@ -180,10 +180,10 @@ test('#354 parent_collaborators excludes revoked, expired, cross-page, and stale
             parentCollaborators: [
                 { page_id: 20, user_id: 3, level: 'view', revoked_at: 0, expires_at: 0 },
                 { page_id: 20, user_id: 4, level: 'edit', revoked_at: 0, expires_at: now + 3600 },
-                { page_id: 20, user_id: 2, level: 'edit', revoked_at: now - 10, expires_at: 0 }, // revoked -> skip
+                { page_id: 20, user_id: 2, level: 'edit', revoked_at: now - 10, expires_at: 0 },
                 { page_id: 20, user_id: 5, level: 'view', revoked_at: 0, expires_at: 0 }, // suspended -> stale
-                { page_id: 20, user_id: 8, level: 'edit', revoked_at: 0, expires_at: now - 5 }, // expired -> skip
-                { page_id: 99, user_id: 2, level: 'edit', revoked_at: 0, expires_at: 0 }, // wrong page_id -> ignore
+                { page_id: 20, user_id: 8, level: 'edit', revoked_at: 0, expires_at: now - 5 },
+                { page_id: 99, user_id: 2, level: 'edit', revoked_at: 0, expires_at: 0 },
             ],
             creatorId: 1,
             creatorCanCreate: true,

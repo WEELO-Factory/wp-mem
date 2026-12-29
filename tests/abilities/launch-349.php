@@ -1,5 +1,4 @@
 <?php
-/** #349 — Optional second verification step at sign-in (REST + MCP + real Two-Factor provider). */
 defined( 'ABSPATH' ) || exit;
 
 mcp_feature( 349 );
@@ -187,7 +186,6 @@ if ( function_exists( 'mcp_adapter_execute' ) ) {
 	mcp_assert( 403 === rest_do_request( $mcp_init )->get_status(), 'No-read user must be denied at MCP session initialization.' );
 }
 
-// 12. Verify anonymous access is denied.
 wp_set_current_user( 0 );
 mcp_denied( 'get-two-factor-status', array(), 401 );
 mcp_denied( 'start-two-factor-flow', array( 'action' => 'enroll' ), 401 );

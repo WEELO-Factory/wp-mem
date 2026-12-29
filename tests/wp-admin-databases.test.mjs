@@ -84,7 +84,6 @@ test('#42 parseRoute round-trips safe database saved view identifiers while keep
         savedView: 'custom-view_1',
     });
 
-    // Reject malformed, overly long, traversal or non-database 3-segment hashes.
     for (const invalid of [
         '#/database/42/',
         '#/database/42/..%2Fsecret',
@@ -115,18 +114,15 @@ test('#42 createWorkspace round-trips saved database views across direct entry, 
     assert.equal(env.win.location.hash, '#/database/42/view_Priv99');
     assert.deepEqual(rendered.at(-1), { view: 'database', id: 42, savedView: 'view_Priv99' });
 
-    // Normal default database route stays free of a savedView suffix.
     await app.go('database', 42);
     assert.equal(env.win.location.hash, '#/database/42');
     assert.deepEqual(rendered.at(-1), { view: 'database', id: 42 });
 
-    // Selecting a saved view pushes a new history entry.
     await app.go('database', 42, 'view_Board77');
     assert.equal(env.win.location.hash, '#/database/42/view_Board77');
     assert.deepEqual(rendered.at(-1), { view: 'database', id: 42, savedView: 'view_Board77' });
     assert.equal(env.entries.length, 3);
 
-    // Browser Back and Forward restore the exact database view state.
     await env.popTo(1);
     assert.deepEqual(rendered.at(-1), { view: 'database', id: 42 });
     await env.popTo(2);
@@ -138,7 +134,6 @@ test('#42 createWorkspace round-trips saved database views across direct entry, 
     assert.equal(env.win.location.hash, '#/database/42');
     assert.deepEqual(rendered.at(-1), { view: 'database', id: 42 });
 
-    // Unsafe savedView values are stripped before touching URL or state.
     await app.go('database', 42, '../evil');
     assert.equal(env.win.location.hash, '#/database/42');
     assert.deepEqual(rendered.at(-1), { view: 'database', id: 42 });
@@ -669,7 +664,6 @@ test('#47 board transitions allow clearing optional status to Unassigned and den
     assert.equal(lanesWithEmptyDrop.at(-1)?.isUnassigned, true);
     assert.deepEqual(lanesWithEmptyDrop.at(-1)?.records, []);
 
-    // Verify PHP field validation enforces required vs optional clearing identically.
     const output = execFileSync(
         'php',
         [
@@ -721,7 +715,6 @@ test('#48 calendar month normalization, view deletion fallback and history trans
         id: 42,
         month: '2027-01',
     });
-    // Invalid month param is stripped safely without breaking the database route.
     assert.deepEqual(parseRoute('#/database/42/view_calendar?month=2027-13'), {
         view: 'database',
         id: 42,
@@ -771,7 +764,6 @@ test('#48 calendar month normalization, view deletion fallback and history trans
     assert.equal(rendered.length, rendersBeforeSync, 'Moving to a non-current month updates the URL in place without adding extra renders.');
     assert.equal(env.win.location.hash, '#/database/42/view_calendar?month=2027-01');
 
-    // Opening a record stores the originating view and month in history state.
     await app.go('read', 77, { origin: { dbId: 42, savedView: 'view_calendar', month: '2027-01' } });
     assert.equal(env.win.location.hash, '#/read/77');
     assert.deepEqual(rendered.at(-1).origin, { dbId: 42, savedView: 'view_calendar', month: '2027-01' });
@@ -781,7 +773,6 @@ test('#48 calendar month normalization, view deletion fallback and history trans
     await app.go('read', 77);
     assert.deepEqual(rendered.at(-1).origin, { dbId: 42, savedView: 'view_calendar', month: '2027-01' });
 
-    // Browser Back to the calendar entry restores both savedView and month.
     await env.popTo(0);
     assert.deepEqual(rendered.at(-1), {
         view: 'database',

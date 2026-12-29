@@ -176,21 +176,18 @@ test('#349 challenge lifetime, rate-limit backoff, attempt limits and single-use
     assert.equal(pass.challenge.consumed, true);
     assert.equal(pass.challenge.lastUsedStep, 101);
 
-    // Reusing the same consumed challenge is rejected.
     const replay = callPhp('wp_mem_two_factor_evaluate_challenge', pass.challenge, {
         userId: 12, now: 5020, codeValid: true, timeStep: 102,
     });
     assert.equal(replay.allowed, false);
     assert.equal(replay.reason, 'challenge_reused');
 
-    // Expired challenge at or past expiresAt is rejected.
     const expired = callPhp('wp_mem_two_factor_evaluate_challenge', challenge, {
         userId: 12, now: 5600, codeValid: true, timeStep: 105,
     });
     assert.equal(expired.allowed, false);
     assert.equal(expired.reason, 'challenge_expired');
 
-    // Exceeding max attempts locks the challenge.
     const miss2 = callPhp('wp_mem_two_factor_evaluate_challenge', miss1.challenge, {
         userId: 12, now: 5020, codeValid: false,
     });
@@ -218,7 +215,6 @@ test('#349 recovery codes succeed once, reject replay, and enforce user isolatio
         salt: 'user-4',
     };
 
-    // Another user cannot consume user 4's recovery code.
     const otherUser = callPhp('wp_mem_two_factor_consume_recovery_code', initial, {
         userId: 5, code: '1111 2222',
     });
@@ -226,7 +222,6 @@ test('#349 recovery codes succeed once, reject replay, and enforce user isolatio
     assert.equal(otherUser.reason, 'user_mismatch');
     assert.equal(otherUser.remaining, 2);
 
-    // Wrong code leaves remaining count intact.
     const wrong = callPhp('wp_mem_two_factor_consume_recovery_code', initial, {
         userId: 4, code: '99999999',
     });
@@ -242,7 +237,6 @@ test('#349 recovery codes succeed once, reject replay, and enforce user isolatio
     assert.equal(first.remaining, 1);
     assert.equal(first.state.usedCount, 1);
 
-    // Replaying the consumed recovery code fails.
     const replay = callPhp('wp_mem_two_factor_consume_recovery_code', first.state, {
         userId: 4, code: '11112222',
     });
@@ -250,7 +244,6 @@ test('#349 recovery codes succeed once, reject replay, and enforce user isolatio
     assert.equal(replay.reason, 'invalid_recovery_code');
     assert.equal(replay.remaining, 1);
 
-    // The remaining unused code still works.
     const second = callPhp('wp_mem_two_factor_consume_recovery_code', first.state, {
         userId: 4, code: '33334444',
     });
@@ -280,25 +273,18 @@ test('#349 protected disablement rejects agent bypasses, stale proof, wrong user
         requiresFreshProof: false,
     });
 
-    // Agent calls can never disable protection directly.
     assert.equal(callPhp('wp_mem_two_factor_authorize_disable', { ...base, viaAgent: true }).reason, 'agent_bypass_forbidden');
-    // Unauthenticated or non-POST/DELETE or bad nonce rejected.
     assert.equal(callPhp('wp_mem_two_factor_authorize_disable', { ...base, authenticated: false }).reason, 'unauthenticated');
     assert.equal(callPhp('wp_mem_two_factor_authorize_disable', { ...base, method: 'GET' }).reason, 'invalid_method');
     assert.equal(callPhp('wp_mem_two_factor_authorize_disable', { ...base, nonceValid: false }).reason, 'invalid_nonce');
-    // User isolation: another user without edit_user cannot disable user 10.
     assert.equal(callPhp('wp_mem_two_factor_authorize_disable', { ...base, actorUserId: 11, canEditTarget: false }).reason, 'forbidden_user');
-    // Missing or expired revalidation requires fresh proof.
     assert.equal(callPhp('wp_mem_two_factor_authorize_disable', { ...base, sessionTwoFactorAt: 0 }).reason, 'revalidation_required');
     assert.equal(callPhp('wp_mem_two_factor_authorize_disable', { ...base, now: 9601 }).reason, 'revalidation_expired');
-    // Inline fresh proof authorizes even if session timestamp is old.
     assert.equal(callPhp('wp_mem_two_factor_authorize_disable', { ...base, now: 9999, freshProofValid: true }).allowed, true);
-    // Unavailable provider rejects self-disablement.
     assert.equal(callPhp('wp_mem_two_factor_authorize_disable', { ...base, providerAvailable: false }).reason, 'provider_unavailable');
 });
 
 test('#349 user isolation and fail-closed handling when a configured provider is unavailable', () => {
-    // User isolation on enrollment and challenge.
     const start = callPhp('wp_mem_two_factor_enrollment_transition', {}, {
         action: 'start', userId: 21, provider: 'Two_Factor_Totp', challengeId: 'c21', now: 100,
     });
@@ -426,7 +412,6 @@ test('#349 handoff sequence makes post-enrollment revalidation explicit and maps
     assert.equal(recoveryAfterEnroll.data.destinationUrl, urls.backupCodesUrl);
     assert.match(recoveryAfterEnroll.data.steps[0], /revalidation link/i);
 
-    // Once freshly revalidated, recovery handoff targets backup codes directly.
     const enrolledFreshStatus = callPhp('wp_mem_two_factor_resolve_status', {
         userId: 7,
         pluginActive: true,
@@ -447,7 +432,6 @@ test('#349 handoff sequence makes post-enrollment revalidation explicit and maps
     assert.equal(recoveryFresh.data.requiresFreshProof, false);
     assert.equal(recoveryFresh.data.handoffUrl, urls.backupCodesUrl);
 
-    // Error mapping covers revalidation_required, nonce expiry, forbidden, network failure, db_error, and unsafe URLs.
     const revalErr = callPhp('wp_mem_two_factor_map_generation_error', {
         code: 'revalidation_required',
         status: 403,

@@ -1,5 +1,4 @@
 <?php
-/** #342 — Database and record visibility through real WordPress insertion and reads. */
 defined( 'ABSPATH' ) || exit;
 
 foreach ( array( 'create-database' => 'database', 'create-record' => 'record' ) as $slug => $key ) {

@@ -1,10 +1,4 @@
 <?php
-/**
- * Integration tests for workspace roles, effective capabilities, role changes,
- * and last-owner protection through WordPress Abilities REST and MCP (#356).
- *
- * @package wp-mem
- */
 
 defined( 'ABSPATH' ) || exit;
 
@@ -50,7 +44,6 @@ $inspect_admin_role = mcp_call( 'get-role-capabilities', array( 'role' => 'admin
 mcp_assert( 'administrator' === $inspect_admin_role['selectedRole']['slug'] && true === $inspect_admin_role['selectedRole']['isOwner'], 'Role inspection distinguishes owner role capabilities' );
 mcp_denied( 'get-role-capabilities', array( 'role' => 'not_a_real_role' ), 400 );
 
-// Subscriber is denied member list and any role changes (including self-escalation and admin demotion).
 mcp_denied( 'list-member-roles', array(), 403 );
 mcp_denied( 'change-member-role', array( 'userId' => 3, 'role' => 'administrator' ), 403 );
 mcp_denied( 'change-member-role', array( 'userId' => 1, 'role' => 'subscriber' ), 403 );
@@ -63,7 +56,6 @@ mcp_assert( false === $editor_me['user']['capabilities']['manageSettings'] && fa
 mcp_denied( 'list-member-roles', array(), 403 );
 mcp_denied( 'change-member-role', array( 'userId' => 3, 'role' => 'editor' ), 403 );
 
-// Confirm denied requests left stored roles intact.
 mcp_assert( array( 'administrator' ) === array_values( ( new WP_User( 1 ) )->roles ), 'Admin role unchanged after member denials' );
 mcp_assert( array( 'subscriber' ) === array_values( ( new WP_User( 3 ) )->roles ), 'Subscriber role unchanged after self-escalation denial' );
 
@@ -131,7 +123,6 @@ global $wpdb;
 delete_user_meta( $foreign_id, $wpdb->get_blog_prefix() . 'capabilities' );
 clean_user_cache( $foreign_id );
 
-// Admin lists site members and reviews effective capabilities.
 $listed = mcp_call( 'list-member-roles' );
 mcp_assert( 1 === $listed['ownerCount'], 'Remove site capability meta to simulate an account that does not belong to this site. Exactly one effective owner exists initially');
 mcp_assert( true === $listed['canManageRoles'], 'Admin can manage roles' );
@@ -162,7 +153,6 @@ mcp_denied( 'change-member-role', array( 'userId' => 1, 'role' => 'editor' ), 40
 mcp_denied( 'change-member-role', array( 'userId' => 1, 'role' => 'misleading_owner' ), 409 );
 mcp_assert( false === user_can( 1, 'delete_user', 1 ), 'Core map_meta_cap blocks deleting the last owner' );
 
-// Core REST /wp/v2/users/1 attempt to demote last owner is also blocked.
 $core_demote = new WP_REST_Request( 'POST', '/wp/v2/users/1' );
 $core_demote->set_header( 'Content-Type', 'application/json' );
 $core_demote->set_body( wp_json_encode( array( 'roles' => array( 'subscriber' ) ) ) );
@@ -170,22 +160,18 @@ $core_demote_res = rest_do_request( $core_demote );
 mcp_assert( 409 === $core_demote_res->get_status(), 'Core /wp/v2/users/1 last-owner demotion is blocked with 409' );
 mcp_assert( array( 'administrator' ) === array_values( ( new WP_User( 1 ) )->roles ), 'Admin remains administrator after blocked demotions' );
 
-// Core user_profile_update_errors hook blocks demoting the sole owner.
 $profile_errors = new WP_Error();
 $profile_user   = (object) array( 'ID' => 1, 'role' => 'editor' );
 do_action( 'user_profile_update_errors', $profile_errors, true, $profile_user );
 mcp_assert( in_array( 'wp_mem_last_owner', $profile_errors->get_error_codes(), true ), 'Profile update hook rejects demoting last owner' );
 
-// Promoting another user to an owner-capable custom role ("Quiet Helper") raises ownerCount to 2.
 $promoted_owner = mcp_call( 'change-member-role', array( 'userId' => 2, 'role' => 'quiet_admin' ) );
 mcp_assert( true === $promoted_owner['member']['isOwner'] && 'owner' === $promoted_owner['member']['tier'], 'Custom owner-capable role is recognized as owner despite non-admin name' );
 mcp_assert( 2 === $promoted_owner['ownerCount'], 'Owner count rises to 2 after promoting second effective owner' );
 
-// With 2 owners, demoting user 2 back to editor succeeds and ownerCount returns to 1.
 $demoted_owner = mcp_call( 'change-member-role', array( 'userId' => 2, 'role' => 'editor' ) );
 mcp_assert( false === $demoted_owner['member']['isOwner'] && 1 === $demoted_owner['ownerCount'], 'Demoting second owner returns owner count to 1' );
 
-// Last-owner guard immediately protects user 1 again.
 mcp_denied( 'change-member-role', array( 'userId' => 1, 'role' => 'editor' ), 409 );
 
 // 5. Self-escalation, privilege escalation, foreign/invalid targets, editable_roles
@@ -197,7 +183,6 @@ mcp_denied( 'change-member-role', array( 'userId' => $manager_id, 'role' => 'adm
 mcp_denied( 'change-member-role', array( 'userId' => $manager_id, 'role' => 'editor' ), 403 );
 mcp_denied( 'change-member-role', array( 'userId' => 3, 'role' => 'administrator' ), 403 );
 
-// Admin attempts against invalid, foreign-site, wrong-site, and filtered non-editable roles.
 wp_set_current_user( 1 );
 mcp_denied( 'change-member-role', array( 'userId' => 999999, 'role' => 'editor' ), 404 );
 mcp_denied( 'change-member-role', array( 'userId' => $foreign_id, 'role' => 'editor' ), 403 );
@@ -233,7 +218,6 @@ mcp_assert( $shared_page_id === $shared_as_author['id'], 'Page grant remains act
 mcp_assert( false === wp_mem_sharing_can( $shared_page_id, 'edit', 3 ), 'Narrow view grant is not widened to edit by author role' );
 mcp_denied( 'get-document', array( 'pageId' => $unshared_page_id ), 403 );
 
-// Promote reader to editor: reader gains access to private workspace pages and page creation.
 wp_set_current_user( 1 );
 mcp_call( 'change-member-role', array( 'userId' => 3, 'role' => 'editor' ) );
 
@@ -284,13 +268,11 @@ mcp_assert( in_array( $late_member_id, array_column( $page_two['members'], 'id' 
 $found_late = mcp_call( 'list-member-roles', array( 'search' => 'bulk_member_054', 'page' => 1, 'perPage' => 20 ) );
 mcp_assert( 1 === $found_late['total'] && 1 === $found_late['totalPages'] && $late_member_id === $found_late['members'][0]['id'], 'Server-side search finds unique member outside first 50' );
 
-// Promote and demote the later member through change-member-role.
 $late_promoted = mcp_call( 'change-member-role', array( 'userId' => $late_member_id, 'role' => 'editor' ) );
 mcp_assert( 'editor' === $late_promoted['member']['primaryRole'] && 'member' === $late_promoted['member']['tier'], 'Later member promoted cleanly' );
 $late_demoted = mcp_call( 'change-member-role', array( 'userId' => $late_member_id, 'role' => 'subscriber' ) );
 mcp_assert( 'subscriber' === $late_demoted['member']['primaryRole'] && false === $late_demoted['member']['isGuest'], 'Ordinary subscriber keeps member tier after demotion' );
 
-// Non-owner cannot list or change the later member.
 wp_set_current_user( $late_member_id );
 mcp_denied( 'list-member-roles', array( 'search' => 'bulk_member_054' ), 403 );
 mcp_denied( 'change-member-role', array( 'userId' => $late_member_id, 'role' => 'editor' ), 403 );

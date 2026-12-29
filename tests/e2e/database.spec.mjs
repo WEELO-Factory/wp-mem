@@ -80,7 +80,6 @@ test('#40 creates a database record through the UI, opens it as a page, and edit
         'Tier comparison matrix'
     );
 
-    // Edit the record's full page body in Gutenberg and verify both body and properties persist.
     const canvas = await site.editor(page, recordId);
     const bodyParagraph = canvas.getByRole('document', { name: /Add default block/i });
     await bodyParagraph.click();
@@ -125,7 +124,6 @@ test('#40 edits record properties from its page view and reflects updates back i
         'Legal sign-off received'
     );
 
-    // Navigate back to the database via the record's parent database link.
     await page.locator('#wm-content').getByRole('button', { name: 'Launch Ops', exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`#/database/${db.id}$`));
 
@@ -145,7 +143,6 @@ test('#41 defines custom typed properties, saves typed values, and tracks creato
     const db = await createDatabase(site, { title: 'Budget Tracker' });
     await site.open(page, `database/${db.id}`);
 
-    // Add a custom boolean property through Database settings.
     await page.getByRole('button', { name: 'Database options' }).click();
     await page.getByRole('menuitem', { name: 'Database settings' }).click();
 
@@ -231,7 +228,6 @@ test('#41 enforces allowed typed options and protects against stale edits withou
     await site.open(page, `database/${db.id}`);
     await expect(page.locator('.dataviews-view-table__row', { hasText: 'SOC2 evidence' })).toBeVisible();
 
-    // Unlisted tags are rejected by the typed FormTokenField validation.
     await page.getByRole('button', { name: 'Edit Tags for SOC2 evidence' }).click();
     const popover = page.locator('.wm-property');
     const tagsInput = popover.getByLabel('Tags', { exact: true });
@@ -324,7 +320,6 @@ test('#41 shows accessible feedback for unsupported tags across Enter and Tab an
     await expect(tags).toHaveAttribute('aria-invalid', 'true');
     await expect(save).toBeDisabled();
 
-    // Cancelling leaves the saved record untouched.
     await field.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(field).toBeHidden();
     await expect(page.getByRole('button', { name: 'Edit Tags for Brief', exact: true })).toHaveText('Docs');
@@ -332,7 +327,6 @@ test('#41 shows accessible feedback for unsupported tags across Enter and Tab an
     expect(unchanged.fields.tags).toEqual(['Docs']);
     expect(unchanged.revision).toBe(record.revision);
 
-    // Reopen, reproduce Enter + Tab, remove the invalid tag, add a valid tag, and save.
     await page.getByRole('button', { name: 'Edit Tags for Brief', exact: true }).click();
     await tags.fill('UnsupportedTag');
     await tags.press('Enter');
@@ -630,7 +624,6 @@ test('#42 creates a standalone database from the sidebar and opens it at its own
     const sidebarItem = page.locator('#wm-sidebar button.wm-page-name', { hasText: 'Engineering Roadmap' });
     await expect(sidebarItem).toHaveAttribute('aria-pressed', 'true');
 
-    // Direct navigation / reload preserves the standalone database screen.
     await page.reload();
     await expect(page.locator('#wm-sidebar')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Engineering Roadmap', level: 1 })).toBeVisible();
@@ -662,7 +655,6 @@ test('#42 navigates from the Databases directory and sidebar saved-view menu to 
     await expect(page.getByRole('heading', { name: 'Product Specs', level: 1 })).toBeVisible();
     await expect(page.locator('#wm-content')).toContainText('Sync engine spec');
 
-    // Jump directly to Bug Triage's Board view using the sidebar view shortcut menu.
     await page.locator('#wm-sidebar').getByRole('button', { name: 'Views for Bug Triage' }).click();
     await page.getByRole('menuitem', { name: 'Board', exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`#/database/${triageDb.id}/view_board$`));
@@ -707,7 +699,6 @@ test('#42 round-trips a private saved board URL across tabs, reloads, history, u
     await expect(page.locator('table.dataviews-view-table')).toBeVisible();
     await expect(page.getByLabel('Saved view', { exact: true })).toHaveValue('view_table');
 
-    // Selecting the named private board updates the URL and renders sorted cards.
     await page.getByLabel('Saved view', { exact: true }).selectOption(privateBoard.id);
     await expect(page).toHaveURL(new RegExp(`#/database/${db.id}/${privateBoard.id}$`));
     await expect(page.locator('.wm-board')).toContainText('Brief');
@@ -727,12 +718,10 @@ test('#42 round-trips a private saved board URL across tabs, reloads, history, u
     await expect(freshTab.getByLabel('Saved view', { exact: true })).toHaveValue(privateBoard.id);
     await expect(freshTab).toHaveURL(new RegExp(`#/database/${db.id}/${privateBoard.id}$`));
 
-    // Reloading the fresh tab also preserves the private board view.
     await freshTab.reload();
     await expect(freshTab.locator('.wm-board')).toContainText('Brief');
     await expect(freshTab.getByLabel('Saved view', { exact: true })).toHaveValue(privateBoard.id);
 
-    // Browser history Back/Forward moves cleanly between views and the normal default route.
     await page.getByLabel('Saved view', { exact: true }).selectOption('view_list');
     await expect(page).toHaveURL(new RegExp(`#/database/${db.id}/view_list$`));
     await expect(page.locator('.dataviews-view-list')).toContainText('Brief');
@@ -760,7 +749,6 @@ test('#42 round-trips a private saved board URL across tabs, reloads, history, u
     await expect(reader.locator('#wm-content')).not.toContainText('Private board');
     await expect(reader.locator('#wm-content')).not.toContainText('Brief');
 
-    // Reader can recover cleanly to the shared default view without discovering the private view.
     await reader.getByRole('button', { name: 'Open default view', exact: true }).click();
     await expect(reader).toHaveURL(new RegExp(`#/database/${db.id}$`));
     await expect(reader.locator('table.dataviews-view-table')).toContainText('Brief');
@@ -773,14 +761,12 @@ test('#42 round-trips a private saved board URL across tabs, reloads, history, u
     await expect(reader.locator('#wm-content')).not.toContainText('Vault secret');
     await expect(reader.getByRole('button', { name: 'Open default view', exact: true })).toHaveCount(0);
 
-    // A logged-out visitor cannot access the copied view URL.
     const visitor = await site.visitor();
     await visitor.goto(boardUrl);
     await expect(visitor).toHaveURL(/wp-login\.php/);
     await expect(visitor.locator('body')).not.toContainText('Private board');
     await expect(visitor.locator('body')).not.toContainText('Brief');
 
-    // Unknown saved view ID falls back safely to the default view and cleans the URL.
     await site.open(page, `database/${db.id}/view_does_not_exist`);
     await expect(page).toHaveURL(new RegExp(`#/database/${db.id}$`));
     await expect(page.locator('table.dataviews-view-table')).toContainText('Brief');
@@ -790,7 +776,6 @@ test('#42 round-trips a private saved board URL across tabs, reloads, history, u
     await site.open(page, `database/${db.id}/bad..view`);
     await expect(page, 'Malformed view segments fail closed to Home without crashing.').toHaveURL(/#\/home$/);
 
-    // Deleting the private board while another tab holds its URL recovers cleanly on reload.
     await site.api('DELETE', `/wp-mem/v1/databases/${db.id}/views/${privateBoard.id}`);
     await freshTab.reload();
     await expect(freshTab).toHaveURL(new RegExp(`#/database/${db.id}$`));
@@ -825,7 +810,6 @@ test('#43 inserts a Workspace Database block in Gutenberg and edits records in p
     await expect(embed).toContainText('Sprint Tasks');
     await expect(embed).toContainText('Ship API docs');
 
-    // Edit the record directly inside the embedded document view.
     await embed.getByRole('button', { name: 'Edit Status for Ship API docs' }).click();
     const popover = page.locator('.wm-property');
     await popover.getByLabel('Status', { exact: true }).selectOption('In progress');
@@ -899,7 +883,6 @@ test('#43 honors embedded Rows per page, board layout and independent display se
         '<!-- wp:paragraph --><p>Opening brief paragraph.</p><!-- /wp:paragraph -->\n<!-- wp:paragraph --><p>Closing brief paragraph.</p><!-- /wp:paragraph -->'
     );
 
-    // Insert first embed via Gutenberg and set Rows per page to 5 in the block inspector.
     const canvas = await site.editor(page, docId);
     await insertWorkspaceDatabaseBlock(page, canvas, { dbTitle: 'Sprint Backlog' });
     const inspector = page.locator('.interface-complementary-area');
@@ -925,13 +908,11 @@ test('#43 honors embedded Rows per page, board layout and independent display se
     const pagedEmbed = embeds.nth(0);
     const boardEmbed = embeds.nth(1);
 
-    // First embed shows 5 rows on page 1 and 3 remaining rows on page 2.
     await expect(pagedEmbed.locator('tbody .dataviews-view-table__row')).toHaveCount(5);
     await pagedEmbed.getByRole('button', { name: 'Next page' }).click();
     await expect(pagedEmbed.locator('tbody .dataviews-view-table__row')).toHaveCount(3);
     await expect(pagedEmbed).toContainText('Private Task 08');
 
-    // Second embed renders as a Kanban board independently of the first embed.
     await expect(boardEmbed.locator('.wm-board')).toBeVisible();
     await expect(boardEmbed.getByRole('region', { name: 'To do', exact: true })).toContainText('Backlog Task 01');
     await expect(boardEmbed.getByRole('region', { name: 'In progress', exact: true })).toContainText('Backlog Task 05');
@@ -1048,7 +1029,6 @@ test('#44 picks a linked saved view in Gutenberg and enforces viewer permissions
     await expect(embed).toContainText('Fix login crash');
     await expect(embed).not.toContainText('Refactor CSS tokens');
 
-    // A subscriber sees the linked view read-only without record creation or inline editing controls.
     const readerPage = await site.login('reader');
     await site.open(readerPage, `read/${syncPageId}`);
     const readerEmbed = readerPage.locator('.wm-embedded');
@@ -1106,7 +1086,6 @@ test('#44 shows an unavailable state when a linked saved view is deleted while t
     await expect(page.locator('#wm-content')).not.toContainText('Active Item');
     await expect(page.locator('.wm-doc-body')).toContainText('Page one intro.');
 
-    // Page 2's remaining linked embed stays intact with its own filter.
     await pageTwo.reload();
     await expect(pageTwo.locator('.wm-embedded')).toContainText('Shipped Item');
     await expect(pageTwo.locator('.wm-embedded')).not.toContainText('Active Item');
@@ -1161,7 +1140,6 @@ test('#45 renders records in a DataViews table and persists inline cell edits ac
         await expect(table.locator('thead')).toContainText(heading);
     }
 
-    // Inline-edit Status, Priority, and Notes cells on Login timeout.
     await page.getByRole('button', { name: 'Edit Status for Login timeout' }).click();
     let popover = page.locator('.wm-property');
     await popover.getByLabel('Status', { exact: true }).selectOption('Review');
@@ -1215,7 +1193,6 @@ test('#45 cancels inline table edits cleanly, supports row actions, and renders 
     await expect(popover, 'Canceling an inline edit leaves the cell unchanged.').toBeHidden();
     await expect(page.getByRole('button', { name: 'Edit Notes for Migrate storage' })).toHaveText('Initial plan');
 
-    // Edit properties through the DataViews table row Actions menu.
     const row = page.locator('.dataviews-view-table__row', { hasText: 'Migrate storage' });
     await row.getByRole('button', { name: 'Actions' }).click();
     await page.getByRole('menuitem', { name: 'Edit properties' }).click();
@@ -1229,7 +1206,6 @@ test('#45 cancels inline table edits cleanly, supports row actions, and renders 
     const updatedRow = page.locator('.dataviews-view-table__row', { hasText: 'Migrate object storage' });
     await expect(updatedRow).toContainText('In progress');
 
-    // A read-only subscriber sees table values without inline edit buttons.
     const readerPage = await site.login('reader');
     await site.open(readerPage, `database/${db.id}`);
     const readerRow = readerPage.locator('.dataviews-view-table__row', { hasText: 'Migrate object storage' });
@@ -1464,7 +1440,6 @@ test('#45 clears numeric cells explicitly, commits on Enter, preserves Escape, a
         await drainAndUnroute();
     }
 
-    // Reload and verify every saved edit (including explicit numeric clear) persisted.
     await page.reload();
     await expect(page.getByRole('button', { name: 'Edit Status for Alpha ticket' })).toHaveText('In progress');
     await expect(page.getByRole('button', { name: 'Edit Priority for Alpha ticket' })).toHaveText('—');
@@ -1521,7 +1496,6 @@ test('#46 displays records in a compact DataViews list with configured summary f
     await expect(list).not.toContainText('Hidden detailed notes');
     await expect(list.getByRole('button', { name: /Edit Status for/i })).toHaveCount(0);
 
-    // Clicking a record title opens its full page.
     await list
         .locator('.dataviews-view-list__title-field')
         .getByRole('button', { name: 'Architecture RFC', exact: true })
@@ -1544,14 +1518,12 @@ test('#46 searches within the compact list and updates a record through list ite
     await expect(list).toContainText('Beta rollout');
     await expect(list).toContainText('Gamma retro');
 
-    // Narrow the compact list with DataViews search.
     const searchInput = page.locator('#wm-content').getByRole('searchbox', { name: /Search/i });
     await searchInput.fill('Beta');
     await expect(list).toContainText('Beta rollout');
     await expect(list).not.toContainText('Alpha checklist');
     await expect(list).not.toContainText('Gamma retro');
 
-    // Clear search and edit Alpha checklist via the list item Actions menu.
     await searchInput.fill('');
     await expect(list).toContainText('Alpha checklist');
 
@@ -1660,7 +1632,6 @@ test('#47 moves cards to and from Unassigned by drag-and-drop and selector and b
 
     await expect(unassignedLane.getByRole('heading', { level: 2 })).toHaveText('Unassigned (0)');
 
-    // Drag assigned card -> Unassigned lane.
     await todoLane
         .locator('[draggable="true"]', { hasText: 'Launch task' })
         .dragTo(unassignedLane, { sourcePosition: { x: 10, y: 10 } });
@@ -1668,7 +1639,6 @@ test('#47 moves cards to and from Unassigned by drag-and-drop and selector and b
     await expect(unassignedLane.getByRole('heading', { level: 2 })).toHaveText('Unassigned (1)');
     await expect(unassignedLane).toContainText('Launch task');
 
-    // Drag Unassigned -> Review lane.
     await unassignedLane
         .locator('[draggable="true"]', { hasText: 'Launch task' })
         .dragTo(reviewLane, { sourcePosition: { x: 10, y: 10 } });
@@ -1766,18 +1736,15 @@ test('#48 plots dated records on month grid days, separates undated records, and
     await expect(midCell).toContainText('Mid-month feature');
     await expect(calendar).not.toContainText('Next month launch');
 
-    // Undated records remain listed outside the dated grid.
     await expect(page.locator('#wm-content')).toContainText('Undated records (1)');
     await expect(page.locator('.components-panel__body', { hasText: 'Undated records' })).toContainText(
         'Backlog pitch'
     );
 
-    // Switch to the second date field (Publish date) and confirm the record moves to its publish date.
     await page.getByLabel('Date field', { exact: true }).selectOption('publish_date');
     await expect(altCell).toContainText('Mid-month feature');
     await expect(midCell).not.toContainText('Mid-month feature');
 
-    // Switch back to Due date and step to next month to inspect Next month launch.
     await page.getByLabel('Date field', { exact: true }).selectOption('due_date');
     await expect(midCell).toContainText('Mid-month feature');
 
@@ -1785,7 +1752,6 @@ test('#48 plots dated records on month grid days, separates undated records, and
     const nextCell = calendar.locator('> div', { has: page.locator(`time[datetime="${nextMonthIso}"]`) });
     await expect(nextCell).toContainText('Next month launch');
 
-    // Jump back to Today and confirm the current month returns.
     await page.getByRole('button', { name: 'Today', exact: true }).click();
     await expect(calendar.locator('> div', { has: page.locator(`time[datetime="${currentMidIso}"]`) })).toContainText(
         'Mid-month feature'
@@ -1809,7 +1775,6 @@ test('#48 creates a dated record from a calendar day, reschedules by drag-and-dr
     const day20Cell = calendar.locator('> div', { has: page.locator(`time[datetime="${day20Iso}"]`) });
     await expect(day10Cell).toContainText('Draft proposal');
 
-    // Reschedule Draft proposal from day 10 to day 20 via drag-and-drop.
     await day10Cell.locator('[draggable="true"]', { hasText: 'Draft proposal' }).dragTo(day20Cell);
     await expect(day20Cell).toContainText('Draft proposal');
     await expect(day10Cell).not.toContainText('Draft proposal');
@@ -1822,7 +1787,6 @@ test('#48 creates a dated record from a calendar day, reschedules by drag-and-dr
     await expect(dialog).toBeHidden();
     await expect(day10Cell).toContainText('Kickoff call');
 
-    // Assign a date to the undated record inline and verify it moves onto the calendar grid.
     const undatedPanel = page.locator('.components-panel__body', { hasText: 'Undated records' });
     await expect(undatedPanel).toContainText('Undated records (1)');
     await undatedPanel.getByRole('button', { name: 'Edit Due date for Unscheduled review' }).click();
@@ -1834,7 +1798,6 @@ test('#48 creates a dated record from a calendar day, reschedules by drag-and-dr
     await expect(day20Cell).toContainText('Unscheduled review');
     await expect(undatedPanel).toContainText('Undated records (0)');
 
-    // Reload and confirm all three calendar changes persisted.
     await page.reload();
     await page.getByLabel('Saved view', { exact: true }).selectOption('view_calendar');
     await expect(calendar.locator('> div', { has: page.locator(`time[datetime="${day10Iso}"]`) })).toContainText(

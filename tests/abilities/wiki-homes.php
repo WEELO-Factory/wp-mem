@@ -223,7 +223,6 @@ $alpha_after_move = mcp_call( 'get-wiki-index', array( 'rootPageId' => $alpha_id
 mcp_assert( 0 === $beta_after_move['totalPages'], '#38 (#492) moved page leaves source wiki home' );
 mcp_assert( in_array( $beta_child_id, array_column( $alpha_after_move['sections']['uncategorized'], 'id' ), true ), '#38 (#492) moved page joins destination wiki home' );
 
-// Trash and restore moved page.
 wp_trash_post( $beta_child_id );
 $alpha_after_trash = mcp_call( 'get-wiki-index', array( 'rootPageId' => $alpha_id ) );
 mcp_assert( ! in_array( $beta_child_id, array_column( $alpha_after_trash['sections']['uncategorized'], 'id' ), true ), '#38 (#492) trashed page removed from wiki index' );

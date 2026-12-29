@@ -47,7 +47,6 @@ test('#350 revokes another signed-in device immediately while keeping the curren
         const mobile = await openDeviceContext(browser, baseURL, 'admin', UA_IPHONE_SAFARI);
         contexts.push(mobile.context);
 
-        // Confirm both independent contexts are initially signed in to the workspace.
         await site.open(mobile.page, 'home');
         const dialog = await openSessionsDialog(site, desktop.page);
 
@@ -67,7 +66,6 @@ test('#350 revokes another signed-in device immediately while keeping the curren
             }
             expect(dialogText).not.toMatch(/\b[0-9a-f]{64}\b/i);
 
-            // Revoke only the iPhone session from the macOS desktop session.
             await dialog.getByRole('button', { name: 'End session for Safari on iPhone' }).click();
             await expect(dialog).toContainText('Ended session for Safari on iPhone.');
             await expect(dialog.locator('[data-wm-session]', { hasText: 'Safari on iPhone' })).toHaveCount(0);
@@ -81,7 +79,6 @@ test('#350 revokes another signed-in device immediately while keeping the curren
             const revokedRest = await mobile.context.request.get('/?rest_route=/wp-mem/v1/sessions');
             expect([401, 403]).toContain(revokedRest.status());
 
-            // The desktop browser remains signed in and functional after reload.
             await desktop.page.reload();
             await expect(desktop.page.locator('#wm-sidebar')).toBeVisible();
         });
@@ -109,7 +106,6 @@ test('#350 logs out everywhere else, preserves another user session, and ignores
         const adminNonce = await restNonce(adminMac.context);
         const readerNonce = await restNonce(readerEdge.context);
 
-        // Fetch reader's valid-format session handle to verify cross-user isolation.
         const readerListRes = await readerEdge.context.request.get('/?rest_route=/wp-mem/v1/sessions', {
             headers: { 'X-WP-Nonce': readerNonce },
         });
@@ -118,7 +114,6 @@ test('#350 logs out everywhere else, preserves another user session, and ignores
         expect(readerList.sessions).toHaveLength(1);
         const readerHandle = readerList.sessions[0].id;
 
-        // Invalid handle format returns 400 and changes nothing.
         const invalidRes = await adminMac.context.request.post('/?rest_route=/wp-mem/v1/sessions/revoke', {
             headers: { 'X-WP-Nonce': adminNonce },
             data: { sessionId: 'not-a-valid-handle' },
@@ -142,7 +137,6 @@ test('#350 logs out everywhere else, preserves another user session, and ignores
             await expect(dialog).toContainText('Firefox on Linux');
             await expect(dialog).not.toContainText('Edge on Windows');
 
-            // Log out everywhere else from adminMac.
             const bulkButton = dialog.getByRole('button', { name: 'Log out everywhere else' });
             await expect(bulkButton).toBeEnabled();
             await bulkButton.click();
@@ -154,12 +148,10 @@ test('#350 logs out everywhere else, preserves another user session, and ignores
             await expect(dialog.locator('[data-wm-session]', { hasText: 'Firefox on Linux' })).toHaveCount(0);
             await expect(bulkButton).toBeDisabled();
 
-            // Re-open after reload to confirm persisted state.
             const reopened = await openSessionsDialog(site, adminMac.page);
             await expect(reopened).toContainText('1 active session');
             await expect(reopened).toContainText('Chrome on macOS · This browser');
 
-            // Admin's other devices must sign in again.
             await adminPhone.page.goto('/');
             await expect(adminPhone.page).toHaveURL(/wp-login\.php/);
             await adminLinux.page.goto('/');
@@ -243,7 +235,6 @@ test('#350 discovers and executes session abilities with user permissions and en
             ])
         );
 
-        // Reader lists own sessions through the Abilities REST endpoint.
         const listRes = await readerMac.context.request.get(
             '/?rest_route=/wp-abilities/v1/abilities/wp-mem/list-sessions/run',
             { headers: { 'X-WP-Nonce': readerNonce } }
@@ -257,7 +248,6 @@ test('#350 discovers and executes session abilities with user permissions and en
         const linuxSession = listData.sessions.find((s) => s.deviceLabel === 'Firefox on Linux');
         expect(linuxSession?.id).toMatch(/^sess_[0-9a-f]{24}$/);
 
-        // Reader revokes only their Linux session via wp-mem/revoke-session (DELETE).
         const revokeRes = await readerMac.context.request.delete(
             '/?rest_route=/wp-abilities/v1/abilities/wp-mem/revoke-session/run',
             {
@@ -293,7 +283,6 @@ test('#350 discovers and executes session abilities with user permissions and en
             const adminCheck = await site.api('GET', '/wp-abilities/v1/abilities/wp-mem/list-sessions/run');
             expect(adminCheck.hasCurrentSession).toBe(true);
 
-            // Anonymous visitor is denied access to session abilities.
             const visitor = await site.visitor();
             const anonList = await visitor.request.get('/?rest_route=/wp-abilities/v1/abilities/wp-mem/list-sessions/run');
             expect(anonList.status()).toBe(401);

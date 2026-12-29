@@ -43,7 +43,6 @@ test('#357 fresh email recipient completes guest onboarding from captured mail, 
     await shareDialog.getByRole('button', { name: 'Invite', exact: true }).click();
     await expect(shareDialog).toContainText(guestEmail + ' · pending');
 
-    // Follow the captured invitation email in a new logged-out browser session.
     const inviteMail = site.mail().find((m) => m.to === guestEmail && String(m.message).includes('wp_mem_invite='));
     expect(inviteMail, 'Captured invitation mail').toBeTruthy();
     expect(inviteMail.message).not.toContain('Client Review Brief 357');
@@ -73,7 +72,6 @@ test('#357 fresh email recipient completes guest onboarding from captured mail, 
     await expect(discuss).toContainText('Looks great from external review.');
     await discuss.getByRole('button', { name: 'Close' }).click();
 
-    // Sign out and return later using the newly established guest credentials.
     await (await openAccountMenu(guest)).getByRole('menuitem', { name: 'Log out' }).click();
     await expect(guest.locator('#loginform')).toBeVisible();
     await fillFreshLogin(guest, guestEmail, guestPass);
@@ -136,7 +134,6 @@ test('#357 guest is isolated from private parent, child, sibling, search, sideba
     const inviteMail = site.mail().find((m) => m.to === guestEmail && String(m.message).includes('wp_mem_invite='));
     const inviteUrl = extractInviteUrl(inviteMail);
 
-    // Another signed-in account cannot redeem an invitation bound to scoped-guest-357@example.test.
     const editor = await site.login('editor');
     await editor.goto(inviteUrl);
     await expect(editor.locator('#wm-sidebar')).toBeVisible();
@@ -186,7 +183,6 @@ test('#357 guest is isolated from private parent, child, sibling, search, sideba
     });
     expect(siblingMediaRes.status()).toBe(403);
 
-    // Direct workspace URL and direct WordPress URL to unshared private pages stay closed.
     await site.open(guest, 'read/' + siblingId);
     await expect(guest.locator('#wm-content')).not.toContainText('SecretSiblingBody357');
     await expect(guest.locator('#wm-content')).toContainText(/not available|permission|failed/i);
@@ -207,7 +203,6 @@ test('#357 guest is isolated from private parent, child, sibling, search, sideba
     await expect(searchDialog).not.toContainText('Private Sibling 357');
     await searchDialog.getByRole('button', { name: 'Close' }).click();
 
-    // Member administration is denied.
     const usersAdmin = await guest.goto('/wp-admin/users.php');
     expect(usersAdmin.status()).toBe(403);
     await expect(guest.locator('body')).toContainText(/not allowed/i);
@@ -330,13 +325,11 @@ test('#357 database invitations and share links open the database route for new 
     expect(readerMail, 'Captured existing-member database invite').toBeTruthy();
     const readerInviteUrl = extractInviteUrl(readerMail);
 
-    // Wrong signed-in account cannot redeem the fresh guest's database invitation.
     const editor = await site.login('editor');
     await editor.goto(freshInviteUrl);
     await expect(editor.locator('#wm-sidebar')).toBeVisible();
     await expect(editor.locator('.wm-notifications')).toContainText('different email address');
 
-    // Fresh guest completes onboarding and lands directly on #/database/{id} with scoped edit rights.
     const guest = await site.visitor();
     await guest.goto(freshInviteUrl);
     await expect(guest.locator('#wp-mem-guest-form')).toBeVisible();
@@ -351,7 +344,6 @@ test('#357 database invitations and share links open the database route for new 
     await expect(guest.locator('#wm-content')).toContainText('Shared Row 357');
     await expect(guest.locator('#wm-content')).not.toContainText('Secret Row 357');
 
-    // Database guest creates and reopens their own draft record inside the invited database.
     await guest.getByRole('button', { name: 'New record' }).click();
     const newRecDialog = guest.getByRole('dialog', { name: 'New record' });
     await expect(newRecDialog).toBeVisible();
@@ -386,7 +378,6 @@ test('#357 database invitations and share links open the database route for new 
     const usersAdmin = await guest.goto('/wp-admin/users.php');
     expect(usersAdmin.status()).toBe(403);
 
-    // Replaying the redeemed database invite URL is rejected.
     const replayVisitor = await site.visitor();
     const replayRes = await replayVisitor.goto(freshInviteUrl);
     expect(replayRes.status()).toBe(403);
@@ -419,7 +410,6 @@ test('#357 database invitations and share links open the database route for new 
     await expect(readerBrowser.getByRole('heading', { name: 'Client Tracker 357', level: 1 })).toBeVisible();
     await expect(readerBrowser.locator('#wm-content')).toContainText('Shared Row 357');
 
-    // Revoke the fresh guest's grant and share link -> both immediately lose database access.
     const guestGrantRow = shareDialog2.locator('span', { hasText: 'Dana DB Guest · edit' }).locator('..');
     await guestGrantRow.getByRole('button', { name: 'Revoke' }).click();
     await expect(shareDialog2).not.toContainText('Dana DB Guest · edit');

@@ -1,4 +1,3 @@
-/* Shared editing & reading styles for wp-mem/checklist and wp-mem/callout */
 
 .wp-mem-sr-only {
     position: absolute;
@@ -12,7 +11,6 @@
     border: 0;
 }
 
-/* Interactive Checklist */
 .wp-mem-checklist {
     margin: 1em 0;
 }
@@ -93,7 +91,6 @@
     margin-top: 0.625rem;
 }
 
-/* Callout Block */
 .wp-mem-callout {
     --wp-mem-callout-bg: #f0f6fc;
     --wp-mem-callout-border: #2271b1;

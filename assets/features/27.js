@@ -73,7 +73,6 @@
 		} );
 	}
 
-	// Frontend: resolve URL hash fragment after rendering and scroll to the target block.
 	function scrollToHashTarget() {
 		var rawHash = window.location.hash;
 		if ( ! rawHash || rawHash.length < 2 ) {
@@ -117,7 +116,6 @@
 		window.addEventListener( 'hashchange', scrollToHashTarget );
 	}
 
-	// Block editor integration: persistent wpMemBlockId + "Copy link" block menu action.
 	var wp = window.wp;
 	if ( ! wp || ! wp.hooks || ! wp.compose || ! wp.element || ! wp.blockEditor || ! wp.data ) {
 		return;

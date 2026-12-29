@@ -1999,7 +1999,6 @@ check(
     ],
 );
 
-// #24 – Regression #491: internal, private, draft, granted, password-locked, revoked, and many inaccessible matches before a readable one
 check(
     24,
     'searchLinkTargets',

@@ -1,9 +1,4 @@
 <?php
-/**
- * Integration tests for portable complete workspace export (#361) via WordPress Abilities REST and MCP.
- *
- * @package wp-mem
- */
 
 defined( 'ABSPATH' ) || exit;
 
@@ -177,13 +172,11 @@ $task_rec = mcp_call(
 $task_rec_id = (int) ( $task_rec['record']['id'] ?? $task_rec['id'] ?? 0 );
 mcp_assert( $task_rec_id > 0, 'Could not create linked task record.' );
 
-// Force multi-page pagination (batch size 2) and exclude $denied_obj_id via per-object policy filter.
 $batch_filter = static fn() => 2;
 $deny_filter  = static fn( bool $allowed, WP_Post $post ) => (int) $post->ID === $denied_obj_id ? false : $allowed;
 add_filter( 'wp_mem_workspace_export_batch_size', $batch_filter );
 add_filter( 'wp_mem_workspace_export_can_read_object', $deny_filter, 10, 2 );
 
-// 2. Owner initiates portable export through ability (REST or MCP depending on runner mode).
 $exported = mcp_call(
 	'export-workspace',
 	array(
@@ -236,7 +229,6 @@ try {
 	mcp_assert( 'draft' === ( $pages_by_id[ $draft_id ]['visibility'] ?? '' ), 'Draft page visibility must be tracked as metadata.' );
 	mcp_assert( 'pages/Engineering Handbook/日本語 Architecture Spec.md' === $pages_by_id[ $child_id ]['paths']['markdown'], 'Private page path must not contain a Private- visibility prefix.' );
 
-	// Compare exported canonical title directly with authorized get-document ability output.
 	$live_child = mcp_call( 'get-document', array( 'pageId' => $child_id ) );
 	mcp_assert( $pages_by_id[ $child_id ]['title'] === $live_child['title'], 'Exported private page title must match authorized get-document title.' );
 
@@ -317,7 +309,6 @@ mcp_assert(
 	'import-content must reject wp-mem portable export archives without creating standalone pages.'
 );
 
-// 3. Owner retrieves staged export via get-workspace-export.
 $export_id = (string) $exported['exportId'];
 $fetched   = mcp_call(
 	'get-workspace-export',
@@ -354,7 +345,6 @@ wp_set_current_user( (int) $other_admin_id );
 mcp_denied( 'get-workspace-export', array( 'exportId' => $export_id ), 403 );
 mcp_denied( 'delete-workspace-export', array( 'exportId' => $export_id ), 403 );
 
-// 5. Owner deletes staged export cleanly (and temp files are removed on disk).
 wp_set_current_user( 1 );
 $deleted = mcp_call( 'delete-workspace-export', array( 'exportId' => $export_id ) );
 mcp_assert( true === ( $deleted['deleted'] ?? false ), 'Owner delete-workspace-export must delete staged files.' );

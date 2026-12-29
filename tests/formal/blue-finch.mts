@@ -357,7 +357,6 @@ export function checkBudgetLedgerModel(options: BudgetModelOptions = {}): CheckR
             const row = s.costs[i];
             if (!row.handleLive) continue;
 
-            // Normal partial settlement (actual < reserved)
             const partial = Math.floor(row.reserved / 2);
             if (row.actual === null) {
                 out.push({
@@ -367,7 +366,6 @@ export function checkBudgetLedgerModel(options: BudgetModelOptions = {}): CheckR
                         costs: s.costs.map((c, idx) => idx === i ? { ...c, actual: partial, handleLive: false } : c),
                     },
                 });
-                // Full settlement (actual === reserved)
                 out.push({
                     action: `settle(id#${row.id},${row.reserved})`,
                     next: {
@@ -375,7 +373,6 @@ export function checkBudgetLedgerModel(options: BudgetModelOptions = {}): CheckR
                         costs: s.costs.map((c, idx) => idx === i ? { ...c, actual: row.reserved, handleLive: false } : c),
                     },
                 });
-                // Explicit provider rejection (429 / 400 -> actual = 0)
                 out.push({
                     action: `reject(id#${row.id},429)`,
                     next: {
@@ -391,7 +388,6 @@ export function checkBudgetLedgerModel(options: BudgetModelOptions = {}): CheckR
                         costs: s.costs.map((c, idx) => idx === i ? { ...c, handleLive: false } : c),
                     },
                 });
-                // Unexpected provider overage (actual > reserved -> pauses today & exhausts active pilot)
                 if (includeOverage && !s.hadOverage) {
                     const over = row.reserved + 500_000;
                     out.push({
@@ -430,7 +426,6 @@ export function checkBudgetLedgerModel(options: BudgetModelOptions = {}): CheckR
             });
         }
 
-        // 4. Vienna midnight rollover (`day -> day + 1`).
         if (s.day + 1 < maxDays) {
             out.push({
                 action: `viennaMidnight(d${s.day}->d${s.day + 1})`,
@@ -552,7 +547,6 @@ export function checkBudgetLedgerModel(options: BudgetModelOptions = {}): CheckR
                 if (s.reservedWhilePaused) return 'Admitted a reservation while budget was paused';
                 if (!s.hadOverage) return null;
                 const st = computeBudgetStatus(s, dailyCap);
-                // The pilot window active at overage time must stay paused/exhausted, and the settlement day must stay paused.
                 if (s.pilot && s.pilot.id === s.overagePilotId && !st.paused) {
                     return `Pilot #${s.pilot.id} not paused after unexpected provider overage`;
                 }
@@ -607,9 +601,9 @@ export type ShiftState =
     | 'checked';
 
 export type WorkerPhase =
-    | 'running' // active worker, no write check in progress
+    | 'running'
     | 'checked_before_write' // passed `check()` in `beforeWrite`, about to run `UPDATE attempted=1` (models non-atomic pre-fix `perform()`)
-    | 'done'; // worker finished or crashed
+    | 'done';
 
 export type ShiftRecord = {
     id: number;
@@ -738,7 +732,6 @@ export function checkLeaseSchedulerModel(options: SchedulerModelOptions = {}): C
             if (sh.worker === 'running') {
                 // Employee actions start only after prepareMail returns.
                 if (!preparing && atomicBeforeWrite) {
-                    // Single atomic conditional UPDATE (`state='active' AND lease>now AND enabled`).
                     if (s.enabled && sh.state === 'active' && sh.lease !== null && sh.lease > s.now) {
                         out.push({
                             action: `beforeWriteAtomic(shift#${sh.id})`,
@@ -852,13 +845,11 @@ export function checkLeaseSchedulerModel(options: SchedulerModelOptions = {}): C
             }
         }
 
-        // 5. Pause / resume scheduler (`setEnabled`).
         out.push({
             action: s.enabled ? 'pauseScheduler' : 'resumeScheduler',
             next: { ...s, enabled: !s.enabled },
         });
 
-        // 6. Advance logical clock (`now -> now + 1`).
         if (s.now < maxTime) {
             out.push({
                 action: `advanceClock(t${s.now}->t${s.now + 1})`,
@@ -1007,7 +998,6 @@ export type FilingModelState = {
     canFile: boolean;
     jobs: FilingJob[];
     issues: GhIssue[];
-    // Ghost counters:
     createCallsByKey: Record<string, number>;
     createCallsByNormTitle: Record<string, number>;
     humanTriageOverwritten: boolean;
@@ -1222,7 +1212,6 @@ export function checkIssueFilingModel(options: FilingModelOptions = {}): CheckRe
                         jobs: s.jobs.map((x, idx) => idx === i ? { ...x, pc: 'idle' } : x),
                     },
                 });
-                // Execute `tracker.create()` -> GitHub creates issue (either immediately visible or delayed!).
                 for (const visibleInList of [true, false]) {
                     const num = s.issues.length + 1;
                     const created: GhIssue = {
@@ -1296,7 +1285,6 @@ export function checkIssueFilingModel(options: FilingModelOptions = {}): CheckRe
                             },
                         });
                     } else {
-                        // Already have `job.item`: read `current = tracker.status(...)` directly.
                         out.push({
                             action: `resumePlaceReadStatus(${job.key},#${gh.number})`,
                             next: {
@@ -1319,7 +1307,6 @@ export function checkIssueFilingModel(options: FilingModelOptions = {}): CheckRe
                     },
                 });
                 if (gh.boardStatus === 'backlog') {
-                    // Already Backlog -> skip `setBacklog()`, mark `stage='backlog'`.
                     out.push({
                         action: `confirmAlreadyBacklog(${job.key})`,
                         next: {
@@ -1330,7 +1317,6 @@ export function checkIssueFilingModel(options: FilingModelOptions = {}): CheckRe
                         },
                     });
                 } else if (job.stage === 'placing' && gh.boardStatus !== job.initialStatus) {
-                    // Status changed during recovery -> halt for manual check (no mutation, reset pc to idle).
                     out.push({
                         action: `haltStatusChanged(${job.key},initial=${job.initialStatus},current=${gh.boardStatus})`,
                         next: {
@@ -1363,7 +1349,6 @@ export function checkIssueFilingModel(options: FilingModelOptions = {}): CheckRe
                         jobs: s.jobs.map((x, idx) => idx === i ? { ...x, pc: 'idle' } : x),
                     },
                 });
-                // Execute `tracker.setBacklog(board, item)` on GitHub.
                 out.push({
                     action: `trackerSetBacklog(${job.key},#${gh.number})`,
                     next: {
@@ -1386,7 +1371,6 @@ export function checkIssueFilingModel(options: FilingModelOptions = {}): CheckRe
                         jobs: s.jobs.map((x, idx) => idx === i ? { ...x, pc: 'idle' } : x),
                     },
                 });
-                // Readback passes -> `UPDATE jobs SET stage='backlog'`.
                 if (gh.boardStatus === 'backlog') {
                     out.push({
                         action: `commitBacklog(${job.key})`,
@@ -1402,7 +1386,6 @@ export function checkIssueFilingModel(options: FilingModelOptions = {}): CheckRe
         // --- External GitHub / Maintainer environment transitions (only when workers are idle between retries, or during crashes) ---
         for (let g = 0; g < s.issues.length; g++) {
             const gh = s.issues[g];
-            // Delayed receipt becomes visible in `tracker.list()`.
             if (!gh.visibleInList) {
                 out.push({
                     action: `githubReceiptVisible(#${gh.number})`,
@@ -1413,7 +1396,6 @@ export function checkIssueFilingModel(options: FilingModelOptions = {}): CheckRe
                 });
             }
             if (mode === 'single') {
-                // Maintainer edits issue title (marker still identifies it!).
                 if (!gh.titleEditedByHuman && gh.markerKey !== 'human') {
                     out.push({
                         action: `maintainerEditTitle(#${gh.number})`,
@@ -1423,7 +1405,6 @@ export function checkIssueFilingModel(options: FilingModelOptions = {}): CheckRe
                         },
                     });
                 }
-                // Maintainer closes issue before placement completes.
                 if (gh.state === 'OPEN' && s.jobs.every(j => j.pc === 'idle')) {
                     out.push({
                         action: `maintainerCloseIssue(#${gh.number})`,
@@ -1433,7 +1414,6 @@ export function checkIssueFilingModel(options: FilingModelOptions = {}): CheckRe
                         },
                     });
                 }
-                // Maintainer triages project item to `in-progress` while worker is idle (between crash & recovery).
                 if (gh.itemAdded && gh.boardStatus !== 'in-progress' && s.jobs.every(j => j.pc === 'idle')) {
                     const jobAlreadyPlacing = s.jobs.some(
                         j => j.issueNumber === gh.number && (j.stage === 'placing' || j.stage === 'backlog') && j.initialStatus !== 'in-progress',
@@ -1663,7 +1643,6 @@ export function checkCoupledBlueFinchModel(): CheckResult<CoupledState> {
                 }
             }
 
-            // 2b. Atomic `beforeWrite` (`state='active' AND lease > clock`).
             if (!v.attempted && v.lease !== null && v.lease > s.clock) {
                 out.push({
                     action: `visitWrite(v#${v.id})`,
@@ -1704,7 +1683,6 @@ export function checkCoupledBlueFinchModel(): CheckResult<CoupledState> {
             });
         }
 
-        // 4. Tick lease expiry reclaim (`lease <= clock`).
         if (s.visits.some(v => v.shiftState === 'active' && v.lease !== null && v.lease <= s.clock)) {
             out.push({
                 action: `tickReclaim(t=${s.clock})`,
@@ -1717,7 +1695,6 @@ export function checkCoupledBlueFinchModel(): CheckResult<CoupledState> {
             });
         }
 
-        // 5. Release uncertain hold.
         for (let i = 0; i < s.visits.length; i++) {
             if (s.visits[i].shiftState === 'uncertain') {
                 out.push({
@@ -1919,7 +1896,6 @@ export function runAllFormalChecks() {
     const coupled = checkCoupledBlueFinchModel();
     const floatRoundTrip = verifyFloatRoundTripBounds();
 
-    // Documented counterexamples discovered by the formal model checker:
     const preFixSchedulerCounterexample = checkLeaseSchedulerModel({ atomicBeforeWrite: false });
     const preFixFilingCounterexample = checkIssueFilingModel({ mode: 'multi', dedupeNormalizedJobs: false });
     const prePlacingTriageWindow = checkIssueFilingModel({

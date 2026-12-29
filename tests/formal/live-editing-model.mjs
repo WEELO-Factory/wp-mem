@@ -1,16 +1,6 @@
 import crypto from 'node:crypto';
 import { reconcileText } from '../../src/admin/sharing-live.mjs';
 
-/**
- * Deterministic formal state-machine model and exhaustive BFS model checker
- * for the wp-mem live collaborative editing protocol:
- *   - Client: src/admin/sharing-live.mjs (openLiveSession + reconcileText)
- *   - Server: includes/sharing-live.php  (wp_mem_live_session + lock + _wp_mem_live_acks)
- *
- * State-space exploration is 100% deterministic (canonical state serialization,
- * fixed transition order, shortest-path counterexample reconstruction).
- */
-
 export function hashBlocks(blocks) {
     const keys = Object.keys(blocks).sort();
     const payload = keys.map((k) => `${k}=${blocks[k]}`).join('\u0000');
@@ -247,12 +237,6 @@ function canonicalKey(state) {
     return JSON.stringify(canonical);
 }
 
-/**
- * Protocol modes:
- * - composingMode: 'return-early' (original `sync()` discarded the POST while composing) | 'defer' (fixed)
- * - lockMode:      'non-atomic'   (original live-edit POST handler lock acquire) | 'atomic-cas' (fixed)
- * - abaMode:       'version-only' (original `reflect()` skipped on a matching version) | 'accepted-or-version' (fixed)
- */
 export const ORIGINAL_PROTOCOL = Object.freeze({
     composingMode: 'return-early',
     lockMode: 'non-atomic',
@@ -484,7 +468,6 @@ function generateTransitions(state, scenario, protocol) {
                 state: next,
             });
         } else {
-            // GET snapshot
             nc.inFlight = {
                 kind: 'GET',
                 sent: null,
@@ -826,7 +809,6 @@ function generateTransitions(state, scenario, protocol) {
         nc.syncing = false;
 
         if (response.status === 503 || response.status === 'net_err') {
-            // Keep pending for retry
             transitions.push({
                 label: `ClientReceiveError(c${ci}, status=${response.status})`,
                 kind: 'progress',
@@ -848,7 +830,6 @@ function generateTransitions(state, scenario, protocol) {
                     state: next,
                 });
             } else {
-                // Fixed behavior: buffer response without disrupting active IME textarea
                 nc.deferredResponse = {
                     data: response.data,
                     sent,
@@ -902,7 +883,6 @@ function isConvergedQuiescent(state, scenario) {
 }
 
 function checkSafetyInvariants(state, scenario) {
-    // 1. No silent server write loss (concurrent writers overwriting newer revision)
     if (state.server.lostWriteDetected) {
         return {
             invariant: 'NoSilentServerWriteLoss',
@@ -910,7 +890,6 @@ function checkSafetyInvariants(state, scenario) {
         };
     }
 
-    // 2. No dual lock ownership or deleting another handler's fresh lock
     if (scenario.checkLockOwnership !== false) {
         if (state.server.dualLockDetected) {
             return {
@@ -926,7 +905,6 @@ function checkSafetyInvariants(state, scenario) {
         }
     }
 
-    // 3. No dropped acknowledgement / orphaned pending on composing mid-request
     if (scenario.checkDroppedAckOnCompose !== false) {
         for (const c of state.clients) {
             if (c.droppedAckOnCompose) {
@@ -938,7 +916,6 @@ function checkSafetyInvariants(state, scenario) {
         }
     }
 
-    // 4. No false conflict halts when scenario edits are disjoint / conflict-free
     if (!scenario.expectConflictAllowed) {
         for (const c of state.clients) {
             if (c.halted) {
@@ -950,7 +927,6 @@ function checkSafetyInvariants(state, scenario) {
         }
     }
 
-    // 5. Scenario-specific data integrity / no text duplication / ABA invariant
     if (typeof scenario.checkSafety === 'function') {
         const failure = scenario.checkSafety(state);
         if (failure) return failure;
@@ -987,9 +963,6 @@ function reconstructTrace(nodes, idx) {
     return steps;
 }
 
-/**
- * Exhaustively explore the finite state space of `scenario` under `protocol` using BFS.
- */
 export function runModelCheck(scenario, protocol, { maxStates = 50000, stopOnFirstViolation = true } = {}) {
     const initial = buildInitialState(scenario);
     const initialKey = canonicalKey(initial);
@@ -1131,17 +1104,8 @@ export function runModelCheck(scenario, protocol, { maxStates = 50000, stopOnFir
     };
 }
 
-/**
- * Built-in verification scenarios covering every mechanism in issue #472.
- */
 export function buildScenarios() {
     return {
-        /**
-         * Scenario 1: Composing becomes true while POST is in flight (`sync()`).
-         * Client 0 edits b1 ('Plan' -> 'Team Plan'), starts IME composition mid-request,
-         * and appends '!' during/after composition. Client 1 edits b2 so _wp_mem_live_acks
-         * can roll over (ackWindow = 1).
-         */
         composingMidRequest: {
             name: 'composing-mid-request',
             initialBlocks: { b1: 'Plan', b2: 'Notes' },
@@ -1160,7 +1124,6 @@ export function buildScenarios() {
                         { blockId: 'b1', apply: (t) => (t.startsWith('Team ') ? null : `Team ${t}`) },
                         {
                             blockId: 'b1',
-                            // Second edit happens after first edit (including during IME composition)
                             apply: (t) => (t.endsWith('!') ? null : `${t}!`),
                         },
                     ],
@@ -1203,11 +1166,6 @@ export function buildScenarios() {
             },
         },
 
-        /**
-         * Scenario 1b: Same as Scenario 1, but suppressing the immediate dropped-ack check
-         * to prove that the early return in `sync()` leads all the way to
-         * concrete user-visible text duplication ("Team Team Plan!") under ack-window rollover.
-         */
         composingMidRequestEndToEndCorruption: {
             name: 'composing-mid-request-corruption',
             initialBlocks: { b1: 'Plan', b2: 'Notes' },
@@ -1298,10 +1256,6 @@ export function buildScenarios() {
             },
         },
 
-        /**
-         * Scenario 2b: Slow writer stalls past the 60s lock TTL while a second writer arrives,
-         * steals the expired lock, commits, and then the slow writer resumes and releases.
-         */
         lockExpirySlowWriter: {
             name: 'lock-expiry-slow-writer',
             initialBlocks: { b1: 'Alpha', b2: 'Beta' },
@@ -1418,10 +1372,6 @@ export function buildScenarios() {
             },
         },
 
-        /**
-         * Scenario 4: Combined multi-client OT merge + composing mid-request +
-         * dropped reply + offline/online reconnect (within ackWindow).
-         */
         combinedDisjointOtAndReconnect: {
             name: 'combined-disjoint-ot-and-reconnect',
             initialBlocks: { b1: 'Plan' },
@@ -1470,11 +1420,6 @@ export function buildScenarios() {
             },
         },
 
-        /**
-         * Scenario 5: Genuine conflicting overlapping replacements ('Draft' -> 'Blue' vs 'Red')
-         * with composing mid-request and dropped reply. Conflicting client must halt cleanly
-         * while preserving its unsaved local draft and leaving the committed server edit intact.
-         */
         conflictingOverlappingEdits: {
             name: 'conflicting-overlapping-edits',
             initialBlocks: { b1: 'Draft' },
@@ -1540,16 +1485,10 @@ export function buildScenarios() {
                 if (!e0 && !e1) return state.server.blocks.b1 === 'Draft';
                 if (e0 && !e1) return state.server.blocks.b1 === 'Blue';
                 if (!e0 && e1) return state.server.blocks.b1 === 'Red';
-                // Both edited concurrently from 'Draft': winner committed 'Blue' or 'Red'.
                 return state.server.blocks.b1 === 'Blue' || state.server.blocks.b1 === 'Red';
             },
         },
 
-        /**
-         * Scenario 6: Bounded _wp_mem_live_acks window eviction boundary.
-         * Client 0's reply is dropped on the wire; Client 1 makes 1 commit on b2 while
-         * ackWindow = 1 (evicting Client 0's ack) vs ackWindow = 2 (preserving it).
-         */
         ackWindowEvictionBoundary(ackWindow) {
             return {
                 name: `ack-window-eviction-bound(window=${ackWindow})`,

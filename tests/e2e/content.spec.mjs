@@ -167,7 +167,6 @@ test('#12 deletes a multi-block selection without disturbing its neighbours', as
 
     await saveEditor(page);
 
-    // Confirm only Intro block and Closing block remain after reload in workspace reader.
     await site.open(page, `read/${id}`);
     const paragraphs = page.locator('.wm-doc-body > p');
     await expect(paragraphs).toHaveText(['Intro block', 'Closing block']);
@@ -200,7 +199,6 @@ test('#13 creates a Code block in Gutenberg preserving indentation, blank lines,
     await expect(readerCode).toHaveJSProperty('textContent', snippet);
     await expect(page.locator('.wm-doc-body tag')).toHaveCount(0);
 
-    // Verify on the public WordPress frontend as a visitor.
     const frontPage = await visitPublicPage(site, id);
     const frontCode = frontPage.locator('pre.wp-block-code code');
     await expect(frontCode).toBeVisible();
@@ -310,7 +308,6 @@ test('#14 creates a Table block with header, body, and footer sections in Gutenb
     await page.getByLabel('Header section').check();
     await page.getByLabel('Footer section').check();
 
-    // Populate header, body, and footer cells.
     const headCells = canvas.locator('figure.wp-block-table thead th');
     await headCells.nth(0).click();
     await page.keyboard.insertText('Plan');
@@ -462,7 +459,6 @@ test('#14 renders visible Table grid borders and padding in the workspace reader
         expect(await readFocusedCell()).toBe(expectedOrder[i]);
     }
 
-    // Shift+Tab moves backward to previous cell.
     await page.keyboard.press('Shift+Tab');
     expect(await readFocusedCell()).toBe('2 tiers');
 
@@ -471,7 +467,6 @@ test('#14 renders visible Table grid borders and padding in the workspace reader
     await page.keyboard.press('Tab');
     expect(await readFocusedCell()).toBeNull();
 
-    // Shift+Tab from the first header cell also exits the table cleanly backward.
     await canvas.locator('figure.wp-block-table thead th').first().click();
     expect(await readFocusedCell()).toBe('Plan');
     await page.keyboard.press('Shift+Tab');
@@ -508,7 +503,6 @@ test('#15 uploads a file through the Gutenberg File block and serves a working d
     await expect(downloadLink).toBeVisible();
     await expect(page.locator('.wm-doc-body .wp-block-file')).toContainText('release-notes');
 
-    // Download the linked file and verify bytes match the uploaded PDF.
     const href = await downloadLink.getAttribute('href');
     expect(href).toBeTruthy();
     const fetched = await page.request.get(href);
@@ -630,7 +624,6 @@ test('#15 protects private page attachment bytes across separate sessions, shari
     await expect(fileBlock.locator('.wp-block-file__button')).toBeVisible();
     await saveEditor(page);
 
-    // Owner downloads exact bytes and expected filename via real browser download in workspace reader.
     await site.open(page, `read/${id}`);
     const ownerDownloadLink = page.locator('.wm-doc-body .wp-block-file a.wp-block-file__button');
     await expect(ownerDownloadLink).toBeVisible();
@@ -652,7 +645,6 @@ test('#15 protects private page attachment bytes across separate sessions, shari
     const anonMetaRes = await visitor.request.get(`/?rest_route=/wp/v2/media/${uploadedMedia.id}`);
     expect([401, 403]).toContain(anonMetaRes.status());
 
-    // Unrelated signed-in reader is denied the private page, media metadata, and raw bytes (403).
     const reader = await site.login('reader');
     const readerNonce = await sessionNonce(reader);
     await site.open(reader, `read/${id}`);
@@ -673,7 +665,6 @@ test('#15 protects private page attachment bytes across separate sessions, shari
         ).status()
     ).toBe(403);
 
-    // Grant reader view access -> reader downloads exact bytes in browser and through Abilities REST.
     const users = await site.api('GET', '/wp/v2/users?context=edit');
     const readerUser = users.find((u) => u.username === 'reader');
     expect(readerUser).toBeTruthy();
@@ -700,7 +691,6 @@ test('#15 protects private page attachment bytes across separate sessions, shari
     expect(sharedAbilityJson.isPrivate).toBe(true);
     expect(Buffer.from(sharedAbilityJson.contentBase64, 'base64').equals(PDF_BYTES)).toBe(true);
 
-    // Revoke reader's grant -> previously working protected URL and Abilities REST fail 403 immediately.
     await site.api(
         'DELETE',
         `${abilityRoute('revoke-page-grant')}?input[pageId]=${id}&input[grantId]=${encodeURIComponent(grantId)}`
@@ -783,13 +773,11 @@ test('#15 preserves public reuse and unrelated uploads while enforcing visibilit
     const reader = await site.login('reader');
     expect((await reader.request.get(protectedUrl)).status()).toBe(403);
 
-    // Explicitly publish page Public -> signed-out visitor can now download bytes via protected URL.
     await site.post(`/wp/v2/pages/${pageId}`, { status: 'publish', meta: { _wp_mem_explicit_public: true } });
     const pubFetched = await visitor.request.get(protectedUrl);
     expect(pubFetched.status()).toBe(200);
     expect((await pubFetched.body()).equals(PDF_BYTES)).toBe(true);
 
-    // Flip back to Private -> signed-out visitor immediately denied (401).
     await site.post(`/wp/v2/pages/${pageId}`, { status: 'private' });
     expect((await visitor.request.get(protectedUrl)).status()).toBe(401);
 
@@ -1055,7 +1043,6 @@ test('#16 authorizes private PDF previews in workspace reader while stripping ar
         },
     });
 
-    // Inject raw arbitrary embeds, forged preview slot, external unvalidated File block, and denied sibling PDF block.
     const currentHub = await site.api('GET', `/wp/v2/pages/${hubId}?context=edit`);
     await site.post(`/wp/v2/pages/${hubId}`, {
         content: [
@@ -1066,7 +1053,6 @@ test('#16 authorizes private PDF previews in workspace reader while stripping ar
         ].join('\n\n'),
     });
 
-    // Share ONLY Private PDF Hub with reader.
     const users = await site.api('GET', '/wp/v2/users?context=edit');
     const readerUser = users.find((u) => u.username === 'reader');
     const grantRes = await site.post(abilityRoute('grant-page-access'), {
@@ -1088,7 +1074,6 @@ test('#16 authorizes private PDF previews in workspace reader while stripping ar
     await expect(reader.locator('.wm-doc-body [data-wp-mem-pdf-preview]')).toHaveCount(0);
     await expect(reader.locator('.wm-doc-body')).not.toContainText('Hidden Sibling PDF');
 
-    // Authorized reader receives exact PDF bytes from the preview URL; signed-out visitor gets 401.
     const readerPdfRes = await reader.request.get(previewUrl);
     expect(readerPdfRes.status()).toBe(200);
     expect((await readerPdfRes.body()).equals(PDF_BYTES)).toBe(true);
@@ -1107,7 +1092,6 @@ test('#16 authorizes private PDF previews in workspace reader while stripping ar
     expect(items.some((m) => m.attachmentId === siblingPdf.attachment.id)).toBe(false);
     expect(items.find((m) => m.attachmentId === 0)).toMatchObject({ display: 'download-link', displayPreview: false });
 
-    // Revoke reader's grant -> reader loses page access and preview URL immediately returns 403.
     await site.api(
         'DELETE',
         `${abilityRoute('revoke-page-grant')}?input[pageId]=${hubId}&input[grantId]=${encodeURIComponent(grantId)}`
@@ -1142,7 +1126,6 @@ test('#17 formats, inserts, undoes, and saves content using only keyboard shortc
     await page.keyboard.type('Temporary note');
     await expect(canvas.getByText('Temporary note')).toBeVisible();
 
-    // Undo until the temporary note is removed while preserving the bold formatting.
     for (let i = 0; i < 4; i += 1) {
         if ((await canvas.getByText('Temporary note').count()) === 0) break;
         await page.keyboard.press('ControlOrMeta+z');
@@ -1150,7 +1133,6 @@ test('#17 formats, inserts, undoes, and saves content using only keyboard shortc
     await expect(canvas.getByText('Temporary note')).toHaveCount(0);
     await expect(canvas.locator('strong', { hasText: 'Launch plan' })).toBeVisible();
 
-    // Save using keyboard shortcut ControlOrMeta+S.
     const saveResponse = page.waitForResponse(
         (res) =>
             decodeURIComponent(res.url()).includes('/wp/v2/pages/') &&
@@ -1219,7 +1201,6 @@ test('#17 toggles the workspace sidebar via Ctrl or Cmd backslash from inside th
     await page.keyboard.press('ControlOrMeta+\\');
     await expect(page.locator('#wm-sidebar')).toBeVisible();
 
-    // Open embedded editor and focus a paragraph inside the nested Gutenberg canvas iframe.
     await page.getByRole('button', { name: 'Edit', exact: true }).click();
     const embedFrame = page.frameLocator('iframe.wm-editor');
     const editorCanvas = embedFrame.frameLocator('iframe[name="editor-canvas"]');
@@ -1243,7 +1224,6 @@ test('#17 toggles the workspace sidebar via Ctrl or Cmd backslash from inside th
     await page.keyboard.press('Escape');
     await expect(linkControl).toBeHidden();
 
-    // Type and undo temporary edit, leaving the document identical.
     await firstPara.click();
     await page.keyboard.press('End');
     await page.keyboard.type(' temp');
@@ -1259,7 +1239,6 @@ test('#17 toggles the workspace sidebar via Ctrl or Cmd backslash from inside th
     });
     expect(afterBlocks.blocks.map((b) => b.text), 'Save shortcut still works cleanly and authorized agent read confirms document is unchanged.').toEqual(beforeBlocks.blocks.map((b) => b.text));
 
-    // Workspace Help documents both embedded sidebar toggle and Table navigation exit.
     await page.locator('#wm-sidebar').getByRole('button', { name: 'Help', exact: true }).click();
     const helpDialog = page.getByRole('dialog', { name: 'Workspace help' });
     await expect(helpDialog).toBeVisible();
@@ -1302,7 +1281,6 @@ test('#18 toggles high-contrast mode across workspace reading and embedded editi
     await expect(page.locator('.wp-mem-reading-content a')).toBeVisible();
     await checkContrastSetting(page, false);
 
-    // Enable explicit high-contrast mode from Account.
     await toggleContrast(page);
     await expect(page.locator('#wm-sidebar')).toBeVisible();
     await checkContrastSetting(page, true);
@@ -1465,7 +1443,6 @@ test('#18 preserves readable high-contrast colors on multi-selected nested block
 
     await expect(editorCanvas.locator('.wp-block.is-multi-selected')).toHaveCount(3);
 
-    // Inspect computed colors on paragraph, link, nested list item, and nested quote paragraph.
     const multiColors = await editorCanvas.locator('.editor-styles-wrapper').evaluate((wrapper) => {
         const effectiveBg = (el) => {
             let cur = el;
@@ -1626,7 +1603,6 @@ test('#18 keeps the active reader, embedded editor, document anchor and calendar
     expect(editorDuringRes.ok()).toBe(true);
     expect((await editorDuringRes.json()).enabled).toBe(false);
 
-    // Reloading keeps the same database, saved view, month and high-contrast state.
     await page.reload();
     await expect(page.locator('#wm-sidebar')).toBeVisible();
     await expect(page).toHaveURL(expectedCalendarUrl);
@@ -1687,7 +1663,6 @@ test('#18 keeps the active reader, embedded editor, document anchor and calendar
     await checkContrastSetting(page, false);
     await expect(page.locator('body')).not.toHaveClass(/wp-mem-high-contrast/);
 
-    // Open the January record via keyboard and confirm browser Back returns to January 2027.
     const kickoffBtn = jan10.getByRole('button', { name: 'January kickoff', exact: true });
     await kickoffBtn.focus();
     await expect(kickoffBtn).toBeFocused();
@@ -1714,7 +1689,6 @@ test('#19 saves an unsynced pattern in Gutenberg and creates independent pages f
     const sprint14Id = await site.createPage('Sprint 14 Agenda');
     const sprint15Id = await site.createPage('Sprint 15 Agenda');
 
-    // Save the Group block as an unsynced pattern named "Weekly Meeting Agenda".
     const sourceCanvas = await site.editor(page, sourceId);
     await expect(sourceCanvas.getByText('Add discussion topics here.')).toBeVisible();
 
@@ -1771,7 +1745,6 @@ test('#19 saves an unsynced pattern in Gutenberg and creates independent pages f
 });
 
 test('#19 updating an unsynced pattern affects future pages without changing pages already created from it', async ({ page, site }) => {
-    // Seed an unsynced pattern via WordPress blocks REST API.
     const pattern = await site.api('POST', '/wp/v2/blocks', {
         title: 'Project Brief Template',
         status: 'publish',
@@ -1791,7 +1764,6 @@ test('#19 updating an unsynced pattern affects future pages without changing pag
     await expect(earlyCanvas.getByText('Original Brief')).toBeVisible();
     await saveEditor(page);
 
-    // Edit the pattern itself in Gutenberg to update its heading.
     const patternCanvas = await site.editor(page, pattern.id);
     const patternHeading = patternCanvas.locator('h2', { hasText: 'Original Brief' });
     await expect(patternHeading).toBeVisible();

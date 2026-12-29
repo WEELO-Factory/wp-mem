@@ -48,7 +48,6 @@ test('#352 Settings → wp-mem and workspace administration both preserve explic
         await page.getByRole('button', { name: 'Save defaults' }).click();
         await expect(page.locator('.wm-notifications')).toContainText('Saved workspace defaults.');
 
-        // Reload and verify persisted defaults in UI.
         await page.reload();
         await expect(page.locator('#wm-content h1')).toHaveText('Workspace administration');
         await expect(page.getByLabel('Open wp-mem after login')).not.toBeChecked();
@@ -97,7 +96,6 @@ test('#352 owner adds, finds and safely removes a fixture member from workspace 
     await test.step('Welcome email was dispatched through WordPress core without exposing credentials in UI.', async () => {
         expect(site.mail().some((entry) => String(entry.to).includes('fixturemember352@example.test'))).toBe(true);
 
-        // Search finds the fixture member, including after a full reload.
         await page.reload();
         await expect(page.locator('#wm-content h1')).toHaveText('Workspace administration');
         await page.getByPlaceholder('Search by name, username or email').fill('fixturemember352');
@@ -106,7 +104,6 @@ test('#352 owner adds, finds and safely removes a fixture member from workspace 
         await expect(row).toContainText('Fixture Member 352');
         await expect(row).toContainText('Subscriber');
 
-        // Remove the fixture member and confirm it stays gone after reload.
         await row.getByRole('button', { name: 'Remove' }).click();
         const confirmModal = page.locator('.components-modal__frame');
         await expect(confirmModal).toContainText('Remove Fixture Member 352');
@@ -132,7 +129,6 @@ test('#352 ordinary member cannot see admin controls or invoke admin REST and ab
         await expect(reader.getByLabel('Open wp-mem after login')).toHaveCount(0);
         await expect(reader.getByRole('button', { name: 'Add member' })).toHaveCount(0);
 
-        // Direct REST and WordPress Abilities REST calls as ordinary member are denied (403).
         const nonceRes = await reader.request.get('/wp-admin/admin-ajax.php?action=rest-nonce');
         await expect(nonceRes).toBeOK();
         const readerNonce = await nonceRes.text();
@@ -267,11 +263,9 @@ test('#352 narrow custom roles see useful administration destinations without ex
         await expect(removeOnly.getByLabel('Open wp-mem after login')).toHaveCount(0);
         await expect(removeOnly.getByPlaceholder('Search by name, username or email')).toHaveCount(0);
         await expect(removeOnly.getByRole('button', { name: 'Add member' })).toHaveCount(0);
-        // Its Review roles & access link leads to a working screen.
         await guidance.getByRole('button', { name: /Review roles & access/i }).click();
         await expect(removeOnly.locator('#wm-content h1')).toHaveText('Roles & access');
 
-        // Direct admin settings & member list endpoints stay forbidden (403).
         const rNonce = await (await removeOnly.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
         expect((await removeOnly.request.get('/?rest_route=/wp-mem/v1/admin/settings', { headers: { 'X-WP-Nonce': rNonce } })).status()).toBe(403);
         expect((await removeOnly.request.get('/?rest_route=/wp-mem/v1/admin/members', { headers: { 'X-WP-Nonce': rNonce } })).status()).toBe(403);

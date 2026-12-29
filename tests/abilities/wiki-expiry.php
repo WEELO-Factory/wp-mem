@@ -52,7 +52,6 @@ $run_due_expiry_cron = static function ( int $now ): int {
 	return $ran;
 };
 
-// Configure non-UTC site timezone and deterministic clock.
 $previous_tz = get_option( 'timezone_string', '' );
 update_option( 'timezone_string', 'America/New_York' );
 
@@ -145,7 +144,6 @@ wp_update_post(
 );
 mcp_assert( (int) get_post( $runbook_id )->post_author === $alice_id, 'Alice drafts a page; admin (another user) publishes it — Alice stays credited post_author. #38 (#499) publishing by another user preserves Alice as post_author.');
 
-// Also create an indefinite verified page.
 $indefinite_id = wp_insert_post(
 	array(
 		'post_type'     => 'page',
@@ -235,7 +233,6 @@ $mail_before = count( $read_mail() );
 $ran_count   = $run_due_expiry_cron( $clock_now );
 mcp_assert( $ran_count >= 1, 'Reassign authorship to Dave before delivery, run late cron + duplicate run. #38 (#499) scheduled expiry cron event ran.');
 
-// Repeated execution must not send duplicates.
 $dup_res = wp_mem_wiki_expiry_handle_cron( $runbook_id, $token_v1 );
 mcp_assert( 'duplicate' === $dup_res['status'], '#38 (#499) repeated cron run is deduplicated.' );
 
@@ -522,7 +519,6 @@ mcp_assert( '' !== $renew_tok_v2 && $renew_tok_v2 !== $old_tok, '#38 (#499) rene
 mcp_assert( '' === (string) get_post_meta( $renew_race_page, WP_MEM_WIKI_META_REMINDER_SENT_TOKEN, true ), '#38 (#499) obsolete job did not write sent-token meta for renewed verification.' );
 mcp_assert( 0 === count( array_slice( $read_mail(), $mail_before_renew ) ), '#38 (#499) obsolete job racing with renewal sends 0 emails.' );
 
-// Renewed verification still fires cleanly once its new deadline arrives.
 $clock_now = strtotime( '2026-07-20T10:00:00Z' );
 $v2_run    = wp_mem_wiki_expiry_handle_cron( $renew_race_page, $renew_tok_v2 );
 mcp_assert( 'delivered' === $v2_run['status'], '#38 (#499) renewed verification delivers cleanly after obsolete job aborted.' );
@@ -565,7 +561,6 @@ $core_get_res  = rest_do_request( $core_get );
 $core_get_data = $core_get_res->get_data();
 mcp_assert( ! array_key_exists( WP_MEM_WIKI_META_EXPIRES_AT, (array) ( $core_get_data['meta'] ?? array() ) ), 'GET /wp/v2/pages/<id>?context=edit must not expose expiry meta. #38 (#499) core REST edit context does not expose expiry meta.');
 
-// Attempt direct core REST writes with invalid, empty, past, and unscheduled future expiry values.
 foreach ( array( 'not-a-date', '', '2020-01-01T00:00:00Z', '2026-09-15T12:00:00Z' ) as $attempt_value ) {
 	$core_post = new WP_REST_Request( 'POST', '/wp/v2/pages/' . $bypass_page );
 	$core_post->set_header( 'Content-Type', 'application/json' );
@@ -671,7 +666,6 @@ mcp_assert(
 		&& strtotime( '2026-08-02T14:00:25Z' ) === wp_next_scheduled( WP_MEM_WIKI_EXPIRY_CRON_HOOK, array( $metabox_page, $mb_orig_token ) ),
 	'Real WordPress metabox regression (PRRT_kwDOVe5uTs7JIu_T):. #38 (#499) editing a note in the final minute keeps the precise agent deadline and scheduled reminder.');
 
-// Expire and deliver reminder to Alice.
 $clock_now = strtotime( '2026-08-02T15:00:00Z' );
 $run_due_expiry_cron( $clock_now );
 $alice_mb_inbox = mcp_call( 'get-inbox' );
@@ -813,7 +807,6 @@ mcp_assert(
 	'#38 (#499) explicit switch to needs_review while deadline passed open succeeds without clearing prefilled expiry.'
 );
 
-// Cleanup clock and timezone.
 remove_filter( 'wp_mem_wiki_expiry_now', $clock_cb );
 update_option( 'timezone_string', $previous_tz );
 

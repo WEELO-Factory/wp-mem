@@ -1,5 +1,4 @@
 <?php
-/** #53 #54 #74 #353 #358 — a collaborator can search and export readable relations only. */
 defined( 'ABSPATH' ) || exit;
 
 wp_set_current_user( 1 );
@@ -33,7 +32,6 @@ foreach ( array( $projects => 'view', $tasks => 'edit' ) as $source => $level ) 
 	mcp_call( 'grant-page-access', array( 'pageId' => $source, 'userId' => 3, 'level' => $level ) );
 }
 
-// The guest can edit Tasks but cannot read the private project.
 wp_set_current_user( 3 );
 $visible = mcp_call( 'get-record', $handle )['record'];
 mcp_assert( array( $first ) === $visible['fields']['project'], 'The grant should expose only one relation.' );
@@ -53,7 +51,6 @@ mcp_assert( 0 === $matches( 'Hawthorn' ) && 1 === $matches( 'Mulberry' ), 'Relat
 $csv = mcp_call( 'export-database', array( 'databaseId' => $tasks ) )['content'];
 mcp_assert( str_contains( $csv, 'Mulberry' ) && ! str_contains( $csv, 'Cornflower' ), 'Export should resolve only the accessible relation.' );
 
-// Removing both database grants must invalidate every surface.
 wp_set_current_user( 1 );
 $owner = mcp_call( 'get-record', $handle )['record']['fields']['project'];
 sort( $owner );

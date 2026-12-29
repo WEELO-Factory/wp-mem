@@ -15,10 +15,6 @@
  * Admin chrome is intentionally excluded here and handled separately by #84.
  */
 
-/* ==========================================================================
-   1. Explicit high-contrast mode (.wp-mem-high-contrast / data-wp-mem-contrast="high")
-   ========================================================================== */
-
 :is(
 	body.wp-mem-embed-editor.wp-mem-high-contrast,
 	html[data-wp-mem-contrast="high"] body.wp-mem-embed-editor,
@@ -49,7 +45,6 @@
 	--wp-mem-hc-control-border: 2px solid #000000;
 }
 
-/* Base reading and editor content surfaces */
 :is(
 	body.editor-styles-wrapper.wp-mem-high-contrast,
 	html[data-wp-mem-contrast="high"] body.editor-styles-wrapper,
@@ -70,7 +65,6 @@
 	background-color: var(--wp-mem-hc-bg);
 }
 
-/* Text, headings, captions, quotes, titles, and placeholders */
 :is(
 	body.editor-styles-wrapper.wp-mem-high-contrast,
 	html[data-wp-mem-contrast="high"] body.editor-styles-wrapper,
@@ -130,7 +124,6 @@
 	text-underline-offset: 2px;
 }
 
-/* Text selection */
 :is(
 	body.editor-styles-wrapper.wp-mem-high-contrast,
 	html[data-wp-mem-contrast="high"] body.editor-styles-wrapper,
@@ -151,7 +144,6 @@
 	background-color: var(--wp-mem-hc-selection-bg);
 }
 
-/* Code blocks, tables, quotes, dividers, and media embeds */
 :is(
 	body.editor-styles-wrapper.wp-mem-high-contrast,
 	html[data-wp-mem-contrast="high"] body.editor-styles-wrapper,
@@ -242,7 +234,6 @@
 	outline-offset: 2px;
 }
 
-/* Block selection states inside embedded block editor canvas */
 :is(
 	body.editor-styles-wrapper.wp-mem-high-contrast,
 	html[data-wp-mem-contrast="high"] body.editor-styles-wrapper,
@@ -349,7 +340,6 @@
 	text-underline-offset: 2px;
 }
 
-/* Workspace surfaces, toolbar, sidebar, menus, popovers, dialogs, and controls */
 :is(
 	body.wp-mem-workspace-reading.wp-mem-high-contrast,
 	html[data-wp-mem-contrast="high"] body.wp-mem-workspace-reading
@@ -431,7 +421,6 @@
 	text-underline-offset: 2px;
 }
 
-/* Block editor content menus, popovers, and inline controls scoped to ?wp_mem_embed=1 */
 :is(
 	body.wp-mem-embed-editor.wp-mem-high-contrast,
 	html[data-wp-mem-contrast="high"] body.wp-mem-embed-editor
@@ -524,10 +513,6 @@
 	outline: var(--wp-mem-hc-focus-outline);
 	outline-offset: 2px;
 }
-
-/* ==========================================================================
-   2. System increased contrast preference (@media (prefers-contrast: more))
-   ========================================================================== */
 
 @media (prefers-contrast: more) {
 	:is(
@@ -783,10 +768,7 @@
 	}
 }
 
-/* ==========================================================================
-   3. System Forced Colors (@media (forced-colors: active))
-   Uses CSS System Colors + structural cues (underlines, outlines, borders).
-   ========================================================================== */
+/* Uses CSS System Colors + structural cues (underlines, outlines, borders). */
 
 @media (forced-colors: active) {
 	:is(

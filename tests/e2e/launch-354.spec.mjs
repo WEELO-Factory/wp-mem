@@ -132,7 +132,6 @@ test('#354 configures a parent policy, previews audience, and applies it to UI a
         await expect(reader.locator('#wm-content')).toContainText(/not available|permission|failed/i);
         await expect(reader.locator('#wm-content')).not.toContainText('Private parent overview.');
 
-        // Outsider subscriber and logged-out visitor cannot see either child.
         outsider = await site.login('outsider');
         for (const id of [uiChildId, abilityChild.id]) {
             await site.open(outsider, 'read/' + id);
@@ -173,7 +172,6 @@ test('#354 preserves private exceptions, leaves earlier children unchanged after
         expectedPreview: /reader \(view\)/i,
     });
 
-    // Clear the parent policy and create another child under the cleared parent.
     await site.open(page, 'read/' + parentId);
     const clearDialog = await openShareDialog(page);
     const clearSection = clearDialog.getByRole('region', { name: 'Initial access for new subpages' });
@@ -190,12 +188,10 @@ test('#354 preserves private exceptions, leaves earlier children unchanged after
         await runAbility(site, 'grant-page-access', { pageId: parentId, userId: 3, level: 'edit' });
 
         reader = await site.login('reader');
-        // Earlier child remains readable.
         await site.open(reader, 'read/' + sharedChildId);
         await expect(reader.locator('article h1')).toHaveText('Shared Before Clear');
         await expect(reader.locator('.wm-doc-body')).toContainText('Accessible to reader.');
 
-        // Private exception and post-clear child remain inaccessible to reader.
         for (const hiddenId of [privateChildId, afterClearChildId]) {
             await site.open(reader, 'read/' + hiddenId);
             await expect(reader.locator('#wm-content')).toContainText(/not available|permission|failed/i);
@@ -288,7 +284,6 @@ test('#354 supports parent_collaborators without reusing share links and enforce
         await expect(reader.locator('article h1')).toHaveText('Component Tokens');
         await expect(reader.locator('#wm-page-actions').getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
 
-        // An outsider cannot redeem the parent's share token against the child page.
         await site.post('/wp/v2/users', {
             username: 'outsider2',
             email: 'outsider2@example.test',

@@ -1,5 +1,4 @@
 <?php
-// Opt in on a disposable site to exercise a reader who cannot edit their profile.
 defined( 'ABSPATH' ) || exit;
 $state = getenv( 'WP_MEM_E2E_STATE' );
 if ( $state && is_file( $state . '/deny-self-edit' ) ) {

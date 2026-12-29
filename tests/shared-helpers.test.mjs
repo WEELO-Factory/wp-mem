@@ -504,7 +504,6 @@ test('#470 browser helper bundles (IIFE and ESM) match canonical helpers and wir
 
 		assert.equal(typeof keydownHandler, 'function', 'Verify classic scripts load cleanly with assets/admin/helpers.js and call window.wpMemHelpers. 1) document-editor.js: routes Ctrl+\\ to parent via postToParent, blocks on form input & open overlay.');
 
-		// Form input target is ignored via isFormInputTarget.
 		let prevented = false;
 		keydownHandler({
 			key: '\\',
@@ -518,7 +517,6 @@ test('#470 browser helper bundles (IIFE and ESM) match canonical helpers and wir
 		assert.equal(prevented, false);
 		assert.equal(postedMessages.length, 0);
 
-		// Open interactive overlay is ignored via hasOpenInteractiveOverlay.
 		overlayOpen = true;
 		keydownHandler({
 			key: '\\',
@@ -532,7 +530,6 @@ test('#470 browser helper bundles (IIFE and ESM) match canonical helpers and wir
 		assert.equal(prevented, false);
 		assert.equal(postedMessages.length, 0);
 
-		// Clean editor canvas routes command to parent via postToParent.
 		overlayOpen = false;
 		keydownHandler({
 			key: '\\',

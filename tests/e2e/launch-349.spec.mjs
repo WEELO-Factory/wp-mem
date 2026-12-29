@@ -42,7 +42,6 @@ async function submitChallenge(page, code, selector = '#authcode') {
     ]);
 }
 
-/** Enroll the signed-in user in Authenticator App (TOTP) with real proof on profile.php. */
 async function enrollTotp(page) {
     await page.goto('/wp-admin/profile.php#two-factor-options');
     const secret = await page.locator('#two-factor-totp-key').inputValue();
@@ -60,31 +59,26 @@ test('#349 enrolls with proof, blocks password-only sign-in, and lands at the or
         status: 'private',
     });
 
-    // Reach Two-Factor settings from the workspace sidebar footer.
     await site.open(page, 'home');
     const control = (await openAccountMenu(page)).locator('a[data-wm-two-factor-status="disabled"]');
     await expect(control).toContainText('Two-factor sign-in (Off)');
     await control.click();
     await expect(page).toHaveURL(/profile\.php#two-factor-options/);
 
-    // Wrong proof cannot enroll the user.
     const secret = await page.locator('#two-factor-totp-key').inputValue();
     await page.locator('#two-factor-totp-authcode').fill('000000');
     await page.locator('#two-factor-totp-options .totp-submit').click();
     await expect(page.locator('#totp-setup-error')).toBeVisible();
     await expect(page.locator('#enabled-Two_Factor_Totp')).not.toBeChecked();
 
-    // Valid TOTP proof completes enrollment.
     await page.locator('#two-factor-totp-authcode').fill(totp(secret));
     await page.locator('#two-factor-totp-options .totp-submit').click();
     await expect(page.locator('#two-factor-totp-options .success')).toBeVisible();
     await expect(page.locator('#enabled-Two_Factor_Totp')).toBeChecked();
 
-    // Workspace reflects active protection.
     await site.open(page, 'home');
     await expect((await openAccountMenu(page)).locator('a[data-wm-two-factor-status="enabled"]')).toContainText('Two-factor sign-in (On)');
 
-    // Fresh logged-out browser attempts to open a scoped workspace destination link for the private page.
     const { url: targetUrl } = await site.post(abilityRoute('create-share-link'), {
         input: { pageId, level: 'view' },
     });
@@ -119,7 +113,6 @@ test('#349 enrolls with proof, blocks password-only sign-in, and lands at the or
         await visitor.waitForTimeout(2500);
         await submitChallenge(visitor, totp(secret));
 
-        // Lands at the original workspace destination with the private page rendered.
         await expect(visitor.locator('#wm-sidebar')).toBeVisible();
         await expect(visitor.locator('article h1')).toHaveText('Protected Launch Destination');
     });
@@ -223,7 +216,6 @@ test('#349 requires fresh proof to disable protection and leaves unenrolled acco
         await editorPage.locator('#wp-submit').click();
         await expect(editorPage.locator('#wm-sidebar')).toBeVisible();
 
-        // Admin completes fresh proof via Revalidate now -> profile unlocks -> disables TOTP.
         await revalidateLink.click();
         await expect(page).toHaveURL(/action=revalidate_2fa/);
         await submitChallenge(page, totp(secret, 1));
@@ -264,7 +256,6 @@ test('#349 exposes safe status and protected self-service handoff through Abilit
         expect(enroll.requiresBrowserProof).toBe(true);
         expect(enroll.handoffUrl).toContain('profile.php#two-factor-options');
 
-        // Follow the returned handoff URL and enroll with real proof.
         await page.goto(enroll.handoffUrl);
         secret = await page.locator('#two-factor-totp-key').inputValue();
         await page.locator('#two-factor-totp-authcode').fill(totp(secret));
@@ -323,7 +314,6 @@ test('#349 guides revalidation before recovery code generation from a password-o
         expect(enrollFlow.recoveryRevalidateUrl).toContain('action=revalidate_2fa');
         expect(enrollFlow.steps.join(' ')).toMatch(/revalidate.*recovery codes/i);
 
-        // 2. Follow returned handoff URL and verify TOTP from the password-only session.
         await page.goto(enrollFlow.handoffUrl);
         secret = await page.locator('#two-factor-totp-key').inputValue();
         expect(secret).toMatch(/^[A-Z2-7]{16,}$/);
@@ -354,7 +344,6 @@ test('#349 guides revalidation before recovery code generation from a password-o
         expect(decodeURIComponent(recoveryFlow.handoffUrl)).toContain('profile.php#two-factor-backup-codes');
         expect(JSON.stringify(recoveryFlow)).not.toContain(secret);
 
-        // 4. Follow the actionable Revalidate now link, confirm with a fresh TOTP step, and generate codes.
         await errorNotice.getByRole('link', { name: /Revalidate now/i }).click();
         await expect(page).toHaveURL(/action=revalidate_2fa/);
         await submitChallenge(page, totp(secret, 1));

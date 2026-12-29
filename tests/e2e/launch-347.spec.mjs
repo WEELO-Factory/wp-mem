@@ -65,7 +65,6 @@ test('#347 saves display name and opening preference from the workspace and sync
         await expect(page.locator('#display_name')).toHaveValue('Alex Rivera');
         await expect(page.locator('input[name="wp_mem_opening_preference"][value="native"]')).toBeChecked();
 
-        // Fresh standalone sign-in follows the personal WordPress admin preference.
         const freshAdmin = await site.visitor();
         await signInViaForm(freshAdmin, 'admin');
         await expect(freshAdmin).toHaveURL(/\/wp-admin\/$/);
@@ -199,7 +198,6 @@ test('#347 hands off email and password changes to core Profile and preserves em
         const pendingText = await pendingDialog.textContent();
         expect(pendingText).not.toContain('newuseremail=');
 
-        // Follow core's confirmation link from captured mail and verify the confirmed address.
         await editorPage.goto(confirmUrl);
         await expect(editorPage.locator('#email')).toHaveValue('editor-confirmed@example.test');
 
@@ -263,14 +261,12 @@ test('#347 discovers and runs personal account abilities over REST with least pr
             expect(denied.status()).toBe(400);
         }
 
-        // Anonymous caller is denied.
         const visitor = await site.visitor();
         const anonGet = await visitor.request.get('/', {
             params: { rest_route: abilityRoute('get-account') },
         });
         expect([401, 403]).toContain(anonGet.status());
 
-        // Workspace reflects the ability-persisted profile change on load.
         await site.open(readerPage, 'home');
         await checkIdentity(readerPage, 'Reader Via Ability - @reader');
     });

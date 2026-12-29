@@ -1,11 +1,4 @@
 <?php
-/**
- * Integration tests for #353: Enforce read, comment, edit and manage access
- * consistently across pages, associated files, database views and records,
- * search, and exports via WordPress Abilities REST and MCP adapter.
- *
- * @package wp-mem
- */
 
 mcp_feature( 353 );
 
@@ -119,7 +112,6 @@ wp_update_post(
 	)
 );
 
-// Create a private database with a workspace record, a private record, and an admin-only private view.
 $db_created = mcp_call(
 	'create-database',
 	array(
@@ -176,7 +168,6 @@ mcp_assert( 'wp_mem_db' === $owner_db_state['page']['postType'], 'Database shari
 mcp_assert( false === $owner_db_state['access']['comment'], 'Database does not expose comment access' );
 mcp_assert( true === $owner_db_state['access']['manage'], 'Owner has manage on database' );
 
-// Reject invalid grant level ('manage' or 'share' cannot be granted as content grants).
 mcp_denied( 'grant-page-access', array( 'pageId' => $main_page, 'userId' => 3, 'level' => 'manage' ), 400 );
 mcp_denied( 'grant-page-access', array( 'pageId' => $main_page, 'userId' => 3, 'level' => 'share' ), 400 );
 
@@ -196,7 +187,6 @@ mcp_denied( 'query-view', array( 'databaseId' => $db_id ), 403 );
 mcp_denied( 'export-database', array( 'databaseId' => $db_id ), 403 );
 mcp_denied( 'get-record', array( 'databaseId' => $db_id, 'recordId' => $ws_record_id ), 403 );
 
-// Direct /wp/v2/media/{id} request for private page attachment must be denied.
 $media_denied = rest_do_request( new WP_REST_Request( 'GET', '/wp/v2/media/' . $main_att_id ) );
 mcp_assert( 403 === $media_denied->get_status(), 'Direct REST media access to unshared private page file must fail 403' );
 
@@ -278,7 +268,6 @@ mcp_assert( $main_page === (int) $search_view['results'][0]['pageId'], 'Search r
 $search_secret_file = mcp_call( 'search-workspace', array( 'q' => 'Secret353EmbeddedFile' ) );
 mcp_assert( 0 === (int) $search_secret_file['total'], 'Search never matches or snippets stripped inaccessible file blocks' );
 
-// Denied actions for viewer.
 mcp_denied( 'add-comment', array( 'pageId' => $main_page, 'content' => 'Viewer comment attempt' ), 403 );
 mcp_denied( 'update-document', array( 'pageId' => $main_page, 'content' => $block( 'Viewer edit attempt' ) ), 403 );
 mcp_denied( 'add-note', array( 'pageId' => $main_page, 'content' => 'Viewer note attempt' ), 403 );
@@ -391,7 +380,6 @@ $queried = mcp_call( 'query-view', array( 'databaseId' => $db_id ) );
 mcp_assert( 1 === (int) $queried['pagination']['total'] && 1 === count( $queried['records'] ), 'query-view filters private records before total/pagination' );
 mcp_assert( $ws_record_id === (int) $queried['records'][0]['id'], 'query-view returns only readable workspace record' );
 
-// Admin's private view and private record remain forbidden.
 mcp_denied( 'query-view', array( 'databaseId' => $db_id, 'viewId' => $admin_priv_view_id ), 403 );
 mcp_denied( 'get-record', array( 'databaseId' => $db_id, 'recordId' => $priv_record_id ), 403 );
 mcp_denied( 'create-view', array( 'databaseId' => $db_id, 'name' => 'Viewer Shared Attempt', 'layout' => 'table', 'visibility' => 'shared' ), 403 );
@@ -404,7 +392,6 @@ mcp_assert( false !== strpos( $csv_export['content'], 'Perm353 Shared Task' ), '
 mcp_assert( false === strpos( $csv_export['content'], 'Perm353 Hidden Record' ), 'Database CSV export never leaks hidden private record' );
 mcp_denied( 'export-database', array( 'databaseId' => $db_id, 'viewId' => $admin_priv_view_id ), 403 );
 
-// Search includes readable workspace record and hides private record.
 $db_search = mcp_call( 'search-workspace', array( 'q' => 'Perm353', 'type' => 'record' ) );
 mcp_assert( 1 === (int) $db_search['total'] && $ws_record_id === (int) $db_search['results'][0]['pageId'], 'Record search filters before counts and excludes private record' );
 
@@ -540,7 +527,6 @@ mcp_assert( 'Review' === $updated_draft['record']['fields']['status'] && 'Perm35
 $updated_draft_doc = mcp_call( 'update-document', array( 'pageId' => $collab_draft_id, 'content' => $block( 'CollabDraft353 edited body.' ) ) );
 mcp_assert( false !== strpos( $updated_draft_doc['html'], 'CollabDraft353 edited body.' ), 'Creator can edit own draft content' );
 
-// Search and CSV export include creator's draft while excluding admin private & draft records.
 $creator_search = mcp_call( 'search-workspace', array( 'q' => 'Perm353', 'type' => 'record' ) );
 $creator_search_ids = array_column( $creator_search['results'], 'pageId' );
 mcp_assert( in_array( $collab_draft_id, $creator_search_ids, true ) && in_array( $ws_record_id, $creator_search_ids, true ), 'Creator search finds workspace record and own draft' );
@@ -572,7 +558,6 @@ mcp_denied( 'update-record', array( 'databaseId' => $db_id, 'recordId' => $colla
 $collab2_search = mcp_call( 'search-workspace', array( 'q' => 'CollabDraft', 'type' => 'record' ) );
 mcp_assert( 0 === (int) $collab2_search['total'], 'Other collaborator search never sees another collaborator draft' );
 
-// Unrelated outsider cannot access database, draft, media, search, or export.
 wp_set_current_user( $outsider_id );
 mcp_denied( 'get-database', array( 'databaseId' => $db_id ), 403 );
 mcp_denied( 'get-record', array( 'databaseId' => $db_id, 'recordId' => $collab_draft_id ), 403 );
@@ -630,7 +615,6 @@ mcp_call( 'grant-page-access', array( 'pageId' => $locked_page, 'userId' => 3, '
 mcp_call( 'grant-page-access', array( 'pageId' => $trashed_page, 'userId' => 3, 'level' => 'edit' ) );
 wp_trash_post( $trashed_page );
 
-// Write an expired grant on sibling_page directly to verify expiry enforcement.
 wp_mem_sharing_save_grants(
 	$sibling_page,
 	array(

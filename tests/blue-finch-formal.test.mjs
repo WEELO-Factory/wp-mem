@@ -183,7 +183,6 @@ test('#473 Blue Finch lease scheduler exhaustive BFS verifies 2-visit concurrenc
         assert.equal(reached, true, `Expected witness '${name}' to be reachable`);
     }
 
-    // Confirm the checker catches the pre-fix non-atomic beforeWrite race.
     const preFix = checkLeaseSchedulerModel({ atomicBeforeWrite: false });
     assert.equal(preFix.ok, false);
     assert.equal(preFix.counterexample?.invariant, 'UncertainWriteAlwaysHeld');
@@ -200,7 +199,6 @@ test('#473 Blue Finch issue-filing exhaustive BFS verifies no double-filing and 
     assert.equal(multi.ok, true, multi.counterexample?.reason);
     assert.equal(multi.witnessesReached.reachesBacklogWithoutDoubleFiling, true);
 
-    // Confirm the checker catches the pre-fix normalized-title double-filing bug.
     const preFix = checkIssueFilingModel({ mode: 'multi', dedupeNormalizedJobs: false });
     assert.equal(preFix.ok, false);
     assert.equal(preFix.counterexample?.invariant, 'NeverDoubleFileByNormalizedTitle');

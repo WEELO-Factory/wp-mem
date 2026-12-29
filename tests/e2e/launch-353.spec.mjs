@@ -187,7 +187,6 @@ test('#353 enforces permissions on associated files, database views, search and 
             `\n\n<!-- wp:file {"id":${siblingAtt.id},"href":"${siblingAtt.url}"} --><div class="wp-block-file"><a href="${siblingAtt.url}">Leaked353FileBlock</a></div><!-- /wp:file -->`,
     });
 
-    // Owner grants reader view access to both the page and the private database via Share UI.
     await site.open(page, 'read/' + sharedPageId);
     const pageShare = await openShareDialog(page, 'Share page');
     await pageShare.getByLabel('Access', { exact: true }).selectOption('view');
@@ -219,7 +218,6 @@ test('#353 enforces permissions on associated files, database views, search and 
     expect((await sessionRest(reader, readerNonce, 'GET', `/wp/v2/media/${mainAtt.id}`, { context: 'edit' })).status()).toBe(403);
     expect((await sessionRest(reader, readerNonce, 'DELETE', `/wp/v2/media/${mainAtt.id}`)).status()).toBe(403);
 
-    // Direct private view and private sibling file requests fail 403.
     expect((await sessionRest(reader, readerNonce, 'GET', `/wp-mem/v1/databases/${db.id}`, { viewId: privateView.id })).status()).toBe(403);
     expect((await sessionRest(reader, readerNonce, 'GET', `/wp/v2/media/${siblingAtt.id}`)).status()).toBe(403);
 
@@ -232,7 +230,6 @@ test('#353 enforces permissions on associated files, database views, search and 
     expect(searchTitles).not.toContain('View353 Private Sibling');
     expect(searchTitles).not.toContain('View353 Hidden Record');
 
-    // Page & database exports succeed with only permitted content/rows.
     const pageExportRes = await sessionRest(reader, readerNonce, 'GET', `/wp-mem/v1/transfer/export/page/${sharedPageId}`, { format: 'markdown' });
     expect(pageExportRes.ok()).toBe(true);
     const pageExport = await pageExportRes.json();
@@ -294,10 +291,8 @@ test('#353 enforces connected user permissions through WordPress Abilities REST 
     expect(catalogNames).toContain('wp-mem/get-page-sharing');
     expect(catalogNames).toContain('wp-mem/grant-page-access');
 
-    // Before grant: reader is denied get-page-sharing and get-document.
     expect((await sessionRest(reader, readerNonce, 'GET', '/wp-abilities/v1/abilities/wp-mem/get-page-sharing/run', { 'input[pageId]': String(pageId) })).status()).toBe(403);
 
-    // Owner grants view -> comment -> edit via grant-page-access & update-page-grant abilities.
     const grantRes = await sessionRest(page, adminNonce, 'POST', '/wp-abilities/v1/abilities/wp-mem/grant-page-access/run', {
         input: { pageId, email: 'reader@example.test', level: 'view' },
     });
@@ -323,7 +318,6 @@ test('#353 enforces connected user permissions through WordPress Abilities REST 
     expect((await updateRes.json()).html).toContain('Ability353 edited body.');
     expect((await sessionRest(reader, readerNonce, 'POST', '/wp-abilities/v1/abilities/wp-mem/grant-page-access/run', { input: { pageId, email: 'editor@example.test', level: 'view' } })).status()).toBe(403);
 
-    // Revoke via revoke-page-grant -> reader immediately denied get-document & export-page abilities.
     const revokeRes = await sessionRest(page, adminNonce, 'DELETE', '/wp-abilities/v1/abilities/wp-mem/revoke-page-grant/run', {
         'input[pageId]': String(pageId),
         'input[grantId]': grantId,
@@ -383,7 +377,6 @@ test('#353 limited database collaborator creates, reopens, edits draft record an
     const outsider = await site.login('outsider353');
     const outsiderNonce = await getNonce(outsider);
 
-    // Limited collaborator opens the private database, sees workspace row, never sees admin's private row.
     await site.open(reader, 'database/' + db.id);
     await expect(reader.getByRole('heading', { name: 'DraftCollab353 Tracker', level: 1 })).toBeVisible();
     await expect(reader.locator('#wm-content')).toContainText('DraftCollab353 Shared Row');
@@ -415,7 +408,6 @@ test('#353 limited database collaborator creates, reopens, edits draft record an
     await expect(reader.locator('article h1')).toHaveText('DraftCollab353 Reader Draft');
     await expect(reader.locator('#wm-page-actions .wm-access-level')).toHaveText('Can edit');
 
-    // Collaborator edits record properties and body content, and both persist across reload.
     await reader.getByRole('button', { name: 'Edit properties', exact: true }).click();
     const editPropsDialog = reader.getByRole('dialog', { name: 'Edit properties' });
     await expect(editPropsDialog).toBeVisible();
@@ -459,7 +451,6 @@ test('#353 limited database collaborator creates, reopens, edits draft record an
     expect(collabAbilityRec.ok()).toBe(true);
     expect((await collabAbilityRec.json()).record.title).toBe('DraftCollab353 Updated Draft');
 
-    // Unrelated account is denied database, draft, record media, search, export, and Abilities REST.
     expect((await sessionRest(outsider, outsiderNonce, 'GET', `/wp-mem/v1/databases/${db.id}`)).status()).toBe(403);
     expect((await sessionRest(outsider, outsiderNonce, 'GET', `/wp-mem/v1/databases/${db.id}/records/${draftRecord.id}`)).status()).toBe(403);
     expect((await sessionRest(outsider, outsiderNonce, 'GET', `/wp/v2/media/${recAtt.id}`)).status()).toBe(403);

@@ -145,7 +145,6 @@ mcp_assert( ! WP_Session_Tokens::get_instance( 1 )->verify( $admin_iphone_token 
 mcp_assert( WP_Session_Tokens::get_instance( 1 )->verify( $admin_mac_token ), '#350 unrelated Mac token must stay valid' );
 mcp_assert( WP_Session_Tokens::get_instance( 1 )->verify( $admin_linux_token ), '#350 unrelated Linux token must stay valid' );
 
-// Retrying the same stale handle is idempotent and changes nothing.
 $retry_stale = mcp_call( 'revoke-session', array( 'sessionId' => $by_label['Safari on iPhone'] ) );
 mcp_assert( 'noop' === $retry_stale['status'] && false === $retry_stale['revoked'] && 2 === $retry_stale['totalCount'], '#350 retrying a stale handle must be a safe no-op' );
 
@@ -195,12 +194,10 @@ foreach ( $reader_before['sessions'] as $item ) {
 }
 mcp_assert( isset( $reader_by_label['Edge on Windows'], $reader_by_label['Safari on iPad'] ), '#350 reader sees own device labels' );
 
-// Reader passing admin's handle cannot affect admin.
 $reader_foreign = mcp_call( 'revoke-session', array( 'sessionId' => $by_label['Chrome on macOS'] ) );
 mcp_assert( 'noop' === $reader_foreign['status'] && 0 === $reader_foreign['revokedCount'], '#350 reader cannot revoke admin handle' );
 mcp_assert( WP_Session_Tokens::get_instance( 1 )->verify( $admin_mac_token ), '#350 admin session remains valid after reader foreign handle attempt' );
 
-// Reader revokes own iPad session.
 $reader_revoke = mcp_call( 'revoke-session', array( 'sessionId' => $reader_by_label['Safari on iPad'] ) );
 mcp_assert( 'revoked' === $reader_revoke['status'] && 1 === $reader_revoke['totalCount'], '#350 reader can revoke own session' );
 mcp_assert( ! WP_Session_Tokens::get_instance( 3 )->verify( $reader_token_b ), '#350 revoked reader session fails verification' );

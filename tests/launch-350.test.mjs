@@ -250,14 +250,12 @@ test('#350 revokes a single selected session, preserves unrelated sessions, and 
     assert.equal(result.rawVerifierAttempt.ok, false);
     assert.equal(result.rawVerifierAttempt.httpStatus, 400);
 
-    // Foreign handle is a safe no-op leaving all 3 sessions intact.
     assert.equal(result.foreign.ok, true);
     assert.equal(result.foreign.changed, false);
     assert.equal(result.foreign.response.status, 'noop');
     assert.equal(result.foreign.response.revoked, false);
     assert.equal(Object.keys(result.foreign.nextSessions).length, 3);
 
-    // Revoking device 2 removes ONLY v2 and keeps v1 (current) and v3 untouched.
     assert.equal(result.revokeOne.ok, true);
     assert.equal(result.revokeOne.changed, true);
     assert.equal(result.revokeOne.currentSessionEnded, false);
@@ -268,7 +266,6 @@ test('#350 revokes a single selected session, preserves unrelated sessions, and 
     assert.equal(result.revokeOne.response.totalCount, 2);
     assert.equal(result.revokeOne.response.hasCurrentSession, true);
 
-    // Retrying the stale handle is idempotent and changes nothing.
     assert.equal(result.retryStale.ok, true);
     assert.equal(result.retryStale.changed, false);
     assert.equal(result.retryStale.response.status, 'noop');
@@ -319,25 +316,21 @@ test('#350 executes bulk revoke-others for browser and non-browser keepSessionId
     assert.equal(result.browserBulk.response.revokedCount, 2);
     assert.deepEqual(Object.keys(result.browserBulk.nextSessions), [v1]);
 
-    // Second bulk revoke with only current session left is a safe no-op.
     assert.equal(result.browserNoop.ok, true);
     assert.equal(result.browserNoop.changed, false);
     assert.equal(result.browserNoop.response.status, 'noop');
     assert.equal(result.browserNoop.response.revokedCount, 0);
     assert.deepEqual(Object.keys(result.browserNoop.nextSessions), [v1]);
 
-    // Non-browser caller supplying explicit keepSessionId keeps ONLY v2.
     assert.equal(result.nonBrowserKeep.ok, true);
     assert.equal(result.nonBrowserKeep.changed, true);
     assert.equal(result.nonBrowserKeep.response.revokedCount, 2);
     assert.deepEqual(Object.keys(result.nonBrowserKeep.nextSessions), [v2]);
 
-    // Foreign/stale keepSessionId is rejected with 409 and changes nothing.
     assert.equal(result.staleKeep.ok, false);
     assert.equal(result.staleKeep.httpStatus, 409);
     assert.equal(result.staleKeep.errorCode, 'wp_mem_session_not_found');
 
-    // Revoking the current browser session explicitly marks currentSessionEnded.
     assert.equal(result.selfRevoke.ok, true);
     assert.equal(result.selfRevoke.currentSessionEnded, true);
     assert.equal(result.selfRevoke.response.currentSessionEnded, true);

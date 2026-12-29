@@ -1,9 +1,4 @@
 <?php
-/**
- * Integration tests for wp-mem transfer MCP abilities (#70–76).
- *
- * @package wp-mem
- */
 
 defined( 'ABSPATH' ) || exit;
 
@@ -451,7 +446,6 @@ mcp_assert( str_contains( (string) $rc_inst_doc['html'], '#/database/' . $rc_db_
 $rc_check_doc = mcp_call( 'get-document', array( 'pageId' => $rc_check_id ) );
 mcp_assert( $rc_inst_id === (int) $rc_check_doc['parentId'], '#412 get-document reports Instructions as parent of Checklist.' );
 
-// Passing a wp_mem_record ID as parentId is rejected with 403.
 mcp_denied(
 	'import-content',
 	array(
@@ -462,7 +456,6 @@ mcp_denied(
 	403
 );
 
-// Unauthorized subscriber cannot preview or import the row-child ZIP and creates zero posts.
 $posts_before_denied_412 = count( get_posts( array( 'post_type' => array( 'page', 'wp_mem_db', 'wp_mem_record' ), 'post_status' => 'any', 'numberposts' => -1 ) ) );
 wp_set_current_user( 3 );
 mcp_denied( 'preview-import', array( 'filename' => 'atlas-row-child.zip', 'contentBase64' => $atlas_row_child_b64 ), 403 );
@@ -471,7 +464,6 @@ wp_set_current_user( 1 );
 $posts_after_denied_412 = count( get_posts( array( 'post_type' => array( 'page', 'wp_mem_db', 'wp_mem_record' ), 'post_status' => 'any', 'numberposts' => -1 ) ) );
 mcp_assert( $posts_before_denied_412 === $posts_after_denied_412, '#412 denied subscriber import creates zero posts.' );
 
-// Same-name sibling pages keep distinct IDs and links while preserving external URLs.
 $siblings_zip_b64 = $build_zip_b64(
 	array(
 		array(
@@ -684,7 +676,6 @@ $public_files_after = ! empty( $uploads_dir['path'] ) && is_dir( $uploads_dir['p
 	: array();
 mcp_assert( empty( $public_files_after ), '#558 fail-closed ZIP import writes zero bytes into public uploads.' );
 
-// Subscriber cannot preview or import Atlas ZIP.
 wp_set_current_user( 3 );
 mcp_denied( 'preview-import', array( 'filename' => 'atlas.zip', 'contentBase64' => $atlas_zip_b64 ), 403 );
 mcp_denied( 'import-content', array( 'filename' => 'atlas.zip', 'contentBase64' => $atlas_zip_b64 ), 403 );
@@ -837,7 +828,6 @@ $mixed_mcp_import = mcp_call(
 );
 mcp_assert( ( $mixed_mcp_import['warningCount'] ?? 0 ) === $mixed_preview['warningCount'], 'Mixed Markdown import warningCount matches preview.' );
 
-// Compare REST /wp-mem/v1/transfer/import block tree with MCP import-content.
 $rest_md_req = new WP_REST_Request( 'POST', '/wp-mem/v1/transfer/import' );
 $rest_md_req->set_header( 'Content-Type', 'application/json' );
 $rest_md_req->set_body(
@@ -917,7 +907,6 @@ wp_set_current_user( 1 );
 $page_count_after_reject = count( get_posts( array( 'post_type' => 'page', 'post_status' => 'any', 'numberposts' => -1 ) ) );
 mcp_assert( $page_count_before_reject === $page_count_after_reject, 'Invalid files and denied import requests create zero pages.' );
 
-// Plain text preserves literal Markdown markers and HTML characters safely, defaulting to draft.
 $txt_content = "# Not a heading\nLine two with <b>literal tags</b>.\n\nCompare 5 < 10 & 20 > 15 cleanly.\n";
 $txt_import  = mcp_call(
 	'import-content',
@@ -933,7 +922,6 @@ mcp_assert( $txt_post instanceof WP_Post && str_contains( $txt_post->post_conten
 mcp_assert( str_contains( $txt_post->post_content, '&lt;b&gt;literal tags&lt;/b&gt;' ), 'Plain text escapes literal HTML tags.' );
 mcp_assert( ! str_contains( $txt_post->post_content, '<b>literal tags</b>' ), 'Plain text never turns literal tags into HTML.' );
 
-// Reject unsupported extension, binary bytes, invalid UTF-8, oversize payload, ambiguous upload, publish status, and local paths.
 mcp_denied( 'preview-import', array( 'filename' => 'payload.exe', 'content' => 'MZfake' ), 400 );
 mcp_denied( 'preview-import', array( 'filename' => 'binary.txt', 'contentBase64' => base64_encode( "A\x00BC" ) ), 400 );
 mcp_denied( 'preview-import', array( 'filename' => 'bad-utf8.md', 'contentBase64' => base64_encode( "\xFF\xFEinvalid" ) ), 400 );
@@ -943,12 +931,10 @@ mcp_denied( 'import-content', array( 'filename' => 'public.md', 'content' => '# 
 mcp_denied( 'import-content', array( 'filename' => '/etc/passwd.txt', 'content' => 'x' ), 400 );
 mcp_assert( $tmp_before === $snapshot_temp_files(), 'Rejected binary/UTF-8 base64 uploads must clean up temporary files.' );
 
-// Reject unauthenticated caller across transfer abilities.
 wp_set_current_user( 0 );
 mcp_denied( 'preview-import', array( 'filename' => 'anon.md', 'content' => '# No' ), 401 );
 mcp_denied( 'list-trash', array(), 401 );
 
-// Reject subscriber and unauthorized parent page.
 wp_set_current_user( 3 );
 mcp_denied( 'preview-import', array( 'filename' => 'note.md', 'content' => '# No' ), 403 );
 mcp_denied( 'import-content', array( 'filename' => 'note.md', 'content' => '# No' ), 403 );
@@ -964,7 +950,6 @@ mcp_denied(
 	403
 );
 
-// Reject trashed parent even for admin.
 wp_set_current_user( 1 );
 $trashed_parent = wp_insert_post(
 	array(
@@ -1019,7 +1004,6 @@ mcp_assert( 'boolean' === $csv_preview['inferredTypes']['Shipped'], 'Shipped inf
 mcp_assert( 'number' === $csv_preview['inferredTypes']['Code'], 'Code inferred as number.' );
 mcp_assert( 'text' === $csv_preview['inferredTypes']['Amount'], 'Amount with invalid number inferred as text.' );
 
-// Preview with columnTypes override validates cells without creating a database.
 $csv_override_preview = mcp_call(
 	'preview-import',
 	array(
@@ -1040,7 +1024,6 @@ mcp_assert( 3 === $csv_override_preview['errors'][0]['row'] && 'Amount' === $csv
 $dbs_after_preview = count( get_posts( array( 'post_type' => 'wp_mem_db', 'post_status' => 'any', 'numberposts' => -1 ) ) );
 mcp_assert( $dbs_before === $dbs_after_preview, 'CSV preview must not create a database.' );
 
-// Reject invalid columnTypes mapping or non-CSV columnTypes.
 mcp_denied(
 	'import-content',
 	array(
@@ -1069,7 +1052,6 @@ mcp_denied(
 	400
 );
 
-// Import CSV with validated overrides and invalid row.
 $csv_import = mcp_call(
 	'import-content',
 	array(
@@ -1164,7 +1146,6 @@ mcp_assert( "Alpha\n<v1> & \"q\"" === $qa72_by_code['1'][1], 'Quoted newline, <v
 mcp_assert( "Line 1\n<b>tag</b> & 日本語" === $qa72_by_code['1'][2], 'Quoted newline, literal <b>tag</b>, ampersand, and Unicode survive.' );
 mcp_assert( 'true' === $qa72_by_code['1'][3], 'Boolean yes exports as true.' );
 
-// Also verify literal multiline title when first column stays text.
 $qa72_text_title_csv = "Title,Notes\n\"Line A\n<v1> & \"\"ok\"\"\",\"Body\n<span>literal</span>\"\n";
 $qa72_text_import    = mcp_call(
 	'import-content',
@@ -1186,7 +1167,6 @@ fclose( $qa72_fp2 );
 mcp_assert( "Line A\n<v1> & \"ok\"" === ( $qa72_parsed2[1][0] ?? '' ), 'Quoted newline, <v1>, &, and quotes survive in record title column.' );
 mcp_assert( "Body\n<span>literal</span>" === ( $qa72_parsed2[1][1] ?? '' ), 'Quoted newline and literal <span> survive in text column.' );
 
-// Denied subscriber CSV import must create no database or records.
 $dbs_before_denied = count( get_posts( array( 'post_type' => 'wp_mem_db', 'post_status' => 'any', 'numberposts' => -1 ) ) );
 wp_set_current_user( 3 );
 mcp_denied( 'import-content', array( 'filename' => 'nope.csv', 'content' => "A,B\n1,2\n" ), 403 );
@@ -1237,7 +1217,6 @@ $draft_page_id = wp_insert_post(
 	)
 );
 
-// Authorized read-only subscriber exports published page as Markdown and HTML.
 wp_set_current_user( 3 );
 
 $md_export = mcp_call(
@@ -1310,7 +1289,6 @@ $structured_page_id = wp_insert_post(
 		)
 	)
 );
-// Attach an accessible file to the page, and also embed a restricted attachment belonging to an unrelated private page.
 $allowed_att_id = wp_insert_attachment(
 	array(
 		'post_title'     => 'Public Diagram',
@@ -1367,7 +1345,6 @@ wp_set_current_user( 3 );
 $priv_md_mcp = mcp_call( 'export-page', array( 'pageId' => $structured_page_id, 'format' => 'markdown' ) );
 $priv_html_mcp = mcp_call( 'export-page', array( 'pageId' => $structured_page_id, 'format' => 'html' ) );
 
-// Compare REST vs MCP output identically.
 $rest_exp_req = new WP_REST_Request( 'GET', '/wp-mem/v1/transfer/export/page/' . $structured_page_id );
 $rest_exp_req->set_param( 'format', 'markdown' );
 $rest_exp_res = rest_do_request( $rest_exp_req );
@@ -1447,7 +1424,6 @@ $shared_view_res = rest_do_request( $shared_view_req );
 mcp_assert( $shared_view_res->get_status() >= 200 && $shared_view_res->get_status() < 300, 'Created shared view.' );
 $shared_view_id = (string) $shared_view_res->get_data()['view']['id'];
 
-// Create admin-only private view.
 $private_view_req = new WP_REST_Request( 'POST', '/wp-mem/v1/databases/' . $triage_db_id . '/views' );
 $private_view_req->set_header( 'Content-Type', 'application/json' );
 $private_view_req->set_body(
@@ -1484,7 +1460,6 @@ foreach ( $seed_records as $rec ) {
 	mcp_assert( $r_res->get_status() >= 200 && $r_res->get_status() < 300, 'Seeded database record.' );
 }
 
-// Full database export spans all 28 records with RFC 4180 quoting.
 $full_csv = mcp_call( 'export-database', array( 'databaseId' => $triage_db_id ) );
 mcp_assert( 'bug-triage.csv' === $full_csv['filename'], 'Full export uses database slug filename.' );
 mcp_assert( 'text/csv; charset=utf-8' === $full_csv['mimeType'], 'Full export MIME is text/csv.' );
@@ -1492,7 +1467,6 @@ mcp_assert( 28 === $full_csv['rowCount'], 'Full export spans all 28 rows beyond 
 mcp_assert( array( 'Title', 'Status', 'Severity', 'Internal Note' ) === $full_csv['columns'], 'Full export includes all human-readable headers.' );
 mcp_assert( str_contains( $full_csv['content'], '"Alpha, Crash",Open,5,"Secret ""quoted"", critical"' ), 'Full export quotes commas and doubles internal quotes.' );
 
-// Filtered and sorted saved view export respects visibleFields and ordering.
 $view_csv = mcp_call(
 	'export-database',
 	array(
@@ -1530,7 +1504,6 @@ $closed_csv = mcp_call(
 );
 mcp_assert( 25 === $closed_csv['rowCount'], 'Ad-hoc filtered+searched export without explicit viewId works across records.' );
 
-// Editor (user 2) can export shared view but is denied Admin's private view.
 wp_set_current_user( 2 );
 $editor_shared = mcp_call(
 	'export-database',
@@ -1611,7 +1584,6 @@ $mcp_rich_rec = mcp_call(
 );
 mcp_assert( "First line\nSecond line <tag> & \"q\"" === ( $mcp_rich_rec['record']['fields']['notes'] ?? '' ), 'QA #74 regression: readable labels for person, accessible relation (excluding restricted targets),. MCP create-record preserves multiline text and literal angle brackets.');
 
-// Create record via REST with multiline text, plus a restricted private record.
 $rest_rec_req = new WP_REST_Request( 'POST', '/wp-mem/v1/databases/' . $rich_db_id . '/records' );
 $rest_rec_req->set_header( 'Content-Type', 'application/json' );
 $rest_rec_req->set_body(
@@ -1669,7 +1641,6 @@ mcp_assert( "First line\nSecond line <tag> & \"q\"" === $rich_by_title['MCP Reco
 mcp_assert( '' === $rich_by_title['MCP Record'][5], 'Unset boolean cell remains empty in CSV.' );
 mcp_assert( "REST line 1\nREST line 2" === $rich_by_title['REST Record'][4] && 'true' === $rich_by_title['REST Record'][5], 'REST-created multiline text and boolean export cleanly.' );
 
-// Private database export filename must not include private- prefix.
 wp_set_current_user( 1 );
 $priv_db_csv = mcp_call( 'export-database', array( 'databaseId' => $csv_db_id ) );
 mcp_assert( 'sprint-tracker.csv' === $priv_db_csv['filename'], 'Private database CSV filename omits private- prefix.' );
@@ -1682,7 +1653,6 @@ mcp_denied(
 	404
 );
 
-// Subscriber (user 3) cannot export a private database or another user's private view.
 wp_set_current_user( 3 );
 mcp_denied( 'export-database', array( 'databaseId' => $csv_db_id ), 403 );
 mcp_denied(
@@ -1720,12 +1690,10 @@ $runbook_id = wp_insert_post(
 	)
 );
 
-// Subscriber cannot trash a page or probe nonexistent page IDs.
 wp_set_current_user( 3 );
 mcp_denied( 'trash-page', array( 'pageId' => $runbook_id ), 403 );
 mcp_denied( 'trash-page', array( 'pageId' => 999999 ), 403 );
 
-// Editor trashes their nested page.
 wp_set_current_user( 2 );
 $trashed = mcp_call( 'trash-page', array( 'pageId' => $runbook_id ) );
 mcp_assert( true === $trashed['trashed'] && 'trash' === $trashed['status'], 'trash-page moves page to trash.' );
@@ -1737,13 +1705,11 @@ mcp_assert( in_array( $runbook_id, $trash_ids, true ), 'Editor sees trashed page
 $runbook_entry = array_values( array_filter( $editor_trash['items'], static fn( $item ) => $item['id'] === $runbook_id ) )[0];
 mcp_assert( $handbook_id === $runbook_entry['parentId'] && true === $runbook_entry['canRestore'], 'Trash entry preserves parentId and restore eligibility.' );
 
-// Subscriber sees no unauthorized trashed items and cannot restore.
 wp_set_current_user( 3 );
 $reader_trash = mcp_call( 'list-trash' );
 mcp_assert( ! in_array( $runbook_id, array_column( $reader_trash['items'], 'id' ), true ), 'Subscriber list-trash excludes unauthorized trashed pages.' );
 mcp_denied( 'restore-trashed-page', array( 'pageId' => $runbook_id ), 403 );
 
-// Editor cannot double-trash an already-trashed page, then restores it cleanly.
 wp_set_current_user( 2 );
 mcp_denied( 'trash-page', array( 'pageId' => $runbook_id ), 404 );
 
@@ -1760,7 +1726,6 @@ $after_restore_trash = mcp_call( 'list-trash' );
 mcp_assert( ! in_array( $runbook_id, array_column( $after_restore_trash['items'], 'id' ), true ), 'Restored page leaves list-trash.' );
 mcp_denied( 'restore-trashed-page', array( 'pageId' => $runbook_id ), 404 );
 
-// Expired trash item is refused with 410 Gone.
 $expired_id = wp_insert_post(
 	array(
 		'post_type'   => 'page',
@@ -1839,7 +1804,6 @@ $oldest_rev  = $revs_asc[0]['id'];
 $middle_rev  = $revs_asc[1]['id'];
 $before_cnt  = count( $rev_list['revisions'] );
 
-// Compare oldest historical revision against current version.
 $diff_current = mcp_call(
 	'compare-revisions',
 	array(
@@ -1855,7 +1819,6 @@ $added_current   = array_column( array_filter( $diff_current['lines'], static fn
 mcp_assert( in_array( 'Baseline clause one.', $removed_current, true ), 'Current diff shows removed baseline text.' );
 mcp_assert( in_array( 'Final clause three.', $added_current, true ), 'Current diff shows added current text.' );
 
-// Compare two historical revisions against each other.
 $diff_historical = mcp_call(
 	'compare-revisions',
 	array(
@@ -1868,7 +1831,6 @@ mcp_assert( $middle_rev === $diff_historical['to']['id'], 'Historical comparison
 $added_hist = array_column( array_filter( $diff_historical['lines'], static fn( $l ) => 'added' === $l['type'] ), 'text' );
 mcp_assert( in_array( 'Updated clause two.', $added_hist, true ), 'Historical diff shows middle revision text.' );
 
-// Reject revisions belonging to a different page.
 mcp_denied(
 	'compare-revisions',
 	array(
@@ -1895,13 +1857,11 @@ mcp_denied(
 	400
 );
 
-// Subscriber cannot list, compare, or restore revisions even on a published page.
 wp_set_current_user( 3 );
 mcp_denied( 'list-revisions', array( 'pageId' => $policy_id ), 403 );
 mcp_denied( 'compare-revisions', array( 'pageId' => $policy_id, 'fromRevisionId' => $oldest_rev ), 403 );
 mcp_denied( 'restore-revision', array( 'pageId' => $policy_id, 'revisionId' => $oldest_rev ), 403 );
 
-// Admin restores the middle revision and verifies history remains intact.
 wp_set_current_user( 1 );
 $credited_owner = get_post( $policy_id )->post_author;
 mcp_call( 'review-wiki-page', array( 'pageId' => $policy_id, 'status' => 'verified' ) );

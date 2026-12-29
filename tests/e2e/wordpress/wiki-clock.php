@@ -1,5 +1,4 @@
 <?php
-// Opt-in controlled clock for verification expiry E2E tests (#499).
 defined( 'ABSPATH' ) || exit;
 $state = getenv( 'WP_MEM_E2E_STATE' );
 if ( $state ) {
