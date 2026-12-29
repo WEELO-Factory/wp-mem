@@ -42,22 +42,22 @@ test('#662 frame stylesheet prevents iOS Safari auto-zoom on coarse pointers and
     assert.match(block, /font-size:\s*max\(16px,\s*1em\);/);
 });
 
-test('#662 AccountMenu, AppearanceMenu, and PersonalInfo popovers enable flip, resize, and shift with constrained scroll height', () => {
+test('#662 AccountMenu, AppearanceMenu, and PersonalInfo popovers enable flip and shift (with resize disabled so shift works) and constrain scroll height', () => {
     const accountMatch = workspaceJsx.match(/function AccountMenu[\s\S]*?popoverProps=\{\{([^}]+)\}\}/);
     assert.ok(accountMatch, 'Expected AccountMenu popoverProps');
-    for (const prop of ['flip: true', 'resize: true', 'shift: true']) {
+    for (const prop of ['flip: true', 'resize: false', 'shift: true']) {
         assert.ok(accountMatch[1].includes(prop), `Expected AccountMenu popoverProps to include ${prop}`);
     }
 
     const appearanceMatch = workspaceJsx.match(/function AppearanceMenu[\s\S]*?popoverProps=\{\{([^}]+)\}\}/);
     assert.ok(appearanceMatch, 'Expected AppearanceMenu popoverProps');
-    for (const prop of ['flip: true', 'resize: true', 'shift: true']) {
+    for (const prop of ['flip: true', 'resize: false', 'shift: true']) {
         assert.ok(appearanceMatch[1].includes(prop), `Expected AppearanceMenu popoverProps to include ${prop}`);
     }
 
     const personalMatch = workspaceJsx.match(/function PersonalInfo[\s\S]*?popoverProps=\{\{([^}]+)\}\}/);
     assert.ok(personalMatch, 'Expected PersonalInfo popoverProps');
-    for (const prop of ['flip: true', 'resize: true', 'shift: true']) {
+    for (const prop of ['flip: true', 'resize: false', 'shift: true']) {
         assert.ok(personalMatch[1].includes(prop), `Expected PersonalInfo popoverProps to include ${prop}`);
     }
 

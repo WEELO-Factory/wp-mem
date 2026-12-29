@@ -177,7 +177,7 @@ function AccountMenu({ dismiss, canAdmin }) {
             label="Account menu"
             icon={commentAuthorAvatar}
             toggleProps={{ id: 'wp-mem-account-control' }}
-            popoverProps={{ placement: 'top-start', offset: 4, flip: true, resize: true, shift: true, inline: !!dismiss }}
+            popoverProps={{ placement: 'top-start', offset: 4, flip: true, resize: false, shift: true, inline: !!dismiss }}
         >
             {({ onClose }) => {
                 const action = (id, label, icon, navigate = false) => (
@@ -250,7 +250,7 @@ function AppearanceMenu({ dismiss }) {
                 accessibleWhenDisabled: true,
             }}
             menuProps={{ 'aria-label': 'Appearance' }}
-            popoverProps={{ placement: 'top', flip: true, resize: true, shift: true, offset: 4, inline: !!dismiss }}
+            popoverProps={{ placement: 'top', flip: true, resize: false, shift: true, offset: 4, inline: !!dismiss }}
         >
             {({ onClose }) => (
                 <MenuGroup label="Appearance">
@@ -280,7 +280,7 @@ function PersonalInfo({ note, inline }) {
         <Dropdown
             className="wm-personal-info"
             focusOnMount
-            popoverProps={{ placement: 'top-start', flip: true, resize: true, shift: true, offset: 4, inline, constrainTabbing: false }}
+            popoverProps={{ placement: 'top-start', flip: true, resize: false, shift: true, offset: 4, inline, constrainTabbing: false }}
             renderToggle={({ isOpen, onToggle }) => (
                 <Button
                     icon={info}
@@ -564,7 +564,7 @@ function Navigation({ dismiss } = {}) {
                                     <DropdownMenu
                                         icon={moreVertical}
                                         label={'Views for ' + titleOf(db)}
-                                        popoverProps={{ flip: true, resize: true, shift: true, inline: !!dismiss }}
+                                        popoverProps={{ flip: true, resize: false, shift: true, inline: !!dismiss }}
                                         controls={db.views.map((view) => ({
                                             title: view.name,
                                             onClick: () => app.go('database', db.id, view.id),

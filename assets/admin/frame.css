@@ -51,6 +51,12 @@
 .wm-sidebar-modal .components-modal__children-container { display: flex; }
 .wm-sidebar-modal .components-modal__children-container { flex: 1; min-width: 0; }
 .wm-sidebar-modal #wm-sidebar { width: 100%; }
+.wp-mem-workspace .components-dropdown-menu__popover .components-popover__content {
+    max-height: calc(100dvh - 32px);
+    max-width: calc(100vw - 32px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
 .wm-sidebar-modal .components-popover__content {
     max-height: calc(100dvh - 88px);
     max-width: calc(100vw - 32px);
