@@ -210,8 +210,7 @@ function wp_mem_entry_is_home() {
 	if ( ! is_404() || 'page' !== get_option( 'show_on_front' ) ) {
 		return false;
 	}
-	// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Parsed via wp_parse_url() for path comparison only.
-	$path = wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ?? '/' ), PHP_URL_PATH );
+	$path = wp_parse_url( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ?? '/' ) ), PHP_URL_PATH );
 	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only query key check for home route detection.
 	$query_keys = array_keys( $_GET );
 	return untrailingslashit( $path ) === untrailingslashit( wp_parse_url( home_url( '/' ), PHP_URL_PATH ) )
@@ -676,8 +675,49 @@ function wp_mem_entry_render_admin_icons() {
 		$name = $registry->get_admin_icon_name_for_dashicon( 'dashicons-' . $slug );
 		$svg  = $name ? wp_get_icon( $name ) : '';
 		if ( '' !== $svg ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core renders the registered SVG, as in wp-admin/menu-header.php.
-			echo '<g id="wp-mem-icon-' . esc_attr( $slug ) . '">' . $svg . '</g>';
+			echo wp_kses(
+				'<g id="wp-mem-icon-' . esc_attr( $slug ) . '">' . $svg . '</g>',
+				array(
+					'g'        => array(
+						'id' => true,
+					),
+					'svg'      => array(
+						'xmlns'       => true,
+						'viewbox'     => true,
+						'viewBox'     => true,
+						'width'       => true,
+						'height'      => true,
+						'aria-hidden' => true,
+						'focusable'   => true,
+						'role'        => true,
+						'class'       => true,
+					),
+					'path'     => array(
+						'd'         => true,
+						'fill'      => true,
+						'fill-rule' => true,
+						'clip-rule' => true,
+					),
+					'polygon'  => array(
+						'points' => true,
+						'fill'   => true,
+					),
+					'rect'     => array(
+						'x'      => true,
+						'y'      => true,
+						'width'  => true,
+						'height' => true,
+						'fill'   => true,
+						'rx'     => true,
+					),
+					'circle'   => array(
+						'cx'   => true,
+						'cy'   => true,
+						'r'    => true,
+						'fill' => true,
+					),
+				)
+			);
 		}
 	}
 	echo '</defs></svg>';

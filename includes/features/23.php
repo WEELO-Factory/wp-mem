@@ -391,7 +391,7 @@ if ( ! function_exists( 'wp_mem_feature_23_handle_admin_duplicate' ) ) {
 	 * @return void
 	 */
 	function wp_mem_feature_23_handle_admin_duplicate() {
-		$post_id = isset( $_GET['post'] ) ? absint( wp_unslash( $_GET['post'] ) ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Post-scoped nonce is verified immediately below via check_admin_referer().
+		$post_id = isset( $_GET['post'] ) ? absint( wp_unslash( $_GET['post'] ) ) : 0;
 		if ( $post_id <= 0 ) {
 			wp_die( esc_html__( 'Invalid page request.', 'wp-mem' ), 400 );
 		}

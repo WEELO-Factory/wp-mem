@@ -433,7 +433,7 @@ function wp_mem_backup_storage_dir() {
 	}
 
 	if ( ! is_dir( $candidate ) ) {
-		$created = function_exists( 'wp_mkdir_p' ) ? wp_mkdir_p( $candidate ) : @mkdir( $candidate, 0700, true );
+		$created = function_exists( 'wp_mkdir_p' ) ? wp_mkdir_p( $candidate ) : mkdir( $candidate, 0700, true );
 		if ( ! $created && ! is_dir( $candidate ) ) {
 			return wp_mem_backup_error(
 				'wp_mem_backup_storage_unavailable',
@@ -441,7 +441,7 @@ function wp_mem_backup_storage_dir() {
 				500
 			);
 		}
-		@chmod( $candidate, 0700 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort permission hardening; filesystems that disallow chmod may emit warnings.
+		chmod( $candidate, 0700 );
 	}
 
 	if ( ! is_writable( $candidate ) ) {
@@ -462,9 +462,9 @@ function wp_mem_backup_storage_dir() {
 				500
 			);
 		}
-		@file_put_contents( $candidate . '/.htaccess', "Order deny,allow\nDeny from all\n<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n" ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort defense-in-depth webroot deny marker file.
-		@file_put_contents( $candidate . '/index.php', "<?php\n// Silence is golden.\n" ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort defense-in-depth directory listing guard file.
-		@file_put_contents( $candidate . '/web.config', "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<configuration><system.webServer><authorization><deny users=\"*\" /></authorization></system.webServer></configuration>\n" ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort defense-in-depth IIS deny marker file.
+		file_put_contents( $candidate . '/.htaccess', "Order deny,allow\nDeny from all\n<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n" );
+		file_put_contents( $candidate . '/index.php', "<?php\n// Silence is golden.\n" );
+		file_put_contents( $candidate . '/web.config', "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<configuration><system.webServer><authorization><deny users=\"*\" /></authorization></system.webServer></configuration>\n" );
 	}
 
 	return array(
@@ -564,7 +564,7 @@ function wp_mem_backup_record_stored_snapshot( array $record ): void {
 			if ( ! empty( $old['snapshotId'] ) ) {
 				$old_path = wp_mem_backup_snapshot_path( (string) $old['snapshotId'] );
 				if ( is_string( $old_path ) && is_file( $old_path ) ) {
-					@unlink( $old_path );
+					unlink( $old_path );
 				}
 			}
 		}
@@ -599,7 +599,7 @@ function wp_mem_backup_delete_snapshot( string $snapshot_id ) {
 	$path = wp_mem_backup_snapshot_path( $snapshot_id );
 	$file_deleted = false;
 	if ( is_string( $path ) && is_file( $path ) ) {
-		$file_deleted = @unlink( $path );
+		$file_deleted = unlink( $path );
 		$found        = true;
 	}
 
@@ -1931,7 +1931,7 @@ function wp_mem_backup_create_snapshot( array $options = array() ) {
 			return wp_mem_backup_error( 'wp_mem_backup_write_failed', 'Failed to finalize snapshot ZIP archive.', 500 );
 		}
 		$opened = false;
-		@chmod( $tmp_file, 0600 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort permission hardening; filesystems that disallow chmod may emit warnings.
+		chmod( $tmp_file, 0600 );
 
 		$zip_bytes = file_get_contents( $tmp_file );
 		if ( false === $zip_bytes || '' === $zip_bytes ) {
@@ -1944,10 +1944,10 @@ function wp_mem_backup_create_snapshot( array $options = array() ) {
 		}
 
 		if ( $store_private ) {
-			if ( ! @rename( $tmp_file, $final_file ) ) {
+			if ( ! rename( $tmp_file, $final_file ) ) {
 				return wp_mem_backup_error( 'wp_mem_backup_store_failed', 'Could not move snapshot archive into private storage.', 500 );
 			}
-			@chmod( $final_file, 0600 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort permission hardening; filesystems that disallow chmod may emit warnings.
+			chmod( $final_file, 0600 );
 			wp_mem_backup_record_stored_snapshot(
 				array(
 					'snapshotId'    => $snapshot_id,
@@ -1964,10 +1964,10 @@ function wp_mem_backup_create_snapshot( array $options = array() ) {
 		}
 	} finally {
 		if ( $opened ) {
-			@$zip->close(); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort ZIP handle cleanup inside finally block.
+			$zip->close();
 		}
 		if ( is_file( $tmp_file ) ) {
-			@unlink( $tmp_file );
+			unlink( $tmp_file );
 		}
 	}
 
@@ -3784,7 +3784,7 @@ function wp_mem_backup_restore_archive_file( string $zip_path, array $options = 
 				true
 			);
 			if ( is_wp_error( $new_att_id ) ) {
-				@unlink( $uploaded['file'] );
+				unlink( $uploaded['file'] );
 				return $new_att_id;
 			}
 
@@ -5073,9 +5073,9 @@ function wp_mem_backup_extract_request_archive( WP_REST_Request $request ) {
 	if ( ! is_string( $tmp ) || '' === $tmp ) {
 		return wp_mem_backup_error( 'wp_mem_temp_failed', 'Could not allocate private temporary file for snapshot validation.', 500 );
 	}
-	@chmod( $tmp, 0600 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort permission hardening; filesystems that disallow chmod may emit warnings.
+	chmod( $tmp, 0600 );
 	if ( false === file_put_contents( $tmp, $bytes ) ) {
-		@unlink( $tmp );
+		unlink( $tmp );
 		return wp_mem_backup_error( 'wp_mem_temp_failed', 'Could not write temporary snapshot file.', 500 );
 	}
 
@@ -5083,7 +5083,7 @@ function wp_mem_backup_extract_request_archive( WP_REST_Request $request ) {
 		'path'    => $tmp,
 		'cleanup' => static function () use ( $tmp ): void {
 			if ( is_file( $tmp ) ) {
-				@unlink( $tmp );
+				unlink( $tmp );
 			}
 		},
 	);

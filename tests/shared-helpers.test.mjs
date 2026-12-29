@@ -899,6 +899,8 @@ test('#602 wp_mem_is_outside_webroot rejects unsafe paths and distinguishes insi
 			define('ABSPATH', $argv[2]);
 			define('WP_CONTENT_DIR', $argv[3]);
 			$_SERVER['DOCUMENT_ROOT'] = $argv[4];
+			function wp_unslash($value) { return $value; }
+			function sanitize_text_field($value) { return trim((string) $value); }
 			function wp_upload_dir() {
 				global $argv;
 				return array('basedir' => $argv[5]);

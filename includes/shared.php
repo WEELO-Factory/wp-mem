@@ -756,7 +756,7 @@ if ( ! function_exists( 'wp_mem_normalize_filesystem_path' ) ) {
 			return '';
 		}
 		$replaced = str_replace( '\\', '/', $path );
-		$real     = @realpath( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- open_basedir may warn on paths outside allowed directories; false return is handled.
+		$real     = realpath( $path );
 		if ( false !== $real ) {
 			return rtrim( str_replace( '\\', '/', $real ), '/' ) ?: '/';
 		}
@@ -772,7 +772,7 @@ if ( ! function_exists( 'wp_mem_normalize_filesystem_path' ) ) {
 			}
 			array_unshift( $segments, basename( $current ) );
 			$current       = $parent;
-			$ancestor_real = @realpath( $current ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- open_basedir may warn when probing ancestor directories; false return is handled.
+			$ancestor_real = realpath( $current );
 			if ( false !== $ancestor_real ) {
 				$base = rtrim( str_replace( '\\', '/', $ancestor_real ), '/' );
 				return $base . '/' . implode( '/', $segments );
@@ -843,8 +843,7 @@ if ( ! function_exists( 'wp_mem_is_outside_webroot' ) ) {
 				}
 			}
 			if ( ! empty( $_SERVER['DOCUMENT_ROOT'] ) && is_string( $_SERVER['DOCUMENT_ROOT'] ) ) {
-				// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Server filesystem path normalized by wp_mem_normalize_filesystem_path(); wp_unslash() would strip Windows backslashes.
-				$roots[] = $_SERVER['DOCUMENT_ROOT'];
+				$roots[] = sanitize_text_field( wp_unslash( $_SERVER['DOCUMENT_ROOT'] ) );
 			}
 		}
 

@@ -13,8 +13,8 @@ const phpcsStandard = join(rootDir, 'phpcs.xml.dist');
 
 // Documented suppression ceiling. Raise only when a new ignore is justified;
 // lower it in the same change that removes suppressions.
-const PHPCS_IGNORE_BUDGET = 120;
-const BIOME_IGNORE_BUDGET = 8;
+const PHPCS_IGNORE_BUDGET = 50;
+const BIOME_IGNORE_BUDGET = 1;
 const SKIP_DIR_NAMES = new Set(['.git', 'vendor', 'node_modules']);
 const LINTED_JS_TREES = ['src', 'scripts', 'tests'];
 const LINTED_JS_FILE = /\.(mjs|jsx|js|ts|mts)$/;

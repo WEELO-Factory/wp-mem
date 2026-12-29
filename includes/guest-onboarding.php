@@ -955,11 +955,9 @@ function wp_mem_guest_handle_login_action() {
 	}
 
 	$method = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) ) : 'GET';
-	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- GET validates token read-only; POST verifies wp_mem_guest_nonce below.
 	$raw_token = 'POST' === $method
 		? trim( sanitize_text_field( wp_unslash( (string) ( $_POST['wp_mem_invite'] ?? '' ) ) ) )
 		: trim( sanitize_text_field( wp_unslash( (string) ( $_GET['wp_mem_invite'] ?? '' ) ) ) );
-	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Page ID validated against stored invite hash.
 	$page_id = 'POST' === $method
 		? absint( $_POST['wp_mem_page'] ?? 0 )
 		: absint( $_GET['wp_mem_page'] ?? 0 );

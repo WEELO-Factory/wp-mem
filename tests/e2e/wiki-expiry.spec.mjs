@@ -363,7 +363,7 @@ test('#499 (#38) classic review forms retain seconds in the final minute with an
         await expect(form.locator('[name="expires_at"]')).toHaveValue('2026-08-02T14:00');
         await form.locator('[name="note"]').fill('Without scripts');
         await form.locator(verify).click();
-        await expect(classic).toHaveURL(/wp_mem_wiki_updated=1/);
+        await expect(classic.locator('[data-wp-mem-wiki-feedback]')).toHaveText('Review status updated.');
         await check('Without scripts');
     } finally {
         await noScripts.close();

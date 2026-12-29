@@ -90,7 +90,7 @@
     "includes/switch.php": 4,
     "includes/templates/workspace.php": 1,
     "includes/transfer.php": 86,
-    "includes/tree.php": 9,
+    "includes/tree.php": 8,
     "includes/two-factor.php": 3,
     "includes/visibility.php": 25,
     "includes/wiki-changes.php": 9,

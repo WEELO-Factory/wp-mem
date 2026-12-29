@@ -209,6 +209,8 @@ test('#559 refuses to stage workspace exports inside ABSPATH, WP_CONTENT_DIR, up
 			define('ABSPATH', $webroot . '/');
 			define('WP_CONTENT_DIR', $customContent);
 			$_SERVER['DOCUMENT_ROOT'] = $docRoot;
+			function wp_unslash($value) { return $value; }
+			function sanitize_text_field($value) { return trim((string) $value); }
 
 			class WP_Error {
 				public $code; public $message; public $data;

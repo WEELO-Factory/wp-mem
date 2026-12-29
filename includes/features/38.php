@@ -3687,7 +3687,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		 * @param int     $post_id Saved page ID.
 		 * @param WP_Post $post    Saved page object.
 		 */
-		public static function save_meta_box( $post_id, $post ) {
+		public static function save_meta_box( $post_id, $post, $request = null ) {
 			if ( defined( 'DOING_AUTOSAVE' ) && DOING_AUTOSAVE ) {
 				return;
 			}
@@ -3696,30 +3696,40 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				return;
 			}
 
-			$nonce = isset( $_POST['wp_mem_wiki_meta_box_nonce'] )
-				? sanitize_text_field( wp_unslash( $_POST['wp_mem_wiki_meta_box_nonce'] ) )
-				: '';
+			if ( ! is_array( $request ) ) {
+				$nonce = isset( $_POST['wp_mem_wiki_meta_box_nonce'] )
+					? sanitize_text_field( wp_unslash( $_POST['wp_mem_wiki_meta_box_nonce'] ) )
+					: '';
+			} else {
+				$nonce = isset( $request['wp_mem_wiki_meta_box_nonce'] )
+					? sanitize_text_field( wp_unslash( $request['wp_mem_wiki_meta_box_nonce'] ) )
+					: '';
+			}
 
 			if ( '' === $nonce || ! wp_verify_nonce( $nonce, 'wp_mem_wiki_meta_box' ) ) {
 				return;
+			}
+
+			if ( ! is_array( $request ) ) {
+				$request = $_POST;
 			}
 
 			if ( ! self::can_review_page( $post_id ) ) {
 				return;
 			}
 
-			if ( isset( $_POST['wp_mem_wiki_home_present'] ) ) {
-				$enable_home = isset( $_POST['wp_mem_wiki_home'] ) && '1' === sanitize_key( wp_unslash( $_POST['wp_mem_wiki_home'] ) );
+			if ( isset( $request['wp_mem_wiki_home_present'] ) ) {
+				$enable_home = isset( $request['wp_mem_wiki_home'] ) && '1' === sanitize_key( wp_unslash( $request['wp_mem_wiki_home'] ) );
 				self::update_home_meta( $post_id, $enable_home, get_current_user_id() );
 			}
 
 			// Only submit a deliberate change in the handbook that rendered the
 			// form. A concurrent change or a move may already have updated the page.
-			if ( isset( $_POST['wp_mem_wiki_category'], $_POST['wp_mem_wiki_section_home'] ) ) {
+			if ( isset( $request['wp_mem_wiki_category'], $request['wp_mem_wiki_section_home'] ) ) {
 				$home_id  = self::get_owning_wiki_home_id( $post_id );
-				$category = sanitize_key( wp_unslash( $_POST['wp_mem_wiki_category'] ) );
-				$original = isset( $_POST['wp_mem_wiki_original_category'] ) ? sanitize_key( wp_unslash( $_POST['wp_mem_wiki_original_category'] ) ) : null;
-				if ( $category !== $original && $home_id === absint( wp_unslash( $_POST['wp_mem_wiki_section_home'] ) )
+				$category = sanitize_key( wp_unslash( $request['wp_mem_wiki_category'] ) );
+				$original = isset( $request['wp_mem_wiki_original_category'] ) ? sanitize_key( wp_unslash( $request['wp_mem_wiki_original_category'] ) ) : null;
+				if ( $category !== $original && $home_id === absint( wp_unslash( $request['wp_mem_wiki_section_home'] ) )
 					&& self::can_access_page_sections( $post ) ) {
 					$current = self::resolve_page_section_for_home( $post_id, $home_id );
 					if ( $category !== ( $current['legacyCategory'] ?? $current['key'] ?? '' ) ) {
@@ -3730,41 +3740,40 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 
 			// A partial save can submit only the home or section controls.
 			// Only the explicit empty option means "Unreviewed".
-			if ( ! isset( $_POST['wp_mem_wiki_review_status'] ) || ! is_string( $_POST['wp_mem_wiki_review_status'] ) ) {
+			if ( ! isset( $request['wp_mem_wiki_review_status'] ) || ! is_string( $request['wp_mem_wiki_review_status'] ) ) {
 				return;
 			}
-			$raw_next_status = sanitize_key( wp_unslash( $_POST['wp_mem_wiki_review_status'] ) );
-			if ( '' !== $_POST['wp_mem_wiki_review_status'] && 'expired' !== $raw_next_status && ! in_array( $raw_next_status, self::VALID_STATUSES, true ) ) {
+			$raw_next_status = sanitize_key( wp_unslash( $request['wp_mem_wiki_review_status'] ) );
+			if ( '' !== $request['wp_mem_wiki_review_status'] && 'expired' !== $raw_next_status && ! in_array( $raw_next_status, self::VALID_STATUSES, true ) ) {
 				return;
 			}
 			$next_status     = self::sanitize_review_status( $raw_next_status );
-			$next_note       = isset( $_POST['wp_mem_wiki_review_note'] )
-				? sanitize_textarea_field( wp_unslash( $_POST['wp_mem_wiki_review_note'] ) )
+			$next_note       = isset( $request['wp_mem_wiki_review_note'] )
+				? sanitize_textarea_field( wp_unslash( $request['wp_mem_wiki_review_note'] ) )
 				: '';
-			$next_expiry     = isset( $_POST['wp_mem_wiki_review_expires_at'] )
-				? sanitize_text_field( wp_unslash( $_POST['wp_mem_wiki_review_expires_at'] ) )
+			$next_expiry     = isset( $request['wp_mem_wiki_review_expires_at'] )
+				? sanitize_text_field( wp_unslash( $request['wp_mem_wiki_review_expires_at'] ) )
 				: '';
 
 			$expiry_state       = function_exists( 'wp_mem_wiki_expiry_get_page_state' )
 				? wp_mem_wiki_expiry_get_page_state( (int) $post_id )
 				: array( 'expired' => false );
-			$raw_initial_status = isset( $_POST['wp_mem_wiki_initial_status'] )
-				? sanitize_key( wp_unslash( $_POST['wp_mem_wiki_initial_status'] ) )
+			$raw_initial_status = isset( $request['wp_mem_wiki_initial_status'] )
+				? sanitize_key( wp_unslash( $request['wp_mem_wiki_initial_status'] ) )
 				: ( ! empty( $expiry_state['expired'] )
 					? 'expired'
 					: self::sanitize_review_status( get_post_meta( $post_id, self::META_REVIEW_STATUS, true ) ) );
 			$initial_status     = 'expired' === $raw_initial_status
 				? 'expired'
 				: self::sanitize_review_status( $raw_initial_status );
-			$initial_note       = isset( $_POST['wp_mem_wiki_initial_note'] )
-				? sanitize_textarea_field( wp_unslash( $_POST['wp_mem_wiki_initial_note'] ) )
+			$initial_note       = isset( $request['wp_mem_wiki_initial_note'] )
+				? sanitize_textarea_field( wp_unslash( $request['wp_mem_wiki_initial_note'] ) )
 				: (string) get_post_meta( $post_id, self::META_REVIEW_NOTE, true );
-			$initial_expiry     = isset( $_POST['wp_mem_wiki_initial_expires_at'] )
-				? sanitize_text_field( wp_unslash( $_POST['wp_mem_wiki_initial_expires_at'] ) )
+			$initial_expiry     = isset( $request['wp_mem_wiki_initial_expires_at'] )
+				? sanitize_text_field( wp_unslash( $request['wp_mem_wiki_initial_expires_at'] ) )
 				: '';
 
 			$error_key = 'wp_mem_wiki_mb_err_' . get_current_user_id() . '_' . (int) $post_id;
-			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Core Gutenberg meta-box-loader flag; nonce verified above via wp_mem_wiki_meta_box.
 			$is_meta_box_loader = isset( $_REQUEST['meta-box-loader'] ) && '1' === sanitize_key( wp_unslash( $_REQUEST['meta-box-loader'] ) );
 			$record_mb_error    = static function ( $message ) use ( $error_key, $is_meta_box_loader ) {
 				set_transient(
@@ -3933,6 +3942,21 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			);
 		}
 
+		private static function admin_notice_key() {
+			return 'wp_mem_wiki_admin_notice_' . get_current_user_id();
+		}
+
+		private static function store_admin_notice( $code ) {
+			set_transient( self::admin_notice_key(), (string) $code, 60 );
+		}
+
+		private static function consume_admin_notice() {
+			$key    = self::admin_notice_key();
+			$notice = get_transient( $key );
+			delete_transient( $key );
+			return is_string( $notice ) ? $notice : '';
+		}
+
 		public static function handle_admin_post_review() {
 			check_admin_referer( 'wp_mem_wiki_set_review' );
 
@@ -3954,9 +3978,9 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				$redirect_args['root_page_id'] = $root_page_id;
 			}
 			if ( is_wp_error( $result ) ) {
-				$redirect_args['wp_mem_wiki_error'] = $result->get_error_code();
+				self::store_admin_notice( 'error' );
 			} else {
-				$redirect_args['wp_mem_wiki_updated'] = '1';
+				self::store_admin_notice( 'updated' );
 			}
 
 			wp_safe_redirect( add_query_arg( $redirect_args, admin_url( 'edit.php?post_type=page' ) ) );
@@ -3980,9 +4004,9 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				$redirect_args['root_page_id'] = $root_page_id;
 			}
 			if ( is_wp_error( $result ) ) {
-				$redirect_args['wp_mem_wiki_error'] = $result->get_error_code();
+				self::store_admin_notice( 'error' );
 			} else {
-				$redirect_args['wp_mem_wiki_section_updated'] = '1';
+				self::store_admin_notice( 'section_updated' );
 			}
 
 			wp_safe_redirect( add_query_arg( $redirect_args, admin_url( 'edit.php' ) ) );
@@ -4014,9 +4038,9 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				$redirect_args['root_page_id'] = $root_page_id;
 			}
 			if ( is_wp_error( $result ) ) {
-				$redirect_args['wp_mem_wiki_error'] = $result->get_error_code();
+				self::store_admin_notice( 'error' );
 			} else {
-				$redirect_args['wp_mem_wiki_sections_updated'] = '1';
+				self::store_admin_notice( 'sections_updated' );
 			}
 
 			wp_safe_redirect( add_query_arg( $redirect_args, admin_url( 'edit.php' ) ) );
@@ -4035,12 +4059,12 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				update_option( self::OPTION_ROOT_PAGE_ID, $root_page_id );
 			}
 
+			self::store_admin_notice( 'root_updated' );
 			wp_safe_redirect(
 				add_query_arg(
 					array(
-						'post_type'                => 'page',
-						'page'                     => self::MENU_SLUG,
-						'wp_mem_wiki_root_updated' => '1',
+						'post_type' => 'page',
+						'page'      => self::MENU_SLUG,
 					),
 					admin_url( 'edit.php' )
 				)
@@ -4115,15 +4139,16 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 
 				<p class="description" role="status" aria-live="polite" data-wp-mem-wiki-feedback>
 					<?php
-					if ( isset( $_GET['wp_mem_wiki_updated'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only redirect notice flag.
+					$notice = self::consume_admin_notice();
+					if ( 'updated' === $notice ) {
 						esc_html_e( 'Review status updated.', 'wp-mem' );
-					} elseif ( isset( $_GET['wp_mem_wiki_section_updated'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only redirect notice flag.
+					} elseif ( 'section_updated' === $notice ) {
 						esc_html_e( 'Page section updated.', 'wp-mem' );
-					} elseif ( isset( $_GET['wp_mem_wiki_sections_updated'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only redirect notice flag.
+					} elseif ( 'sections_updated' === $notice ) {
 						esc_html_e( 'Wiki sections updated.', 'wp-mem' );
-					} elseif ( isset( $_GET['wp_mem_wiki_root_updated'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only redirect notice flag.
+					} elseif ( 'root_updated' === $notice ) {
 						esc_html_e( 'Wiki root updated.', 'wp-mem' );
-					} elseif ( isset( $_GET['wp_mem_wiki_error'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only redirect notice flag.
+					} elseif ( 'error' === $notice ) {
 						esc_html_e( 'Could not update wiki settings.', 'wp-mem' );
 					}
 					?>
@@ -4151,7 +4176,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 					</form>
 				<?php endif; ?>
 
-				<?php echo self::render_index_markup( $index, true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- All dynamic values are escaped inside render_index_markup(). ?>
+				<?php self::print_index_markup( $index, true ); ?>
 			</div>
 			<?php
 		}
@@ -4269,6 +4294,19 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 		 * @return string
 		 */
 		public static function render_index_markup( array $index, $show_actions = false ) {
+			ob_start();
+			self::print_index_markup( $index, $show_actions );
+			return (string) ob_get_clean();
+		}
+
+		/**
+		 * Print the wiki index markup with values escaped at the point of output.
+		 *
+		 * @param array $index        Index payload from build_index().
+		 * @param bool  $show_actions Whether to render review and section forms.
+		 * @return void
+		 */
+		public static function print_index_markup( array $index, $show_actions = false ) {
 			$nested_homes       = $index['nestedHomes'] ?? array();
 			$show_uncategorized = ! empty( $index['includeUncategorized'] ) || ! empty( $index['sections'][ self::SECTION_UNCATEGORIZED ] );
 			$section_defs       = $index['sectionDefinitions'] ?? array();
@@ -4283,7 +4321,6 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				);
 			}
 
-			ob_start();
 			?>
 			<div class="wp-mem-wiki-summary" style="display:flex;gap:16px;margin-bottom:20px;">
 				<span>
@@ -4481,7 +4518,6 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			<?php endforeach; ?>
 			</div>
 			<?php
-			return (string) ob_get_clean();
 		}
 
 		/**
