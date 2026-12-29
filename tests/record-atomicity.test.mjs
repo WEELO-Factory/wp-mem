@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const recordsPhp = fileURLToPath(new URL('../includes/records.php', import.meta.url));
 const databasesPhp = fileURLToPath(new URL('../includes/databases.php', import.meta.url));
+const permissionsPhp = fileURLToPath(new URL('../includes/permissions.php', import.meta.url));
 
 function runPhp(body) {
     const prelude = `
@@ -358,6 +359,7 @@ function wp_delete_post( $id, $force = false ) {
     return true;
 }
 
+require_once ${JSON.stringify(permissionsPhp)};
 require_once ${JSON.stringify(recordsPhp)};
 require_once ${JSON.stringify(databasesPhp)};
 

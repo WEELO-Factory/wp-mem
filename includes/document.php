@@ -171,46 +171,10 @@ function wp_mem_document_is_password_locked( mixed $post ): bool {
  * @param WP_Post|null $post Page post object.
  */
 function wp_mem_document_can_read( mixed $post ): bool {
-	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, WP_MEM_DOCUMENT_TYPES, true ) ) {
+	if ( ! ( $post instanceof WP_Post ) ) {
 		return false;
 	}
-	if ( ! is_user_logged_in() || ! current_user_can( 'read' ) ) {
-		return false;
-	}
-
-	$allowed_statuses = array( 'publish', 'private', 'draft', 'pending', 'future' );
-	if ( ! in_array( $post->post_status, $allowed_statuses, true ) ) {
-		return false;
-	}
-
-	if ( wp_mem_document_is_password_locked( $post ) ) {
-		return false;
-	}
-
-	if ( function_exists( 'wp_mem_permissions_record_db_id' ) && wp_mem_permissions_record_db_id( $post ) !== 0 ) {
-		if ( ! function_exists( 'wp_mem_record_has_parent_access' ) || ! wp_mem_record_has_parent_access( $post->ID, get_current_user_id() ) ) {
-			return false;
-		}
-	}
-
-	$can_edit = wp_mem_document_can_edit( $post );
-	if ( $can_edit ) {
-		return true;
-	}
-
-	if ( 'publish' === $post->post_status ) {
-		return current_user_can( 'read_post', $post->ID ) || wp_mem_document_has_sharing_grant( $post->ID, 'read' );
-	}
-
-	if ( 'private' === $post->post_status ) {
-		if ( current_user_can( 'read_post', $post->ID ) ) {
-			return true;
-		}
-		return wp_mem_document_has_sharing_grant( $post->ID, 'read' );
-	}
-
-	// Draft, pending, and future pages require edit capability or an explicit sharing read grant.
-	return wp_mem_document_has_sharing_grant( $post->ID, 'read' );
+	return wp_mem_permissions_can_read_document( $post, 0, array( 'policy' => 'document' ) );
 }
 
 

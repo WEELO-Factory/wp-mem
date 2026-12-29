@@ -116,9 +116,9 @@ function wp_mem_mcp_pages_direct_children( int $parent_id ): array {
  * @param int $document_id Candidate document ID.
  * @return true|WP_Error
  */
-function wp_mem_mcp_pages_can_read_document( int $document_id ): bool|WP_Error {
+function wp_mem_mcp_pages_require_readable_document( int $document_id ): bool|WP_Error {
 	$post = wp_mem_document_get_page( $document_id );
-	if ( null === $post || ! wp_mem_document_can_read( $post ) ) {
+	if ( null === $post || ! wp_mem_permissions_can_read_document( $post, 0, array( 'policy' => 'document' ) ) ) {
 		return new WP_Error(
 			'wp_mem_document_unavailable',
 			__( 'This page is not available.', 'wp-mem' ),
@@ -600,7 +600,7 @@ function wp_mem_mcp_pages_can_read_hierarchy( array $input ): bool|WP_Error {
 		);
 	}
 
-	return wp_mem_mcp_pages_can_read_document( $parent_id );
+	return wp_mem_mcp_pages_require_readable_document( $parent_id );
 }
 
 /**
@@ -1786,7 +1786,7 @@ wp_mem_mcp_register(
 	),
 	array( 'pageId' ),
 	static fn( array $input ) => wp_mem_mcp_pages_read_document( (int) $input['pageId'] ),
-	static fn( array $input ) => wp_mem_mcp_pages_can_read_document( (int) ( $input['pageId'] ?? 0 ) ),
+	static fn( array $input ) => wp_mem_mcp_pages_require_readable_document( (int) ( $input['pageId'] ?? 0 ) ),
 	wp_mem_mcp_pages_document_output_schema()
 );
 
@@ -2124,7 +2124,7 @@ wp_mem_mcp_register(
 	),
 	array( 'pageId', 'query' ),
 	'wp_mem_mcp_pages_find_in_document',
-	static fn( array $input ) => wp_mem_mcp_pages_can_read_document( (int) ( $input['pageId'] ?? 0 ) ),
+	static fn( array $input ) => wp_mem_mcp_pages_require_readable_document( (int) ( $input['pageId'] ?? 0 ) ),
 	array(
 		'id'            => wp_mem_mcp_id( 'Searched document ID.' ),
 		'query'         => wp_mem_mcp_string( 'Search query string.' ),

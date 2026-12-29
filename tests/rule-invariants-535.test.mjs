@@ -18,6 +18,7 @@ const transferPhp = fileURLToPath(new URL('../includes/transfer.php', import.met
 const mentionsPhp = fileURLToPath(new URL('../includes/features/66.php', import.meta.url));
 const pageOwnerPhp = fileURLToPath(new URL('../includes/page-owner.php', import.meta.url));
 const databasesPhp = fileURLToPath(new URL('../includes/databases.php', import.meta.url));
+const permissionsPhp = fileURLToPath(new URL('../includes/permissions.php', import.meta.url));
 const loginPhp = fileURLToPath(new URL('../includes/login.php', import.meta.url));
 const guestsPhp = fileURLToPath(new URL('../includes/guests.php', import.meta.url));
 const feature22Php = fileURLToPath(new URL('../includes/features/22.php', import.meta.url));
@@ -162,6 +163,9 @@ test('#535 workspace documents reject attachments, revisions and unrelated post 
         function get_post_meta() { return ''; }
         function is_user_logged_in() { return true; }
         function current_user_can() { return true; }
+        function user_can() { return true; }
+        function get_current_user_id() { return 1; }
+        require $input['permissions'];
         require $input['document'];
         $attachment = new WP_Post(['ID' => 3, 'post_type' => 'attachment']);
         $revision = new WP_Post(['ID' => 4, 'post_type' => 'revision']);
@@ -175,7 +179,7 @@ test('#535 workspace documents reject attachments, revisions and unrelated post 
             'pageTypeAllowed' => in_array($page->post_type, WP_MEM_DOCUMENT_TYPES, true),
         ], JSON_THROW_ON_ERROR);
         `,
-        { document: documentPhp },
+        { document: documentPhp, permissions: permissionsPhp },
     );
     assert.deepEqual(result.types, ['page', 'post', 'wp_mem_record']);
     assert.equal(result.attachment, false);
@@ -452,18 +456,24 @@ test('#535 password-protected pages stay hidden from signed-in non-editors', () 
         ${phpPrelude}
         $GLOBALS['can_edit'] = ! empty($input['canEdit']);
         function get_post($id) { return $id; }
+        function get_current_user_id() { return 2; }
         function is_user_logged_in() { return true; }
-        function current_user_can($cap, $post_id = 0) {
+        function user_can($user_id, $cap, $post_id = 0) {
             if ('edit_post' === $cap) {
                 return ! empty($GLOBALS['can_edit']);
             }
-            return 'read' === $cap;
+            return 'read' === $cap || 'read_post' === $cap;
         }
+        function current_user_can($cap, $post_id = 0) {
+            return user_can(2, $cap, $post_id);
+        }
+        function get_post_meta() { return ''; }
+        require $input['permissions'];
         require $input['databases'];
         $page = new WP_Post(['ID' => 21, 'post_type' => 'page', 'post_status' => 'publish', 'post_password' => 'secret']);
-        echo json_encode(['allowed' => wp_mem_databases_can_read_post($page)], JSON_THROW_ON_ERROR);
+        echo json_encode(['allowed' => wp_mem_databases_can_read($page)], JSON_THROW_ON_ERROR);
         `,
-        { databases: databasesPhp, canEdit: false },
+        { databases: databasesPhp, permissions: permissionsPhp, canEdit: false },
     );
     assert.equal(result.allowed, false);
 
@@ -472,18 +482,24 @@ test('#535 password-protected pages stay hidden from signed-in non-editors', () 
         ${phpPrelude}
         $GLOBALS['can_edit'] = ! empty($input['canEdit']);
         function get_post($id) { return $id; }
+        function get_current_user_id() { return 2; }
         function is_user_logged_in() { return true; }
-        function current_user_can($cap, $post_id = 0) {
+        function user_can($user_id, $cap, $post_id = 0) {
             if ('edit_post' === $cap) {
                 return ! empty($GLOBALS['can_edit']);
             }
-            return 'read' === $cap;
+            return 'read' === $cap || 'read_post' === $cap;
         }
+        function current_user_can($cap, $post_id = 0) {
+            return user_can(2, $cap, $post_id);
+        }
+        function get_post_meta() { return ''; }
+        require $input['permissions'];
         require $input['databases'];
         $page = new WP_Post(['ID' => 21, 'post_type' => 'page', 'post_status' => 'publish', 'post_password' => 'secret']);
-        echo json_encode(['allowed' => wp_mem_databases_can_read_post($page)], JSON_THROW_ON_ERROR);
+        echo json_encode(['allowed' => wp_mem_databases_can_read($page)], JSON_THROW_ON_ERROR);
         `,
-        { databases: databasesPhp, canEdit: true },
+        { databases: databasesPhp, permissions: permissionsPhp, canEdit: true },
     );
     assert.equal(editor.allowed, true);
 });

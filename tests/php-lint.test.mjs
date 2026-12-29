@@ -333,6 +333,18 @@ test('#465 repository PHP files pass syntax and phpcs:ignore reason checks', () 
 	assert.equal(res.status, 0, res.stderr);
 });
 
+test('#649 duplicate read-helper lint fails on a reintroduced helper and names the canonical fix', () => {
+	const lint = join(rootDir, 'scripts', 'php-lint-read-helpers.php');
+	withTempPhpFile("<?php\nfunction wp_mem_example_can_read_page( $post ): bool {\n\treturn false;\n}\n", (file) => {
+		const res = spawnSync('php', [lint, file], { cwd: rootDir, encoding: 'utf8' });
+		assert.notEqual(res.status, 0, res.stdout);
+		assert.match(res.stderr, /wp_mem_permissions_can_read_document\(\)/);
+		assert.match(res.stderr, /wp_mem_example_can_read_page/);
+	});
+	const clean = spawnSync('php', [lint], { cwd: rootDir, encoding: 'utf8' });
+	assert.equal(clean.status, 0, clean.stderr);
+});
+
 test('#604 default php -l covers scripts and tests as well as plugin PHP', () => {
 	const res = runPhpLint(['--syntax']);
 	assert.equal(res.status, 0, res.stderr);

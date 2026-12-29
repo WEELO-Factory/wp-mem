@@ -14,68 +14,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-if ( ! function_exists( 'wp_mem_feature_23_can_read_source_page' ) ) {
-	/**
-	 * Verify whether a user has read access to a source page without widening access.
-	 *
-	 * @param WP_Post $post    Source page post object.
-	 */
-	function wp_mem_feature_23_can_read_source_page( mixed $post, int $user_id ): bool {
-		if ( ! ( $post instanceof WP_Post ) || 'page' !== $post->post_type ) {
-			return false;
-		}
-
-		if ( in_array( $post->post_status, array( 'trash', 'auto-draft', 'inherit' ), true ) ) {
-			return false;
-		}
-
-		if ( function_exists( 'wp_mem_tree_is_record' ) && wp_mem_tree_is_record( (int) $post->ID ) ) {
-			return false;
-		}
-
-		$user_id = absint( $user_id );
-		if ( $user_id <= 0 ) {
-			return false;
-		}
-
-		if ( ! empty( $post->post_password ) && ! user_can( $user_id, 'edit_post', $post->ID ) ) {
-			if ( $user_id !== (int) get_current_user_id() || ! function_exists( 'post_password_required' ) || post_password_required( $post ) ) {
-				return false;
-			}
-		}
-
-		$is_author   = (int) $post->post_author === $user_id;
-		$shared_read = function_exists( 'wp_mem_sharing_can' ) && wp_mem_sharing_can( $post->ID, 'read', $user_id );
-
-		if ( ! $shared_read && ! user_can( $user_id, 'read_post', $post->ID ) ) {
-			return false;
-		}
-
-		$visibility = get_post_meta( $post->ID, '_wp_mem_visibility', true );
-		$is_private = ( 'private' === $post->post_status ) || ( 'private' === $visibility );
-
-		if ( $is_private ) {
-			$allowed_users = get_post_meta( $post->ID, '_wp_mem_allowed_user_ids', true );
-			if ( is_array( $allowed_users ) && ! empty( $allowed_users ) ) {
-				$allowed_ids = array_map( 'absint', $allowed_users );
-				if ( ! $is_author && ! $shared_read && ! in_array( $user_id, $allowed_ids, true ) ) {
-					return false;
-				}
-			} elseif ( ! $is_author && ! $shared_read && ! user_can( $user_id, 'read_private_pages' ) ) {
-				return false;
-			}
-		}
-
-		if ( ! in_array( $post->post_status, array( 'publish', 'private' ), true ) ) {
-			if ( ! $shared_read && ! user_can( $user_id, 'edit_post', $post->ID ) ) {
-				return false;
-			}
-		}
-
-		return true;
-	}
-}
-
 if ( ! function_exists( 'wp_mem_feature_23_can_duplicate_page' ) ) {
 	/**
 	 * Check source read access, draft creation capability, and parent access.
@@ -86,7 +24,7 @@ if ( ! function_exists( 'wp_mem_feature_23_can_duplicate_page' ) ) {
 		$source  = $post instanceof WP_Post ? $post : get_post( absint( $post ) );
 		$user_id = $user_id > 0 ? absint( $user_id ) : get_current_user_id();
 
-		if ( ! wp_mem_feature_23_can_read_source_page( $source, $user_id ) ) {
+		if ( ! wp_mem_permissions_can_read_document( $source, $user_id, array( 'policy' => 'feature23' ) ) ) {
 			return false;
 		}
 
@@ -101,7 +39,7 @@ if ( ! function_exists( 'wp_mem_feature_23_can_duplicate_page' ) ) {
 
 		if ( (int) $source->post_parent > 0 ) {
 			$parent = get_post( (int) $source->post_parent );
-			if ( $parent instanceof WP_Post && ! wp_mem_feature_23_can_read_source_page( $parent, $user_id ) ) {
+			if ( $parent instanceof WP_Post && ! wp_mem_permissions_can_read_document( $parent, $user_id, array( 'policy' => 'feature23' ) ) ) {
 				return false;
 			}
 		}

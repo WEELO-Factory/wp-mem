@@ -15,10 +15,10 @@ $_SERVER['REQUEST_URI']     = '/';
 $_SERVER['SERVER_PROTOCOL'] = 'HTTP/1.1';
 require $root . '/wordpress/wp-load.php';
 
-if ( ! function_exists( 'wp_mem_mcp_pages_can_read_document' ) ) {
+if ( ! function_exists( 'wp_mem_mcp_pages_require_readable_document' ) ) {
 	require_once WP_PLUGIN_DIR . '/wp-mem/includes/abilities/pages.php';
 }
-if ( ! function_exists( 'wp_mem_mcp_navigation_can_read_document' ) ) {
+if ( ! function_exists( 'wp_mem_mcp_navigation_document_readable' ) ) {
 	require_once WP_PLUGIN_DIR . '/wp-mem/includes/abilities/navigation.php';
 }
 
@@ -36,7 +36,7 @@ function wp_mem_read_matrix_user_id( string $login ): int {
 
 function wp_mem_read_matrix_insert( array $args ): int {
 	$id = wp_insert_post( $args, true );
-	wp_mem_read_matrix_assert( ! is_wp_error( $id ) && $id > 0, 'Could not insert fixture post.' );
+	wp_mem_read_matrix_assert( ! is_wp_error( $id ), 'Could not insert fixture post.' );
 	return (int) $id;
 }
 
@@ -235,15 +235,15 @@ foreach ( $users as $user_label => $user_id ) {
 		$post = get_post( $post_id_value );
 		wp_mem_read_matrix_assert( $post instanceof WP_Post, 'Missing fixture ' . $post_label );
 		$row = array(
-			'transfer'     => wp_mem_transfer_can_read_page( $post ),
-			'commands'     => wp_mem_commands_can_read_page( $post ),
-			'tree'         => wp_mem_tree_can_read_page( $post, $user_id ),
+			'transfer'     => wp_mem_permissions_can_read_document( $post, 0, array( 'policy' => 'transfer' ) ),
+			'commands'     => wp_mem_permissions_can_read_document( $post, 0, array( 'policy' => 'commands' ) ),
+			'tree'         => wp_mem_permissions_can_read_document( $post, $user_id, array( 'policy' => 'tree' ) ),
 			'document'     => wp_mem_document_can_read( $post ),
-			'mentions'     => wp_mem_mentions_can_read_page( $post, $user_id ),
-			'feature23'    => wp_mem_feature_23_can_read_source_page( $post, $user_id ),
-			'databases'    => wp_mem_databases_can_read_post( $post ),
-			'feature22'    => wp_mem_feature_22_can_read_target( $post, $user_id ),
-			'export'       => wp_mem_workspace_export_can_read_document(
+			'mentions'     => wp_mem_permissions_can_read_document( $post, $user_id, array( 'policy' => 'mentions' ) ),
+			'feature23'    => wp_mem_permissions_can_read_document( $post, $user_id, array( 'policy' => 'feature23' ) ),
+			'databases'    => wp_mem_databases_can_read( $post ),
+			'feature22'    => wp_mem_permissions_can_read_document( $post, (int) $user_id, array( 'policy' => 'feature22' ) ),
+			'export'       => wp_mem_workspace_export_document_readable(
 				$post,
 				array(
 					'includePrivate' => true,
@@ -251,8 +251,8 @@ foreach ( $users as $user_label => $user_id ) {
 				)
 			),
 			'initial'      => wp_mem_initial_access_can_read_parent( $post, $user_id ),
-			'navigation'   => wp_mem_mcp_navigation_can_read_document( (int) $post->ID, $user_id ),
-			'pages'        => wp_mem_read_matrix_bool( wp_mem_mcp_pages_can_read_document( (int) $post->ID ) ),
+			'navigation'   => wp_mem_mcp_navigation_document_readable( (int) $post->ID, $user_id ),
+			'pages'        => wp_mem_read_matrix_bool( wp_mem_mcp_pages_require_readable_document( (int) $post->ID ) ),
 			'wiki'         => class_exists( 'WP_Mem_Feature_38_Wiki' ) ? WP_Mem_Feature_38_Wiki::can_read_page( $post, $user_id ) : false,
 			'coreReadPost' => $user_id > 0 ? user_can( $user_id, 'read_post', $post->ID ) : false,
 		);

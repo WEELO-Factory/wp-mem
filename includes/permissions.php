@@ -301,6 +301,7 @@ function wp_mem_permissions_get_object( mixed $object_or_id ): ?WP_Post {
  * @param WP_Post|int $post_or_id Post object or ID.
  * @return int Owning database ID, or 0 if not a database record.
  */
+if ( ! function_exists( 'wp_mem_permissions_record_db_id' ) ) {
 function wp_mem_permissions_record_db_id( mixed $post_or_id ): int {
 	if ( ! function_exists( 'get_post' ) ) {
 		return 0;
@@ -317,6 +318,7 @@ function wp_mem_permissions_record_db_id( mixed $post_or_id ): int {
 		return $db_id;
 	}
 	return 'wp_mem_record' === $post->post_type ? -1 : 0;
+}
 }
 
 /**
@@ -571,6 +573,7 @@ function wp_mem_permissions_filter_parsed_blocks( array $blocks, int $user_id = 
  * @param string       $content  Raw post content.
  * @param WP_Post|null $document Optional containing readable document.
  */
+if ( ! function_exists( 'wp_mem_permissions_filter_blocks_for_viewer' ) ) {
 function wp_mem_permissions_filter_blocks_for_viewer( string $content, int $user_id = 0, ?WP_Post $document = null ): string {
 	$content = (string) $content;
 	if ( '' === trim( $content ) || ! function_exists( 'has_blocks' ) || ! has_blocks( $content ) ) {
@@ -580,6 +583,7 @@ function wp_mem_permissions_filter_blocks_for_viewer( string $content, int $user
 	$parsed   = parse_blocks( $content );
 	$filtered = wp_mem_permissions_filter_parsed_blocks( $parsed, $user_id, $document );
 	return serialize_blocks( $filtered );
+}
 }
 
 /**
@@ -838,4 +842,299 @@ function wp_mem_permissions_filter_media_collection( mixed $response, array $han
 	}
 
 	return $response;
+}
+
+function wp_mem_permissions_document_read_options( string $policy ): array {
+	$document_types = defined( 'WP_MEM_DOCUMENT_TYPES' ) ? WP_MEM_DOCUMENT_TYPES : array( 'page', 'post', 'wp_mem_record' );
+	$base           = array(
+		'policy'             => $policy,
+		'post_types'         => $document_types,
+		'require_post_object' => false,
+		'require_login'      => false,
+		'require_read_cap'   => false,
+		'user_zero'          => 'current',
+		'anonymous'          => 'deny',
+		'status'             => 'deny_internal',
+		'password'           => 'cookie',
+		'records'            => 'parent',
+		'sharing'            => 'or',
+		'publish'            => 'read_or_share',
+		'private'            => 'read_or_share',
+		'draft'              => 'edit_or_share',
+		'edit_short_circuit' => '',
+		'legacy_visibility'  => false,
+		'deny_db_meta'       => false,
+	);
+
+	if ( 'document' === $policy ) {
+		$base['require_post_object'] = true;
+		$base['require_login']       = true;
+		$base['require_read_cap']    = true;
+		$base['status']              = 'allowlist';
+		$base['password']            = 'locked';
+		$base['draft']               = 'share';
+		$base['edit_short_circuit']  = 'document';
+		return $base;
+	}
+	if ( 'tree' === $policy ) {
+		$base['user_zero'] = 'current_or_deny';
+		$base['status']    = 'allowlist';
+		$base['password']  = 'cookie_or_author';
+		$base['private']   = 'read_or_edit_or_share';
+		$base['draft']     = 'tree_edit_or_share';
+		return $base;
+	}
+	if ( 'transfer' === $policy ) {
+		$base['password'] = 'edit_only';
+		return $base;
+	}
+	if ( 'commands' === $policy ) {
+		$base['require_login']    = true;
+		$base['require_read_cap'] = true;
+		$base['records']          = 'commands_db';
+		return $base;
+	}
+	if ( 'mentions' === $policy ) {
+		$base['post_types']    = array( 'page', 'post' );
+		$base['user_zero']     = 'anonymous';
+		$base['anonymous']     = 'public_viewable';
+		$base['deny_db_meta']  = true;
+		$base['sharing']       = 'only_if_available';
+		$base['password']      = 'required';
+		return $base;
+	}
+	if ( 'feature22' === $policy ) {
+		$base['post_types']   = array( 'page', 'post' );
+		$base['user_zero']    = 'current';
+		$base['anonymous']    = 'publish_unlocked';
+		$base['records']      = 'deny';
+		$base['sharing']      = 'only_if_available';
+		$base['require_read_cap'] = true;
+		return $base;
+	}
+	if ( 'feature23' === $policy ) {
+		$base['post_types']        = array( 'page' );
+		$base['user_zero']         = 'deny';
+		$base['password']          = 'cookie';
+		$base['records']           = 'deny';
+		$base['publish']           = 'read_or_share';
+		$base['private']           = 'read_or_share';
+		$base['legacy_visibility'] = true;
+		return $base;
+	}
+	if ( 'databases' === $policy ) {
+		$base['post_types']       = array( 'page', 'wp_mem_record' );
+		$base['require_login']    = true;
+		$base['require_read_cap'] = true;
+		$base['password']         = 'edit_only';
+		$base['publish']          = 'read_or_edit_or_share';
+		$base['private']          = 'read_or_edit_or_share';
+		return $base;
+	}
+
+	return $base;
+}
+
+function wp_mem_permissions_can_read_document( WP_Post|int|null $post, int $user_id = 0, array $options = array() ): bool {
+	$policy = isset( $options['policy'] ) && is_string( $options['policy'] ) ? $options['policy'] : 'document';
+	$opts   = array_merge( wp_mem_permissions_document_read_options( $policy ), $options );
+
+	if ( ! empty( $opts['require_post_object'] ) && ! ( $post instanceof WP_Post ) ) {
+		return false;
+	}
+
+	if ( is_numeric( $post ) || null === $post ) {
+		if ( ! function_exists( 'get_post' ) ) {
+			return false;
+		}
+		$post = get_post( absint( $post ) );
+	}
+	if ( ! ( $post instanceof WP_Post ) ) {
+		return false;
+	}
+
+	$post_types = isset( $opts['post_types'] ) && is_array( $opts['post_types'] ) ? $opts['post_types'] : array();
+	if ( ! in_array( $post->post_type, $post_types, true ) ) {
+		return false;
+	}
+
+	$current_user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
+	$user_zero       = (string) ( $opts['user_zero'] ?? 'current' );
+	if ( $user_id <= 0 ) {
+		if ( 'deny' === $user_zero ) {
+			return false;
+		}
+		if ( 'anonymous' === $user_zero ) {
+			$user_id = 0;
+		} else {
+			$user_id = $current_user_id;
+		}
+	}
+	if ( 'current_or_deny' === $user_zero && $user_id <= 0 ) {
+		return false;
+	}
+
+	if ( $user_id <= 0 ) {
+		$anonymous = (string) ( $opts['anonymous'] ?? 'deny' );
+		if ( 'public_viewable' === $anonymous ) {
+			if ( in_array( $post->post_status, array( 'trash', 'auto-draft', 'inherit' ), true ) ) {
+				return false;
+			}
+			if ( ! empty( $opts['deny_db_meta'] ) && (int) get_post_meta( (int) $post->ID, '_wp_mem_db', true ) > 0 ) {
+				return false;
+			}
+			return function_exists( 'is_post_publicly_viewable' ) && is_post_publicly_viewable( $post )
+				&& ( ! function_exists( 'post_password_required' ) || ! post_password_required( $post ) );
+		}
+		if ( 'publish_unlocked' === $anonymous ) {
+			if ( in_array( $post->post_status, array( 'trash', 'auto-draft', 'inherit' ), true ) ) {
+				return false;
+			}
+			if ( 'deny' === ( $opts['records'] ?? '' ) && function_exists( 'wp_mem_permissions_record_db_id' ) && 0 !== wp_mem_permissions_record_db_id( $post ) ) {
+				return false;
+			}
+			return 'publish' === $post->post_status && empty( $post->post_password );
+		}
+		return false;
+	}
+
+	if ( ! empty( $opts['require_login'] ) && function_exists( 'is_user_logged_in' ) && $user_id === $current_user_id && ! is_user_logged_in() ) {
+		return false;
+	}
+	if ( ! empty( $opts['require_read_cap'] ) && ! user_can( $user_id, 'read' ) ) {
+		return false;
+	}
+
+	$status_mode = (string) ( $opts['status'] ?? 'deny_internal' );
+	if ( 'allowlist' === $status_mode ) {
+		if ( ! in_array( $post->post_status, array( 'publish', 'private', 'draft', 'pending', 'future' ), true ) ) {
+			return false;
+		}
+	} elseif ( in_array( $post->post_status, array( 'trash', 'auto-draft', 'inherit' ), true ) ) {
+		return false;
+	}
+
+	if ( ! empty( $opts['deny_db_meta'] ) && (int) get_post_meta( (int) $post->ID, '_wp_mem_db', true ) > 0 ) {
+		return false;
+	}
+
+	$records = (string) ( $opts['records'] ?? 'parent' );
+	if ( 'deny' === $records ) {
+		$is_record = function_exists( 'wp_mem_tree_is_record' )
+			? wp_mem_tree_is_record( (int) $post->ID )
+			: ( function_exists( 'wp_mem_permissions_record_db_id' ) && 0 !== wp_mem_permissions_record_db_id( $post ) );
+		if ( $is_record ) {
+			return false;
+		}
+	} elseif ( 'parent' === $records && function_exists( 'wp_mem_permissions_record_db_id' ) && 0 !== wp_mem_permissions_record_db_id( $post ) ) {
+		if ( ! function_exists( 'wp_mem_record_has_parent_access' ) || ! wp_mem_record_has_parent_access( $post->ID, $user_id ) ) {
+			return false;
+		}
+	} elseif ( 'commands_db' === $records ) {
+		$db_id = absint( get_post_meta( $post->ID, '_wp_mem_db', true ) );
+		if ( ( 'wp_mem_record' === $post->post_type && $db_id <= 0 ) || ( $db_id > 0 && ( ! function_exists( 'wp_mem_commands_can_read_db' ) || ! wp_mem_commands_can_read_db( $db_id ) ) ) ) {
+			return false;
+		}
+	}
+
+	$password_mode = (string) ( $opts['password'] ?? 'cookie' );
+	$is_author     = (int) $post->post_author === $user_id;
+	$can_edit_post = user_can( $user_id, 'edit_post', $post->ID );
+	if ( 'locked' === $password_mode ) {
+		if ( function_exists( 'wp_mem_document_is_password_locked' ) && wp_mem_document_is_password_locked( $post ) ) {
+			return false;
+		}
+	} elseif ( 'edit_only' === $password_mode ) {
+		if ( ! empty( $post->post_password ) && ! $can_edit_post ) {
+			return false;
+		}
+	} elseif ( 'cookie_or_author' === $password_mode ) {
+		if ( ! empty( $post->post_password ) && ! $can_edit_post && ! $is_author ) {
+			if ( $user_id !== $current_user_id || ! function_exists( 'post_password_required' ) || post_password_required( $post ) ) {
+				return false;
+			}
+		}
+	} elseif ( 'required' === $password_mode ) {
+		if ( 'only_if_available' !== ( $opts['sharing'] ?? '' ) || ! function_exists( 'wp_mem_sharing_can' ) ) {
+			if ( function_exists( 'post_password_required' ) && post_password_required( $post ) ) {
+				return false;
+			}
+		}
+	} elseif ( 'cookie' === $password_mode ) {
+		if ( '' !== (string) $post->post_password && ! $can_edit_post ) {
+			if ( $user_id !== $current_user_id || ! function_exists( 'post_password_required' ) || post_password_required( $post ) ) {
+				return false;
+			}
+		}
+	}
+
+	if ( 'feature22' === $policy && $user_id === $current_user_id && function_exists( 'wp_mem_document_can_read' ) ) {
+		return (bool) wp_mem_document_can_read( $post );
+	}
+
+	$sharing_mode = (string) ( $opts['sharing'] ?? 'or' );
+	$shared_read  = function_exists( 'wp_mem_sharing_can' ) && (bool) wp_mem_sharing_can( $post->ID, 'read', $user_id );
+	if ( 'only_if_available' === $sharing_mode && function_exists( 'wp_mem_sharing_can' ) ) {
+		return $shared_read;
+	}
+
+	$edit_short = (string) ( $opts['edit_short_circuit'] ?? '' );
+	if ( 'document' === $edit_short && function_exists( 'wp_mem_document_can_edit' ) && wp_mem_document_can_edit( $post ) ) {
+		return true;
+	}
+
+	$can_read_post = user_can( $user_id, 'read_post', $post->ID );
+	$can_edit      = $can_edit_post;
+	if ( 'tree_edit_or_share' === ( $opts['draft'] ?? '' ) || 'read_or_edit_or_share' === ( $opts['private'] ?? '' ) ) {
+		$can_edit = function_exists( 'wp_mem_tree_can_edit_page' ) ? wp_mem_tree_can_edit_page( $post, $user_id ) : $can_edit_post;
+	}
+
+	if ( ! empty( $opts['legacy_visibility'] ) ) {
+		if ( ! $shared_read && ! $can_read_post ) {
+			return false;
+		}
+		$visibility = get_post_meta( $post->ID, '_wp_mem_visibility', true );
+		$is_private = ( 'private' === $post->post_status ) || ( 'private' === $visibility );
+		if ( $is_private ) {
+			$allowed_users = get_post_meta( $post->ID, '_wp_mem_allowed_user_ids', true );
+			if ( is_array( $allowed_users ) && ! empty( $allowed_users ) ) {
+				$allowed_ids = array_map( 'absint', $allowed_users );
+				if ( ! $is_author && ! $shared_read && ! in_array( $user_id, $allowed_ids, true ) ) {
+					return false;
+				}
+			} elseif ( ! $is_author && ! $shared_read && ! user_can( $user_id, 'read_private_pages' ) ) {
+				return false;
+			}
+		}
+		if ( ! in_array( $post->post_status, array( 'publish', 'private' ), true ) ) {
+			return $shared_read || $can_edit_post;
+		}
+		return true;
+	}
+
+	if ( 'publish' === $post->post_status ) {
+		return wp_mem_permissions_read_status_allows( (string) $opts['publish'], $can_read_post, $can_edit, $shared_read );
+	}
+	if ( 'private' === $post->post_status ) {
+		return wp_mem_permissions_read_status_allows( (string) $opts['private'], $can_read_post, $can_edit, $shared_read );
+	}
+	if ( in_array( $post->post_status, array( 'draft', 'pending', 'future' ), true ) ) {
+		$draft_mode = (string) ( $opts['draft'] ?? 'edit_or_share' );
+		if ( 'share' === $draft_mode ) {
+			return $shared_read;
+		}
+		if ( 'tree_edit_or_share' === $draft_mode ) {
+			return $can_edit || $shared_read;
+		}
+		return $can_edit_post || $shared_read;
+	}
+
+	return false;
+}
+
+function wp_mem_permissions_read_status_allows( string $mode, bool $can_read_post, bool $can_edit, bool $shared_read ): bool {
+	if ( 'read_or_edit_or_share' === $mode ) {
+		return $can_read_post || $can_edit || $shared_read;
+	}
+	return $can_read_post || $shared_read;
 }

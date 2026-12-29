@@ -761,13 +761,7 @@ function wp_mem_initial_access_can_read_parent( WP_Post $post, int $user_id ): b
 	if ( $user_id <= 0 ) {
 		return false;
 	}
-	if ( function_exists( 'wp_mem_tree_can_read_page' ) ) {
-		return (bool) wp_mem_tree_can_read_page( $post, $user_id );
-	}
-	if ( $user_id === (int) get_current_user_id() && function_exists( 'wp_mem_document_can_read' ) ) {
-		return (bool) wp_mem_document_can_read( $post );
-	}
-	return function_exists( 'wp_mem_sharing_can' ) && (bool) wp_mem_sharing_can( (int) $post->ID, 'read', $user_id );
+	return wp_mem_permissions_can_read_document( $post, $user_id, array( 'policy' => 'tree' ) );
 }
 
 

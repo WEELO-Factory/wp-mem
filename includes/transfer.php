@@ -257,41 +257,6 @@ function wp_mem_transfer_sharing_can( int $post_id, string $level = 'read' ): bo
 	return false;
 }
 
-function wp_mem_transfer_can_read_page( WP_Post|int|null $post ): bool {
-	$post = get_post( $post );
-	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, WP_MEM_DOCUMENT_TYPES, true ) ) {
-		return false;
-	}
-
-	if ( in_array( $post->post_status, array( 'trash', 'auto-draft', 'inherit' ), true ) ) {
-		return false;
-	}
-
-	if ( ! empty( $post->post_password ) && ! current_user_can( 'edit_post', $post->ID ) ) {
-		return false;
-	}
-
-	if ( function_exists( 'wp_mem_permissions_record_db_id' ) && wp_mem_permissions_record_db_id( $post ) !== 0 ) {
-		if ( ! function_exists( 'wp_mem_record_has_parent_access' ) || ! wp_mem_record_has_parent_access( $post->ID, get_current_user_id() ) ) {
-			return false;
-		}
-	}
-
-	if ( 'publish' === $post->post_status ) {
-		return current_user_can( 'read_post', $post->ID ) || wp_mem_transfer_sharing_can( $post->ID, 'read' );
-	}
-
-	if ( 'private' === $post->post_status ) {
-		return current_user_can( 'read_post', $post->ID ) || wp_mem_transfer_sharing_can( $post->ID, 'read' );
-	}
-
-	if ( in_array( $post->post_status, array( 'draft', 'pending', 'future' ), true ) ) {
-		return current_user_can( 'edit_post', $post->ID ) || wp_mem_transfer_sharing_can( $post->ID, 'read' );
-	}
-
-	return false;
-}
-
 function wp_mem_transfer_can_read_database( WP_Post|int|null $db_post ): bool {
 	$db_post = get_post( $db_post );
 	if ( ! ( $db_post instanceof WP_Post ) || 'wp_mem_db' !== $db_post->post_type ) {
@@ -6048,7 +6013,7 @@ function wp_mem_transfer_rest_export_page( WP_REST_Request $request ): WP_REST_R
 	}
 
 	$post = get_post( $page_id );
-	if ( ! wp_mem_transfer_can_read_page( $post ) ) {
+	if ( ! wp_mem_permissions_can_read_document( $post, 0, array( 'policy' => 'transfer' ) ) ) {
 		return new WP_Error( 'wp_mem_forbidden', __( 'You do not have permission to export this page.', 'wp-mem' ), array( 'status' => 403 ) );
 	}
 
@@ -6697,7 +6662,7 @@ function wp_mem_transfer_rest_list_revisions( WP_REST_Request $request ): WP_RES
 	$page_id = (int) $request->get_param( 'id' );
 	$post    = get_post( $page_id );
 
-	if ( ! wp_mem_transfer_can_read_page( $post ) || ! current_user_can( 'edit_post', $post->ID ) ) {
+	if ( ! wp_mem_permissions_can_read_document( $post, 0, array( 'policy' => 'transfer' ) ) || ! current_user_can( 'edit_post', $post->ID ) ) {
 		return new WP_Error( 'wp_mem_forbidden', __( 'You do not have permission to inspect revisions for this page.', 'wp-mem' ), array( 'status' => 403 ) );
 	}
 
@@ -6741,7 +6706,7 @@ function wp_mem_transfer_rest_compare_revisions( WP_REST_Request $request ): WP_
 	$page_id = (int) $request->get_param( 'id' );
 	$post    = get_post( $page_id );
 
-	if ( ! wp_mem_transfer_can_read_page( $post ) || ! current_user_can( 'edit_post', $post->ID ) ) {
+	if ( ! wp_mem_permissions_can_read_document( $post, 0, array( 'policy' => 'transfer' ) ) || ! current_user_can( 'edit_post', $post->ID ) ) {
 		return new WP_Error( 'wp_mem_forbidden', __( 'You do not have permission to compare revisions for this page.', 'wp-mem' ), array( 'status' => 403 ) );
 	}
 
@@ -6806,7 +6771,7 @@ function wp_mem_transfer_rest_restore_revision( WP_REST_Request $request ): WP_R
 	$revision_id = (int) $request->get_param( 'revisionId' );
 	$post        = get_post( $page_id );
 
-	if ( ! wp_mem_transfer_can_read_page( $post ) ) {
+	if ( ! wp_mem_permissions_can_read_document( $post, 0, array( 'policy' => 'transfer' ) ) ) {
 		return new WP_Error( 'wp_mem_not_found', __( 'Page could not be found.', 'wp-mem' ), array( 'status' => 404 ) );
 	}
 

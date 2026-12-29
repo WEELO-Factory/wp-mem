@@ -31,6 +31,8 @@ jobs:
         run: composer lint:ignores
       - name: Require native types and reject redundant docblock tags
         run: composer lint:types
+      - name: Reject duplicate document read helpers
+        run: composer lint:read-helpers
       - name: Run WPCS security, prepared-SQL, and PHP 8.1+ compatibility checks
         run: composer lint:phpcs
 

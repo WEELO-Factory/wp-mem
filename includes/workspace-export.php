@@ -1223,7 +1223,7 @@ function wp_mem_workspace_export_load_staged( string $export_id, int $user_id = 
  * @param WP_Post              $post    Candidate post.
  * @param array<string, mixed> $options Export options.
  */
-function wp_mem_workspace_export_can_read_document( WP_Post $post, array $options ): bool {
+function wp_mem_workspace_export_document_readable( WP_Post $post, array $options ): bool {
 	if ( ! in_array( $post->post_type, array( 'page', 'post' ), true ) ) {
 		return false;
 	}
@@ -1240,9 +1240,7 @@ function wp_mem_workspace_export_can_read_document( WP_Post $post, array $option
 		return false;
 	}
 
-	$allowed = function_exists( 'wp_mem_transfer_can_read_page' )
-		? wp_mem_transfer_can_read_page( $post )
-		: ( current_user_can( 'read_post', $post->ID ) || current_user_can( 'edit_post', $post->ID ) );
+	$allowed = wp_mem_permissions_can_read_document( $post, 0, array( 'policy' => 'transfer' ) );
 
 	return (bool) apply_filters( 'wp_mem_workspace_export_can_read_object', $allowed, $post, 'document' );
 }
@@ -1265,7 +1263,7 @@ function wp_mem_workspace_export_can_read_database( WP_Post $db_post, array $opt
 	}
 
 	$allowed = ( ! function_exists( 'wp_mem_transfer_can_read_database' ) || wp_mem_transfer_can_read_database( $db_post ) )
-		&& ( ! function_exists( 'wp_mem_databases_can_read_post' ) || wp_mem_databases_can_read_post( $db_post ) );
+		&& ( ! function_exists( 'wp_mem_databases_can_read' ) || wp_mem_databases_can_read( $db_post ) );
 
 	return (bool) apply_filters( 'wp_mem_workspace_export_can_read_object', $allowed, $db_post, 'database' );
 }
@@ -1291,8 +1289,8 @@ function wp_mem_workspace_export_can_read_record( WP_Post $record, int $db_id, a
 		return false;
 	}
 
-	$allowed = function_exists( 'wp_mem_databases_can_read_post' )
-		? wp_mem_databases_can_read_post( $record )
+	$allowed = function_exists( 'wp_mem_databases_can_read' )
+		? wp_mem_databases_can_read( $record )
 		: current_user_can( 'read_post', $record->ID );
 
 	return (bool) apply_filters( 'wp_mem_workspace_export_can_read_object', $allowed, $record, 'record' );
@@ -1320,7 +1318,7 @@ function wp_mem_workspace_export_can_read_attachment( WP_Post $att, array $optio
 				$parent_db = (int) get_post_meta( $parent->ID, '_wp_mem_db', true );
 				$allowed   = $parent_db > 0 && wp_mem_workspace_export_can_read_record( $parent, $parent_db, $options );
 			} elseif ( in_array( $parent->post_type, array( 'page', 'post' ), true ) ) {
-				$allowed = wp_mem_workspace_export_can_read_document( $parent, $options );
+				$allowed = wp_mem_workspace_export_document_readable( $parent, $options );
 			}
 		}
 	}
@@ -1842,7 +1840,7 @@ function wp_mem_workspace_export_generate( array $args = array() ): array|WP_Err
 		if ( (int) get_post_meta( $doc_post->ID, '_wp_mem_db', true ) > 0 ) {
 			continue;
 		}
-		if ( ! wp_mem_workspace_export_can_read_document( $doc_post, $options ) ) {
+		if ( ! wp_mem_workspace_export_document_readable( $doc_post, $options ) ) {
 			++$excluded_counts['pages'];
 			continue;
 		}

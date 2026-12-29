@@ -2781,6 +2781,8 @@ test('#24 and #66 keep viewer masking active on REST context=edit, excerpts, sni
             function post_password_required() { return false; }
             function is_post_publicly_viewable($p) { return $p->post_status === 'publish' && $p->post_password === ''; }
             function wp_mem_sharing_can($id, $level, $uid = 0) { return in_array((int)$id, $GLOBALS['test_readable_ids'], true); }
+            function user_can($uid, $cap, $id = 0) { return in_array((int)$id, $GLOBALS['test_readable_ids'], true) || $cap === 'read'; }
+            require ${JSON.stringify(new URL('../includes/permissions.php', import.meta.url).pathname)};
             function wp_mem_feature_25_resolve_url_to_page_info($url) {
                 if (preg_match('/[?&]p=(\\d+)/', $url, $m)) return ['is_internal_page' => true, 'page_id' => (int)$m[1]];
                 if (preg_match('/[?&]page_id=(\\d+)/', $url, $m)) return ['is_internal_page' => true, 'page_id' => (int)$m[1]];

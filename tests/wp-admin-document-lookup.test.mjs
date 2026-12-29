@@ -102,6 +102,9 @@ test('#20 document lookup returns identical unavailable error for password-prote
             if ($cap === 'read_post' && $post && $post->post_status === 'publish') return true;
             return false;
         }
+        function user_can($user_id, $cap, $post_id = 0) {
+            return current_user_can($cap, $post_id);
+        }
         function post_password_required($post) {
             return !empty($post->post_password) && empty($GLOBALS['pw_unlocked']);
         }
@@ -111,6 +114,7 @@ test('#20 document lookup returns identical unavailable error for password-prote
         function wp_mem_mcp_list($i) { return []; }
         function wp_mem_mcp_object($p, $r = []) { return []; }
 
+        require dirname($argv[1]) . '/permissions.php';
         require $argv[1];
         require $argv[2];
 
@@ -133,21 +137,21 @@ test('#20 document lookup returns identical unavailable error for password-prote
         $out = [];
         foreach ([10 => 'private_locked', 11 => 'public_locked', 12 => 'private_unshared', 999999 => 'missing'] as $id => $label) {
             $out['sub_rest'][$label] = $describe(wp_mem_document_rest_get(new WP_REST_Request(['id' => $id])));
-            $out['sub_mcp'][$label]  = $describe(wp_mem_mcp_pages_can_read_document($id));
+            $out['sub_mcp'][$label]  = $describe(wp_mem_mcp_pages_require_readable_document($id));
         }
 
         // Subscriber with password cookie unlocked can read published password page, but still not private password page.
         $GLOBALS['pw_unlocked'] = true;
         $out['sub_unlocked_rest_public']  = $describe(wp_mem_document_rest_get(new WP_REST_Request(['id' => 11])));
-        $out['sub_unlocked_mcp_public']   = $describe(wp_mem_mcp_pages_can_read_document(11));
+        $out['sub_unlocked_mcp_public']   = $describe(wp_mem_mcp_pages_require_readable_document(11));
         $out['sub_unlocked_rest_private'] = $describe(wp_mem_document_rest_get(new WP_REST_Request(['id' => 10])));
-        $out['sub_unlocked_mcp_private']  = $describe(wp_mem_mcp_pages_can_read_document(10));
+        $out['sub_unlocked_mcp_private']  = $describe(wp_mem_mcp_pages_require_readable_document(10));
 
         // Editor with edit_post retains access to private password-protected page.
         $GLOBALS['pw_unlocked'] = false;
         $GLOBALS['role'] = 'editor';
         $out['editor_rest_private'] = $describe(wp_mem_document_rest_get(new WP_REST_Request(['id' => 10])));
-        $out['editor_mcp_private']  = $describe(wp_mem_mcp_pages_can_read_document(10));
+        $out['editor_mcp_private']  = $describe(wp_mem_mcp_pages_require_readable_document(10));
 
         echo json_encode($out, JSON_THROW_ON_ERROR);
     `;
@@ -266,6 +270,9 @@ test('#21 document child and sibling retrieval paginates past 50 children and 30
             $post = get_post($post_id);
             return $cap === 'read_post' && $post && $post->post_status === 'publish';
         }
+        function user_can($user_id, $cap, $post_id = 0) {
+            return current_user_can($cap, $post_id);
+        }
         function get_posts($args) {
             $GLOBALS['queries'][] = [
                 'post_parent' => $args['post_parent'] ?? null,
@@ -291,6 +298,7 @@ test('#21 document child and sibling retrieval paginates past 50 children and 30
             return array_slice($matched, ($paged - 1) * $per_page, $per_page);
         }
 
+        require dirname($argv[1]) . '/permissions.php';
         require $argv[1];
 
         $sub_children = wp_mem_document_get_children($GLOBALS['posts'][1]);
