@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { accountIdentity, creationActions, databaseAction, isWorkspaceEmpty, itemIconName } from '../src/admin/frame.mjs';
+import { accountIdentity, creationActions, databaseAction, frameState, isWorkspaceEmpty, itemIconName } from '../src/admin/frame.mjs';
 import { casesFor } from './support/unit.mjs';
 
 const check = casesFor('admin/frame');
@@ -21,14 +21,16 @@ test('#438 the account menu identifies the signed-in user without empty separato
     assert.equal(accountIdentity(), 'Account');
 });
 
-test('#29 Create keeps page, post and database access independent and capture tied to pages', () => {
+test('#615 Quick capture follows page access independently of the Create section (#29)', () => {
     assert.deepEqual(creationActions({}), []);
     assert.deepEqual(creationActions({ canCreatePost: true }), ['new-post']);
     assert.deepEqual(creationActions({}, true), ['new-database']);
-    assert.deepEqual(creationActions({ canCreate: true }), ['new', 'capture']);
+    assert.deepEqual(creationActions({ canCreate: true }), ['new']);
     assert.deepEqual(creationActions({ canCreate: true, canCreatePost: true }, true), [
-        'new', 'new-post', 'new-database', 'capture',
+        'new', 'new-post', 'new-database',
     ]);
+    assert.equal(frameState({ canCreatePost: true }).showNew, false);
+    assert.equal(frameState({ canCreate: true }).showNew, true);
 });
 
 test('#30 an empty workspace requires both permission-filtered lists to have loaded successfully', () => {
