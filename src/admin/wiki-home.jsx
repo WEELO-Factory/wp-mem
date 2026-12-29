@@ -104,10 +104,10 @@ export function WikiHomeIndex({ page }) {
     const shouldShow = shouldRenderWikiHomeIndex(page);
     const index = useResource(shouldShow ? `/wiki/index?root_page_id=${page.id}` : null, revision);
     useEvent('document-changed', index.retry);
-    const [notes, setNotes] = useState({});
+    const [notes, setNotes] = useState(/** @type {Record<string, any>} */ ({}));
     const [busyKey, setBusyKey] = useState('');
     const [feedback, setFeedback] = useState('');
-    const containerRef = useRef();
+    const containerRef = useRef(/** @type {HTMLElement | undefined} */ (undefined));
     const pendingFocusRef = useRef(null);
 
     const data = index.data;
@@ -136,8 +136,8 @@ export function WikiHomeIndex({ page }) {
         const el =
             containerRef.current.querySelector(selector) ||
             containerRef.current.querySelector(`[data-wp-mem-wiki-row="${target.pageId}"] button`);
-        if (el && typeof el.focus === 'function') {
-            el.focus({ preventScroll: true });
+        if (el && typeof (/** @type {HTMLElement} */ (el).focus) === 'function') {
+            /** @type {HTMLElement} */ (el).focus({ preventScroll: true });
         }
     }, [data, busyKey]);
 

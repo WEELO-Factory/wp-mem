@@ -293,7 +293,7 @@ export function Roles() {
     const [view, setView] = useState(DEFAULT_MEMBER_ROLES_VIEW);
     const me = useResource('/roles/me', serial);
     const canReview = Boolean(me.data?.permissions?.canReviewMembers);
-    const membersPath = canReview ? query('/roles/members', memberRolesQueryParams(view)) : null;
+    const membersPath = canReview ? query('/roles/members', memberRolesQueryParams(/** @type {typeof DEFAULT_MEMBER_ROLES_VIEW} */ (view))) : null;
     const members = useResource(membersPath, serial, 0, true);
 
     if (!me.data) {
@@ -306,7 +306,12 @@ export function Roles() {
 
     const { user, roleDefinitions, capabilityCatalog, pageGrantsNote } = me.data;
     const reloadAll = () => setSerial((n) => n + 1);
-    const handleViewChange = (next) => setView((current) => nextMemberRolesView(current, next));
+    const handleViewChange = (next) =>
+        setView((current) =>
+            /** @type {typeof DEFAULT_MEMBER_ROLES_VIEW} */ (
+                nextMemberRolesView(/** @type {typeof DEFAULT_MEMBER_ROLES_VIEW} */ (current), next)
+            )
+        );
 
     return (
         <Flex

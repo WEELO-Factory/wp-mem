@@ -134,7 +134,7 @@ function Messages({ messages = [], limit = 0, label = 'conversion warnings', sta
 }
 
 function Preview({ preview, csv, types, change }) {
-    const content = useRef();
+    const content = useRef(/** @type {HTMLDivElement | null} */ (null));
     useLayoutEffect(() => {
         if (content.current) content.current.replaceChildren(sanitizePreviewFragment(preview.previewHtml));
     }, [preview]);
@@ -215,7 +215,7 @@ function Import() {
     const { run, busy, error } = useSubmit();
     const [source, set] = useState(null);
     const [title, rename] = useState('');
-    const [types, change] = useState({});
+    const [types, change] = useState(/** @type {Record<string, any>} */ ({}));
     const [result, report] = useState(null);
     const upload = (action, file) => {
         const body = new FormData();

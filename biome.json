@@ -5,6 +5,10 @@
 			"src/**/*.mjs",
 			"src/**/*.jsx",
 			"src/**/*.js",
+			"src/**/*.ts",
+			"src/**/*.mts",
+			"src/**/*.cts",
+			"src/**/*.d.ts",
 			"scripts/**/*.mjs",
 			"scripts/**/*.jsx",
 			"scripts/**/*.js",
@@ -30,7 +34,7 @@
 		"enabled": false
 	},
 	"javascript": {
-		"globals": ["wp", "wpMemConfig", "wpMemDataViews"]
+		"globals": ["wp", "wpMemConfig", "wpMemDataViews", "React"]
 	},
 	"overrides": [
 		{
