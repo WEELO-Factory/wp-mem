@@ -1801,11 +1801,11 @@ test('#20 #38 preserve a credited network super admin without accepting other no
         $network = true;
         foreach ([2, 4, 0, -2, 3, 42] as $author) {
             $post = new WP_Post((object) ['post_author' => $author, 'reviewedBy' => 1]);
-            $values[] = wp_mem_page_owner($post);
+            $values[] = wp_mem_page_owner_unchecked($post);
             if ($post->post_author !== $author) exit(1);
         }
         $network = false;
-        $values[] = wp_mem_page_owner(new WP_Post((object) ['post_author' => 4]));
+        $values[] = wp_mem_page_owner_unchecked(new WP_Post((object) ['post_author' => 4]));
         echo json_encode($values);
     `], { encoding: 'utf8' });
     const [valid, networkAdmin, ...missing] = JSON.parse(owners);

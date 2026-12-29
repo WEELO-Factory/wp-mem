@@ -1263,11 +1263,6 @@ function wp_mem_guest_can_inspect_invite( int $page_id, int $user_id, string $in
 	return false;
 }
 
-/**
- * Inspect a single page or database invitation's lifecycle and onboarding state for an authorized owner.
- *
- * Never exposes raw tokens or stored token hashes.
- */
 function wp_mem_guest_rest_inspect_invite( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id   = absint( $request['id'] );
 	$invite_id = sanitize_text_field( (string) $request['invite_id'] );

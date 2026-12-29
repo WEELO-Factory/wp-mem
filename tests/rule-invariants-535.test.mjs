@@ -19,6 +19,8 @@ const mentionsPhp = fileURLToPath(new URL('../includes/features/66.php', import.
 const pageOwnerPhp = fileURLToPath(new URL('../includes/page-owner.php', import.meta.url));
 const databasesPhp = fileURLToPath(new URL('../includes/databases.php', import.meta.url));
 const loginPhp = fileURLToPath(new URL('../includes/login.php', import.meta.url));
+const guestsPhp = fileURLToPath(new URL('../includes/guests.php', import.meta.url));
+const feature22Php = fileURLToPath(new URL('../includes/features/22.php', import.meta.url));
 
 /**
  * @param {string} code
@@ -345,8 +347,8 @@ test('#535 page owner resolution reports the credited author and does not invent
         $owned = new WP_Post(['ID' => 1, 'post_author' => 7]);
         $missing = new WP_Post(['ID' => 2, 'post_author' => 99]);
         echo json_encode([
-            'owned' => wp_mem_page_owner($owned),
-            'missing' => wp_mem_page_owner($missing),
+            'owned' => wp_mem_page_owner_unchecked($owned),
+            'missing' => wp_mem_page_owner_unchecked($missing),
             'authorAfter' => $owned->post_author,
         ], JSON_THROW_ON_ERROR);
         `,
@@ -580,4 +582,151 @@ test('#535 unresolved moved paths 404 instead of guessing a same-slug page', () 
     assert.equal(result.ok, false);
     assert.equal(result.status, 404);
     assert.equal(result.error, 'not_found');
+});
+
+test('#535 checked page owner resolution hides the owner when the viewer cannot read the page', () => {
+    const result = runPhp(
+        `
+        ${phpPrelude}
+        function get_userdata($id) {
+            return new WP_User([
+                'ID' => 7,
+                'user_login' => 'ada',
+                'user_email' => 'ada@example.test',
+                'display_name' => 'Ada',
+                'roles' => ['editor'],
+                'user_pass' => 'x',
+                'user_activation_key' => '',
+            ]);
+        }
+        function wp_strip_all_tags($text) { return strip_tags((string) $text); }
+        function wp_mem_document_can_read($post) { return ! empty($input['canRead']); }
+        require $input['owner'];
+        $page = new WP_Post(['ID' => 12, 'post_type' => 'page', 'post_author' => 7]);
+        echo json_encode([
+            'checked' => wp_mem_page_owner($page),
+            'unchecked' => wp_mem_page_owner_unchecked($page),
+        ], JSON_THROW_ON_ERROR);
+        `,
+        { owner: pageOwnerPhp, canRead: false },
+    );
+    assert.deepEqual(result.checked, { ownerId: 0, ownerName: null });
+    assert.deepEqual(result.unchecked, { ownerId: 7, ownerName: 'Ada' });
+});
+
+test('#535 moving a page forgets its current path so the live URL does not self-redirect', () => {
+    const result = runPhp(
+        `
+        ${phpPrelude}
+        $GLOBALS['history'] = ['handbook/overview', 'handbook/notes'];
+        function delete_post_meta($id, $key, $value) {
+            $GLOBALS['history'] = array_values(array_filter(
+                $GLOBALS['history'],
+                static fn($path) => $path !== $value
+            ));
+            return true;
+        }
+        function get_post_meta($id, $key, $single = false) {
+            return $GLOBALS['history'];
+        }
+        require $input['feature'];
+        wp_mem_feature_22_forget_current_path(9, 'handbook/notes');
+        echo json_encode(['history' => get_post_meta(9, '_wp_mem_old_page_path')], JSON_THROW_ON_ERROR);
+        `,
+        { feature: feature22Php },
+    );
+    assert.deepEqual(result.history, ['handbook/overview']);
+    assert.equal(result.history.includes('handbook/notes'), false);
+});
+
+test('#535 a blank line continues a Markdown list only when the next item keeps the list', () => {
+    const result = runPhp(
+        `
+        ${phpPrelude}
+        function wp_strip_all_tags($text) { return strip_tags((string) $text); }
+        function esc_html($text) { return htmlspecialchars((string) $text, ENT_QUOTES, 'UTF-8'); }
+        function esc_attr($text) { return htmlspecialchars((string) $text, ENT_QUOTES, 'UTF-8'); }
+        function esc_url($url) { return (string) $url; }
+        function wp_kses_post($html) { return (string) $html; }
+        require $input['transfer'];
+        echo json_encode([
+            'continued' => wp_mem_transfer_list_index_after_blank_lines(['- One', '', '- Two'], 1, 0, false),
+            'ended' => wp_mem_transfer_list_index_after_blank_lines(['- One', '', 'After'], 1, 0, false),
+            'blocks' => wp_mem_transfer_markdown_to_blocks("- One\\n\\n- Two")['blocks'],
+        ], JSON_THROW_ON_ERROR);
+        `,
+        { transfer: transferPhp },
+    );
+    assert.equal(result.continued, 2);
+    assert.equal(result.ended, null);
+    assert.match(result.blocks, /One/);
+    assert.match(result.blocks, /Two/);
+});
+
+test('#535 a password-protected database stays hidden from a signed-in non-editor', () => {
+    const result = runPhp(
+        `
+        ${phpPrelude}
+        function get_post($id) {
+            return new WP_Post([
+                'ID' => 31,
+                'post_type' => 'wp_mem_db',
+                'post_status' => 'publish',
+                'post_password' => 'secret',
+                'post_author' => 1,
+            ]);
+        }
+        function get_current_user_id() { return 8; }
+        function get_post_meta() { return ''; }
+        function user_can($user_id, $cap, $post_id = 0) {
+            return 'read' === $cap;
+        }
+        function get_user_option() { return []; }
+        function post_password_required() { return false; }
+        function absint($value) { return abs((int) $value); }
+        function wp_mem_permissions_get_object($id) { return get_post($id); }
+        require $input['sharing'];
+        echo json_encode([
+            'reader' => wp_mem_sharing_can(31, 'read', 8),
+        ], JSON_THROW_ON_ERROR);
+        `,
+        { sharing: sharingPhp },
+    );
+    assert.equal(result.reader, false);
+});
+
+test('#535 an accepted invitation without a grant does not stay active', () => {
+    const result = runPhp(
+        `
+        ${phpPrelude}
+        require $input['guests'];
+        $inventory = wp_mem_guests_build_inventory([
+            [
+                'id' => 15,
+                'exists' => true,
+                'canManage' => true,
+                'postType' => 'page',
+                'status' => 'publish',
+                'title' => 'Handbook',
+                'grants' => [],
+                'invites' => [[
+                    'id' => 'inv_orphan',
+                    'page_id' => 15,
+                    'email' => 'guest@example.test',
+                    'level' => 'view',
+                    'status' => 'accepted',
+                    'accepted_by' => 44,
+                    'accepted_at' => 100,
+                    'created_at' => 90,
+                ]],
+            ],
+        ], ['now' => 200, 'state' => 'all']);
+        echo json_encode($inventory, JSON_THROW_ON_ERROR);
+        `,
+        { guests: guestsPhp },
+    );
+    const entries = result.entries || result.items || result.guests || [];
+    const orphan = entries.find((entry) => entry.recordId === 'inv_orphan' || entry.guestEmail === 'guest@example.test');
+    assert.ok(orphan, JSON.stringify(result));
+    assert.notEqual(orphan.state, 'active');
 });

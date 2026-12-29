@@ -1769,6 +1769,25 @@ function wp_mem_transfer_md_match_task_line( string $line ): ?array {
 	return null;
 }
 
+function wp_mem_transfer_list_index_after_blank_lines( array $lines, int $index, int $root_indent, bool $ordered ): ?int {
+	$total = count( $lines );
+	$peek  = $index + 1;
+	while ( $peek < $total && '' === trim( (string) $lines[ $peek ] ) ) {
+		++$peek;
+	}
+	if ( $peek >= $total ) {
+		return null;
+	}
+	$next_item = wp_mem_transfer_md_match_list_line( (string) $lines[ $peek ] );
+	if (
+		null !== $next_item &&
+		( $next_item['indent'] > $root_indent || ( $next_item['indent'] === $root_indent && $next_item['ordered'] === $ordered ) )
+	) {
+		return $peek;
+	}
+	return null;
+}
+
 /**
  * Match a regular unordered or ordered Markdown list item (excluding task items).
  *
@@ -2359,24 +2378,13 @@ function wp_mem_transfer_markdown_to_blocks( string $markdown, ?callable $link_r
 			while ( $i < $total ) {
 				$cur_line = $lines[ $i ];
 
-				// Peek past blank lines only when the list continues at this or deeper indent.
 				if ( '' === trim( $cur_line ) ) {
-					$peek = $i + 1;
-					while ( $peek < $total && '' === trim( $lines[ $peek ] ) ) {
-						$peek++;
-					}
-					if ( $peek >= $total ) {
+					$continued = wp_mem_transfer_list_index_after_blank_lines( $lines, $i, $root_indent, (bool) $root_list['ordered'] );
+					if ( null === $continued ) {
 						break;
 					}
-					$next_item = wp_mem_transfer_md_match_list_line( $lines[ $peek ] );
-					if (
-						null !== $next_item &&
-						( $next_item['indent'] > $root_indent || ( $next_item['indent'] === $root_indent && $next_item['ordered'] === $root_list['ordered'] ) )
-					) {
-						$i = $peek;
-						continue;
-					}
-					break;
+					$i = $continued;
+					continue;
 				}
 
 				$matched_list = wp_mem_transfer_md_match_list_line( $cur_line );

@@ -4,8 +4,8 @@
  * Watches native `core/note` (`<mark class="wp-note" data-id="N">`) highlights in the
  * block editor. Persists a minimal quote + bounded surrounding context before core strips
  * the marker on resolve, and safely restores the native `<mark class="wp-note" data-id="N">`
- * highlight when a note is reopened ONLY if the quote uniquely resolves inside the owning
- * block. Never reattaches to unrelated or ambiguous words.
+ * highlight when a note is reopened if the quote uniquely resolves inside the owning
+ * block.
  */
 ( function ( wp ) {
 	'use strict';

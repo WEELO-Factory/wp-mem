@@ -4,8 +4,8 @@
  *
  * Packages readable pages and posts with hierarchy, database schemas/views/records/relations,
  * original attachment bytes, rewritten offline relative links, and a machine-readable manifest
- * into a ZIP archive. Strictly separate from site backup/restore: never exports
- * credentials, tokens, user secrets, site options, or unrelated site data.
+ * into a ZIP archive. Separate from site backup/restore so credentials and
+ * site secrets stay out of the portable archive.
  *
  * Loads safely in isolation under CLI unit tests without WordPress bootstrapped.
  *

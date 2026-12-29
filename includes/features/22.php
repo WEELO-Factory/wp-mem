@@ -3,10 +3,8 @@
  * Issue #22: Verify moving a page to a new parent.
  *
  * Records unambiguous previous hierarchical paths for moved pages and their
- * descendants, extends core canonical 404 redirects only when an old path maps
- * unambiguously to a single readable page (single-hop, no redirect chains),
- * and prevents WordPress from guessing unrelated same-slug targets or leaking
- * restricted slugs on denied targets.
+ * descendants, and extends core canonical 404 redirects when an old path maps
+ * unambiguously to a single readable page (single-hop, no redirect chains).
  *
  * Loads safely in isolation under CLI unit tests without WordPress bootstrapped.
  *
@@ -108,6 +106,14 @@ if ( ! function_exists( 'wp_mem_feature_22_is_record' ) ) {
 			return (int) get_post_meta( (int) $post_id, '_wp_mem_db', true ) > 0;
 		}
 		return false;
+	}
+}
+
+if ( ! function_exists( 'wp_mem_feature_22_forget_current_path' ) ) {
+	function wp_mem_feature_22_forget_current_path( int $node_id, string $new_path ): void {
+		if ( $node_id > 0 && '' !== $new_path ) {
+			delete_post_meta( $node_id, WP_MEM_OLD_PAGE_PATH_META, $new_path );
+		}
 	}
 }
 
@@ -313,11 +319,7 @@ if ( ! function_exists( 'wp_mem_feature_22_record_moved_paths' ) ) {
 			}
 
 			$new_path = wp_mem_feature_22_page_path( $current );
-
-			// Remove current path from own history so returning to a prior path never self-redirects.
-			if ( '' !== $new_path ) {
-				delete_post_meta( $node_id, WP_MEM_OLD_PAGE_PATH_META, $new_path );
-			}
+			wp_mem_feature_22_forget_current_path( $node_id, $new_path );
 
 			if ( '' !== $new_path && $old_path !== $new_path ) {
 				$existing = get_post_meta( $node_id, WP_MEM_OLD_PAGE_PATH_META, false );

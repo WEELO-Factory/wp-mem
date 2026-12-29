@@ -13,7 +13,7 @@
  *   per-object-authorized endpoint (`/?wp_mem_media=<id>`).
  * - WordPress.com uses standard uploads with a direct URL warning unless a
  *   private directory is explicitly configured. Required protection, including
- *   private backup restores, never falls back to public storage on failure.
+ *   private backup restores, fails closed rather than writing public files.
  *
  * Loads safely in isolation under CLI unit tests without WordPress bootstrapped.
  *
@@ -2019,10 +2019,6 @@ function wp_mem_media_handle_request( mixed $wp = null ): void {
 	exit;
 }
 
-/**
- * Guard direct WordPress attachment permalinks (`/?attachment_id=<id>`) for private-stored
- * or non-public workspace attachments so metadata/titles never leak.
- */
 function wp_mem_media_guard_attachment_template(): void {
 	if ( ! function_exists( 'is_attachment' ) || ! is_attachment() ) {
 		return;

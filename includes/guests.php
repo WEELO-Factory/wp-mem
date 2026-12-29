@@ -460,7 +460,6 @@ function wp_mem_guests_build_inventory( array $pages, array $options = array() )
 				$ended_at     = $revoked_at > 0 ? $revoked_at : $created_at;
 				$revocable    = false;
 			} elseif ( 'accepted' === $raw_status ) {
-				// Orphan accepted invite without a grant cannot confer active access.
 				$state        = 'ended';
 				$state_reason = 'revoked';
 				$ended_at     = $accepted_at > 0 ? $accepted_at : $created_at;

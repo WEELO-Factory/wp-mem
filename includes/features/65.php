@@ -5,9 +5,9 @@
  *
  * Prefers WordPress 7.2 core Notes (`comment_type = 'note'` and `<mark class="wp-note" data-id="N">`)
  * whenever a usable core anchor survives. Captures a minimal quote, bounded surrounding
- * context, and block reference before core strips the inline marker on resolve, restores
- * the inline highlight on reopen ONLY when the exact quoted passage uniquely resolves in
- * the owning block, and never reattaches to unrelated or ambiguous words.
+ * context, and block reference before core strips the inline marker on resolve, and restores
+ * the inline highlight on reopen when the exact quoted passage uniquely resolves in
+ * the owning block.
  *
  * Keeps public comment moderation and non-editor privacy boundaries strictly separate.
  *

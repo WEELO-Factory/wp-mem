@@ -4,9 +4,7 @@
  *
  * Self-only read/update for the signed-in user's display name, per-site opening
  * preference, and per-site workspace appearance preference, plus safe WordPress
- * Profile handoff links for email confirmation and password management. Never
- * exposes credentials, password hashes, reset links, confirmation tokens, or
- * other users' private fields.
+ * Profile handoff links for email confirmation and password management.
  *
  * @package wp-mem
  */

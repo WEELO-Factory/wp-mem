@@ -606,7 +606,6 @@
                 selection.addRange(range);
             }
         } catch (_err) {
-            // Leave browser default caret position if selection cannot be updated.
         }
     }
 

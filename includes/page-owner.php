@@ -7,8 +7,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
-/** Resolve only after checking page access. Never repair on read or infer ownership from a review. */
-function wp_mem_page_owner( WP_Post $post ): array {
+function wp_mem_page_owner_unchecked( WP_Post $post ): array {
 	$id   = (int) $post->post_author;
 	$user = $id > 0 ? get_userdata( $id ) : false;
 	// On multisite, a network super admin may own a page without a local role.
@@ -23,6 +22,19 @@ function wp_mem_page_owner( WP_Post $post ): array {
 		'ownerId'   => $id,
 		'ownerName' => '' !== $name ? $name : wp_strip_all_tags( (string) $user->user_login ),
 	);
+}
+
+function wp_mem_page_owner( WP_Post $post ): array {
+	$can_read = function_exists( 'wp_mem_document_can_read' )
+		? wp_mem_document_can_read( $post )
+		: ( function_exists( 'current_user_can' ) && current_user_can( 'read_post', $post->ID ) );
+	if ( ! $can_read ) {
+		return array(
+			'ownerId'   => 0,
+			'ownerName' => null,
+		);
+	}
+	return wp_mem_page_owner_unchecked( $post );
 }
 
 

@@ -73,7 +73,6 @@
 				selection.addRange(range);
 			}
 		} catch (_err) {
-			// Focus alone is sufficient if selection cannot be updated.
 		}
 	}
 

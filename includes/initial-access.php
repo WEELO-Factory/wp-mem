@@ -3,10 +3,7 @@
  * Predictable initial access policies for newly created child pages.
  *
  * Extends WordPress draft and private defaults with an explicit, per-parent
- * location policy. Policies apply only once at new-page creation time, never
- * publish publicly, never copy or reuse share links or invitation tokens,
- * never propagate transitively to grandchildren, and never modify existing
- * pages, siblings, moves, copies, or retries.
+ * location policy. Policies apply only once at new-page creation time.
  *
  * Loads safely in isolation under CLI unit tests without WordPress bootstrapped.
  *
@@ -782,12 +779,6 @@ function wp_mem_initial_access_can_create_pages( int $user_id ): bool {
 	return $type && ! empty( $type->cap->create_posts ) && user_can( $user_id, $type->cap->create_posts );
 }
 
-/**
- * Check whether a user can inspect a parent page's initial-access policy.
- *
- * Allowed only for users who can read the parent page AND can either manage
- * its policy or create child pages. Read-only viewers cannot inspect policies.
- */
 function wp_mem_initial_access_can_inspect( int $page_id, int $user_id = 0 ): bool {
 	$user_id = $user_id > 0 ? $user_id : ( function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0 );
 	if ( $user_id <= 0 ) {

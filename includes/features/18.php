@@ -2,8 +2,8 @@
 /**
  * Feature #18: Extend high-contrast support across workspace reading and embedded block editing.
  *
- * Scoped strictly to embedded workspace editing (?wp_mem_embed=1) and workspace reading views.
- * Appearance preferences are stored per-site per-user via user options and never modify saved content.
+ * Scoped to embedded workspace editing (?wp_mem_embed=1) and workspace reading views.
+ * Appearance preferences are stored per-site per-user via user options.
  * Admin chrome is handled separately by #84.
  *
  * @package wp-mem

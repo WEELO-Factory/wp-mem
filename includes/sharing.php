@@ -1316,7 +1316,6 @@ function wp_mem_sharing_can( int $page_id, string $level = 'read', int $user_id 
 		return true;
 	}
 
-	// Never bypass password protection for non-editors.
 	if ( 'wp_mem_db' === $post->post_type && ! empty( $post->post_password ) ) {
 		return false;
 	}

@@ -1771,12 +1771,6 @@ function wp_mem_roles_restore_blocked_role_sync( int $user_id ): void {
 	}
 }
 
-/**
- * REST handler: GET /wp-mem/v1/roles/me
- *
- * Returns the signed-in user's own effective role/capabilities and role capability definitions.
- * Never returns member directories, other users' data, or owner counts.
- */
 function wp_mem_roles_rest_me( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$user = wp_get_current_user();
 	if ( ! ( $user instanceof WP_User ) || ! $user->exists() ) {

@@ -3,9 +3,8 @@
  * WordPress.com MCP abilities for reliable workspace sign-in and account
  * recovery.
  *
- * Exposes only safe local sign-in and recovery destinations and core
- * WordPress password reset email dispatch. Never exposes passwords, reset
- * keys, or private invitation tokens in agent responses.
+ * Exposes safe local sign-in and recovery destinations and core
+ * WordPress password reset email dispatch.
  *
  * @package wp-mem
  */
