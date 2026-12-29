@@ -189,7 +189,6 @@ test('#360 backs up a populated workspace, simulates loss on the disposable inst
     const restoredBytes = await imgResponse.body();
     expect(Buffer.compare(restoredBytes, PNG_BYTES)).toBe(0);
 
-    // Verify restored database and record relation.
     await page.locator('#wm-sidebar button', { hasText: 'Recovery Tasks 360' }).first().click();
     await expect(page.locator('#wm-content')).toContainText('Check media checksums');
     await expect(page.locator('#wm-content')).toContainText('Core Restore Initiative');
@@ -601,7 +600,6 @@ test('#360 restores onto a second fresh site with remapped internal links, prese
         expect(remappedDbHref).not.toContain(server.url);
         expect(await extLink.getAttribute('href')).toBe(externalHref);
 
-        // Click the remapped page link and verify navigation on Site B.
         await runbookLink.click();
         await expect(pageB.locator('#wm-content > article > h1')).toHaveText('Linked Runbook 360');
         expect(pageB.url().startsWith(siteB.url)).toBe(true);

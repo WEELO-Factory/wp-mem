@@ -16,9 +16,6 @@ wp_set_current_user( 0 );
 mcp_denied( 'list-databases', array(), 401 );
 mcp_denied( 'create-database', array( 'title' => 'Anon DB' ), 401 );
 
-// -----------------------------------------------------------------------------
-// #42 — Open a database as its own page (list, create, get, update, delete)
-// -----------------------------------------------------------------------------
 wp_set_current_user( 1 );
 
 $created_projects = mcp_call(
@@ -46,7 +43,6 @@ $secret_db = mcp_call( 'create-database', array( 'title' => 'Executive Vault' ) 
 $secret_db_id = (int) $secret_db['id'];
 mcp_assert( 'private' === get_post_status( $secret_db_id ), 'Creation must persist private status by default.' );
 
-// Create, update, and delete a temporary database.
 $temp_db = mcp_call( 'create-database', array( 'title' => 'Scratchpad DB' ) )['database'];
 $temp_db_id = (int) $temp_db['id'];
 $updated_temp = mcp_call(
@@ -130,9 +126,6 @@ mcp_call( 'delete-view', array( 'databaseId' => $projects_id, 'viewId' => $priva
 mcp_denied( 'get-database', array( 'databaseId' => $projects_id, 'viewId' => $private_board_id ), 404 );
 mcp_feature( 42 );
 
-// -----------------------------------------------------------------------------
-// #4 — Create a page inside a collection
-// -----------------------------------------------------------------------------
 wp_set_current_user( 1 );
 $alpha_db = mcp_call( 'create-database', array( 'title' => 'Collection Alpha', 'visibility' => 'workspace' ) )['database'];
 $beta_db  = mcp_call( 'create-database', array( 'title' => 'Collection Beta' ) )['database'];
@@ -197,9 +190,6 @@ mcp_denied(
 );
 mcp_feature( 4 );
 
-// -----------------------------------------------------------------------------
-// #40 — Store records as pages in a database (body + fields sync, context, guest grant)
-// -----------------------------------------------------------------------------
 wp_set_current_user( 1 );
 $updated_alpha = mcp_call(
 	'update-record',
@@ -317,9 +307,6 @@ mcp_denied( 'get-record', array( 'databaseId' => $alpha_id, 'recordId' => $priva
 mcp_denied( 'get-record-context', array( 'recordId' => $private_rec_id ), 403 );
 mcp_feature( 40 );
 
-// -----------------------------------------------------------------------------
-// #41 — Typed fields, automatic metadata & stale-write protection
-// -----------------------------------------------------------------------------
 wp_set_current_user( 1 );
 $budget_db = mcp_call( 'create-database', array( 'title' => 'Budget Tracker' ) )['database'];
 $budget_id = (int) $budget_db['id'];
@@ -365,7 +352,6 @@ mcp_denied(
 $budget_after_stale = mcp_call( 'get-database', array( 'databaseId' => $budget_id ) )['database'];
 mcp_assert( in_array( 'approved', array_column( $budget_after_stale['fields'], 'id' ), true ), 'Stale schemaVersion is rejected with 409 without losing saved schema. Stale schema write clobbered approved field.');
 
-// Create record with every typed field populated.
 $spend_rec = mcp_call(
 	'create-record',
 	array(
@@ -564,9 +550,6 @@ mcp_denied(
 );
 mcp_feature( 41 );
 
-// -----------------------------------------------------------------------------
-// #54 — Link records across databases & exclude inaccessible targets
-// -----------------------------------------------------------------------------
 wp_set_current_user( 1 );
 $client_projects_id = (int) mcp_call( 'create-database', array( 'title' => 'Client Projects', 'visibility' => 'workspace' ) )['database']['id'];
 $pub_project_id     = (int) mcp_call( 'create-record', array( 'databaseId' => $client_projects_id, 'title' => 'Public Project', 'visibility' => 'workspace' ) )['record']['id'];
@@ -784,9 +767,6 @@ $unlinked = mcp_call(
 mcp_assert( array() === $unlinked['fields']['project'] && array() === $unlinked['resolvedRelations']['project'], 'Relation removal failed.' );
 mcp_feature( 54 );
 
-// -----------------------------------------------------------------------------
-// #55 — Show a relationship from both ends (reciprocal pairing, reassignment, two-sided auth)
-// -----------------------------------------------------------------------------
 wp_set_current_user( 1 );
 $programs_id = (int) mcp_call( 'create-database', array( 'title' => 'Programs', 'visibility' => 'workspace' ) )['database']['id'];
 $apollo_id   = (int) mcp_call( 'create-record', array( 'databaseId' => $programs_id, 'title' => 'Apollo', 'visibility' => 'workspace' ) )['record']['id'];
@@ -834,7 +814,6 @@ mcp_assert( is_array( $program_field ) && 'linked_items' === ( $program_field['r
 $programs_refreshed = mcp_call( 'get-database', array( 'databaseId' => $programs_id ) )['database'];
 mcp_assert( in_array( 'linked_items', array_column( $programs_refreshed['fields'], 'id' ), true ), 'Target database missing auto-created reciprocal field.' );
 
-// Create bidirectional link Draft Spec <-> Apollo.
 $spec_rec = mcp_call(
 	'create-record',
 	array(
@@ -1127,9 +1106,6 @@ wp_set_current_user( 1 );
 $admin_defaults = mcp_call( 'list-database-templates', $source );
 mcp_assert( array( $apollo_id ) === $admin_defaults['templates'][0]['fields']['prog'], 'Redaction must not rewrite the saved relation' );
 
-// -----------------------------------------------------------------------------
-// #56 — Templates for recurring database entries (list, create, delete)
-// -----------------------------------------------------------------------------
 wp_set_current_user( 1 );
 $bugs_id = (int) mcp_call( 'create-database', array( 'title' => 'Bug Tracker', 'visibility' => 'workspace' ) )['database']['id'];
 
@@ -1403,9 +1379,6 @@ mcp_assert( 'Review' === $bug_two_check['fields']['status'] && str_contains( (st
 mcp_assert( 'Review' === $tpl_check['fields']['status'] && $triage_body === $tpl_check['content'], 'Editing first templated record affected saved template.' );
 mcp_feature( 56 );
 
-// -----------------------------------------------------------------------------
-// #57 — Use a template for a new record's page (blank vs templated, overrides, cross-DB denial)
-// -----------------------------------------------------------------------------
 wp_set_current_user( 1 );
 $incidents_id = (int) mcp_call( 'create-database', array( 'title' => 'Incidents' ) )['database']['id'];
 $incident_tpl = mcp_call(
@@ -1423,7 +1396,6 @@ $incident_tpl = mcp_call(
 )['template'];
 $incident_tpl_id = (string) $incident_tpl['id'];
 
-// Create another database with its own template to test cross-DB rejection.
 $other_db_id  = (int) mcp_call( 'create-database', array( 'title' => 'Other Collection' ) )['database']['id'];
 $other_tpl_id = (string) mcp_call(
 	'create-database-template',
@@ -1566,9 +1538,7 @@ mcp_assert(
 
 mcp_feature( 57 );
 
-// -----------------------------------------------------------------------------
 // #573, #574, #575 — Atomic reciprocal record writes and CAS revision concurrency
-// -----------------------------------------------------------------------------
 wp_set_current_user( 1 );
 $atomic_target_db = mcp_call( 'create-database', array( 'title' => 'Atomic Targets', 'visibility' => 'workspace' ) )['database'];
 $atomic_target_id = (int) $atomic_target_db['id'];

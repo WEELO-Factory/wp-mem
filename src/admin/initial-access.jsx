@@ -211,9 +211,6 @@ export function ParentInitialAccessPanel({ pageId }) {
     );
 }
 
-/**
- * Effective initial-access preview banner shown before creating a new page.
- */
 export function NewPageAudienceBar({ preview, keepPrivate, onTogglePrivate }) {
     const effective = effectiveCreationPreview(preview, keepPrivate);
     return (

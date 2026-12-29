@@ -125,7 +125,6 @@ async function chooseDarkWithKeyboard(page, scope = page) {
     await expect(page.locator('html')).toHaveAttribute('data-wp-mem-appearance', 'dark');
 }
 
-// #29 — A sidebar for browsing pages
 
 test('#29 orders workspace navigation and keeps a single permission-aware account menu', async ({ page, site }) => {
     const id = await site.createPage('Shared handbook');
@@ -459,7 +458,6 @@ test('#29 handles keyboard disclosure, collapsing an active ancestor without rev
     });
 });
 
-// #30 — Separate personal and shared areas in the sidebar
 
 const personalNote = 'Unshared drafts and private items. Site Administrators and Editors can still access them through their WordPress role.';
 
@@ -754,7 +752,6 @@ test('#30 moves Personal pages to Shared on live share links, honors independent
     });
 });
 
-// #31 — Pin frequently used pages
 
 test('#31 pinned pages and posts keep their wp-admin icons in every sidebar list and on Home', async ({ page, site }) => {
     const pageId = await site.createPage('Planning guide');
@@ -947,7 +944,6 @@ test('#31 shows active state in Favorites and unpins from header and Favorites r
     await page.getByRole('button', { name: 'Collapse Handbook Index' }).click();
     await expect(treeRow(page, 'Nested SOP')).toHaveCount(0);
 
-    // Open from Favorites and verify active state is highlighted.
     const favPanel = sidebarPanel(page, 'Favorites');
     const favRowBtn = favPanel.getByRole('button', { name: 'Nested SOP', exact: true });
     await favRowBtn.click();
@@ -1222,7 +1218,6 @@ test('#31 pins database records in Favorites across reloads, unpins by keyboard,
     });
 });
 
-// #32 — Reopen recently visited pages
 
 async function expandRecent(page) {
     const toggle = sidebarPanel(page, 'Recent').getByRole('button', { name: 'Recent', exact: true });
@@ -1565,7 +1560,6 @@ test('#32 keeps latest visit first across sidebar and Home when A, B, A occur wi
     await expect(homeRecentCard.locator('.components-menu-item__button')).toHaveText(['Page Alpha', 'Page Beta']);
 });
 
-// #33 — Capture a note or task immediately
 
 test('#33 captures a quick note without leaving the current page and saves it as a personal draft', async ({
     page,
@@ -1906,7 +1900,6 @@ test('#33 switching to Task by keyboard explains missing databases, sets up a ta
         await expect(writerPage).toHaveURL(new RegExp(`#/read/${planId}$`));
         await expect(writerPage.locator('.wm-notifications')).toContainText('Saved “Verify projector adapters”.');
 
-        // Verify all four fields and single saved task in the database.
         const prepRecords = await site.api('GET', `/wp-mem/v1/databases/${prepDbId}`);
         const savedTasks = (prepRecords.records || []).filter((r) => r.title === 'Verify projector adapters');
         expect(savedTasks).toHaveLength(1);
@@ -2108,7 +2101,6 @@ test('#33 hides Quick capture from read-only users and ignores its keyboard shor
     await expect(readerPage.getByRole('dialog', { name: 'Quick capture' })).toHaveCount(0);
 });
 
-// #34 — Find text in the current document
 
 test('#34 highlights matches across blocks and steps forward and backward with wraparound', async ({ page, site }) => {
     const id = await site.createPage(
@@ -2305,7 +2297,6 @@ test('#34 restores long-document scroll position and focus on close without carr
         '<!-- wp:paragraph --><p>Fresh destination content.</p><!-- /wp:paragraph -->'
     );
 
-    // Verify with read-only reader permissions as well as long-document navigation.
     const readerPage = await site.login('reader');
     await site.open(readerPage, `read/${longId}`);
     const link = readerPage.locator('.wm-doc-body a', { hasText: 'Midpoint link' });
@@ -2422,7 +2413,6 @@ test('#34 restores toolbar trigger focus, steps cleanly via button keyboard acti
     });
 });
 
-// #35 — Search across the workspace
 
 test('#35 searches across pages, drafts, comments, and database records and opens a matching item (#446, #454)', async ({ page, site }) => {
     const emptyDraftId = await site.createPage('Migration proposal A', '', { status: 'draft' });
@@ -3403,7 +3393,6 @@ test('#35 rechecks access and safely handles read-only viewers, revoked access, 
     });
 });
 
-// #36 — Narrow search by person, date or content type
 
 test('#36 narrows workspace search by content type and author and restores all matches on Clear filters', async ({
     page,
@@ -3645,7 +3634,6 @@ test('#36 shows search totals and loads further pages to reach the 28th match', 
         await expect(results.getByRole('menuitem', { name: /Paginated Match/ })).toHaveCount(28);
         await page.unroute(isPage2);
 
-        // Open the 28th (oldest) result directly from the second page.
         await results.getByRole('menuitem', { name: /Paginated Match 01/ }).click();
         await expect(page.locator('#wm-content h1')).toHaveText('Paginated Match 01');
     });
@@ -3775,7 +3763,6 @@ test('#36 keeps subscriber search, tree, wiki, inbox, and capture matches permis
     expect(badDateResp.status()).toBe(400);
 });
 
-// #37 — Jump to a page from the keyboard
 
 test('#37 opens the command palette from the keyboard, jumps to a page by title, and closes the palette', async ({
     page,
@@ -3850,7 +3837,6 @@ test('#37 steps through matching pages with ArrowDown and cancels with Escape le
     await expect(readerPage.locator('#wm-content h1')).toHaveText('Q2 Launch Plan');
 });
 
-// #38 — A shared wiki for team knowledge
 
 test('#493 root picker marks only empty page drafts and keeps them selectable (#38)', async ({ page, site }) => {
     const empty = await site.createPage('Outline', '<p> </p>', { status: 'draft' });
@@ -4075,7 +4061,6 @@ test('#38 configures a wiki root and displays categorized pages by section with 
             root_page_id: supportHomeId,
         });
 
-        // Open workspace Team Wiki and switch to Support Handbook.
         await site.open(page, 'wiki');
         wsWiki = page.locator('[data-wp-mem-wiki-index]');
         homeSelect = wsWiki.locator('[data-wp-mem-wiki-home-select]');
@@ -4314,7 +4299,6 @@ test('#38 surfaces Team Wiki and document review badges in the workspace with la
     });
     await site.post('/wp-mem/v1/wiki/root', { root_page_id: rootId });
 
-    // Open Team Wiki directly from workspace navigation.
     await site.open(page, 'home');
     const wikiShortcut = page.locator('#wm-sidebar [data-wm-action="wiki"]');
     await wikiShortcut.focus();
@@ -4747,7 +4731,6 @@ test('#38 aligns wiki visibility and offers search without changing an inaccessi
     });
 });
 
-// #39 — In-product help and documentation
 
 test('#39 opens Workspace help from sidebar and keyboard, filters topics, and matches real controls', async ({
     page,

@@ -1424,7 +1424,6 @@ test('#36 searchDateRangeError, activeSearchFilters, and PHP inclusive date boun
     );
     assert.deepEqual(activeSearchFilters(normalizeSearchFilters({ q: 'release' }), []), []);
 
-    // Verify real PHP validation and inclusive date boundary checks.
     const file = fileURLToPath(new URL('../includes/commands.php', import.meta.url));
     const phpDates = JSON.parse(
         execFileSync(
@@ -1519,7 +1518,6 @@ test('#35 empty-search recovery offers broadening, accessible browsing, and perm
     assert.equal(firstGrant.reason, 'query_no_match');
     assert.deepEqual(firstGrant.suggestedPages, fresh);
 
-    // Verify PHP recovery helper matches permission boundaries.
     const file = fileURLToPath(new URL('../includes/commands.php', import.meta.url));
     const phpRecovery = JSON.parse(
         execFileSync(
@@ -1801,7 +1799,6 @@ test('#35 empty-search recovery avoids duplicate actions and falls back when una
         'Unavailable response (missing/malformed server recovery) preserves permission-checked local recovery.'
     );
 
-    // Verify PHP recovery helper gates browse-wiki when wiki browsing is unavailable.
     const file = fileURLToPath(new URL('../includes/commands.php', import.meta.url));
     const phpWikiRecovery = JSON.parse(
         execFileSync(
@@ -1906,7 +1903,6 @@ test('#35 omits Team Wiki browsing from empty search when no wiki pages are acce
     assert.match(noAccessibleWiki.message, /Team Wiki is unavailable/);
     assert.match(noAccessibleWiki.message, /browse accessible pages/);
 
-    // Verify PHP availability helper and recovery builder enforce accessible docs and wiki totalPages.
     const file = fileURLToPath(new URL('../includes/commands.php', import.meta.url));
     const phpResult = JSON.parse(
         execFileSync(
@@ -2057,7 +2053,6 @@ test('#38 empty-search recovery surfaces explicit readable handbook homes withou
     );
     assert.match(staleDenied.message, /Team Wiki is unavailable/i);
 
-    // Verify PHP recovery builder emits explicit home suggestions and omits wiki suggestions when wikiHomes is empty.
     const phpHomesRecovery = JSON.parse(
         execFileSync(
             'php',

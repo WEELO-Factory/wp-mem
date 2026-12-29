@@ -469,7 +469,6 @@ function isPointAfter(a, b, doc) {
 				return probe.comparePoint(b.node, b.offset) < 0;
 			}
 		} catch {
-			// Fall back to document position flags.
 		}
 	}
 	if (typeof a.node.compareDocumentPosition === 'function') {
@@ -722,7 +721,6 @@ export function findAnchorTarget(container, anchor) {
 		try {
 			return container.querySelector('#' + CSS.escape(id));
 		} catch {
-			// Fall back to direct attribute matching below.
 		}
 	}
 	for (const element of container.querySelectorAll('[id]')) {
@@ -1174,7 +1172,6 @@ export async function copyCodeText({ text, codeElement = null, nav = null, doc =
 				return { ok: true, method: 'execCommand', fallbackSelected: true, reason: null };
 			}
 		} catch {
-			// Fall through to manual copy fallback.
 		}
 	}
 

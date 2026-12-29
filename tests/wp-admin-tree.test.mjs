@@ -448,7 +448,6 @@ test('#30 effective sharing counts active links, drops expired/revoked links and
         'Independent direct grant keeps page Shared even after link revocation/expiry.'
     );
 
-    // Verify the exact same transitions in the real PHP wp_mem_sharing_has_active_distribution() helper.
     const phpCases = runPhp(
         '../includes/sharing.php',
         `

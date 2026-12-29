@@ -79,7 +79,6 @@ mcp_call( 'set-note-status', $thread + array( 'status' => 'resolved' ) );
 $content = sprintf( '<!-- wp:paragraph --><p>Meet at Orchard on Monday. <mark data-id="%d">Unrelated</mark></p><!-- /wp:paragraph -->', $open );
 wp_update_post( array( 'ID' => $shared_id, 'post_content' => wp_slash( $content . sprintf( str_replace( 'Orchard', 'Garden', $marked ), $open ) ) ) );
 
-// Create two databases with a cross-database relation and linked records.
 $projects_db = mcp_call( 'create-database', array( 'title' => 'Initiatives 360', 'visibility' => 'workspace' ) );
 $proj_db_id  = (int) $projects_db['database']['id'];
 $tasks_db    = mcp_call(
@@ -452,7 +451,6 @@ mcp_assert( str_contains( $restored_parent_content, home_url( '/' ) . '#/read/' 
 mcp_assert( str_contains( $restored_parent_content, home_url( '/' ) . '#/database/' . $new_task_db_id ), 'Internal workspace database link must remap to target origin and ID.' );
 mcp_assert( str_contains( $restored_parent_content, 'https://external.example.org/#/read/' . $shared_id ), 'External link must stay completely untouched on restore.' );
 
-// Verify restored database records and remapped relations are queryable through query-view.
 $view_res = mcp_call( 'query-view', array( 'databaseId' => $new_task_db_id ) );
 mcp_assert( 1 === count( $view_res['records'] ), 'Restored task database must return its record.' );
 mcp_assert( array( $new_proj_rec ) === $view_res['records'][0]['fields']['initiative'], 'Record relation must point to remapped project record.' );

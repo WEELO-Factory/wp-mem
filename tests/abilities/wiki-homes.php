@@ -60,9 +60,7 @@ $wh_revoke = static function ( int $page_id, string $grant_id ): void {
 	mcp_assert( ! is_wp_error( $res ), '#38 (#492) sharing grant revoked' );
 };
 
-// ---------------------------------------------------------------------------
 // 1. Discovery & Workspace Help alignment
-// ---------------------------------------------------------------------------
 wp_set_current_user( 1 );
 mcp_assert( wp_has_ability( 'wp-mem/list-wiki-homes' ), '#38 (#492) list-wiki-homes registered' );
 mcp_assert( wp_has_ability( 'wp-mem/set-wiki-home' ), '#38 (#492) set-wiki-home registered' );
@@ -87,9 +85,7 @@ mcp_assert(
 	'#38 (#492) reader workspace help includes list-wiki-homes and excludes set-wiki-home'
 );
 
-// ---------------------------------------------------------------------------
 // 2. Preserve legacy curated root until explicitly opted in
-// ---------------------------------------------------------------------------
 wp_set_current_user( 1 );
 $legacy_root_id   = $wh_page( 'Legacy Engineering Wiki', '<p>Legacy root intro.</p>' );
 $legacy_guide_id  = $wh_page( 'Legacy Deploy Guide', '<p>Steps.</p>', array( 'post_parent' => $legacy_root_id ) );
@@ -123,9 +119,7 @@ $revoked_home = mcp_call( 'get-wiki-index', array( 'rootPageId' => $legacy_root_
 mcp_assert( 1 === $revoked_home['totalPages'] && empty( $revoked_home['sections']['uncategorized'] ), '#38 (#497) revocation removes the curated link' );
 wp_set_current_user( 1 );
 
-// ---------------------------------------------------------------------------
 // 3. Turn an ordinary page into a wiki home (preserve ID, URL, blocks, hierarchy, revisions, ownership, permissions)
-// ---------------------------------------------------------------------------
 $alpha_blocks = "<!-- wp:paragraph --><p>Welcome to the Alpha Handbook.</p><!-- /wp:paragraph -->\n<!-- wp:paragraph --><p><a href=\"https://example.test/links\">Team links</a></p><!-- /wp:paragraph -->";
 $alpha_id     = $wh_page( 'Alpha Handbook', $alpha_blocks, array( 'post_author' => 2 ) );
 wp_update_post(
@@ -186,9 +180,7 @@ mcp_assert( in_array( $alpha_uncat_id, $alpha_uncat_ids, true ) && in_array( $al
 $alpha_uncat_only = mcp_call( 'get-wiki-index', array( 'rootPageId' => $alpha_id, 'category' => 'uncategorized' ) );
 mcp_assert( 2 === $alpha_uncat_only['totalPages'] && empty( $alpha_uncat_only['sections']['guides'] ), '#38 (#492) category=uncategorized filters to uncategorized entries' );
 
-// ---------------------------------------------------------------------------
 // 4. Two independent wiki homes, nested wiki home, moves, trash & restoration
-// ---------------------------------------------------------------------------
 $beta_id       = $wh_page( 'Beta Playbook', '<p>Team Beta home.</p>' );
 $beta_child_id = $wh_page( 'Beta Release Checklist', '<p>Checklist.</p>', array( 'post_parent' => $beta_id ) );
 mcp_call( 'set-wiki-home', array( 'pageId' => $beta_id, 'enabled' => true ) );
@@ -225,7 +217,6 @@ mcp_call( 'manage-wiki-sections', array( 'rootPageId' => $alpha_id, 'action' => 
 mcp_assert( '' === get_post_meta( $sub_wiki_id, '_wp_mem_wiki_category', true ), '#38 (#498) removing the parent section clears the nested entry' );
 mcp_assert( 'teams' === get_post_meta( $sub_child_id, '_wp_mem_wiki_category', true ), '#38 (#498) descendants inside the nested wiki keep their own section' );
 
-// Move Beta Release Checklist from Beta Playbook into Alpha Handbook.
 mcp_call( 'move-page', array( 'pageId' => $beta_child_id, 'parentId' => $alpha_id ) );
 $beta_after_move  = mcp_call( 'get-wiki-index', array( 'rootPageId' => $beta_id ) );
 $alpha_after_move = mcp_call( 'get-wiki-index', array( 'rootPageId' => $alpha_id ) );
@@ -241,9 +232,7 @@ wp_update_post( array( 'ID' => $beta_child_id, 'post_status' => 'publish' ) );
 $alpha_after_restore = mcp_call( 'get-wiki-index', array( 'rootPageId' => $alpha_id ) );
 mcp_assert( in_array( $beta_child_id, array_column( $alpha_after_restore['sections']['uncategorized'], 'id' ), true ), '#38 (#492) restored page returns to wiki index' );
 
-// ---------------------------------------------------------------------------
 // 5. Restricted homes, restricted ancestors, direct child grants, and grant revocation
-// ---------------------------------------------------------------------------
 $locked_home_id  = $wh_page( 'Locked Strategy Wiki', '<p>Secret strategy.</p>', array( 'post_password' => 'topsecret' ) );
 $locked_child_id = $wh_page( 'Granted Strategy Brief', '<p>Shared brief.</p>', array( 'post_parent' => $locked_home_id, 'post_status' => 'private' ) );
 mcp_call( 'set-wiki-home', array( 'pageId' => $locked_home_id, 'enabled' => true ) );
@@ -287,9 +276,7 @@ $alpha_reader_revoked = mcp_call( 'get-wiki-index', array( 'rootPageId' => $alph
 mcp_assert( $alpha_reader_revoked['totalPages'] === $alpha_reader_granted['totalPages'] - 1, 'Revoke private descendant grant -> immediately disappears from reader index and counts. #38 (#492) revoking grant decrements reader wiki index count');
 mcp_assert( ! str_contains( wp_json_encode( $alpha_reader_revoked ), 'Alpha Private Incident' ), '#38 (#492) revoked descendant disappears from reader index' );
 
-// ---------------------------------------------------------------------------
 // 6. Undo wiki preserves page, children, links, review metadata, and other homes
-// ---------------------------------------------------------------------------
 wp_set_current_user( 1 );
 $undo_alpha = mcp_call( 'set-wiki-home', array( 'pageId' => $alpha_id, 'enabled' => false ) );
 mcp_assert( true === $undo_alpha['ok'] && false === $undo_alpha['isHome'] && true === $undo_alpha['changed'], '#38 (#492) undo wiki disables explicit home mode' );
@@ -303,9 +290,7 @@ mcp_assert( 'verified' === get_post_meta( $alpha_guide_id, '_wp_mem_wiki_review_
 mcp_assert( 'guide' === get_post_meta( $alpha_guide_id, '_wp_mem_wiki_category', true ), '#38 (#492) undo preserves child category' );
 mcp_assert( $alpha_id === (int) get_post( $alpha_guide_id )->post_parent, '#38 (#492) undo preserves child hierarchy' );
 
-// ---------------------------------------------------------------------------
 // 7. Embedded [wp_mem_wiki_index] shortcode renders once (no double rendering)
-// ---------------------------------------------------------------------------
 $embedded_home_id = $wh_page( 'Shortcode Wiki Home', "<p>Lead copy.</p>\n[wp_mem_wiki_index]" );
 $embedded_child   = $wh_page( 'Shortcode Child Doc', '<p>Body.</p>', array( 'post_parent' => $embedded_home_id ) );
 mcp_call( 'set-wiki-home', array( 'pageId' => $embedded_home_id, 'enabled' => true ) );
@@ -331,9 +316,7 @@ $synced_doc  = mcp_call( 'get-document', array( 'pageId' => $embedded_home_id ) 
 mcp_assert( str_contains( $synced_doc['html'], 'wp-mem-wiki-embedded-index' ) && $synced_doc['wiki']['hasEmbeddedIndex'], '#38 (#492) a shortcode rendered in a synced pattern is detected for this reader' );
 mcp_assert( $synced_undo['wiki']['hasEmbeddedIndex'] && $synced_home['wiki'] === $synced_doc['wiki'], '#38 (#492) undo and enable both report the synced index and the updated wiki context matches get-document' );
 
-// ---------------------------------------------------------------------------
 // 8. Denied writes & permission boundaries (configuration rights + page edit access)
-// ---------------------------------------------------------------------------
 // Reader denied even with a page-scoped edit grant (lacks edit_pages config rights).
 $reader_edit_grant = $wh_grant( $beta_id, 3, 'edit' );
 wp_set_current_user( 3 );
@@ -386,9 +369,7 @@ mcp_denied( 'set-wiki-home', array( 'pageId' => (int) $rec_res['record']['id'], 
 mcp_denied( 'set-wiki-home', array( 'pageId' => $trashed_id, 'enabled' => true ), 403 );
 mcp_denied( 'set-wiki-home', array( 'pageId' => 999999, 'enabled' => true ), 403 );
 
-// ---------------------------------------------------------------------------
 // 9. Backup snapshot & restore preserves both explicit wiki homes and legacy root
-// ---------------------------------------------------------------------------
 wp_set_current_user( 1 );
 $snap_created = mcp_call(
 	'create-workspace-backup',

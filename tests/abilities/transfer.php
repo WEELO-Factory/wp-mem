@@ -909,7 +909,6 @@ mcp_assert( str_contains( $mcp_source, '<s>legacy</s>' ), 'Persisted blocks pres
 mcp_assert( str_contains( $mcp_source, 'Pipe a | b' ), 'Persisted table unescapes escaped pipe cleanly.' );
 mcp_assert( str_contains( $mcp_source, '&lt;div class=&quot;raw-note&quot;&gt;' ), 'Unsupported raw HTML is escaped literally.' );
 
-// Verify invalid file and denied request leave page count unchanged.
 $page_count_before_reject = count( get_posts( array( 'post_type' => 'page', 'post_status' => 'any', 'numberposts' => -1 ) ) );
 mcp_denied( 'import-content', array( 'filename' => 'bad.pdf', 'content' => '%PDF-1.4' ), 400 );
 wp_set_current_user( 3 );
@@ -1431,7 +1430,6 @@ $db_create_res = rest_do_request( $db_create_req );
 mcp_assert( 200 === $db_create_res->get_status() || 201 === $db_create_res->get_status(), 'Created test database for export.' );
 $triage_db_id = (int) $db_create_res->get_data()['database']['id'];
 
-// Create shared view with visible columns [status, severity] sorted by severity desc.
 $shared_view_req = new WP_REST_Request( 'POST', '/wp-mem/v1/databases/' . $triage_db_id . '/views' );
 $shared_view_req->set_header( 'Content-Type', 'application/json' );
 $shared_view_req->set_body(
@@ -1597,7 +1595,6 @@ $rich_db = mcp_call(
 );
 $rich_db_id = (int) $rich_db['database']['id'];
 
-// Create record via MCP with multiline text, person, mixed accessible + restricted relations, tags.
 $mcp_rich_rec = mcp_call(
 	'create-record',
 	array(
@@ -1814,7 +1811,6 @@ wp_update_post(
 	)
 );
 
-// Create a second page with its own revision to test cross-page mismatch rejection.
 $other_page_id = wp_insert_post(
 	array(
 		'post_type'    => 'page',

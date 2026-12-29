@@ -139,7 +139,6 @@ async function grantPageAccess(site, pageId, userId, level = 'view') {
     return match.id;
 }
 
-// #20 — Create, organize and manage pages
 
 test('#20 creates a page from workspace, publishes it, and shows it in sidebar and frontend', async ({ page, site }) => {
     await site.open(page, 'home');
@@ -268,7 +267,6 @@ test('#20 searches pages, publishes a draft via Quick Edit, and trashes and rest
     await expect(draftRow).toContainText('Launch Draft');
     await expect(draftRow.locator('.post-state', { hasText: 'Draft' })).toHaveCount(0);
 
-    // Move Launch Draft to trash from the wp-mem workspace.
     await site.open(page, `read/${draftId}`);
     await expect(page.locator('#wm-content h1')).toHaveText('Launch Draft');
     await page.getByRole('button', { name: 'Export and history' }).click();
@@ -280,7 +278,6 @@ test('#20 searches pages, publishes a draft via Quick Edit, and trashes and rest
 
     await expect(page.locator('#wm-tree [data-wm-action="tree-open"]', { hasText: 'Launch Draft' })).toHaveCount(0);
 
-    // Open Trash modal and restore Launch Draft.
     await page.locator('[data-wm-action="trash"]').click();
     const trashModal = page.getByRole('dialog', { name: 'Trash' });
     await expect(trashModal).toContainText('Launch Draft');
@@ -415,7 +412,6 @@ test('#20 hides draft, private, and trashed pages from readers in workspace and 
     });
 });
 
-// #21 — Nest pages under one another
 
 test('#21 nests pages three levels deep via Gutenberg and navigates through subpages and tree', async ({ page, site }) => {
     const rootId = await site.createPage('Atlas Project', paragraphBlock('Top-level project hub.'));
@@ -564,7 +560,6 @@ test('#21 displays more than 50 readable subpages and more than 30 readable sibl
     await expect(adminSubpages.nth(52)).toHaveText('Item 51');
 });
 
-// #22 — Move a page to a new parent
 
 test('#22 moves a page and its child subtree to a new parent via Quick Edit', async ({ page, site }) => {
     const productId = await site.createPage('Product', paragraphBlock('Product area.'));
@@ -620,7 +615,6 @@ test('#22 promotes a nested page to top level in Gutenberg and prevents circular
         await setGutenbergParent(page, null);
         await saveEditor(page);
 
-        // Verify API Spec is now top-level (no ancestor buttons) and Product has no subpages.
         await site.open(page, `read/${apiSpecId}`);
         await expect(page.locator('#wm-breadcrumbs button')).toHaveCount(0);
         await expect(page.locator('#wm-breadcrumbs span')).toHaveText('API Spec');
@@ -659,7 +653,6 @@ test('#22 redirects moved child and descendant URLs under post-name permalinks w
     expect(new URL(oldOverviewUrl).pathname).toMatch(/\/product\/overview\/$/);
     expect(new URL(oldMetricsUrl).pathname).toMatch(/\/product\/overview\/metrics\/$/);
 
-    // Move Product/Overview -> Engineering/Overview, then promote to root (successive moves).
     await site.post(`/wp/v2/pages/${prodOverviewId}`, { parent: engineeringId });
     await site.post(`/wp/v2/pages/${prodOverviewId}`, { parent: 0 });
 
@@ -734,7 +727,6 @@ test('#22 redirects moved child and descendant URLs under post-name permalinks w
     });
 });
 
-// #23 — Make a copy of a page
 
 test('#23 duplicates a nested page from Pages list preserving blocks, parent, excerpt, and regenerating block IDs', async ({ page, site }) => {
     const parentId = await site.createPage('Projects', paragraphBlock('All projects.'));
@@ -915,7 +907,6 @@ test('#23 duplicates a shared page inside the workspace editor without native ch
         await expect(editorFrame.locator('#wpadminbar')).toBeHidden();
         await expect(editorFrame.locator('#adminmenumain')).toBeHidden();
 
-        // Check Options -> Panels menu exposes Duplicate page.
         await editorFrame.getByRole('button', { name: 'Options', exact: true }).click();
         const panelsItem = editorFrame.getByRole('menuitem', { name: 'Panels' });
         await expect(panelsItem).toBeVisible();
@@ -1002,7 +993,6 @@ test('#23 duplicates a shared page inside the workspace editor without native ch
     });
 });
 
-// #24 — Links between pages
 
 test('#24 searches pages in Gutenberg link picker, excludes trashed pages, and inserts a working internal link', async ({ page, site }) => {
     await site.createPage('Release Checklist', paragraphBlock('Verify changelog before deploy.'));
@@ -1018,7 +1008,6 @@ test('#24 searches pages in Gutenberg link picker, excludes trashed pages, and i
     const para = canvas.locator('p', { hasText: 'Read the release guide before shipping.' });
     await expect(para).toBeVisible();
 
-    // Select the exact phrase "release guide" inside the paragraph.
     await para.click();
     await para.evaluate((el) => {
         const textNode = el.firstChild;
@@ -1655,14 +1644,12 @@ test('#24 private links protect generated labels and retained markup without los
     await expect(body.getByRole('link')).toHaveCount(0);
 });
 
-// #25 — Standalone page references in a document
 
 test('#25 inserts a standalone linked Button block in Gutenberg and activates it by keyboard on frontend', async ({ page, site }) => {
     await site.createPage('Rollout Plan', paragraphBlock('Phase 1 launches in May.'));
     const indexId = await site.createPage('Atlas Index', headingBlock('Atlas Index', 2));
 
     const canvas = await site.editor(page, indexId);
-    // Insert a Buttons block using the block inserter.
     await page.getByRole('button', { name: 'Block Inserter' }).click();
     const inserterSearch = page.locator('.block-editor-inserter__search input');
     await inserterSearch.fill('Buttons');
@@ -1875,7 +1862,6 @@ test('#25 navigates related planning pages via contextual links in the reader wi
     await expect(related.getByRole('menuitem', { name: /Team Handoff/ })).toBeVisible();
     await expect(related.getByRole('menuitem', { name: /Working Draft/ })).toBeVisible();
 
-    // Move directly across connected planning pages via contextual links without returning to Home.
     await related.getByRole('menuitem', { name: /Team Handoff/ }).click();
     await expect(page).toHaveURL(new RegExp(`#/read/${teamHandoffId}$`));
     await expect(page.locator('#wm-content h1')).toHaveText('Team Handoff');
@@ -1902,7 +1888,6 @@ test('#25 navigates related planning pages via contextual links in the reader wi
     expect(relTitles).not.toContain('Private Budget Notes');
 });
 
-// #26 — Backlinks to pages that cite the current page
 
 test('#26 shows deduplicated backlinks in Gutenberg panel and Page Backlinks block while excluding self-links', async ({ page, site }) => {
     const targetId = await site.createPage(
@@ -2164,7 +2149,6 @@ test('#26 hides private and draft citing pages from readers without disclosing t
     expect(revokedRes.body.backlinks.map((b) => b.title)).toEqual(['Checkout Brief']);
 });
 
-// #27 — Copy a link to a specific block
 
 test('#27 copies a stable block deep link from Gutenberg and lands on that block on frontend', async ({ page, site }) => {
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -2422,7 +2406,6 @@ test('#27 scrolls a separate reader to copied block and manual anchors before an
     });
 });
 
-// #28 — Show the path to parent pages
 
 test('#28 displays clickable parent breadcrumbs in workspace and updates them when a page moves', async ({ page, site }) => {
     const wsId = await site.createPage('Workspace', paragraphBlock('Root workspace.'));
@@ -2434,12 +2417,10 @@ test('#28 displays clickable parent breadcrumbs in workspace and updates them wh
     const prodId = await site.createPage('Product', paragraphBlock('Product docs.'), { parent: wsId });
     const specsId = await site.createPage('Specs', paragraphBlock('Product specs.'), { parent: prodId });
 
-    // Open deeply nested page and verify 4-step trail.
     await site.open(page, `read/${cacheId}`);
     await expect(page.locator('#wm-breadcrumbs button')).toHaveText(['Workspace', 'Engineering', 'RFCs']);
     await expect(page.locator('#wm-breadcrumbs span')).toHaveText('Cache Design');
 
-    // Click ancestor Engineering to navigate up.
     await page.locator('#wm-breadcrumbs button', { hasText: 'Engineering' }).click();
     await expect(page.locator('#wm-content h1')).toHaveText('Engineering');
     await expect(page.locator('#wm-breadcrumbs button')).toHaveText(['Workspace']);
@@ -2451,7 +2432,6 @@ test('#28 displays clickable parent breadcrumbs in workspace and updates them wh
         await expect(page.locator('#wm-breadcrumbs button')).toHaveCount(0);
         await expect(page.locator('#wm-breadcrumbs span')).toHaveText('Workspace');
 
-        // Move Cache Design under Specs via Quick Edit and verify breadcrumbs update.
         await page.goto('/wp-admin/edit.php?post_type=page');
         const inlineRow = await openQuickEdit(page, cacheId);
         await inlineRow.locator('select[name="post_parent"]').selectOption(String(specsId));

@@ -48,9 +48,7 @@ $guest_b = wp_insert_user(
 );
 mcp_assert( is_int( $guest_b ) && $guest_b > 0, 'Created second guest user for #552/#578 tests' );
 
-// =========================================================================
 // #552 — Concurrent guest revokes cannot restore revoked access
-// =========================================================================
 
 $page_cas = $make_private_page( 'Concurrent Revoke Page 552', 1 );
 mcp_call( 'grant-page-access', array( 'pageId' => $page_cas, 'userId' => 3, 'level' => 'view' ) );
@@ -188,9 +186,7 @@ mcp_assert( true === $dir_injected && true === $dir_rev['revoked'], '#552 direct
 $dir_final = wp_mem_sharing_get_grants( $page_direct );
 mcp_assert( ! empty( $dir_final[0]['revoked_at'] ) && ! empty( $dir_final[1]['revoked_at'] ), '#552 direct revoke-page-grant preserved concurrent G1 revoke' );
 
-// =========================================================================
 // #578 — Invite revoke must not commit invite cancel when grant write fails
-// =========================================================================
 
 wp_set_current_user( 1 );
 $page_inv = $make_private_page( 'Invite Revoke Atomicity 578', 1 );
@@ -290,9 +286,7 @@ $index_final = get_option( 'wp_mem_sharing_invite_index', array() );
 mcp_assert( 'revoked' === ( $inv_final['status'] ?? '' ) && ! empty( $inv_final['revoked_at'] ), '#578 invite marked revoked on retry' );
 mcp_assert( ! isset( $index_final[ $inv_hash ] ), '#578 invite index entry removed once both writes confirm' );
 
-// =========================================================================
 // Concurrent redeem vs revoke barriers (links, invites, and multi-retry bulk)
-// =========================================================================
 
 // 1. Link revoke vs link redeem race (both directions):
 //    (a) Concurrent link revoke during redeem-share-token (link) right before grant save -> redeem fails 403, no active grant left.
@@ -669,9 +663,7 @@ mcp_assert( 1 === $bf_stage, '#552 barrier failure hook triggered' );
 mcp_assert( '' === wp_mem_sharing_active_grant_level( $page_barrier_fail, 3 ), '#552 failed barrier cleanup still leaves user with zero active access' );
 mcp_denied( 'get-document', array( 'pageId' => $page_barrier_fail ), 403 );
 
-// =========================================================================
 // Permission boundary checks
-// =========================================================================
 
 wp_set_current_user( 1 );
 $page_perm = $make_private_page( 'Permission Boundary 552 578', 1 );
@@ -689,9 +681,7 @@ wp_set_current_user( 1 );
 $perm_grants_after = wp_mem_sharing_get_grants( $page_perm );
 mcp_assert( empty( $perm_grants_after[0]['revoked_at'] ), '#552/#578 unauthorized callers left grant untouched' );
 
-// =========================================================================
 // Race 1 — Serialized first-write postmeta prevents duplicate rows on SQLite
-// =========================================================================
 
 global $wpdb;
 
@@ -822,9 +812,7 @@ $fw_lnk_rows = (int) $wpdb->get_var(
 mcp_assert( true === $fw_lnk_injected && 1 === $fw_lnk_rows, '#552 concurrent first-write links produced strictly one wp_postmeta row' );
 mcp_assert( 2 === count( wp_mem_sharing_get_links( $page_fw ) ), '#552 both concurrent first-write links preserved after CAS retry' );
 
-// =========================================================================
 // Race 2 — Site-wide invite index lock, rollback on create, fail-closed retry on revoke
-// =========================================================================
 
 wp_set_current_user( 1 );
 $page_idx_a = $make_private_page( 'Invite Index Lock Page A', 1 );
@@ -890,9 +878,7 @@ wp_set_current_user( 3 );
 $redeem_a = mcp_call( 'redeem-share-token', array( 'type' => 'invite', 'token' => $inv_a_tok ) );
 mcp_assert( true === $redeem_a['redeemed'] && $page_idx_a === (int) $redeem_a['pageId'], '#578 untouched Page A invite still redeemable' );
 
-// =========================================================================
 // Race 3 — Per-user wp_mem_shared_pages reconciliation across redeem & revoke
-// =========================================================================
 
 wp_set_current_user( 1 );
 $page_keep      = $make_private_page( 'Shared Index Keep Page 552', 1 );
@@ -927,9 +913,7 @@ mcp_denied( 'get-document', array( 'pageId' => $page_reconcile ), 403 );
 $kept_doc = mcp_call( 'get-document', array( 'pageId' => $page_keep ) );
 mcp_assert( $page_keep === (int) $kept_doc['id'], '#552 user 3 retains access to unrelated page_keep' );
 
-// =========================================================================
 // Legacy duplicate postmeta consolidation, shared-index 409 retry, & initial-access guard
-// =========================================================================
 
 wp_set_current_user( 1 );
 $page_dup = $make_private_page( 'Legacy Duplicate Meta Rows 552', 1 );

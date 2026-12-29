@@ -53,9 +53,6 @@ $read_mail = static function (): array {
 
 $block = static fn( string $text ): string => "<!-- wp:paragraph --><p>{$text}</p><!-- /wp:paragraph -->";
 
-// =========================================================================
-// #59 — Share a page through a permission-aware link
-// =========================================================================
 
 wp_set_current_user( 1 );
 $link_page_id    = $make_page( 'Quarterly Forecast', $block( 'Confidential Q4 forecast numbers.' ), 'private' );
@@ -489,9 +486,7 @@ mcp_call( 'revoke-page-grant', array( 'pageId' => $fresh_closed_link_page, 'gran
 
 mcp_feature( 59 );
 
-// =========================================================================
 // #60 & #69 — Outside collaborator single-page invitations, grants, and email
-// =========================================================================
 
 wp_set_current_user( 1 );
 $invite_page_id   = $make_page( 'Client Proposal Secret', $block( 'Scope agreed for phase one.' ), 'private' );
@@ -740,9 +735,6 @@ mcp_denied( 'add-comment', array( 'pageId' => $fresh_invite_page, 'content' => '
 
 mcp_feature( 60 );
 
-// =========================================================================
-// #61 — Edit the same page together in real time (live text & revision sync)
-// =========================================================================
 
 wp_set_current_user( 1 );
 $live_page_id = $make_page(
@@ -1109,9 +1101,6 @@ try {
 
 mcp_feature( 61 );
 
-// =========================================================================
-// #62 — Show other editors' presence on the page
-// =========================================================================
 
 wp_set_current_user( 1 );
 $presence_page_id = $make_page( 'Architecture RFC', $block( 'System overview paragraph.' ), 'publish' );
@@ -1309,9 +1298,7 @@ mcp_denied( 'heartbeat-page-presence', array( 'pageId' => $db_id, 'mode' => 'edi
 
 mcp_feature( 62 );
 
-// =========================================================================
 // #564 — Granted private post pretty permalinks, denials, and ambiguous paths
-// =========================================================================
 
 $prev_permalink_564 = (string) get_option( 'permalink_structure', '' );
 $prev_server_564    = array(

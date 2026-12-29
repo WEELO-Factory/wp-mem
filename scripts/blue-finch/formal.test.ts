@@ -184,7 +184,7 @@ test('#473 conformance: SQLite budget ledger preserves unsettled reservations ac
     const ledger = budget(db, () => time);
     startPilot(db, time, 1);
 
-    const settle1 = ledger.reserve(observer, 195904, false, 4096); // 2_163_840 microdollars
+    const settle1 = ledger.reserve(observer, 195904, false, 4096);
     const beforeMidnight = ledger.status();
     assert.equal(beforeMidnight.date, '2026-12-18');
     assert.equal(Math.round(beforeMidnight.held * 1e6), 2_163_840);

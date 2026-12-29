@@ -117,7 +117,6 @@ test('#348 recovers access through WordPress mail, invalidates the previous pass
     await visitor.locator('.message.reset-pass a', { hasText: 'Log in' }).click();
     await expect(visitor).toHaveURL(/\/wp-login\.php$/);
 
-    // Verify the previous password no longer works.
     await fillFreshLogin(visitor, 'reader');
     await visitor.click('#wp-submit');
     await expect(visitor.locator('#login_error')).toBeVisible();

@@ -93,9 +93,6 @@ async function insertBlockViaInserter(page, query, optionName) {
     await inserter.getByRole('option', { name: optionName, exact: true }).first().click();
 }
 
-// ---------------------------------------------------------------------------
-// #12 – Select several blocks together
-// ---------------------------------------------------------------------------
 
 test('#12 moves a multi-block selection together and persists the new order', async ({ page, site }) => {
     const content = [
@@ -109,17 +106,14 @@ test('#12 moves a multi-block selection together and persists the new order', as
     const canvas = await site.editor(page, id);
     await expect(canvas.getByText('Goals section')).toBeVisible();
 
-    // Select both the Goals heading (index 1) and Ship v1 paragraph (index 2) together.
     await multiSelectListViewRange(page, 1, 2);
     await expect(canvas.locator('.is-multi-selected')).toHaveCount(2);
 
-    // Move the entire selected range down past "Next steps".
     const toolbar = page.locator('.block-editor-block-toolbar');
     await toolbar.getByRole('button', { name: 'Move down' }).click();
 
     await saveEditor(page);
 
-    // Verify persisted block order in wp-mem workspace reader.
     await site.open(page, `read/${id}`);
     const blocks = page.locator('.wm-doc-body > p, .wm-doc-body > h2');
     await expect(blocks).toHaveText([
@@ -179,9 +173,6 @@ test('#12 deletes a multi-block selection without disturbing its neighbours', as
     await expect(paragraphs).toHaveText(['Intro block', 'Closing block']);
 });
 
-// ---------------------------------------------------------------------------
-// #13 – Formatted code snippets
-// ---------------------------------------------------------------------------
 
 test('#13 creates a Code block in Gutenberg preserving indentation, blank lines, and literal angle brackets', async ({ page, site }) => {
     const id = await site.createPage('Code Block Authoring');
@@ -203,7 +194,6 @@ test('#13 creates a Code block in Gutenberg preserving indentation, blank lines,
     await page.keyboard.insertText(snippet);
     await saveEditor(page);
 
-    // Verify in wp-mem workspace reader.
     await site.open(page, `read/${id}`);
     const readerCode = page.locator('.wm-doc-body pre.wp-block-code code');
     await expect(readerCode).toBeVisible();
@@ -302,9 +292,6 @@ test('#13 copies multiline and long-line code from the workspace reader via poin
     expect(fallbackSelected).toBe(expectedText);
 });
 
-// ---------------------------------------------------------------------------
-// #14 – Simple grids inside documents
-// ---------------------------------------------------------------------------
 
 test('#14 creates a Table block with header, body, and footer sections in Gutenberg', async ({ page, site }) => {
     const id = await site.createPage('Pricing Grid');
@@ -315,7 +302,6 @@ test('#14 creates a Table block with header, body, and footer sections in Gutenb
     await expect(createBtn).toBeVisible();
     await createBtn.click();
 
-    // Open block settings sidebar if needed and enable Header & Footer sections.
     const settingsBtn = page.getByRole('button', { name: 'Settings', exact: true });
     if ((await settingsBtn.getAttribute('aria-pressed')) !== 'true') {
         await settingsBtn.click();
@@ -349,7 +335,6 @@ test('#14 creates a Table block with header, body, and footer sections in Gutenb
 
     await saveEditor(page);
 
-    // Verify rendered table structure in wp-mem workspace reader.
     await site.open(page, `read/${id}`);
     const table = page.locator('.wm-doc-body figure.wp-block-table table');
     await expect(table.locator('thead th')).toHaveText(['Plan', 'Price']);
@@ -375,7 +360,6 @@ test('#14 inserts a row and deletes a column in an existing Table block while ke
     const table = canvas.locator('figure.wp-block-table table');
     await expect(table).toBeVisible();
 
-    // Insert a row after the Starter row.
     await table.locator('tbody tr').nth(0).locator('td').nth(0).click();
     await page.locator('.block-editor-block-toolbar').getByRole('button', { name: 'Edit table' }).click();
     await page.getByRole('menuitem', { name: 'Insert row after' }).click();
@@ -388,14 +372,12 @@ test('#14 inserts a row and deletes a column in an existing Table block while ke
     await newRowCells.nth(2).click();
     await page.keyboard.insertText('$12');
 
-    // Delete the middle "Storage" column.
     await table.locator('thead th').nth(1).click();
     await page.locator('.block-editor-block-toolbar').getByRole('button', { name: 'Edit table' }).click();
     await page.getByRole('menuitem', { name: 'Delete column' }).click();
 
     await saveEditor(page);
 
-    // Verify column alignment on public frontend.
     const frontPage = await visitPublicPage(site, id);
     const frontTable = frontPage.locator('figure.wp-block-table table');
     await expect(frontTable.locator('thead th')).toHaveText(['Plan', 'Price']);
@@ -496,9 +478,6 @@ test('#14 renders visible Table grid borders and padding in the workspace reader
     expect(await readFocusedCell()).toBeNull();
 });
 
-// ---------------------------------------------------------------------------
-// #15 – Attach files to pages
-// ---------------------------------------------------------------------------
 
 test('#15 uploads a file through the Gutenberg File block and serves a working download link', async ({ page, site }) => {
     const id = await site.createPage('Release Attachment');
@@ -524,7 +503,6 @@ test('#15 uploads a file through the Gutenberg File block and serves a working d
     await expect(fileBlock.locator('.wp-block-file__button')).toBeVisible();
     await saveEditor(page);
 
-    // Check workspace reader shows the attached file and download button.
     await site.open(page, `read/${id}`);
     const downloadLink = page.locator('.wm-doc-body .wp-block-file a.wp-block-file__button');
     await expect(downloadLink).toBeVisible();
@@ -825,9 +803,6 @@ test('#15 preserves public reuse and unrelated uploads while enforcing visibilit
     expect((await visitor.request.get(unrelated.source_url)).status()).toBe(200);
 });
 
-// ---------------------------------------------------------------------------
-// #16 – Display images, files, audio and video in the page
-// ---------------------------------------------------------------------------
 
 test('#16 displays inline Image, Gallery, and Video blocks in context across reader and frontend', async ({ page, site }) => {
     const imgMain = await seedMedia(page, site, {
@@ -903,7 +878,6 @@ test('#16 displays inline Image, Gallery, and Video blocks in context across rea
     });
     expect(ordered).toBe(true);
 
-    // Check public frontend renders all media blocks as well.
     const frontPage = await visitPublicPage(site, id);
     await expect(frontPage.locator('img[alt="System diagram"]')).toBeVisible();
     await expect(frontPage.locator('.wp-block-gallery img')).toHaveCount(2);
@@ -1146,9 +1120,6 @@ test('#16 authorizes private PDF previews in workspace reader while stripping ar
     expect(await revokedPreviewRes.text()).not.toContain('%PDF-');
 });
 
-// ---------------------------------------------------------------------------
-// #17 – Keyboard navigation and editing commands
-// ---------------------------------------------------------------------------
 
 test('#17 formats, inserts, undoes, and saves content using only keyboard shortcuts in Gutenberg', async ({ page, site }) => {
     const content = [
@@ -1161,12 +1132,10 @@ test('#17 formats, inserts, undoes, and saves content using only keyboard shortc
     const firstPara = canvas.locator('p.wp-block-paragraph', { hasText: 'Launch plan' });
     await firstPara.click();
 
-    // Select block text and bold it via keyboard.
     await page.keyboard.press('ControlOrMeta+a');
     await page.keyboard.press('ControlOrMeta+b');
     await expect(canvas.locator('strong', { hasText: 'Launch plan' })).toBeVisible();
 
-    // Move to second paragraph, insert a new paragraph after it, and type temporary text.
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('End');
     await page.keyboard.press('Enter');
@@ -1191,7 +1160,6 @@ test('#17 formats, inserts, undoes, and saves content using only keyboard shortc
     await page.keyboard.press('ControlOrMeta+s');
     await saveResponse;
 
-    // Verify persisted result in wp-mem workspace reader.
     await site.open(page, `read/${id}`);
     await expect(page.locator('.wm-doc-body strong', { hasText: 'Launch plan' })).toBeVisible();
     await expect(page.locator('.wm-doc-body')).toContainText('Check metrics');
@@ -1215,7 +1183,6 @@ test('#17 navigates Gutenberg regions and workspace controls via keyboard and di
     });
     expect(regionMoved).toBe(true);
 
-    // Open Block Inserter and dismiss it with Escape.
     await page.getByRole('button', { name: 'Block Inserter' }).click();
     const inserter = page.locator('.block-editor-inserter__menu');
     await expect(inserter).toBeVisible();
@@ -1247,7 +1214,6 @@ test('#17 toggles the workspace sidebar via Ctrl or Cmd backslash from inside th
     await site.open(page, `read/${id}`);
     await expect(page.locator('#wm-sidebar')).toBeVisible();
 
-    // Toggle sidebar from outer workspace.
     await page.keyboard.press('ControlOrMeta+\\');
     await expect(page.locator('#wm-sidebar')).toBeHidden();
     await page.keyboard.press('ControlOrMeta+\\');
@@ -1304,9 +1270,6 @@ test('#17 toggles the workspace sidebar via Ctrl or Cmd backslash from inside th
     await expect(helpDialog).toBeHidden();
 });
 
-// ---------------------------------------------------------------------------
-// #18 – High-contrast reading and editing
-// ---------------------------------------------------------------------------
 
 async function toggleContrast(page, key) {
     const account = await openAccountDialog(page);
@@ -1345,7 +1308,6 @@ test('#18 toggles high-contrast mode across workspace reading and embedded editi
     await checkContrastSetting(page, true);
     await expect(page.locator('body')).toHaveClass(/wp-mem-high-contrast/);
 
-    // Verify reading view tokens match WCAG AAA palette (#000 on #fff, #00c underlined links).
     await site.open(page, `read/${id}`);
     await expect(page.locator('.wp-mem-reading-content a')).toBeVisible();
     const readingStyles = await page.evaluate(() => {
@@ -1445,7 +1407,6 @@ test('#18 preserves readable high-contrast colors on multi-selected nested block
     await toggleContrast(page);
     await expect(page.locator('body')).toHaveClass(/wp-mem-high-contrast/);
 
-    // Verify workspace toolbar and dialog meet >= 7:1 contrast in explicit high-contrast mode.
     const measureRatio = (fg, bg) => {
         const parse = (c) => (c.match(/\d+/g) || [0, 0, 0]).slice(0, 3).map(Number);
         const lum = ([r, g, b]) =>
@@ -1487,7 +1448,6 @@ test('#18 preserves readable high-contrast colors on multi-selected nested block
     await page.keyboard.press('Escape');
     await expect(searchDialog).toBeHidden();
 
-    // Open embedded editor and multi-select paragraph + list + quote together.
     await page.getByRole('button', { name: 'Edit', exact: true }).click();
     const embedFrame = page.frameLocator('iframe.wm-editor');
     const editorCanvas = embedFrame.frameLocator('iframe[name="editor-canvas"]');
@@ -1630,7 +1590,6 @@ test('#18 keeps the active reader, embedded editor, document anchor and calendar
     });
     expect(crossUserWrite.status()).toBe(400);
 
-    // Open the database, switch to the saved calendar view, and advance to January 2027 via keyboard.
     await site.open(page, `database/${db.id}`);
     await page.getByLabel('Saved view', { exact: true }).selectOption('view_calendar');
     await expect(page.locator('#wm-content').getByRole('heading', { level: 2, name: 'December 2026', exact: true })).toBeVisible();
@@ -1649,7 +1608,6 @@ test('#18 keeps the active reader, embedded editor, document anchor and calendar
     await expect(jan10).toContainText('January kickoff');
     await expect(calendar).not.toContainText('December sync');
 
-    // Toggle High contrast ON using the keyboard (Enter).
     await toggleContrast(page, 'Enter');
 
     await expect(page.locator('#wm-sidebar')).toBeVisible();
@@ -1692,7 +1650,6 @@ test('#18 keeps the active reader, embedded editor, document anchor and calendar
     expect(focusInfo.inWorkspace).toBe(true);
     expect(focusInfo.outlineWidth).toBeGreaterThanOrEqual(3);
 
-    // Toggle High contrast OFF using the keyboard (Space).
     await toggleContrast(page, 'Space');
 
     await expect(page.locator('#wm-sidebar')).toBeVisible();
@@ -1745,9 +1702,6 @@ test('#18 keeps the active reader, embedded editor, document anchor and calendar
     await expect(jan10).toContainText('January kickoff');
 });
 
-// ---------------------------------------------------------------------------
-// #19 – Reusable page templates
-// ---------------------------------------------------------------------------
 
 test('#19 saves an unsynced pattern in Gutenberg and creates independent pages from it', async ({ page, site }) => {
     const templateSeed =
@@ -1788,7 +1742,6 @@ test('#19 saves an unsynced pattern in Gutenberg and creates independent pages f
     await patternSave;
     await expect(modal).toBeHidden();
 
-    // Insert "Weekly Meeting Agenda" into Sprint 14 Agenda and customize its paragraph.
     const canvas14 = await site.editor(page, sprint14Id);
     const inserter14 = await openBlockInserter(page);
     await inserter14.getByRole('searchbox', { name: 'Search' }).fill('Weekly Meeting Agenda');
@@ -1801,7 +1754,6 @@ test('#19 saves an unsynced pattern in Gutenberg and creates independent pages f
     await page.keyboard.insertText('Review Q4 launch readiness.');
     await saveEditor(page);
 
-    // Insert the same unsynced pattern into Sprint 15 Agenda without modifying it.
     const canvas15 = await site.editor(page, sprint15Id);
     const inserter15 = await openBlockInserter(page);
     await inserter15.getByRole('searchbox', { name: 'Search' }).fill('Weekly Meeting Agenda');
@@ -1809,7 +1761,6 @@ test('#19 saves an unsynced pattern in Gutenberg and creates independent pages f
     await expect(canvas15.getByText('Add discussion topics here.')).toBeVisible();
     await saveEditor(page);
 
-    // Verify both pages are completely independent in wp-mem workspace reader.
     await site.open(page, `read/${sprint14Id}`);
     await expect(page.locator('.wm-doc-body')).toContainText('Review Q4 launch readiness.');
     await expect(page.locator('.wm-doc-body')).not.toContainText('Add discussion topics here.');
@@ -1833,7 +1784,6 @@ test('#19 updating an unsynced pattern affects future pages without changing pag
     const earlyPageId = await site.createPage('Early Brief');
     const laterPageId = await site.createPage('Later Brief');
 
-    // Insert the unsynced pattern into Early Brief and save.
     const earlyCanvas = await site.editor(page, earlyPageId);
     const inserterEarly = await openBlockInserter(page);
     await inserterEarly.getByRole('searchbox', { name: 'Search' }).fill('Project Brief Template');
@@ -1859,7 +1809,6 @@ test('#19 updating an unsynced pattern affects future pages without changing pag
     await savePatternBtn.click();
     await savePatternResp;
 
-    // Create Later Brief from the updated pattern.
     const laterCanvas = await site.editor(page, laterPageId);
     const inserterLater = await openBlockInserter(page);
     await inserterLater.getByRole('searchbox', { name: 'Search' }).fill('Project Brief Template');
@@ -1883,7 +1832,6 @@ test('#19 creates and reuses an independent pattern containing a PDF File block 
     const sourceCanvas = await site.editor(page, sourceId);
     await expect(sourceCanvas.getByText('Placeholder brief summary.')).toBeVisible();
 
-    // Insert a core File block and upload a PDF with default inline preview enabled.
     await insertBlockViaInserter(page, 'file', 'File');
     const fileBlock = sourceCanvas.locator('.wp-block-file');
     const uploadResponse = page.waitForResponse(
@@ -1902,7 +1850,6 @@ test('#19 creates and reuses an independent pattern containing a PDF File block 
     await expect(page.getByLabel('Show inline embed')).toBeChecked();
     await saveEditor(page);
 
-    // Create an unsynced page template from this source page via Abilities REST.
     const createdTemplate = await site.post('/wp-abilities/v1/abilities/wp-mem/create-page-template/run', {
         input: {
             title: 'PDF Spec Template',

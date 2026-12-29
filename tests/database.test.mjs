@@ -2,7 +2,6 @@ import { casesFor } from './support/unit.mjs';
 
 const check = casesFor('database');
 
-// #40 – User-defined databases with editable record pages
 check(
     40,
     'createDatabaseRecord',
@@ -189,7 +188,6 @@ check(
     { ok: false, code: 'RECORD_NOT_FOUND', databaseId: 'db-launch', recordId: 'rec-999' },
 );
 
-// #41 – Typed record fields and automatic metadata
 const recordSchema = [
     { key: 'dueDate', type: 'date' },
     { key: 'owner', type: 'person', members: ['user-alice', 'user-ben'] },
@@ -363,7 +361,6 @@ check(
     },
 );
 
-// #42 – Full-page databases with stable links and access checks
 check(
     42,
     'configureFullPageDatabase',
@@ -494,7 +491,6 @@ check(
     { ok: false, code: 'NOT_FOUND', url: '/db/retired-roadmap', records: [] },
 );
 
-// #43 – Embedded databases with in-place editing
 const embeddedDatabases = [
     {
         id: 'db-sprint',
@@ -662,7 +658,6 @@ check(
     },
 );
 
-// #44 – Linked views referencing an existing database
 const workItemViews = [
     {
         viewId: 'view-design',
@@ -971,7 +966,6 @@ check(
     },
 );
 
-// #45 – Table views with inline cell editing
 check(
     45,
     'applyTableCellEdits',
@@ -1209,7 +1203,6 @@ check(
     },
 );
 
-// #46 – Compact list layout for user-defined databases
 check(
     46,
     'buildCompactListView',
@@ -1369,7 +1362,6 @@ check(
     },
 );
 
-// #47 – Kanban board grouped by status
 check(
     47,
     'projectKanbanBoard',
@@ -1540,7 +1532,6 @@ check(
     },
 );
 
-// #48 – Calendar view for dated database records
 check(
     48,
     'buildCalendarMonth',

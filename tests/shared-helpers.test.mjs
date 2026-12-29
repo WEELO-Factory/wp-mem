@@ -423,7 +423,6 @@ test('#470 browser helper bundles (IIFE and ESM) match canonical helpers and wir
 	assert.equal(helpersEsm.isSafeLinkUrl('https://docs.example.com/spec'), true);
 	assert.equal(helpersEsm.isSafeLinkUrl('http:evil.example'), false);
 
-	// Verify 23-action.mjs imports from ../admin/helpers.mjs cleanly and posts duplicate events when embedded.
 	const posted = [];
 	const origWindow = globalThis.window;
 	try {

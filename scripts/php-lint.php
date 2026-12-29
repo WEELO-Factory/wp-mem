@@ -126,7 +126,6 @@ function wp_mem_lint_check_ignores( array $files ): array {
 
 				$directive = $matches[1];
 				$rest      = $matches[2];
-				// Strip trailing block-comment or PHP closing tags from the remainder.
 				$rest = preg_replace( '/\s*(?:\*\/|\?>)\s*$/', '', $rest );
 				$rest = is_string( $rest ) ? trim( $rest ) : '';
 

@@ -93,7 +93,6 @@ test('#361 owner downloads a complete offline workspace archive with nested page
 		{ status: 'draft' }
 	);
 
-	// Create two related databases and linked records.
 	const projDb = await site.post('/wp-mem/v1/databases', { title: 'Projects 361' });
 	const projDbId = projDb.database?.id ?? projDb.id;
 	const taskDb = await site.post('/wp-mem/v1/databases', {
@@ -174,7 +173,6 @@ test('#361 owner downloads a complete offline workspace archive with nested page
 	expect(draftPage.status).toBe('draft');
 	expect(entries[draftPage.paths.markdown].text).toContain('Owner draft content for offline review.');
 
-	// Verify related records and database files.
 	const exportedTasksDb = manifest.databases.find((d) => d.id === taskDbId);
 	expect(exportedTasksDb).toBeTruthy();
 	expect(entries[exportedTasksDb.paths.csv].text).toContain('"Verify ""ZIP"", offline"');
@@ -261,7 +259,6 @@ test('#361 missing attachment file produces an explicitly incomplete archive war
 		parentId: pageId,
 	});
 
-	// Delete the uploaded file inside this test's isolated disposable uploads directory.
 	const relFile = media.media_details?.file;
 	expect(relFile).toBeTruthy();
 	const diskPath = join(

@@ -36,9 +36,7 @@ $create_session = static function ( int $user_id, string $ua, string $ip, int $t
 	return $token;
 };
 
-// ---------------------------------------------------------------------------
 // 1. Discovery check across REST and MCP adapter
-// ---------------------------------------------------------------------------
 $expected_abilities = array( 'list-sessions', 'revoke-session', 'revoke-other-sessions' );
 foreach ( $expected_abilities as $slug ) {
 	$ability = wp_get_ability( 'wp-mem/' . $slug );
@@ -52,9 +50,7 @@ if ( function_exists( 'mcp_adapter_tool' ) ) {
 	}
 }
 
-// ---------------------------------------------------------------------------
 // 2. Denied access: unauthenticated caller & user without `read` capability
-// ---------------------------------------------------------------------------
 wp_set_current_user( 0 );
 mcp_denied( 'list-sessions', array(), 401 );
 mcp_denied( 'revoke-session', array( 'sessionId' => 'sess_0123456789abcdef01234567' ), 401 );
@@ -80,9 +76,7 @@ if ( function_exists( 'mcp_adapter_tool' ) ) {
 	mcp_assert( 403 === rest_do_request( $denied_mcp )->get_status(), '#350 no-read user must also be denied at the MCP server' );
 }
 
-// ---------------------------------------------------------------------------
 // 3. Own-device scoping, expired filtering, redaction & non-browser handling
-// ---------------------------------------------------------------------------
 wp_set_current_user( 1 );
 WP_Session_Tokens::get_instance( 1 )->destroy_all();
 WP_Session_Tokens::get_instance( 3 )->destroy_all();
@@ -165,9 +159,7 @@ mcp_assert( WP_Session_Tokens::get_instance( 1 )->verify( $admin_mac_token ), '#
 mcp_assert( ! WP_Session_Tokens::get_instance( 1 )->verify( $admin_linux_token ), '#350 non-kept Linux session must be revoked' );
 mcp_assert( WP_Session_Tokens::get_instance( 3 )->verify( $reader_token_a ) && WP_Session_Tokens::get_instance( 3 )->verify( $reader_token_b ), '#350 reader sessions must remain untouched' );
 
-// ---------------------------------------------------------------------------
 // 4. Validated browser-cookie context: current-session detection & bulk logout
-// ---------------------------------------------------------------------------
 $admin_tablet_token = $create_session( 1, 'Mozilla/5.0 (iPad; CPU OS 17_5 like Mac OS X) Version/17.5 Safari/604.1', '203.0.113.15' );
 mcp_assert( defined( 'LOGGED_IN_COOKIE' ), '#350 LOGGED_IN_COOKIE must be defined in WordPress' );
 $logged_in_cookie   = LOGGED_IN_COOKIE;
@@ -193,9 +185,7 @@ try {
 	}
 }
 
-// ---------------------------------------------------------------------------
 // 5. Subscriber (reader) can manage only their own sessions
-// ---------------------------------------------------------------------------
 wp_set_current_user( 3 );
 $reader_before = mcp_call( 'list-sessions' );
 mcp_assert( 2 === $reader_before['totalCount'], '#350 reader still has both sessions before self-management' );

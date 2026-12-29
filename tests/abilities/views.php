@@ -25,8 +25,6 @@ $views_update_record = static function ( int $db_id, int $record_id, array $payl
 	return $res['record'];
 };
 
-// #43 — Place a database inside a document
-// #44 — Show a linked view of an existing database
 
 wp_set_current_user( 1 );
 
@@ -383,9 +381,6 @@ $reloaded_embeds = mcp_call( 'list-embedded-databases', array( 'pageId' => $del_
 mcp_assert( true === $reloaded_embeds[0]['accessible'] && $done_view['id'] === $reloaded_embeds[0]['viewId'] && str_contains( get_post( $del_page )->post_content, 'Keep surrounding copy.' ), 'Replacement embed must persist and preserve surrounding text.' );
 mcp_feature( 44 );
 
-// #45 — Editable table projection
-// #46 — Compact list projection
-// #47 — Kanban board grouped by status
 
 wp_set_current_user( 1 );
 $proj_db = $views_create_db( array( 'title' => 'Product Delivery' ) );
@@ -502,7 +497,6 @@ mcp_assert( array( $pr1['id'] ) === $lanes_by_key['Review']['recordIds'], 'Revie
 mcp_assert( array( $pr2['id'] ) === $lanes_by_key['In progress']['recordIds'], 'In progress lane missing card.' );
 mcp_assert( isset( $lanes_by_key[''] ) && true === $lanes_by_key['']['isUnassigned'] && array( $pr3['id'] ) === $lanes_by_key['']['recordIds'], 'Unassigned lane missing legacy card.' );
 
-// Move card via record update and verify board updates cleanly.
 $pr2 = $views_update_record( $proj_db['id'], $pr2['id'], array( 'revision' => (int) $pr2['revision'], 'fields' => array( 'status' => 'Done' ) ) );
 $board_after = mcp_call( 'query-view', array( 'databaseId' => $proj_db['id'], 'viewId' => 'view_board' ) );
 $after_lanes = array_column( $board_after['projection']['lanes'], null, 'key' );
@@ -531,7 +525,6 @@ $board_unassigned = mcp_call( 'query-view', array( 'databaseId' => $proj_db['id'
 $board_u_lanes = array_column( $board_unassigned['projection']['lanes'], null, 'key' );
 mcp_assert( in_array( $pr2['id'], $board_u_lanes['']['recordIds'], true ), 'Cleared card must appear in Unassigned board lane.' );
 
-// Move card back out of Unassigned to Done.
 $pr2_reassigned = mcp_call(
 	'update-record',
 	array(
@@ -583,7 +576,6 @@ mcp_denied(
 wp_set_current_user( 1 );
 mcp_feature( 47 );
 
-// #48 — Plot dated records on a calendar
 
 wp_set_current_user( 1 );
 $cal_db = $views_create_db(
@@ -663,8 +655,6 @@ mcp_assert( is_wp_error( $cal_deleted_rest ) && 404 === (int) ( $cal_deleted_res
 mcp_denied( 'query-view', array( 'databaseId' => $cal_db['id'], 'viewId' => $cal_priv_view['id'], 'month' => '2027-01' ), 404 );
 mcp_feature( 48 );
 
-// #49 — Save view layouts, sorting and grouping
-// #52 — Choose the fields shown in each view
 
 wp_set_current_user( 1 );
 $views_db = $views_create_db( array( 'title' => 'Sprint Tasks' ) );
@@ -766,7 +756,6 @@ mcp_assert( 'My Updated List' === $sub_updated['name'], 'Subscriber can create/u
 $sub_deleted = mcp_call( 'delete-view', array( 'databaseId' => $views_db['id'], 'viewId' => $sub_priv['id'] ) );
 mcp_assert( true === $sub_deleted['deleted'] && $sub_priv['id'] === $sub_deleted['deletedViewId'], 'Subscriber could not delete own private view.' );
 
-// Delete a view as admin without deleting records; reject unknown viewId and last shared view deletion.
 wp_set_current_user( 1 );
 mcp_call( 'delete-view', array( 'databaseId' => $views_db['id'], 'viewId' => $admin_priv['id'] ) );
 mcp_call( 'delete-view', array( 'databaseId' => $views_db['id'], 'viewId' => $compact_id ) );
@@ -835,8 +824,6 @@ for ( $i = 0; $i < count( $remaining_shared ) - 1; ++$i ) {
 mcp_denied( 'delete-view', array( 'databaseId' => $views_db['id'], 'viewId' => end( $remaining_shared )['id'] ), 422 );
 mcp_feature( 49 );
 
-// #50 — Filter operators for database fields
-// #51 — Apply common filters in one click (quick filter presets)
 
 wp_set_current_user( 1 );
 $filter_schema = wp_mem_databases_default_schema();
@@ -1121,7 +1108,6 @@ mcp_assert( true === $sub_del['deleted'], 'Subscriber could not delete own priva
 wp_set_current_user( 1 );
 mcp_feature( 51 );
 
-// #53 — Find a record within one database
 
 wp_set_current_user( 1 );
 $eng_db = $views_create_db( array( 'title' => 'Engineering' ) );
@@ -1240,7 +1226,6 @@ mcp_assert( 2 === $s_harbor_reader['pagination']['total'], 'Subscriber could not
 wp_set_current_user( 1 );
 mcp_feature( 53 );
 
-// #58 — Optimize loading for large database views & independent board lane paging
 
 wp_set_current_user( 1 );
 $big_db = $views_create_db( array( 'title' => 'Large Backlog' ) );

@@ -182,7 +182,6 @@ test('#40 logged-in users only see and count authorized record comments in Recen
     site,
     server,
 }) => {
-    // Create a public page that renders core's Latest Comments block (uses get_comments for published posts).
     const recentCommentsPageId = await site.createPage(
         'Community Recent Comments 556',
         `${paragraphBlock('Public comments showcase.')}\n<!-- wp:latest-comments {"commentsToShow":10,"displayExcerpt":true} /-->`,

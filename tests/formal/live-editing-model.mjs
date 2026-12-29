@@ -638,7 +638,6 @@ function generateTransitions(state, scenario, protocol) {
                 const token = `tok-${nh.id}`;
                 next.server.lock = { token, acquiredAt: next.server.now };
                 nh.lockToken = token;
-                // Check if another handler is ALREADY inside critical_read/critical_write!
                 const otherInCritical = next.server.handlers.some(
                     (o) => o.id !== nh.id && (o.phase === 'critical_read' || o.phase === 'critical_write')
                 );

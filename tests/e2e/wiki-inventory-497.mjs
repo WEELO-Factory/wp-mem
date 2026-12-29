@@ -103,7 +103,6 @@ export async function runWikiInventoryScenario({ page, site, server, readerUser,
         await expect(allInventory).toContainText('Uncategorized');
         await expect(allInventory).toContainText('Maya Author');
 
-        // Verify Owner (Maya Author) and Reviewer (admin) appear distinctly on Beta Runbook's row.
         const runbookRow = allInventory.locator('tr', { hasText: 'Beta Runbook' }).first();
         await expect(runbookRow.locator('[data-wp-mem-wiki-cell="owner"]')).toHaveText('Maya Author');
         await expect(runbookRow.locator('[data-wp-mem-wiki-cell="reviewer"]')).toHaveText('admin');
@@ -600,7 +599,6 @@ export async function runWikiInventoryScenario({ page, site, server, readerUser,
         await scopedCanvas.getByRole('textbox', { name: 'Add title' }).fill('Scoped Editable Page 497 Edited');
         await saveWithMetaBoxes(scopedPage);
 
-        // Verify scoped editor's title save actually persisted and core edit response still withholds section meta.
         const scopedAfterSaveRes = await scopedPage.request.get('/', {
             headers: { 'X-WP-Nonce': scopedNonce },
             params: { rest_route: `/wp/v2/pages/${scopedE2e.childId}`, context: 'edit' },
