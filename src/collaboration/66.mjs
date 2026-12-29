@@ -69,9 +69,6 @@ function addDaysUtc(baseDate, days) {
     return formatUtcDate(next);
 }
 
-/**
- * Convert an unambiguous relative or explicit ISO date query into a canonical YYYY-MM-DD date.
- */
 export function parseMentionDateQuery(query, today) {
     if (typeof query !== 'string') {
         return null;
@@ -143,9 +140,6 @@ export function extractInlineMentionTrigger(beforeCaret) {
     return null;
 }
 
-/**
- * Suggest canonical ISO calendar dates for an exact or partial relative date query.
- */
 export function suggestMentionDates(query, today) {
     if (query && typeof query === 'object' && !Array.isArray(query)) {
         today = query.today;
@@ -225,9 +219,6 @@ function canViewerSeePerson(person, viewerId, scope = 'body') {
     return true;
 }
 
-/**
- * Suggest people, accessible pages, and canonical calendar dates for an inline mention query.
- */
 export function suggestInlineMentions(input) {
     if (!input || typeof input !== 'object') {
         return [];

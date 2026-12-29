@@ -110,9 +110,6 @@ export function applyTableCellEdits({ database, edits, viewerId } = /** @type {a
     };
 }
 
-/**
- * Projects a database into a table view for the requested columns directly from saved records.
- */
 export function buildTableView({ database, columns, viewerId } = /** @type {any} */ ({})) {
     if (!isPlainObject(database)) {
         throw new TypeError('database must be an object.');

@@ -155,9 +155,6 @@ function toAtomicOperations(operation) {
     throw new TypeError(`Unsupported collaborative operation type: ${String(type)}`);
 }
 
-/**
- * Transform an incoming collaborative operation against a sequence of already-committed atomic operations.
- */
 export function transformCollaborativeOperation(operation, committedAtoms) {
     let atoms = toAtomicOperations(operation);
     const history = Array.isArray(committedAtoms) ? committedAtoms : [];
@@ -194,9 +191,6 @@ function applyAtomToBlock(block, atom) {
     }
 }
 
-/**
- * Merge concurrent and replayed offline block-text operations using Operational Transformation.
- */
 export function mergeCollaborativeEdits(input) {
     if (!input || typeof input !== 'object') {
         throw new TypeError('mergeCollaborativeEdits requires an input object.');

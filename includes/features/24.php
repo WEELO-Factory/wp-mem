@@ -940,7 +940,6 @@ if ( ! function_exists( 'wp_mem_feature_24_scan_anchors_fallback' ) ) {
 				break;
 			}
 
-			// Skip HTML comments.
 			if ( 0 === substr_compare( $html, '<!--', $lt, 4 ) ) {
 				$comment_end = strpos( $html, '-->', $lt + 4 );
 				$pos         = false === $comment_end ? $len : $comment_end + 3;

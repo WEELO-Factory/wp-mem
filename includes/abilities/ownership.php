@@ -178,7 +178,6 @@ function wp_mem_mcp_ownership_can_transfer( array $input = array() ): bool {
 	return function_exists( 'wp_mem_ownership_actor_can_transfer' ) && wp_mem_ownership_actor_can_transfer();
 }
 
-// #359: Discover site members, workspace item counts, and eligible successors.
 wp_mem_mcp_register(
 	'list-ownership-transfer-members',
 	array( 359 ),
@@ -236,7 +235,6 @@ wp_mem_mcp_register(
 	)
 );
 
-// #359: Read-only preview of workspace content that will move from one member to another.
 wp_mem_mcp_register(
 	'preview-ownership-transfer',
 	array( 359 ),
@@ -297,7 +295,6 @@ wp_mem_mcp_register(
 	)
 );
 
-// #359: Confirmed ownership reassignment with stale-preview detection and retry reporting.
 wp_mem_mcp_register(
 	'transfer-ownership',
 	array( 359 ),

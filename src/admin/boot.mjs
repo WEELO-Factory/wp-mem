@@ -305,7 +305,6 @@ export function createWorkspace(root, config, apiFetch) {
             emit('saved', active);
             emit('route', active);
         },
-        // Persist current wiki tab, filters, sorting, and pagination on the active history entry.
         syncWikiState(patch) {
             if (!active || active.view !== 'wiki') return;
             const nextState = normalizeWikiState(patch);

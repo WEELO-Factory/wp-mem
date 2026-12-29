@@ -678,9 +678,7 @@ function wp_mem_initial_access_resolve_plan( array $context ): array {
 	);
 }
 
-// ============================================================================
 // WordPress integration helpers, persistence, hooks, and REST routes
-// ============================================================================
 
 /**
  * Look up a WordPress user eligible to receive a page-scoped sharing grant.

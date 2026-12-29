@@ -4805,9 +4805,7 @@ function wp_mem_mcp_blocks_exec_insert_page_reference( array $input ) {
 	);
 }
 
-// ============================================================================
 // Ability registrations
-// ============================================================================
 
 wp_mem_mcp_register(
 	'list-block-types',

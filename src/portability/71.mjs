@@ -127,9 +127,6 @@ function gatherParagraphLines(lines, startIndex) {
     return { lines: gathered, nextIndex: i };
 }
 
-/**
- * Parse inline Markdown formatting (bold, italic, inline code, links) into structured runs.
- */
 export function parseInlineRuns(text) {
     const runs = [];
     let i = 0;
@@ -141,7 +138,6 @@ export function parseInlineRuns(text) {
             continue;
         }
 
-        // Inline code: `code`
         if (text[i] === '`') {
             const end = text.indexOf('`', i + 1);
             if (end !== -1 && end > i + 1) {
@@ -151,7 +147,6 @@ export function parseInlineRuns(text) {
             }
         }
 
-        // Link: [label](href)
         if (text[i] === '[') {
             const closeBracket = text.indexOf(']', i + 1);
             if (closeBracket !== -1 && text[closeBracket + 1] === '(') {
@@ -168,7 +163,6 @@ export function parseInlineRuns(text) {
             }
         }
 
-        // Bold + Italic: ***text*** or ___text___
         if (text.startsWith('***', i) || text.startsWith('___', i)) {
             const delim = text.slice(i, i + 3);
             const end = text.indexOf(delim, i + 3);
@@ -179,7 +173,6 @@ export function parseInlineRuns(text) {
             }
         }
 
-        // Bold: **text** or __text__
         if (text.startsWith('**', i) || text.startsWith('__', i)) {
             const delim = text.slice(i, i + 2);
             const isUnderscore = delim[0] === '_';
@@ -195,7 +188,6 @@ export function parseInlineRuns(text) {
             }
         }
 
-        // Italic: *text* or _text_
         if ((text[i] === '*' || text[i] === '_') && text[i + 1] !== text[i] && text[i + 1] !== ' ') {
             const delim = text[i];
             const isUnderscore = delim === '_';
@@ -254,7 +246,6 @@ function parseMarkdownDocument(text, fallbackTitle) {
             continue;
         }
 
-        // Fenced code block
         const fenceMatch = isFenceLine(line);
         if (fenceMatch) {
             seenFirstBlock = true;
@@ -276,7 +267,6 @@ function parseMarkdownDocument(text, fallbackTitle) {
             continue;
         }
 
-        // Heading
         const headingMatch = isHeadingLine(line);
         if (headingMatch) {
             const level = headingMatch[1].length;
@@ -293,7 +283,6 @@ function parseMarkdownDocument(text, fallbackTitle) {
             continue;
         }
 
-        // Unordered list
         if (isUnorderedListLine(line)) {
             seenFirstBlock = true;
             const items = [];
@@ -309,7 +298,6 @@ function parseMarkdownDocument(text, fallbackTitle) {
             continue;
         }
 
-        // Ordered list
         if (isOrderedListLine(line)) {
             seenFirstBlock = true;
             const items = [];
@@ -325,7 +313,6 @@ function parseMarkdownDocument(text, fallbackTitle) {
             continue;
         }
 
-        // Blockquote
         if (isQuoteLine(line)) {
             seenFirstBlock = true;
             const quoteLines = [];

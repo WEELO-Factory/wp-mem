@@ -52,9 +52,6 @@ const BLOCKED_ASSET_MIME_TYPES = new Set([
 
 const utf8Encoder = new TextEncoder();
 
-/**
- * Convert a title or path segment into a URL-safe lowercase ASCII slug.
- */
 export function slugifySegment(value, fallback = 'untitled') {
     if (typeof value !== 'string') {
         return fallback;
@@ -519,10 +516,6 @@ function rewriteMarkdownLinks(content, sourcePath, sourceDirSegments, maps, entr
     return outLines.join('\n');
 }
 
-/**
- * Import a Notion ZIP export (pre-read archive entry manifest) into structured pages,
- * databases, assets, and detailed warnings.
- */
 export function importNotionZip(input) {
     if (!input || typeof input !== 'object' || !Array.isArray(input.entries)) {
         return {

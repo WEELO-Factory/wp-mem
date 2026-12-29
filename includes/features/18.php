@@ -566,7 +566,6 @@ if ( ! function_exists( 'wp_mem_feature_18_resolve_redirect' ) ) {
 			}
 		}
 
-		// Strip any stale fragment before appending the validated return hash.
 		$hash_pos = strpos( $base, '#' );
 		if ( false !== $hash_pos ) {
 			$base = substr( $base, 0, $hash_pos );

@@ -1,9 +1,4 @@
 <?php
-/**
- * wp-mem workspace document REST endpoints and native embedded block editor hooks.
- *
- * @package wp-mem
- */
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;

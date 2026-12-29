@@ -116,9 +116,6 @@ export function applyMarkdownShortcut({ blocks = [], activeBlockId, history = []
     };
 }
 
-/**
- * Revert the most recent Markdown block transformation recorded in history.
- */
 export function undoLastTransform({ blocks = [], history = [] } = /** @type {any} */ ({})) {
     const nextBlocks = structuredClone(blocks);
     const nextHistory = structuredClone(history);
