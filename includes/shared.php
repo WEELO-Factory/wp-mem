@@ -843,8 +843,7 @@ if ( ! function_exists( 'wp_mem_is_outside_webroot' ) ) {
 				}
 			}
 			if ( ! empty( $_SERVER['DOCUMENT_ROOT'] ) && is_string( $_SERVER['DOCUMENT_ROOT'] ) ) {
-				// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Server filesystem path normalized by wp_mem_normalize_filesystem_path(); wp_unslash() would strip Windows backslashes.
-				$roots[] = $_SERVER['DOCUMENT_ROOT'];
+				$roots[] = sanitize_text_field( wp_unslash( $_SERVER['DOCUMENT_ROOT'] ) );
 			}
 		}
 

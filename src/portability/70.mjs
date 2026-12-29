@@ -1,3 +1,5 @@
+import { hasControlChars } from '../shared/url.mjs';
+
 const NOTION_ID_SUFFIX_RE = /^(.*?)\s+([0-9a-f]{32})$/i;
 const NOTION_CSV_ID_SUFFIX_RE = /^(.*?)\s+([0-9a-f]{32})(_all)?$/i;
 const EXTERNAL_URL_RE = /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i;
@@ -230,8 +232,7 @@ function validateArchivePath(rawPath) {
     if (typeof rawPath !== 'string' || rawPath.trim().length === 0) {
         return { ok: false, reason: 'Archive entry path is empty' };
     }
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: reject ASCII controls in archive entry paths
-    if (/[\0\r\n]/.test(rawPath) || /[\u0000-\u001F\u007F]/.test(rawPath)) {
+    if (hasControlChars(rawPath)) {
         return { ok: false, reason: 'Archive entry path contains control characters' };
     }
     const normalized = rawPath.replace(/\\/g, '/');
@@ -248,8 +249,15 @@ function validateArchivePath(rawPath) {
 }
 
 function sanitizeAssetFileName(rawName) {
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: strip ASCII controls from asset file names
-    const cleaned = rawName.replace(/[\\/\u0000-\u001F\u007F]/g, '').trim();
+    let cleaned = '';
+    for (const character of String(rawName)) {
+        const code = character.charCodeAt(0);
+        if (code <= 0x1f || code === 0x7f || character === '\\' || character === '/') {
+            continue;
+        }
+        cleaned += character;
+    }
+    cleaned = cleaned.trim();
     if (!cleaned || cleaned === '.' || cleaned === '..') {
         return 'attachment';
     }

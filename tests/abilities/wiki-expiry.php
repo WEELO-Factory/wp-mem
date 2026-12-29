@@ -613,16 +613,14 @@ $render_metabox_html = static function ( int $pid ): string {
 	return (string) ob_get_clean();
 };
 $submit_metabox = static function ( int $pid, array $fields ): void {
-	$prev_post = $_POST; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Test fixture restores superglobal.
-	$_POST     = array_merge(
+	$request = array_merge(
 		array(
 			'wp_mem_wiki_meta_box_nonce' => wp_create_nonce( 'wp_mem_wiki_meta_box' ),
 			'wp_mem_wiki_category'       => (string) get_post_meta( $pid, WP_Mem_Feature_38_Wiki::META_CATEGORY, true ),
 		),
 		$fields
 	);
-	WP_Mem_Feature_38_Wiki::save_meta_box( $pid, get_post( $pid ) );
-	$_POST = $prev_post;
+	WP_Mem_Feature_38_Wiki::save_meta_box( $pid, get_post( $pid ), $request );
 };
 
 wp_set_current_user( $alice_id );
