@@ -23,9 +23,6 @@ $blocks_make_page = static function ( string $title, string $content = '', strin
 	return (int) $id;
 };
 
-// ============================================================================
-// #5 — Headings, lists, checklists, toggles, quotes, dividers and callouts
-// ============================================================================
 wp_set_current_user( 1 );
 
 $catalog = mcp_call( 'list-block-types' );
@@ -68,12 +65,10 @@ mcp_assert( 'Adopted weekly demos.' === $read5['blocks'][3]['innerBlocks'][0]['t
 mcp_assert( 'Team Handbook' === $read5['blocks'][4]['attrs']['citation'], '#5 quote citation persisted' );
 mcp_assert( 'warning' === $read5['blocks'][6]['attrs']['tone'] && 'alert' === $read5['blocks'][6]['attrs']['icon'], '#5 callout tone/default icon persisted' );
 
-// Verify rendered HTML renders the wp-mem callout and interactive checklist safely.
 $rendered5 = wp_mem_document_render_content( get_post( $p5 ) );
 mcp_assert( false !== strpos( $rendered5, 'wp-mem-callout--warning' ), '#5 rendered callout tone missing' );
 mcp_assert( false !== strpos( $rendered5, 'Book conference room' ), '#5 rendered checklist text missing' );
 
-// Toggle checklist item t2 -> true and verify persisted state.
 $toggle_res = mcp_call(
 	'set-checklist-item',
 	array(
@@ -334,9 +329,6 @@ wp_set_current_user( 1 );
 
 mcp_feature( 5 );
 
-// ============================================================================
-// #6 — Inline text styles, links and code
-// ============================================================================
 wp_set_current_user( 1 );
 $sentence = 'Review the launch brief, check urgent risks, open Design Hub, and run wp eval.';
 $p6 = $blocks_make_page( 'Inline Formatting', "<!-- wp:paragraph -->\n<p>{$sentence}</p>\n<!-- /wp:paragraph -->" );
@@ -478,9 +470,6 @@ mcp_denied( 'get-document', array( 'pageId' => $p550_private ), 403 );
 wp_set_current_user( 1 );
 mcp_feature( 6 );
 
-// ============================================================================
-// #7 — Insert blocks with a slash menu
-// ============================================================================
 $slash_q = mcp_call( 'list-block-types', array( 'query' => '/todo' ) );
 mcp_assert( 1 === $slash_q['count'] && 'wp-mem/checklist' === $slash_q['blocks'][0]['name'], '#7 slash alias /todo should resolve wp-mem/checklist' );
 
@@ -507,9 +496,6 @@ $ins_ol = mcp_call( 'insert-block', array( 'pageId' => $p7, 'command' => '/ol', 
 mcp_assert( 'core/list' === $ins_ol['block']['blockName'] && true === $ins_ol['block']['attrs']['ordered'], '#7 /ol alias creates ordered list' );
 mcp_feature( 7 );
 
-// ============================================================================
-// #8 — Type Markdown to format a block
-// ============================================================================
 $p8 = $blocks_make_page( 'Markdown Doc', "<!-- wp:paragraph -->\n<p>Existing intro.</p>\n<!-- /wp:paragraph -->" );
 $md_input = implode(
 	"\n\n",
@@ -595,9 +581,6 @@ mcp_denied( 'insert-markdown-blocks', array( 'pageId' => $p8_tasks, 'markdown' =
 wp_set_current_user( 1 );
 mcp_feature( 8 );
 
-// ============================================================================
-// #9 — Actions on individual blocks (read/copy, duplicate, move, delete)
-// ============================================================================
 $p9_content = implode(
 	"\n\n",
 	array(
@@ -612,7 +595,6 @@ $para_ref    = $r9['blocks'][0]['blockRef'];
 $list_ref    = $r9['blocks'][1]['blockRef'];
 $scratch_ref = $r9['blocks'][2]['blockRef'];
 
-// Read single block path for copying.
 $copy_read = mcp_call( 'get-document-blocks', array( 'pageId' => $p9, 'blockRef' => $para_ref, 'includeMarkup' => true ) );
 mcp_assert( 1 === count( $copy_read['blocks'] ) && false !== strpos( $copy_read['blocks'][0]['markup'], '<strong>Launch</strong>' ), '#9 single block read returns markup for copying' );
 
@@ -623,14 +605,12 @@ mcp_assert( $dup_block['blockId'] !== $r9['blocks'][0]['blockId'], '#9 duplicate
 mcp_assert( $dup_block['anchor'] !== $r9['blocks'][0]['anchor'], '#9 duplicated block must get a unique anchor/deep link' );
 mcp_assert( $dup_block['deepLink'] !== $r9['blocks'][0]['deepLink'] && '' !== $dup_block['deepLink'], '#9 duplicated block has unique deep link' );
 
-// Move list block above the duplicated paragraph.
 $mv9 = mcp_call( 'move-blocks', array( 'pageId' => $p9, 'blockRef' => $list_ref, 'beforeBlockRef' => $dup_block['blockRef'], 'version' => $dup9['version'] ) );
 mcp_assert(
 	array( 'core/paragraph', 'core/list', 'core/paragraph', 'core/paragraph' ) === array_column( $mv9['blocks'], 'blockName' ),
 	'#9 list moved above duplicated paragraph'
 );
 
-// Delete temporary scratch paragraph and reload.
 $del9 = mcp_call( 'delete-blocks', array( 'pageId' => $p9, 'blockRef' => $scratch_ref, 'version' => $mv9['version'] ) );
 mcp_assert( 1 === $del9['deletedCount'] && 3 === $del9['blockCount'], '#9 deleted scratch block' );
 
@@ -646,9 +626,6 @@ $copy_to_end = mcp_call( 'duplicate-blocks', array( 'pageId' => $p9, 'blockRef' 
 mcp_assert( 4 === $copy_to_end['blockCount'] && $copy_to_end['duplicatedBlocks'][0]['blockId'] !== $r9_final['blocks'][1]['blockId'], 'Copy (duplicate) list block to end of document and verify fresh nested identity. #9 copy-to-position creates distinct block ID');
 mcp_feature( 9 );
 
-// ============================================================================
-// #10 — Convert one block type to another
-// ============================================================================
 $p10_content = implode(
 	"\n\n",
 	array(
@@ -727,9 +704,6 @@ mcp_denied( 'transform-block', array( 'pageId' => $p10_ll, 'blockRef' => $c_to_q
 wp_set_current_user( 1 );
 mcp_feature( 10 );
 
-// ============================================================================
-// #11 — Drag blocks into a new order (preserve nested toggle, anchors & IDs, stale guard)
-// ============================================================================
 $p11_content = implode(
 	"\n\n",
 	array(
@@ -744,7 +718,6 @@ $r11 = mcp_call( 'get-document-blocks', array( 'pageId' => $p11 ) );
 $ids_before = array_column( $r11['blocks'], 'blockId' );
 $v11_old    = $r11['version'];
 
-// Move list block past nested toggle and closing note.
 $mv11_down = mcp_call(
 	'move-blocks',
 	array(
@@ -786,9 +759,6 @@ mcp_assert( 'annual-report' === $r11_after['blocks'][0]['anchor'], '#11 manual a
 mcp_assert( 'Notes' === $r11_after['blocks'][2]['attrs']['summary'] && 'Nested detail.' === $r11_after['blocks'][2]['innerBlocks'][0]['text'], '#11 nested toggle content intact' );
 mcp_feature( 11 );
 
-// ============================================================================
-// #12 — Select several blocks together (move, copy/duplicate, delete range + atomic validation)
-// ============================================================================
 $p12_content = implode(
 	"\n\n",
 	array(
@@ -824,7 +794,6 @@ mcp_denied(
 );
 mcp_assert( get_post( $p12 )->post_content === $raw12_before, 'Reject range with an invalid endpoint without any partial save. #12 invalid selection endpoint must not cause partial save');
 
-// Move the two-block range [Alpha heading, Beta body] after Closing block.
 $mv12 = mcp_call(
 	'move-blocks',
 	array(
@@ -854,7 +823,6 @@ mcp_assert(
 	'#12 duplicated range received fresh unique block IDs'
 );
 
-// Delete the duplicated two-block range and verify untouched neighbors survive.
 $del12 = mcp_call(
 	'delete-blocks',
 	array(
@@ -883,9 +851,7 @@ mcp_denied(
 mcp_assert( get_post( $p12 )->post_content === $raw12_after_del, 'Reject reversed range (start > end) without touching document. #12 reversed range rejected without saving');
 mcp_feature( 12 );
 
-// ============================================================================
 // #13 — Formatted code snippets (whitespace, XML, literal HTML entity, no XSS)
-// ============================================================================
 $p13 = $blocks_make_page( 'Code Snippets' );
 $code_snippet = "\t<config>\n\t\t<flag>a & b</flag>\n\n\t\t<entity>&amp;</entity>\n\t\t<script>alert(1)</script>\n\t</config>";
 $ins13 = mcp_call( 'insert-block', array( 'pageId' => $p13, 'type' => 'code', 'code' => $code_snippet ) );
@@ -922,9 +888,6 @@ mcp_denied( 'get-document', array( 'pageId' => $p13_private ), 403 );
 wp_set_current_user( 1 );
 mcp_feature( 13 );
 
-// ============================================================================
-// #14 — Simple grids inside documents (table with head/body/foot, row insert, col delete)
-// ============================================================================
 $p14 = $blocks_make_page( 'Comparison Grid' );
 
 $raw14_empty = get_post( $p14 )->post_content;
@@ -970,7 +933,6 @@ mcp_denied(
 	400
 );
 
-// Insert a row at body index 1.
 $tbl_row = mcp_call(
 	'edit-table-block',
 	array(
@@ -985,7 +947,6 @@ $tbl_row = mcp_call(
 );
 mcp_assert( 3 === $tbl_row['table']['rowCount'] && array( 'Team', '100 GB', '$12' ) === $tbl_row['table']['body'][1], '#14 inserted Team row at index 1' );
 
-// Delete the middle "Storage" column (index 1) across head, body, and foot.
 $tbl_del_col = mcp_call(
 	'edit-table-block',
 	array(
@@ -1068,9 +1029,6 @@ mcp_denied( 'get-document', array( 'pageId' => $p14_private ), 403 );
 wp_set_current_user( 1 );
 mcp_feature( 14 );
 
-// ============================================================================
-// #24 — Links between pages (permitted lookup, link, retarget, backlinks)
-// ============================================================================
 wp_set_current_user( 1 );
 $target_a  = $blocks_make_page( 'Release Checklist Target', '<!-- wp:paragraph --><p>Checklist body.</p><!-- /wp:paragraph -->', 'publish', 1 );
 $target_b  = $blocks_make_page( 'Hotfix Runbook Target', '<!-- wp:paragraph --><p>Hotfix steps.</p><!-- /wp:paragraph -->', 'publish', 1 );
@@ -1659,9 +1617,6 @@ remove_filter( 'page_link', $attr_pretty_filter, 10 );
 wp_set_current_user( 1 );
 mcp_feature( 24 );
 
-// ============================================================================
-// #25 — Standalone page references in a document
-// ============================================================================
 $index_page = $blocks_make_page( 'Atlas Index', "<!-- wp:heading -->\n<h2 class=\"wp-block-heading\">Atlas Index</h2>\n<!-- /wp:heading -->" );
 
 $ref1 = mcp_call(
@@ -1817,10 +1772,8 @@ mcp_assert( ! str_contains( $revoked_ref_doc['html'], 'Restricted page' ), '#25 
 wp_set_current_user( 1 );
 mcp_feature( 25 );
 
-// ============================================================================
 // Regression #544 & #548: context=edit cannot bypass masking, and private post
 // links/targets/backlinks obey the same masking and permissions as pages.
-// ============================================================================
 wp_set_current_user( 1 );
 $priv_post_548 = wp_insert_post(
 	array(

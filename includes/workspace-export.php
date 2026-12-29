@@ -169,7 +169,6 @@ function wp_mem_workspace_export_register_routes(): void {
 	);
 }
 
-// Pure, testable path, pagination, metadata, CSV, and link helpers
 
 /**
  * Paginate through any result set beyond a single page without loading unbounded batches.
@@ -1612,7 +1611,6 @@ function wp_mem_workspace_export_build_index_html( array $manifest ): string {
 			. '</p></section>';
 	}
 
-	// Build hierarchical pages list.
 	$pages       = is_array( $manifest['pages'] ?? null ) ? $manifest['pages'] : array();
 	$children_by = array();
 	foreach ( $pages as $p ) {
@@ -2739,7 +2737,6 @@ function wp_mem_workspace_export_generate( array $args = array() ): array|WP_Err
 			);
 		}
 
-		// Build manifest.json and index.html.
 		$manifest_atts  = array();
 		$att_rel_map    = array();
 		foreach ( $exported_atts as $att ) {
@@ -2922,7 +2919,6 @@ function wp_mem_workspace_export_generate( array $args = array() ): array|WP_Err
 	}
 }
 
-// REST Handlers
 
 
 function wp_mem_workspace_export_rest_create( WP_REST_Request $request ): WP_REST_Response|WP_Error {

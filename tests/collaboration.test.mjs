@@ -2,7 +2,6 @@ import { casesFor } from './support/unit.mjs';
 
 const check = casesFor('collaboration');
 
-// #59 – Extend page links with revocable access levels
 check(
     59,
     'evaluateShareLinkAccess',
@@ -156,7 +155,6 @@ check(
     },
 );
 
-// #60 – Add invitations for outside collaborators on a single page
 const guestPageTree = [
     { id: 501, parentId: null, title: 'Launch Hub', visibility: 'private' },
     { id: 502, parentId: 501, title: 'Launch Press Kit', visibility: 'private' },
@@ -355,7 +353,6 @@ check(
     },
 );
 
-// #61 – Add real-time collaborative page editing
 check(
     61,
     'mergeCollaborativeEdits',
@@ -768,7 +765,6 @@ check(
     },
 );
 
-// #62 – Extend editor presence with live participants and cursors
 check(
     62,
     'resolvePagePresence',
@@ -1075,7 +1071,6 @@ check(
     },
 );
 
-// #63 – Verify threaded comments on a page
 const discussionEntries = [
     {
         id: 'c-1',
@@ -1331,7 +1326,6 @@ check(
     },
 );
 
-// #64 – Verify comments anchored to selected text
 check(
     64,
     'resolveAnchoredNotes',
@@ -1701,7 +1695,6 @@ check(
     null,
 );
 
-// #65 – Verify resolving and reopening discussion threads
 check(
     65,
     'transitionThreadStatus',
@@ -1943,7 +1936,6 @@ check(
     },
 );
 
-// #66 – Extend inline mentions to people, pages and dates
 check(
     66,
     'suggestInlineMentions',
@@ -2108,7 +2100,6 @@ check(
     },
 );
 
-// #67 – Extend mention and reply notifications to thread participants
 check(
     67,
     'planThreadNotifications',
@@ -2198,7 +2189,6 @@ check(
     ],
 );
 
-// #68 – Add a personal inbox for updates across pages
 check(
     68,
     'buildPersonalInbox',
@@ -2406,7 +2396,6 @@ check(
     { readUpdateIds: [], openedHref: null },
 );
 
-// #69 – Verify email delivery for important discussion alerts
 const mailRecipients = [
     { id: 11, name: 'Maya Lin', email: 'maya@example.com', role: 'editor', emailOptIn: true },
     { id: 12, name: 'Devon Brooks', email: 'devon@example.com', role: 'editor', emailOptIn: true },

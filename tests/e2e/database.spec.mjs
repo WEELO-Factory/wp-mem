@@ -46,7 +46,6 @@ async function insertWorkspaceDatabaseBlock(page, canvas, { dbTitle, viewLabel }
     return block;
 }
 
-// #40 — Store records as pages in a database
 
 test('#40 creates a database record through the UI, opens it as a page, and edits its body in Gutenberg', async ({ page, site }) => {
     const db = await createDatabase(site, { title: 'Product Launch' });
@@ -70,7 +69,6 @@ test('#40 creates a database record through the UI, opens it as a page, and edit
 
     await expect(page.locator('#wm-tree'), 'Database records stay out of the standalone Pages sidebar tree.').not.toContainText('Finalize pricing page');
 
-    // Open the record as its own page and inspect its database properties header.
     await row.getByRole('button', { name: 'Finalize pricing page', exact: true }).click();
     await expect(page).toHaveURL(/#\/read\/\d+$/);
     const recordId = Number(page.url().match(/#\/read\/(\d+)$/)[1]);
@@ -142,7 +140,6 @@ test('#40 edits record properties from its page view and reflects updates back i
     await expect(page.locator('.dataviews-view-table__row', { hasText: 'Launch checklist' })).toContainText('Review');
 });
 
-// #41 — Typed fields and automatic metadata
 
 test('#41 defines custom typed properties, saves typed values, and tracks creator vs last editor', async ({ page, site }) => {
     const db = await createDatabase(site, { title: 'Budget Tracker' });
@@ -174,7 +171,6 @@ test('#41 defines custom typed properties, saves typed values, and tracks creato
     await expect(page.getByRole('menuitem', { name: 'Approved', exact: true })).toBeVisible();
     await page.keyboard.press('Escape');
 
-    // Create a record populating every typed property.
     await page.getByRole('button', { name: 'New record' }).click();
     const dialog = page.getByRole('dialog', { name: 'New record' });
     await expect(dialog).toBeVisible();
@@ -200,7 +196,6 @@ test('#41 defines custom typed properties, saves typed values, and tracks creato
     await expect(row).toContainText('Engineering');
     await expect(row).toContainText('Reserved instances');
 
-    // Verify custom boolean field and automatic creator/last-editor metadata on the record page.
     await row.getByRole('button', { name: 'Q2 Cloud Spend', exact: true }).click();
     await expect(page).toHaveURL(/#\/read\/\d+$/);
     const recordId = Number(page.url().match(/#\/read\/(\d+)$/)[1]);
@@ -613,7 +608,6 @@ test('#41 requires optimistic version fields on REST updates and rejects competi
     expect(finalRecord.fields.notes).toBe('Original note');
 });
 
-// #42 — Open a database as its own page
 
 test('#42 creates a standalone database from the sidebar and opens it at its own workspace URL', async ({ page, site }) => {
     await site.open(page, 'home');
@@ -663,7 +657,6 @@ test('#42 navigates from the Databases directory and sidebar saved-view menu to 
     await expect(page.locator('#wm-content')).toContainText('Architecture proposals');
     await expect(page.locator('#wm-content')).toContainText('Bug Triage');
 
-    // Open Product Specs as its own full page from the directory.
     await page.locator('#wm-content').getByRole('menuitem', { name: /Product Specs/ }).click();
     await expect(page).toHaveURL(new RegExp(`#/database/${specsDb.id}$`));
     await expect(page.getByRole('heading', { name: 'Product Specs', level: 1 })).toBeVisible();
@@ -807,7 +800,6 @@ test('#42 round-trips a private saved board URL across tabs, reloads, history, u
     await freshTab.close();
 });
 
-// #43 — Place a database inside a document
 
 test('#43 inserts a Workspace Database block in Gutenberg and edits records in place inside the document', async ({ page, site }) => {
     const db = await createDatabase(site, { title: 'Sprint Tasks' });
@@ -841,7 +833,6 @@ test('#43 inserts a Workspace Database block in Gutenberg and edits records in p
     await expect(popover).toBeHidden();
     await expect(embed.getByRole('button', { name: 'Edit Status for Ship API docs' })).toHaveText('In progress');
 
-    // Verify the in-place edit updated the source database itself.
     await embed.getByRole('button', { name: 'Sprint Tasks', exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`#/database/${db.id}$`));
     await expect(page.getByRole('button', { name: 'Edit Status for Ship API docs' })).toHaveText('In progress');
@@ -919,7 +910,6 @@ test('#43 honors embedded Rows per page, board layout and independent display se
     await expect(perPageInput).toBeVisible();
     await perPageInput.fill('5');
 
-    // Insert a second independent embed configured with Board layout and 5 cards per lane.
     await insertWorkspaceDatabaseBlock(page, canvas, { dbTitle: 'Sprint Backlog' });
     await inspector.getByLabel('Layout', { exact: true }).selectOption('board');
     await inspector.getByRole('spinbutton', { name: 'Rows per page' }).fill('5');
@@ -961,7 +951,6 @@ test('#43 honors embedded Rows per page, board layout and independent display se
     await expect(readerEmbeds.nth(1).locator('[draggable="true"]')).toHaveCount(0);
 });
 
-// #44 — Show a linked view of an existing database
 
 test('#44 renders two distinct linked saved views of the same database in one document without duplicating records', async ({ page, site }) => {
     const db = await createDatabase(site, { title: 'Release Tracker' });
@@ -1107,7 +1096,6 @@ test('#44 shows an unavailable state when a linked saved view is deleted while t
     await expect(pageTwo.locator('.wm-embedded')).toContainText('Shipped Item');
     await expect(pageTwo.locator('.wm-embedded')).not.toContainText('Active Item');
 
-    // Delete the view referenced by Page 1 at the source while both pages are open.
     await site.api('DELETE', `/wp-mem/v1/databases/${db.id}/views/${activeView.id}`);
 
     await page.reload();
@@ -1154,7 +1142,6 @@ test('#44 shows an unavailable state when a linked saved view is deleted while t
     await expect(page.locator('.wm-doc-body')).not.toContainText('Active Item');
 });
 
-// #45 — View records in an editable table
 
 test('#45 renders records in a DataViews table and persists inline cell edits across columns', async ({ page, site }) => {
     const db = await createDatabase(site, { title: 'Customer Issues' });
@@ -1397,7 +1384,6 @@ test('#45 clears numeric cells explicitly, commits on Enter, preserves Escape, a
         await statusPopover.getByRole('button', { name: 'Save', exact: true }).click();
         await patch1Barrier.reached;
 
-        // Open Notes on the SAME row and type a draft strictly while Save 1 is still in flight.
         await page.getByRole('button', { name: 'Edit Notes for Alpha ticket' }).click();
         const draftInput = notesPopover.getByLabel('Notes', { exact: true });
         await draftInput.fill('Chained same-row');
@@ -1507,7 +1493,6 @@ test('#45 clears numeric cells explicitly, commits on Enter, preserves Escape, a
     );
 });
 
-// #46 — Compact list of records
 
 test('#46 displays records in a compact DataViews list with configured summary fields and page navigation', async ({ page, site }) => {
     const db = await createDatabase(site, { title: 'Reading Queue' });
@@ -1588,7 +1573,6 @@ test('#46 searches within the compact list and updates a record through list ite
     );
 });
 
-// #47 — Kanban board grouped by status
 
 test('#47 groups records into status lanes and moves cards by drag-and-drop and lane selector', async ({ page, site }) => {
     const db = await createDatabase(site, { title: 'Feature Board' });
@@ -1621,13 +1605,11 @@ test('#47 groups records into status lanes and moves cards by drag-and-drop and 
     await expect(reviewLane.getByRole('heading', { level: 2 })).toHaveText('Review (1)');
     await expect(reviewLane).toContainText('Wireframes');
 
-    // Move API schema from In progress to Done via the accessible lane selector.
     await progressLane.getByLabel('Move API schema', { exact: true }).selectOption('Done');
     await expect(progressLane.getByRole('heading', { level: 2 })).toHaveText('In progress (0)');
     await expect(doneLane.getByRole('heading', { level: 2 })).toHaveText('Done (1)');
     await expect(doneLane).toContainText('API schema');
 
-    // Verify both lane moves persist after reload.
     await page.reload();
     await page.getByLabel('Saved view', { exact: true }).selectOption('view_board');
     await expect(page.getByRole('region', { name: 'Review', exact: true })).toContainText('Wireframes');
@@ -1745,7 +1727,6 @@ test('#47 moves cards to and from Unassigned by drag-and-drop and selector and b
     await expect(strictUnassigned).not.toContainText('Mandatory item');
 });
 
-// #48 — Plot dated records on a calendar
 
 test('#48 plots dated records on month grid days, separates undated records, and navigates months and date fields', async ({ page, site }) => {
     await page.clock.setFixedTime(new Date('2026-12-05T12:00:00Z'));
@@ -1833,7 +1814,6 @@ test('#48 creates a dated record from a calendar day, reschedules by drag-and-dr
     await expect(day20Cell).toContainText('Draft proposal');
     await expect(day10Cell).not.toContainText('Draft proposal');
 
-    // Create a new dated record directly on day 10.
     await day10Cell.getByRole('button', { name: `New record for ${day10Iso}` }).click();
     const dialog = page.getByRole('dialog', { name: 'New record' });
     await expect(dialog).toBeVisible();
@@ -1887,7 +1867,6 @@ test('#48 retains non-current calendar month and originating narrow list view on
     const jan10 = calendar.locator('> div', { has: page.locator('time[datetime="2027-01-10"]') });
     await expect(jan10).toContainText('January kickoff');
 
-    // Open record from January 2027, reschedule it to 2027-01-22, and return via the parent database link.
     await jan10.getByRole('button', { name: 'January kickoff', exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`#/read/${janRec.id}$`));
 

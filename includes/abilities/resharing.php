@@ -108,7 +108,6 @@ function wp_mem_mcp_resharing_set_policy( array $input ): array|WP_Error {
 	return wp_mem_mcp_request( 'POST', '/sharing/pages/' . (int) $input['pageId'] . '/resharing-policy', $body );
 }
 
-// Inspect the per-document resharing policy and effective caller limits.
 wp_mem_mcp_register(
 	'get-resharing-policy',
 	array( 355 ),

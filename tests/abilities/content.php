@@ -9,9 +9,7 @@
  */
 
 ( static function (): void {
-	// ------------------------------------------------------------------------
 	// Valid minimal binary media fixtures (matching tests/e2e/content.spec.mjs)
-	// ------------------------------------------------------------------------
 	$png_b64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK3cAAAAASUVORK5CYII=';
 	$png_raw = base64_decode( $png_b64, true );
 
@@ -90,9 +88,6 @@
 	);
 	mcp_assert( ! is_wp_error( $author_id ) && $author_id > 0, 'Author fixture user created' );
 
-	// ========================================================================
-	// #15 – Attach files to pages
-	// ========================================================================
 	wp_set_current_user( 1 );
 
 	$attach_page_id = wp_insert_post(
@@ -506,9 +501,6 @@
 	$reused_on_private = mcp_call( 'attach-file', array( 'pageId' => $revoke_page_id, 'attachmentId' => $uploaded_pdf['id'] ) );
 	mcp_assert( false === $reused_on_private['createdMedia'] && 'public' === $reused_on_private['storage'] && false === $reused_on_private['isPrivate'] && true === $reused_on_private['publiclyRetrievable'], 'Public reuse on a private page preserves public bytes and never falsely labels them as private. Public library item reused on private page honestly reports public storage');
 
-	// ========================================================================
-	// #16 – Display images, files, audio and video in the page
-	// ========================================================================
 	wp_set_current_user( 1 );
 
 	$media_page_id = wp_insert_post(
@@ -823,9 +815,6 @@
 	$ext_entry = array_values( array_filter( $shared_media_16['media'], static fn( $m ) => 0 === (int) $m['attachmentId'] ) );
 	mcp_assert( 1 === count( $ext_entry ) && 'download-link' === $ext_entry[0]['display'] && false === $ext_entry[0]['displayPreview'], 'Unvalidated external File URL (id=0) never reports inline-pdf' );
 
-	// ========================================================================
-	// #18 – High-contrast reading and editing
-	// ========================================================================
 	wp_set_current_user( 1 );
 	$contrast_page_content_before = get_post( $media_page_id )->post_content;
 
@@ -906,9 +895,6 @@
 	mcp_denied( 'get-contrast' );
 	mcp_denied( 'set-contrast', array( 'enabled' => true ) );
 
-	// ========================================================================
-	// #19 – Reusable page templates (independent unsynced WordPress patterns)
-	// ========================================================================
 	wp_set_current_user( 1 );
 
 	$synced_pattern_id = wp_insert_post(
@@ -1021,7 +1007,6 @@
 	mcp_assert( str_contains( $tpl_v2['content'], 'Revised Brief' ), 'update-page-template persists revised content' );
 	mcp_assert( 'unsynced' === get_post_meta( $tpl['id'], 'wp_pattern_sync_status', true ), 'Updated template remains unsynced' );
 
-	// Create Page 2 from updated template.
 	$later = mcp_call(
 		'apply-page-template',
 		array(

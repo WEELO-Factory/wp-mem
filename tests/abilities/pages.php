@@ -21,9 +21,6 @@ $wp_mem_heading = static function ( string $text, int $level = 2, array $attrs =
 	return "<!-- wp:heading{$json} -->\n<h{$level} class=\"wp-block-heading\"{$id_attr}>{$text}</h{$level}>\n<!-- /wp:heading -->";
 };
 
-// ============================================================================
-// #20 — Create, organize and manage pages (and posts, visibility, sharing, trash)
-// ============================================================================
 
 wp_set_current_user( 1 );
 
@@ -504,9 +501,6 @@ mcp_assert( 'Onboarding Guide' === $restored['title'], '#20 restored page should
 
 mcp_feature( 20 );
 
-// ============================================================================
-// #21 — Nest pages under one another & sibling ordering
-// ============================================================================
 
 wp_set_current_user( 1 );
 
@@ -688,9 +682,6 @@ mcp_assert(
 
 mcp_feature( 21 );
 
-// ============================================================================
-// #22 — Move a page to a new parent (and cycle prevention)
-// ============================================================================
 
 wp_set_current_user( 1 );
 $product = mcp_call( 'create-document', array( 'title' => 'Product', 'status' => 'publish', 'public' => true ) );
@@ -782,7 +773,6 @@ try {
 	mcp_assert( '' !== $sub_block_id, 'Post-name permalinks: descendant paths, duplicate slugs, successive moves, and access changes. #22 descendant should have a persistent block ID');
 	$old_sub_href = home_url( '/hub-alpha/overview/deep-detail/#block-' . $sub_block_id );
 
-	// Move Alpha Overview to Hub Gamma, then to root (successive moves).
 	$move1 = mcp_call( 'move-page', array( 'pageId' => (int) $ov_a['id'], 'parentId' => (int) $hub_c['id'] ) );
 	mcp_assert( (int) $ov_a['id'] === $move1['id'] && (int) $hub_c['id'] === $move1['parentId'], '#22 first move updates parent while preserving identity' );
 	mcp_assert( array( 'Hub Gamma' ) === array_column( $move1['ancestors'], 'title' ), '#22 first move updates trail' );
@@ -823,9 +813,6 @@ try {
 
 mcp_feature( 22 );
 
-// ============================================================================
-// #23 — Make a copy of a page (duplicate-page)
-// ============================================================================
 
 wp_set_current_user( 1 );
 $projects = mcp_call( 'create-document', array( 'title' => 'Projects', 'status' => 'publish', 'public' => true ) );
@@ -954,9 +941,6 @@ if ( function_exists( 'wp_mem_sharing_save_grants' ) ) {
 
 mcp_feature( 23 );
 
-// ============================================================================
-// #26 — Backlinks to pages that cite the current page
-// ============================================================================
 
 wp_set_current_user( 1 );
 $adr = mcp_call(
@@ -1293,9 +1277,6 @@ wp_set_current_user( 1 );
 
 mcp_feature( 26 );
 
-// ============================================================================
-// #27 — Copy and resolve a deep link to a specific block
-// ============================================================================
 
 wp_set_current_user( 1 );
 $pricing = mcp_call(
@@ -1368,9 +1349,6 @@ mcp_denied( 'get-block-link', array( 'pageId' => $pricing_id, 'blockId' => 'b-do
 
 mcp_feature( 27 );
 
-// ============================================================================
-// #28 — Show the path to parent pages (permission-filtered breadcrumbs)
-// ============================================================================
 
 wp_set_current_user( 1 );
 $ws_root = mcp_call( 'create-document', array( 'title' => 'Workspace', 'status' => 'publish', 'public' => true ) );
@@ -1409,7 +1387,6 @@ mcp_assert( ! str_contains( wp_json_encode( $reader_faq ), 'Secret Dept' ), '#28
 $reader_faq_hier = mcp_call( 'get-page-hierarchy', array( 'parentId' => (int) $public_faq['id'] ) );
 mcp_assert( array( 'Workspace' ) === array_column( $reader_faq_hier['ancestors'], 'title' ), '#28 hierarchy breadcrumbs must also omit inaccessible ancestors' );
 
-// Move Public FAQ under Specs and verify breadcrumbs update for both admin and reader.
 wp_set_current_user( 1 );
 mcp_call( 'move-page', array( 'pageId' => (int) $public_faq['id'], 'parentId' => (int) $specs_parent['id'] ) );
 
@@ -1419,9 +1396,6 @@ mcp_assert( array( 'Product', 'Specs' ) === array_column( $reader_faq_moved['anc
 
 mcp_feature( 28 );
 
-// ============================================================================
-// #34 — Find text in the current document
-// ============================================================================
 
 wp_set_current_user( 1 );
 $find_content = implode(

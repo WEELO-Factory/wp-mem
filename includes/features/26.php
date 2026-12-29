@@ -445,6 +445,12 @@ if ( ! function_exists( 'wp_mem_feature_26_update_reverse_index' ) ) {
 	}
 }
 
+if ( ! function_exists( 'wp_mem_feature_26_clear_outgoing_links' ) ) {
+	function wp_mem_feature_26_clear_outgoing_links( int $source_id ): void {
+		wp_mem_feature_26_update_reverse_index( $source_id, array() );
+	}
+}
+
 if ( ! function_exists( 'wp_mem_feature_26_index_page' ) ) {
 	/**
 	 * Index a single page's outgoing links into the reverse backlinks index.
@@ -461,7 +467,7 @@ if ( ! function_exists( 'wp_mem_feature_26_index_page' ) ) {
 		}
 
 		if ( in_array( $page->post_status, array( 'trash', 'auto-draft', 'inherit' ), true ) ) {
-			wp_mem_feature_26_update_reverse_index( $page->ID, array() );
+			wp_mem_feature_26_clear_outgoing_links( $page->ID );
 			return;
 		}
 
@@ -496,7 +502,7 @@ if ( ! function_exists( 'wp_mem_feature_26_on_trash_post' ) ) {
 			return;
 		}
 
-		wp_mem_feature_26_update_reverse_index( $post_id, array() );
+		wp_mem_feature_26_clear_outgoing_links( $post_id );
 	}
 }
 
@@ -532,10 +538,8 @@ if ( ! function_exists( 'wp_mem_feature_26_on_delete_post' ) ) {
 
 		$post_id = absint( $post_id );
 
-		// Remove this page as a source on all pages it linked to.
-		wp_mem_feature_26_update_reverse_index( $post_id, array() );
+		wp_mem_feature_26_clear_outgoing_links( $post_id );
 
-		// Remove this page as a target from any sources that pointed to it.
 		$incoming_sources = get_post_meta( $post_id, '_wp_mem_backlink_sources', true );
 		if ( is_array( $incoming_sources ) ) {
 			foreach ( $incoming_sources as $source_id ) {

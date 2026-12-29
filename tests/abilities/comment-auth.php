@@ -43,9 +43,7 @@ $scoped_guest_id = wp_insert_user(
 mcp_assert( is_int( $scoped_guest_id ) && $scoped_guest_id > 0, 'Created scoped guest fixture user.' );
 update_user_option( $scoped_guest_id, WP_MEM_GUEST_ACCOUNT_OPTION, 1, false );
 
-// =========================================================================
 // #555 — Former editors cannot read private notes or reactions via comments REST
-// =========================================================================
 $priv_page = wp_insert_post(
 	array(
 		'post_type'      => 'page',
@@ -237,9 +235,7 @@ mcp_assert( array( $own_note_cid ) === $c_multi_ids && 1 === $rest_total( $c_mul
 $c_pub_all = $rest_call( 'GET', '/wp/v2/comments', array( 'post' => $public_page, 'type' => 'all', 'status' => array( 'hold', 'approve' ) ) );
 mcp_assert( 200 === $c_pub_all->get_status() && array() === $c_pub_all->get_data() && 0 === $rest_total( $c_pub_all ), '#555 post-scoped type=all on readable non-editable page excludes private notes and _wp_mem_private comments.' );
 
-// =========================================================================
 // #556 & #557 — Logged-in comment queries and REST totals enforce record/DB access
-// =========================================================================
 wp_set_current_user( 1 );
 
 // 1. Private database with a published (workspace) record and an approved comment.

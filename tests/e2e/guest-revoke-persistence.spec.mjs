@@ -44,7 +44,6 @@ test('#358 concurrent guest revokes on the same page remove both guests without 
     await expect(guestTwo.locator('article h1')).toHaveText('Concurrent Revoke Doc');
     await expect(guestTwo.locator('.wm-doc-body')).toContainText('Top secret project notes.');
 
-    // Open two concurrent owner sessions viewing the same initial Guests inventory.
     await site.open(page, 'home');
     await openGuests(page);
     const ownerTwo = await site.login('admin');
@@ -101,7 +100,6 @@ test('#60 concurrent cross-page invitations and revocation keep invite lookup an
         site.createPage('Concurrent Invite Page B', BLOCK('Beta kept body.'), { status: 'private' }),
     ]);
 
-    // Create invitations concurrently on two separate pages (exercises first-write postmeta + site-wide invite index lock).
     const [invA, invB] = await Promise.all([
         site.post(`/wp-mem/v1/sharing/pages/${pageA}/invites`, {
             email: 'reader@example.test',

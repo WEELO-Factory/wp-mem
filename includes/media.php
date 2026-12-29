@@ -39,7 +39,6 @@ if ( ! defined( 'WP_MEM_MEDIA_MCP_INLINE_MAX_BYTES' ) ) {
 	define( 'WP_MEM_MEDIA_MCP_INLINE_MAX_BYTES', 5 * 1024 * 1024 ); // 5 MB
 }
 
-// Pure, testable policy, path, range, and PDF preview helpers
 
 /**
  * Return the strict allowlist of MIME types permitted for inline delivery.
@@ -446,7 +445,6 @@ function wp_mem_media_evaluate_pdf_preview( array $context ): array {
 	);
 }
 
-// WordPress runtime storage, upload routing, delivery, and preview hooks
 
 /**
  * Match Jetpack Status Host::is_wpcom_platform() without requiring Jetpack.
@@ -1737,7 +1735,6 @@ function wp_mem_media_sync_document_visibility( int $post_id, mixed $post, bool 
 	}
 }
 
-// Authorized HTTP byte delivery (`/?wp_mem_media=<id>`)
 
 /**
  * Determine whether the given (or current) user may receive an attachment's bytes.

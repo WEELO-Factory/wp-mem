@@ -64,7 +64,6 @@ async function selectPhraseInDocBody(page, phrase) {
     expect(selected, `Select "${phrase}" inside .wm-doc-body`).toBe(true);
 }
 
-// #59 — Share a page through a permission-aware link
 
 test('#59 permission-aware view and comment links enforce scoped access', async ({ page, site }) => {
     const pageId = await site.createPage(
@@ -216,13 +215,11 @@ test('#59 fresh private page explains closed discussion, enforces every link lev
         await expect(shareDialog).toContainText(/Comments are closed on this page/i);
         await expect(shareDialog.getByLabel('Access', { exact: true }).locator('option')).toHaveText(['Can view', 'Can edit']);
 
-        // Create a view link while comments are closed.
         await shareDialog.getByLabel('Access', { exact: true }).selectOption('view');
         await shareDialog.getByLabel('Link label (optional)').fill('Fresh view link');
         await shareDialog.getByRole('button', { name: 'Create link', exact: true }).click();
         viewUrl = await shareDialog.getByLabel('Copy this link before closing').inputValue();
 
-        // Create an edit link while comments are closed.
         await shareDialog.getByLabel('Access', { exact: true }).selectOption('edit');
         await shareDialog.getByLabel('Link label (optional)').fill('Fresh edit link');
         await shareDialog.getByRole('button', { name: 'Create link', exact: true }).click();
@@ -307,7 +304,6 @@ test('#59 fresh private page explains closed discussion, enforces every link lev
     });
 });
 
-// #60 — Invite an outside collaborator to one page
 
 test('#60 inviting a collaborator grants access strictly to one page and binds to invited email', async ({ page, site }) => {
     const invitedId = await site.createPage(
@@ -508,7 +504,6 @@ test('#60 fresh private page requires enabling discussion for comment invitation
     });
 });
 
-// #61 — Edit the same page together in real time
 
 test('#61 two editors edit the same page together in real time without overwriting each other', async ({ page, site }) => {
     const pageId = await site.createPage(
@@ -881,7 +876,6 @@ test('#61 revoked edit access halts live coediting and denies REST access while 
     });
 });
 
-// #62 — Show other editors' presence on the page
 
 test('#62 editors see active collaborators and editing mode in presence roster and remove on leave', async ({ page, site }) => {
     const pageId = await site.createPage(
@@ -1155,7 +1149,6 @@ test('#62 revoking edit access purges active presence immediately without leakin
     });
 });
 
-// #63 — Discuss a page in comments
 
 test('#63 collaborators discuss a page in threaded comments that persist across reloads', async ({ page, site }) => {
     const pageId = await site.createPage(
@@ -1483,7 +1476,6 @@ test('#63 toggling discussion or enabling comments while sharing preserves store
     expect(afterShareLink.content.raw).toBe(initialPostRaw);
 });
 
-// #64 — Attach comments to selected text
 
 test('#64 editor attaches a private note to selected page text and keeps it hidden from non-editors', async ({ page, site }) => {
     const pageId = await site.createPage(
@@ -1655,7 +1647,6 @@ test('#64 reading note disambiguates repeated quotes and handles ambiguous and o
     );
 
     await site.open(page, 'read/' + pageId);
-    // Select the SECOND occurrence of "budget" in the lower paragraph.
     const selectedSecond = await page.evaluate(() => {
         const target = Array.from(document.querySelectorAll('.wm-doc-body p')).find((el) =>
             el.textContent.includes('Final budget forecast for Q2.')
@@ -1825,7 +1816,6 @@ test('#64 preserves Show in editor in the block editor while reading view naviga
     });
 });
 
-// #65 — Resolve and reopen discussion threads
 
 test('#65 editor resolves a private note thread and reviews it under resolved notes', async ({ page, site }) => {
     const pageId = await site.createPage(
@@ -1853,7 +1843,6 @@ test('#65 editor resolves a private note thread and reviews it under resolved no
     await discussToResolve.getByRole('button', { name: 'Resolve', exact: true }).click();
     await expect(discussToResolve).toContainText('No notes yet.');
 
-    // Toggle Show resolved notes ON to review resolved threads.
     await discussToResolve.getByRole('checkbox', { name: 'Show resolved notes' }).check();
     await expect(discussToResolve).toContainText('Check legal wording before launch.');
     await expect(discussToResolve.locator('blockquote')).toContainText('Legal signed off.');
@@ -2047,7 +2036,6 @@ test('#65 core Notes preserve inline selection across resolve, reload and second
     });
 });
 
-// #66 — Mention people, pages and dates in text
 
 test('#66 block editor inline mention picker inserts person, page and date mentions that render on frontend', async ({ page, site }) => {
     const targetPageId = await site.createPage('Roadmap Q4', BLOCK('Quarterly roadmap targets.'));
@@ -2393,7 +2381,6 @@ test('#66 spaced relative dates, granted private page mentions, private-note sco
     });
 });
 
-// #67 — Notify people about mentions and replies
 
 test('#67 mentioning a page author notifies them once without notifying the sender', async ({ page, site }) => {
     const pageId = await site.createPage(
@@ -2655,7 +2642,6 @@ test('#67 private note inbox alert opens Private notes focused on the target not
     });
 });
 
-// #68 — One inbox for updates
 
 test('#68 inbox aggregates updates across pages with read state and direct navigation', async ({ page, site }) => {
     const alphaId = await site.createPage('Alpha Spec', BLOCK('Alpha body.'), { comment_status: 'open' });
@@ -2696,7 +2682,6 @@ test('#68 inbox aggregates updates across pages with read state and direct navig
     await expect(inboxNav).toHaveText('Inbox (1)');
     await expect(editor.locator('#wm-content .components-card').nth(0).getByRole('button', { name: 'Mark unread' })).toBeVisible();
 
-    // Toggle back to unread, then open Alpha Spec directly from the inbox card.
     await editor.locator('#wm-content .components-card').nth(0).getByRole('button', { name: 'Mark unread' }).click();
     await expect(inboxNav).toHaveText('Inbox (2)');
 
@@ -2956,7 +2941,6 @@ test('#68 inbox paginates 13 follow-ups via keyboard, opens overdue standalone t
         const assignedRow = region.locator(`[data-wm-followup-id="task-${assignedStandalone.id}"]`);
         await expect(assignedRow).toContainText('Overdue · Due 2025-01-02 · To do · Assigned to you');
 
-        // Open the overdue standalone task directly from Inbox.
         await unassignedRow.getByRole('button', { name: 'Review' }).click();
         await expect(page.locator('#wm-content article h1')).toHaveText('Collect overdue invoices');
 
@@ -3069,7 +3053,6 @@ test('#68 inbox paginates 13 follow-ups via keyboard, opens overdue standalone t
     });
 });
 
-// #69 — Deliver important alerts by email
 
 test('#69 mentions, replies and collaborator invitations deliver email alerts with workspace links', async ({ page, site }) => {
     const pageId = await site.createPage(

@@ -1430,7 +1430,6 @@ function wp_mem_backup_create_snapshot( array $options = array() ): array|WP_Err
 		}
 	}
 
-	// Databases (schema, views, default view, presets, templates, safe metadata and access rules).
 	$db_posts  = get_posts(
 		array(
 			'post_type'      => 'wp_mem_db',
@@ -1528,7 +1527,6 @@ function wp_mem_backup_create_snapshot( array $options = array() ): array|WP_Err
 		}
 	}
 
-	// Database records (fields, relations, metadata and access rules).
 	$record_posts = get_posts(
 		array(
 			'post_type'      => 'wp_mem_record',
@@ -1553,7 +1551,6 @@ function wp_mem_backup_create_snapshot( array $options = array() ): array|WP_Err
 			$referenced_uids[] = $last_editor;
 		}
 
-		// Collect user IDs referenced in person fields.
 		$db_schema = function_exists( 'wp_mem_databases_get_schema' ) && $db_id > 0
 			? wp_mem_databases_get_schema( $db_id )
 			: array();
@@ -1627,7 +1624,6 @@ function wp_mem_backup_create_snapshot( array $options = array() ): array|WP_Err
 		}
 	}
 
-	// Attachments and actual binary bytes.
 	$att_posts = get_posts(
 		array(
 			'post_type'      => 'attachment',
@@ -1714,7 +1710,6 @@ function wp_mem_backup_create_snapshot( array $options = array() ): array|WP_Err
 		);
 	}
 
-	// Comments on workspace pages, posts and records.
 	$comments = array();
 	if ( ! empty( $all_post_ids ) ) {
 		$raw_comments = get_comments(

@@ -3032,7 +3032,6 @@ function wp_mem_mcp_blocks_edit_inline_html( string $html, array $input, ?string
 		return wp_mem_mcp_blocks_save_dom_children( $dom, $root );
 	}
 
-	// Action === 'add'.
 	$primary_tag = $matching_tags[0];
 	$hl_attrs    = null;
 	if ( 'highlight' === $format ) {
@@ -4781,7 +4780,6 @@ function wp_mem_mcp_blocks_exec_insert_page_reference( array $input ): array|WP_
 	);
 }
 
-// Ability registrations
 
 wp_mem_mcp_register(
 	'list-block-types',

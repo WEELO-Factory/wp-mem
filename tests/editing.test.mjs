@@ -8,7 +8,6 @@ import { casesFor } from './support/unit.mjs';
 
 const check = casesFor('editing');
 
-// #4 – Extend page creation to support user-defined collections
 check(
     4,
     'createPage',
@@ -181,7 +180,6 @@ check(
     },
 );
 
-// #5 – Extend the block editor with interactive checklists and callouts
 check(
     5,
     'buildBlockDocument',
@@ -437,7 +435,6 @@ check(
     },
 );
 
-// #6 – Verify inline formatting, links and code
 check(
     6,
     'applyInlineFormats',
@@ -603,7 +600,6 @@ check(
     },
 );
 
-// #7 – Verify keyboard block insertion from the slash menu
 check(
     7,
     'applySlashCommand',
@@ -710,7 +706,6 @@ check(
     },
 );
 
-// #8 – Verify Markdown shortcuts for block formatting
 check(
     8,
     'applyMarkdownShortcut',
@@ -830,7 +825,6 @@ check(
     { blocks: [{ id: 'b1', type: 'paragraph', text: '\\[] Escaped' }], history: [], transformed: false },
 );
 
-// #9 – Verify copy, duplicate, move and delete actions on individual blocks
 check(
     9,
     'runBlockAction',
@@ -983,7 +977,6 @@ check(
     },
 );
 
-// #10 – Verify block conversions preserve text and links
 check(
     10,
     'convertBlock',
@@ -1159,7 +1152,6 @@ check(
     },
 );
 
-// #11 – Verify drag-and-drop block reordering
 check(
     11,
     'reorderBlocks',

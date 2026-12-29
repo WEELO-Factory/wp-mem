@@ -66,7 +66,6 @@ mcp_assert( (bool) $totp_provider->set_user_totp_key( 1, $totp_secret ), 'Could 
 mcp_assert( Two_Factor_Core::enable_provider_for_user( 1, 'Two_Factor_Totp' ), 'Could not enable TOTP provider.' );
 update_user_meta( 1, Two_Factor_Core::PROVIDER_USER_META_KEY, 'Two_Factor_Totp' );
 
-// Verify TOTP replay rejection in real provider.
 $admin_user = get_user_by( 'id', 1 );
 mcp_assert( $totp_provider->validate_code_for_user( $admin_user, $valid_code ), 'First use of valid TOTP code must succeed.' );
 mcp_assert( ! $totp_provider->validate_code_for_user( $admin_user, $valid_code ), 'Replaying the same TOTP code must be rejected.' );

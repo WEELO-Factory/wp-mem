@@ -109,7 +109,6 @@ function wp_mem_mcp_notifications_output_properties(): array {
 	);
 }
 
-// Read the signed-in user's notification preferences (#69, #351).
 wp_mem_mcp_register(
 	'get-notification-preferences',
 	array( 69, 351 ),
@@ -127,7 +126,6 @@ wp_mem_mcp_register(
 	wp_mem_mcp_notifications_output_properties()
 );
 
-// Update the signed-in user's notification preferences (#69, #351).
 wp_mem_mcp_register(
 	'set-notification-preferences',
 	array( 69, 351 ),

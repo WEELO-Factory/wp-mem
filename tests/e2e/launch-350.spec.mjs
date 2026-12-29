@@ -223,7 +223,6 @@ test('#350 discovers and executes session abilities with user permissions and en
 
         const readerNonce = await restNonce(readerMac.context);
 
-        // Verify ability discovery includes all three #350 session abilities (paginating across all pages).
         const names = [];
         for (let pageNum = 1; ; pageNum++) {
             const catalogRes = await readerMac.context.request.get('/?rest_route=/wp-abilities/v1/abilities', {

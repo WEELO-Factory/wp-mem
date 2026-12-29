@@ -585,7 +585,6 @@ check(
     false,
 );
 
-// #62 – Extend editor presence with live participants and cursors
 
 check(
     62,
@@ -1022,7 +1021,6 @@ test('#60 guest invitation evaluation reflects discussion status safely without 
     assert.equal(r.closedEditInvite.level, 'edit');
 });
 
-// #61 – Structured rich collaborative editing, native preference, and PHP block round-trips
 
 test('#61 chooseLiveEditingMode prefers native WordPress collaborative editing when active and falls back safely', () => {
     assert.equal(

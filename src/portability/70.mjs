@@ -439,7 +439,6 @@ function rewriteMarkdownSegment(segment, sourcePath, sourceDirSegments, maps, en
         try {
             decodedPath = decodeURIComponent(pathPart);
         } catch {
-            // Keep raw pathPart for ID check failure.
         }
         const targetBase = stripExtension(decodedPath.slice(decodedPath.lastIndexOf('/') + 1));
         const { notionId } = parseNotionName(targetBase);

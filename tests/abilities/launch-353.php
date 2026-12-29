@@ -166,7 +166,6 @@ $admin_priv_view = mcp_call(
 );
 $admin_priv_view_id = (string) $admin_priv_view['view']['id'];
 
-// Verify owner/manager sees 'manage' effective level on both page and database.
 $owner_page_state = mcp_call( 'get-page-sharing', array( 'pageId' => $main_page ) );
 mcp_assert( 'manage' === $owner_page_state['level'], 'Owner effective level on page must be manage' );
 mcp_assert( true === $owner_page_state['access']['manage'] && true === $owner_page_state['access']['share'], 'Owner has manage/share on page' );
@@ -554,7 +553,6 @@ mcp_assert( false === strpos( $creator_csv['content'], 'Perm353 Hidden Record' )
 $draft_export = mcp_call( 'export-page', array( 'pageId' => $collab_draft_id, 'format' => 'markdown' ) );
 mcp_assert( false !== strpos( $draft_export['content'], 'CollabDraft353 edited body.' ), 'Creator can export own draft page' );
 
-// Verify indexed query agrees with non-indexed query.
 wp_set_current_user( 1 );
 wp_mem_index_install();
 wp_set_current_user( 3 );

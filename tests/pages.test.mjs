@@ -6,7 +6,6 @@ import { casesFor } from './support/unit.mjs';
 
 const check = casesFor('pages');
 
-// #20 – Page lifecycle from draft to trash
 check(
     20,
     'transitionPageStatus',
@@ -227,7 +226,6 @@ check(
     ],
 );
 
-// #21 – Nested page hierarchies
 check(
     21,
     'buildPageTree',
@@ -450,7 +448,6 @@ check(
     ],
 );
 
-// #22 – Moving a page to a new parent
 check(
     22,
     'movePage',
@@ -573,7 +570,6 @@ check(
     { ok: false, error: 'circular_parent' },
 );
 
-// #23 – One-action page duplication
 check(
     23,
     'duplicatePage',
@@ -886,7 +882,6 @@ check(
     },
 );
 
-// #24 – Internal links between pages
 check(
     24,
     'searchLinkTargets',
@@ -1001,7 +996,6 @@ check(
     { ok: false, error: 'target_unavailable' },
 );
 
-// #25 – Standalone page references in a document
 check(
     25,
     'resolvePageReferences',
@@ -1158,7 +1152,6 @@ check(
     ],
 );
 
-// #26 – Automatic backlinks for incoming page references
 check(
     26,
     'getBacklinks',
@@ -1369,7 +1362,6 @@ check(
     [],
 );
 
-// #27 – Stable block anchors and deep links
 const pricingPage = {
     id: 701,
     path: '/handbook/pricing',
@@ -1455,7 +1447,6 @@ check(
     { ok: false, error: 'forbidden' },
 );
 
-// #28 – Breadcrumbs showing the path to parent pages
 check(
     28,
     'buildBreadcrumbs',
@@ -1648,7 +1639,6 @@ check(
     [],
 );
 
-// #22 – Regression cases: descendant paths, duplicate slugs, successive moves, and access changes
 check(
     22,
     'resolvePagePath',
@@ -1749,7 +1739,6 @@ check(
     { ok: false, status: 404, error: 'ambiguous' },
 );
 
-// #23 – Regression cases: metadata allowlist, fresh nested block IDs, and isolated collaboration state
 check(
     23,
     'filterDuplicateMeta',
@@ -1874,7 +1863,6 @@ check(
     },
 );
 
-// #25 – Regression cases: default vs custom labels after rename, revoked access, and external button URLs
 check(
     25,
     'resolvePageReferences',
@@ -1937,7 +1925,6 @@ check(
     ],
 );
 
-// #26 – Regression cases: moved post-name paths, workspace reader links, and explicit page grants
 check(
     26,
     'getBacklinks',
@@ -2125,7 +2112,6 @@ check(
     ],
 );
 
-// #25 – Regression #491: internal page references visible to site members and hidden from scoped guests
 check(
     25,
     'resolvePageReferences',
@@ -2156,7 +2142,6 @@ check(
     ],
 );
 
-// #26 – Regression #491: Internal citing page appears in backlinks for site member and stays hidden from ungranted page-only guest
 check(
     26,
     'getBacklinks',

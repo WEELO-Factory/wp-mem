@@ -1027,7 +1027,6 @@ function wp_mem_mcp_views_describe_embed( array $entry, bool $include_records ):
 	);
 }
 
-// Permission callbacks
 
 /**
  * Permission callback for embedding a database in a page (#43, #44).
@@ -1310,7 +1309,6 @@ function wp_mem_mcp_views_can_mutate_view( array $input ): bool|WP_Error {
 	return true;
 }
 
-// Execute callbacks
 
 /**
  * Repair an unavailable view without removing its block. Resolve the old view
@@ -2275,7 +2273,6 @@ function wp_mem_mcp_views_exec_delete_preset( array $input ): array|WP_Error {
 	);
 }
 
-// Ability registrations
 
 wp_mem_mcp_register(
 	'embed-database',

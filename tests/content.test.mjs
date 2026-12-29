@@ -48,7 +48,6 @@ test('#15 a hosted upload can use ordinary storage but a required private restor
     assert.equal(policy({ wpcomUploads: true, explicitPrivate: true }).status, 503);
 });
 
-// #12 – Multi-block selection and editing
 const sectionBlocks = [
     { id: 1, type: 'paragraph', text: 'Intro' },
     { id: 2, type: 'heading', text: 'Goals' },
@@ -110,7 +109,6 @@ check(
     ],
 );
 
-// #13 – Code snippets preserve indentation and literal text
 check(
     13,
     'renderCodeBlock',
@@ -157,7 +155,6 @@ check(
     'const url = "https://example.test[0]";\n  const longLine = "' + 'x'.repeat(160) + '";',
 );
 
-// #14 – Simple tables inside documents
 check(
     14,
     'editTable',
@@ -328,7 +325,6 @@ check(
     { action: 'ignore', targetIndex: null },
 );
 
-// #15 – File attachments and downloads on pages
 check(
     15,
     'attachFileToPage',
@@ -523,7 +519,6 @@ check(
     },
 );
 
-// #16 – Inline images, files, audio, and video
 check(
     16,
     'resolveInlineMedia',
@@ -676,7 +671,6 @@ check(
     ],
 );
 
-// #17 – Keyboard-only navigation and editing
 check(
     17,
     'runKeyboardCommands',
@@ -798,7 +792,6 @@ check(
     },
 );
 
-// #18 – High-contrast support across reading and editing
 const standardTheme = {
     text: '#222222',
     background: '#fafafa',
@@ -1039,7 +1032,6 @@ check(
     'https://example.test/wp-admin/admin.php?page=wp-mem#/database/4/view_calendar?month=2027-01',
 );
 
-// #19 – Reusable page templates produce independent documents
 check(
     19,
     'saveUnsyncedTemplate',
@@ -1594,7 +1586,6 @@ test('#15 validates private relative paths, webroot isolation, HTTP byte ranges,
     assert.match(result.dispSafe, /^attachment; filename="report_injected_\.pdf"; filename\*=UTF-8''/);
 });
 
-// #16 – Validated core File attachment PDF preview policy (PHP)
 checkMediaPhp(
     16,
     'wp_mem_media_evaluate_pdf_preview',

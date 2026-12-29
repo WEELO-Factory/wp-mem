@@ -3511,7 +3511,6 @@ function wp_mem_sharing_forbidden( string $message = '' ): WP_Error {
 function wp_mem_sharing_register_routes(): void {
 	$ns = 'wp-mem/v1';
 
-	// Page sharing summary, access matrix, controls, presence, links/invites/grants.
 	register_rest_route(
 		$ns,
 		'/sharing/pages/(?P<id>\d+)',
@@ -3560,7 +3559,6 @@ function wp_mem_sharing_register_routes(): void {
 		)
 	);
 
-	// Direct per-page user grants.
 	register_rest_route(
 		$ns,
 		'/sharing/pages/(?P<id>\d+)/grants',
@@ -3587,7 +3585,6 @@ function wp_mem_sharing_register_routes(): void {
 		)
 	);
 
-	// Redeem invitation or share link token for signed-in user.
 	register_rest_route(
 		$ns,
 		'/sharing/redeem',

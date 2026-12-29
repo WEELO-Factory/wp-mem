@@ -645,7 +645,6 @@ function wp_mem_mcp_sharing_save_sync( array $input ): array|WP_Error {
 	return $response->is_error() ? $response->as_error() : $response->get_data();
 }
 
-// Inspect page or database sharing state, effective access level, access matrix, controls, presence, links, invites, and grants.
 wp_mem_mcp_register(
 	'get-page-sharing',
 	array( 59, 60, 61, 62, 353, 355, 357 ),
@@ -706,7 +705,6 @@ wp_mem_mcp_register(
 	)
 );
 
-// List pages currently shared with the authenticated user.
 wp_mem_mcp_register(
 	'list-shared-pages',
 	array( 59, 60, 357 ),
@@ -731,7 +729,6 @@ wp_mem_mcp_register(
 	)
 );
 
-// Create a revocable, permission-aware share link for one page.
 wp_mem_mcp_register(
 	'create-share-link',
 	array( 59, 355 ),
@@ -768,7 +765,6 @@ wp_mem_mcp_register(
 	)
 );
 
-// Revoke an existing share link and any grants redeemed from it.
 wp_mem_mcp_register(
 	'revoke-share-link',
 	array( 59, 355 ),
@@ -828,7 +824,6 @@ wp_mem_mcp_register(
 	)
 );
 
-// Revoke a collaborator invitation and any grant redeemed from it.
 wp_mem_mcp_register(
 	'revoke-page-invite',
 	array( 60, 355, 357 ),
@@ -849,7 +844,6 @@ wp_mem_mcp_register(
 	)
 );
 
-// 6b. Inspect a single page or database invitation's lifecycle and guest onboarding state.
 wp_mem_mcp_register(
 	'inspect-page-invite',
 	array( 357 ),
@@ -921,7 +915,6 @@ wp_mem_mcp_register(
 	)
 );
 
-// Directly grant or update object-scoped access for an existing site user.
 wp_mem_mcp_register(
 	'grant-page-access',
 	array( 60, 353, 355 ),
@@ -953,7 +946,6 @@ wp_mem_mcp_register(
 	)
 );
 
-// Change the access level of an existing page-scoped grant.
 wp_mem_mcp_register(
 	'update-page-grant',
 	array( 60, 353, 355 ),
@@ -978,7 +970,6 @@ wp_mem_mcp_register(
 	)
 );
 
-// Revoke an existing page-scoped grant.
 wp_mem_mcp_register(
 	'revoke-page-grant',
 	array( 60, 353, 355 ),
@@ -998,7 +989,6 @@ wp_mem_mcp_register(
 	)
 );
 
-// Redeem a share link or email-bound collaborator invitation token.
 wp_mem_mcp_register(
 	'redeem-share-token',
 	array( 59, 60, 357 ),
@@ -1027,7 +1017,6 @@ wp_mem_mcp_register(
 	)
 );
 
-// Read the current live collaborative text snapshot for a page.
 wp_mem_mcp_register(
 	'get-live-session',
 	array( 61 ),
@@ -1086,7 +1075,6 @@ wp_mem_mcp_register(
 	wp_mem_mcp_sharing_live_output_properties()
 );
 
-// Read active editor presence roster for a page.
 wp_mem_mcp_register(
 	'get-page-presence',
 	array( 62 ),
@@ -1158,7 +1146,6 @@ wp_mem_mcp_register(
 	)
 );
 
-// Leave an active editor presence session on a page.
 wp_mem_mcp_register(
 	'leave-page-presence',
 	array( 62 ),
@@ -1179,7 +1166,6 @@ wp_mem_mcp_register(
 	)
 );
 
-// Read the authoritative collaborative revision sync snapshot for a page.
 wp_mem_mcp_register(
 	'get-page-sync',
 	array( 61 ),

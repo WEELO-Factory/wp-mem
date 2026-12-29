@@ -247,7 +247,6 @@ const LARGE_TRACKER_RECORDS = Object.freeze(
     }),
 );
 
-// #49 – Named database views with layouts, sorting and grouping
 check(
     49,
     'saveDatabaseView',
@@ -438,7 +437,6 @@ check(
     { ok: false, error: 'forbidden' },
 );
 
-// #50 – Typed field filter operators
 check(
     50,
     'filterDatabaseRecords',
@@ -507,7 +505,6 @@ check(
     },
 );
 
-// #51 – Reusable quick filter presets
 check(
     51,
     'saveQuickFilterPreset',
@@ -610,7 +607,6 @@ check(
     { activePresetId: null, records: [PRESET_RECORDS[0], PRESET_RECORDS[1], PRESET_RECORDS[2]] },
 );
 
-// #52 – Per-view field visibility controls
 check(
     52,
     'setViewVisibleFields',
@@ -723,7 +719,6 @@ check(
     { ok: false, error: 'unknown_field' },
 );
 
-// #53 – Single-database record search
 check(
     53,
     'searchDatabaseRecords',
@@ -780,7 +775,6 @@ check(
     { query: '', records: [SEARCH_ITEMS[0], SEARCH_ITEMS[1], SEARCH_ITEMS[2]] },
 );
 
-// #54 – Cross-database relation fields
 check(
     54,
     'linkRelatedRecords',
@@ -1007,7 +1001,6 @@ check(
     { ok: false, error: 'forbidden' },
 );
 
-// #55 – Reciprocal links between related records
 check(
     55,
     'syncReciprocalRelation',
@@ -1385,7 +1378,6 @@ check(
     { ok: false, error: 'forbidden' },
 );
 
-// #56 – Reusable database entry templates with field defaults
 check(
     56,
     'saveEntryTemplate',
@@ -1752,7 +1744,6 @@ check(
     },
 );
 
-// #57 – Template picker for creating a record page
 check(
     57,
     'listRowTemplateOptions',
@@ -1935,7 +1926,6 @@ check(
     },
 );
 
-// #58 – Paginated loading for large database views
 check(
     58,
     'loadDatabaseViewPage',

@@ -26,18 +26,14 @@ $make_page = static function ( string $title, string $content ): int {
 	return $id;
 };
 
-// =========================================================================
 // 1. Anonymous denial
-// =========================================================================
 
 wp_set_current_user( 0 );
 mcp_denied( 'get-role-capabilities', array(), 401 );
 mcp_denied( 'list-member-roles', array(), 401 );
 mcp_denied( 'change-member-role', array( 'userId' => 3, 'role' => 'editor' ), 401 );
 
-// =========================================================================
 // 2. Ordinary members (Subscriber & Editor): inspect own role, denied admin data
-// =========================================================================
 
 wp_set_current_user( 3 ); // reader (subscriber)
 $reader_me = mcp_call( 'get-role-capabilities' );
@@ -71,9 +67,7 @@ mcp_denied( 'change-member-role', array( 'userId' => 3, 'role' => 'editor' ), 40
 mcp_assert( array( 'administrator' ) === array_values( ( new WP_User( 1 ) )->roles ), 'Admin role unchanged after member denials' );
 mcp_assert( array( 'subscriber' ) === array_values( ( new WP_User( 3 ) )->roles ), 'Subscriber role unchanged after self-escalation denial' );
 
-// =========================================================================
 // 3. Custom roles (misleading names), multi-role user, foreign-site target
-// =========================================================================
 
 wp_set_current_user( 1 );
 
@@ -161,9 +155,7 @@ wp_set_current_user( 3 );
 mcp_denied( 'list-member-roles', array(), 403 );
 mcp_denied( 'change-member-role', array( 'userId' => 1, 'role' => 'subscriber' ), 403 );
 
-// =========================================================================
 // 4. Last-owner protection (abilities + WordPress core hooks)
-// =========================================================================
 
 wp_set_current_user( 1 );
 mcp_denied( 'change-member-role', array( 'userId' => 1, 'role' => 'editor' ), 409 );
@@ -196,9 +188,7 @@ mcp_assert( false === $demoted_owner['member']['isOwner'] && 1 === $demoted_owne
 // Last-owner guard immediately protects user 1 again.
 mcp_denied( 'change-member-role', array( 'userId' => 1, 'role' => 'editor' ), 409 );
 
-// =========================================================================
 // 5. Self-escalation, privilege escalation, foreign/invalid targets, editable_roles
-// =========================================================================
 
 wp_set_current_user( $manager_id );
 $manager_list = mcp_call( 'list-member-roles', array( 'search' => 'reader' ) );
@@ -225,9 +215,7 @@ try {
 	remove_filter( 'editable_roles', $hide_editor );
 }
 
-// =========================================================================
 // 6. Role promotion/demotion takes effect immediately and preserves page grants
-// =========================================================================
 
 wp_set_current_user( 1 );
 $shared_page_id   = $make_page( 'Partner Brief', 'Visible to reader via individual page grant.' );
@@ -264,9 +252,7 @@ mcp_denied( 'create-document', array( 'title' => 'Should Fail After Demotion' ),
 $shared_after_demote = mcp_call( 'get-document', array( 'pageId' => $shared_page_id ) );
 mcp_assert( $shared_page_id === $shared_after_demote['id'], 'Demote reader back to subscriber: editor access is withdrawn while individual page grant stays intact. Individual page grant persists after demotion back to subscriber');
 
-// =========================================================================
 // 7. >50 site members: server-side paging & search, plus page-only guest label
-// =========================================================================
 
 wp_set_current_user( 1 );
 $late_member_id = 0;
@@ -358,9 +344,7 @@ mcp_assert(
 	'Ordinary subscriber with the same WordPress role stays described as Member'
 );
 
-// =========================================================================
 // 8. #553 Deterministic multi-process concurrency protection for last owner
-// =========================================================================
 
 $state_dir   = (string) getenv( 'WP_MEM_E2E_STATE' );
 $adapter_php = __DIR__ . '/adapter.php';

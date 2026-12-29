@@ -324,7 +324,6 @@ function wp_mem_feature_5_render_checklist( array $attributes, string $content =
 		);
 	}
 
-	// Build a nested hierarchy tree from depth annotations (#10).
 	$tree  = array();
 	$stack = array();
 	foreach ( $normalized as $node ) {
