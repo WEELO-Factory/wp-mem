@@ -205,6 +205,5 @@ export function resolvePagePath({ pages = [], redirects = [], path = '', viewer 
         };
     }
 
-    // Never guess an unrelated same-slug page.
     return { ok: false, status: 404, error: 'not_found' };
 }

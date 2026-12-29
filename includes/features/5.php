@@ -4,7 +4,6 @@
  * and reading view.
  *
  * Loaded during plugins_loaded by the wp-mem plugin bootstrap.
- * Expects WP_MEM_DIR and WP_MEM_URL constants with trailing slashes.
  *
  * @package wp-mem
  */

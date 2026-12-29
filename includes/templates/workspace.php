@@ -1,7 +1,6 @@
 <?php
 /**
- * A standalone WordPress application. Print only the workspace dependency
- * trees so themes and public navigation never become part of the editor.
+ * A standalone WordPress application for the workspace editor.
  */
 defined( 'ABSPATH' ) || exit;
 if ( ! wp_mem_is_workspace_request() ) {

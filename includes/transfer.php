@@ -1112,7 +1112,6 @@ function wp_mem_transfer_md_apply_emphasis( string $text, array $placeholders ):
 			$right_flanking = ! $before_space && ( ! $before_punct || $after_space || $after_punct );
 
 			if ( '_' === $ch ) {
-				// CommonMark rule: underscores cannot open or close emphasis intraword.
 				$can_open  = $left_flanking && ( ! $right_flanking || $before_punct );
 				$can_close = $right_flanking && ( ! $left_flanking || $after_punct );
 			} else {
@@ -1154,8 +1153,6 @@ function wp_mem_transfer_md_apply_emphasis( string $text, array $placeholders ):
 				if ( 'delim' !== $nodes[ $search ]['kind'] || $nodes[ $search ]['char'] !== $d_char || ! $nodes[ $search ]['canOpen'] || $nodes[ $search ]['count'] <= 0 ) {
 					continue;
 				}
-				// CommonMark rule 9/10: when either delimiter can both open and close,
-				// sum of original lengths cannot be a multiple of 3 unless both are multiples of 3.
 				if (
 					'~' !== $d_char &&
 					( $nodes[ $search ]['canClose'] || $nodes[ $closer_idx ]['canOpen'] ) &&
@@ -1419,7 +1416,6 @@ function wp_mem_transfer_strip_leading_md_title( string $markdown ): string {
 			continue;
 		}
 		if ( preg_match( '/^#\s+(.+?)(?:\s+#+)?\s*$/', $trimmed, $m ) ) {
-			// Keep an H1 that contains a Markdown link or image so references are never lost.
 			if ( 1 === preg_match( '/!?\[[^\]]*\]\([^)]+\)/', $m[1] ) ) {
 				return $markdown;
 			}
@@ -1769,6 +1765,25 @@ function wp_mem_transfer_md_match_task_line( string $line ): ?array {
 			'checked' => 'x' === strtolower( $m[2] ),
 			'text'    => $m[3],
 		);
+	}
+	return null;
+}
+
+function wp_mem_transfer_list_index_after_blank_lines( array $lines, int $index, int $root_indent, bool $ordered ): ?int {
+	$total = count( $lines );
+	$peek  = $index + 1;
+	while ( $peek < $total && '' === trim( (string) $lines[ $peek ] ) ) {
+		++$peek;
+	}
+	if ( $peek >= $total ) {
+		return null;
+	}
+	$next_item = wp_mem_transfer_md_match_list_line( (string) $lines[ $peek ] );
+	if (
+		null !== $next_item &&
+		( $next_item['indent'] > $root_indent || ( $next_item['indent'] === $root_indent && $next_item['ordered'] === $ordered ) )
+	) {
+		return $peek;
 	}
 	return null;
 }
@@ -2363,24 +2378,13 @@ function wp_mem_transfer_markdown_to_blocks( string $markdown, ?callable $link_r
 			while ( $i < $total ) {
 				$cur_line = $lines[ $i ];
 
-				// Peek past blank lines only when the list continues at this or deeper indent.
 				if ( '' === trim( $cur_line ) ) {
-					$peek = $i + 1;
-					while ( $peek < $total && '' === trim( $lines[ $peek ] ) ) {
-						$peek++;
-					}
-					if ( $peek >= $total ) {
+					$continued = wp_mem_transfer_list_index_after_blank_lines( $lines, $i, $root_indent, (bool) $root_list['ordered'] );
+					if ( null === $continued ) {
 						break;
 					}
-					$next_item = wp_mem_transfer_md_match_list_line( $lines[ $peek ] );
-					if (
-						null !== $next_item &&
-						( $next_item['indent'] > $root_indent || ( $next_item['indent'] === $root_indent && $next_item['ordered'] === $root_list['ordered'] ) )
-					) {
-						$i = $peek;
-						continue;
-					}
-					break;
+					$i = $continued;
+					continue;
 				}
 
 				$matched_list = wp_mem_transfer_md_match_list_line( $cur_line );
@@ -5790,7 +5794,6 @@ function wp_mem_transfer_list_block_to_markdown( array $block, string $indent = 
 		if ( $ordered ) {
 			$num++;
 		} elseif ( null !== wp_mem_transfer_md_match_task_line( $prefix . $item_md ) ) {
-			// A literal checkbox in a normal list must not become an interactive task on import.
 			$item_md = '\\' . $item_md;
 		}
 

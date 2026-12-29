@@ -747,7 +747,6 @@ function wp_mem_entry_enqueue_assets(): void {
 		$style_deps[] = 'wp-block-library-theme';
 	}
 	wp_enqueue_style( 'wp-mem-frame', $url . 'assets/admin/frame.css', $style_deps, (string) filemtime( $dir . 'assets/admin/frame.css' ) );
-	// Load core/theme color palette custom properties and preset utility classes (never theme chrome/body rules) for #5/#6.
 	if ( function_exists( 'wp_get_global_stylesheet' ) ) {
 		$presets_css = wp_get_global_stylesheet( array( 'variables', 'presets' ) );
 		if ( is_string( $presets_css ) && '' !== trim( $presets_css ) ) {

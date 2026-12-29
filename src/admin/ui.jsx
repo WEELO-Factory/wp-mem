@@ -6,7 +6,6 @@ export const Workspace = createContext(null);
 /** @returns {Record<string, any>} */
 export const useWorkspace = () => useContext(Workspace);
 
-// Subscribe once. Always call the handler from the last committed render.
 export function useEvent(name, fn) {
     const { app } = useWorkspace();
     const latest = useRef(fn);

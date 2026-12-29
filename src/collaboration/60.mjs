@@ -85,7 +85,6 @@ export function capabilitiesForGuestRole(role) {
 
 /**
  * Evaluate whether an invited outside collaborator can access a specific page.
- * Access is strictly page-scoped and never inherited across parent, sibling, or child pages.
  */
 export function evaluateGuestPageAccess(input) {
     if (!input || typeof input !== 'object') {

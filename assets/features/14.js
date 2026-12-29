@@ -2,8 +2,6 @@
  * Feature #14: Scoped Tab / Shift+Tab cell traversal for core/table in the block editor.
  *
  * Moves focus between editable cells in visual section order (thead -> tbody -> tfoot).
- * Never traps keyboard focus: Shift+Tab on the first cell and Tab on the last cell
- * fall through to WordPress core navigation so users can leave the table cleanly.
  */
 (function () {
 	'use strict';
@@ -75,7 +73,6 @@
 				selection.addRange(range);
 			}
 		} catch (_err) {
-			// Focus alone is sufficient if selection cannot be updated.
 		}
 	}
 

@@ -38,7 +38,6 @@ function wp_mem_wiki_exceeds_threshold( string $base, string $current, int $perc
 	return 100 * $changed > $percent * $old;
 }
 
-/** Never use an autosave or another page's revision, including after an import. */
 function wp_mem_wiki_verified_revision( mixed $id ): mixed {
 	$revision_id = (int) get_post_meta( $id, '_wp_mem_verified_revision', true );
 	$revision    = $revision_id ? wp_get_post_revision( $revision_id ) : null;

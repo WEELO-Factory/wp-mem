@@ -5,9 +5,9 @@
  *
  * Prefers WordPress 7.2 core Notes (`comment_type = 'note'` and `<mark class="wp-note" data-id="N">`)
  * whenever a usable core anchor survives. Captures a minimal quote, bounded surrounding
- * context, and block reference before core strips the inline marker on resolve, restores
- * the inline highlight on reopen ONLY when the exact quoted passage uniquely resolves in
- * the owning block, and never reattaches to unrelated or ambiguous words.
+ * context, and block reference before core strips the inline marker on resolve, and restores
+ * the inline highlight on reopen when the exact quoted passage uniquely resolves in
+ * the owning block.
  *
  * Keeps public comment moderation and non-editor privacy boundaries strictly separate.
  *
@@ -409,8 +409,6 @@ if ( ! function_exists( 'wp_mem_core_notes_resolve_anchor' ) ) {
 			'suffix'  => (string) ( $saved['suffix'] ?? '' ),
 		);
 
-		// When core metadata.noteId ties this note to a specific block, check that
-		// owning block first so a deleted quote NEVER reattaches to an unrelated block.
 		if ( is_array( $live ) && array_key_exists( 'blockText', $live ) ) {
 			$block_res = wp_mem_sharing_resolve_anchor( $candidate, (string) $live['blockText'] );
 			if ( ! is_array( $block_res ) ) {

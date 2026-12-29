@@ -300,6 +300,5 @@
         );
     }
 
-    // The workspace owns the dialog so closing the menu or drawer cannot unmount it.
     window.wpMemAccountConfig.Dialog = AccountDialog;
 })(window.wp);

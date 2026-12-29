@@ -1,7 +1,6 @@
 <?php
 /**
- * Database records keep their post IDs, revisions and block content, but never
- * participate in the public Pages collection or the public query loop.
+ * Database records keep their post IDs, revisions and block content.
  */
 defined( 'ABSPATH' ) || exit;
 
@@ -86,7 +85,6 @@ function wp_mem_record_can_read_comment_post( mixed $post, bool $allow_admin_tra
 	if ( ! function_exists( 'is_user_logged_in' ) || ! is_user_logged_in() ) {
 		return false;
 	}
-	// Databases do not support comments and are not exposed in WordPress core REST.
 	if ( 'wp_mem_db' === $post->post_type ) {
 		return $allow_admin_trashed && function_exists( 'current_user_can' ) && current_user_can( 'manage_options' );
 	}

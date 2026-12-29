@@ -322,7 +322,6 @@ function wp_mem_guest_evaluate_invite( array $context ): array {
 	$accepted_by   = (int) ( $invite['accepted_by'] ?? 0 );
 
 	if ( 'accepted' === $status ) {
-		// Unauthenticated visitors can never replay an already-accepted invitation.
 		if ( $current_uid <= 0 || $accepted_by <= 0 || $accepted_by !== $current_uid ) {
 			return array(
 				'allowed' => false,
@@ -967,7 +966,6 @@ function wp_mem_guest_handle_login_action(): void {
 		)
 	);
 
-	// Existing account holders must authenticate with their existing credentials.
 	if ( $decision['allowed'] && 'sign_in_existing' === $decision['action'] ) {
 		$redirect_back = wp_mem_sharing_build_token_url( $found['pageId'], 'wp_mem_invite', $raw_token );
 		$login_target  = add_query_arg( 'wp_mem_invite_notice', 'existing', wp_login_url( $redirect_back ) );
@@ -1265,11 +1263,6 @@ function wp_mem_guest_can_inspect_invite( int $page_id, int $user_id, string $in
 	return false;
 }
 
-/**
- * Inspect a single page or database invitation's lifecycle and onboarding state for an authorized owner.
- *
- * Never exposes raw tokens or stored token hashes.
- */
 function wp_mem_guest_rest_inspect_invite( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id   = absint( $request['id'] );
 	$invite_id = sanitize_text_field( (string) $request['invite_id'] );

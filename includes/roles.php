@@ -430,7 +430,6 @@ function wp_mem_roles_evaluate_transition( array $context ): array {
 	$role_only_caps = wp_mem_roles_resolve_effective_caps( array( $target_role ), $all_roles );
 	$resulting_caps = wp_mem_roles_resolve_effective_caps( array( $target_role ), $all_roles, $target_user_caps, $target_super );
 
-	// Prevent self-escalation: an actor cannot assign themselves any capability they do not already hold.
 	if ( $actor_id === $target_id && ! $actor_super ) {
 		foreach ( array_merge( $role_only_caps, $resulting_caps ) as $cap => $granted ) {
 			if ( $granted && empty( $actor_caps[ $cap ] ) ) {
@@ -443,7 +442,6 @@ function wp_mem_roles_evaluate_transition( array $context ): array {
 		}
 	}
 
-	// Prevent privilege escalation: a non-super-admin cannot grant administrative capabilities they lack.
 	if ( ! $actor_super ) {
 		foreach ( wp_mem_roles_privileged_capabilities() as $privileged_cap ) {
 			if ( ! empty( $role_only_caps[ $privileged_cap ] ) && empty( $actor_caps[ $privileged_cap ] ) ) {
@@ -1773,12 +1771,6 @@ function wp_mem_roles_restore_blocked_role_sync( int $user_id ): void {
 	}
 }
 
-/**
- * REST handler: GET /wp-mem/v1/roles/me
- *
- * Returns the signed-in user's own effective role/capabilities and role capability definitions.
- * Never returns member directories, other users' data, or owner counts.
- */
 function wp_mem_roles_rest_me( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$user = wp_get_current_user();
 	if ( ! ( $user instanceof WP_User ) || ! $user->exists() ) {

@@ -4,8 +4,8 @@
  *
  * Packages readable pages and posts with hierarchy, database schemas/views/records/relations,
  * original attachment bytes, rewritten offline relative links, and a machine-readable manifest
- * into a ZIP archive. Strictly separate from site backup/restore: never exports
- * credentials, tokens, user secrets, site options, or unrelated site data.
+ * into a ZIP archive. Separate from site backup/restore so credentials and
+ * site secrets stay out of the portable archive.
  *
  * Loads safely in isolation under CLI unit tests without WordPress bootstrapped.
  *
@@ -2809,8 +2809,6 @@ function wp_mem_workspace_export_generate( array $args = array() ): array|WP_Err
 			'limits'        => $limits,
 		);
 
-		// Always write manifest.json and index.html even when content hit a size cap so the
-		// archive explicitly reports its own incompleteness!
 		$manifest_json = wp_json_encode( $manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) . "\n";
 		if ( ! $zip->addFromString( 'manifest.json', $manifest_json ) ) {
 			throw new RuntimeException( 'Failed to write manifest.json.' );

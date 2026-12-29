@@ -1119,8 +1119,6 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 
 			$old_home_id = self::find_wiki_home_for_parent( (int) $post_before->post_parent );
 			$new_home_id = self::find_wiki_home_for_parent( (int) $post_after->post_parent );
-			// Moving a home can change its own assignment in the parent wiki,
-			// but never the assignments of pages inside that home.
 			$nodes = array( $post_after );
 			if ( ! self::is_wiki_home( $post_after ) ) {
 				$nodes = array_merge( $nodes, self::collect_owned_descendants( (int) $post_id ) );
@@ -1233,7 +1231,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			$review_note   = (string) get_post_meta( $page->ID, self::META_REVIEW_NOTE, true );
 			$can_review    = self::can_review_page( $page->ID, $user_id );
 
-			$owner = wp_mem_page_owner( $page );
+			$owner = wp_mem_page_owner_for_wiki( $page, $user_id );
 
 			$reviewer_name = null;
 			if ( $reviewed_by > 0 ) {
@@ -1916,8 +1914,6 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			$homes            = self::get_readable_homes( $resolved_user_id );
 			$configured_root  = self::get_root_page_id();
 
-			// Explicit rootPageId requests stay strictly scoped (never falling back to another home).
-			// Default requests prefer the configured root when readable and otherwise fall back to the first readable home.
 			$resolved_root_id = $root_page_id > 0 ? (int) $root_page_id : (int) ( $homes[0]['id'] ?? 0 );
 
 			$view                 = self::sanitize_view( $options['view'] ?? '' );
@@ -2032,7 +2028,6 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 						break;
 					}
 
-					// Do not cross into another wiki home's subtree (readable or restricted).
 					if ( isset( $wiki_home_ids[ $parent_id ] ) ) {
 						break;
 					}
@@ -3675,7 +3670,6 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				);
 			};
 
-			// An editor that opened with Verified must not renew it via a stale note or date.
 			if ( 'verified' === $initial_status && 'verified' === $next_status && 'content_changed' === ( $expiry_state['statusReason'] ?? null ) ) {
 				if ( $next_note !== $initial_note || $next_expiry !== $initial_expiry ) {
 					$record_mb_error( __( 'The page changed. Review the saved page before verifying it again.', 'wp-mem' ) );

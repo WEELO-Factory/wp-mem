@@ -301,6 +301,31 @@ if ( ! function_exists( 'wp_mem_mentions_normalize_scope' ) ) {
 	}
 }
 
+if ( ! function_exists( 'wp_mem_mentions_query_args_without_email' ) ) {
+	/**
+	 * Apply mention user-query filters, then drop email from the search columns.
+	 *
+	 * @param array<string, mixed> $user_query_args Query arguments.
+	 * @param string               $query           Sanitized mention query.
+	 * @return array<string, mixed>
+	 */
+	function wp_mem_mentions_query_args_without_email( array $user_query_args, string $query ): array {
+		/**
+		 * Filter WP_User_Query arguments used for inline person mention suggestions.
+		 *
+		 * @param array  $user_query_args Query arguments.
+		 * @param string $query           Sanitized mention query.
+		 */
+		$user_query_args = apply_filters( 'wp_mem_mention_user_query_args', $user_query_args, $query );
+		if ( isset( $user_query_args['search_columns'] ) && is_array( $user_query_args['search_columns'] ) ) {
+			$user_query_args['search_columns'] = array_values(
+				array_diff( $user_query_args['search_columns'], array( 'user_email' ) )
+			);
+		}
+		return $user_query_args;
+	}
+}
+
 if ( ! function_exists( 'wp_mem_mentions_required_caller_level' ) ) {
 	/**
 	 * Return the document access level required for a caller to request mention suggestions.
@@ -509,19 +534,7 @@ if ( ! function_exists( 'wp_mem_mentions_rest_suggest' ) ) {
 				$user_query_args['search_columns'] = array( 'display_name', 'user_nicename' );
 			}
 
-			/**
-			 * Filter WP_User_Query arguments used for inline person mention suggestions.
-			 *
-			 * @param array  $user_query_args Query arguments.
-			 * @param string $query           Sanitized mention query.
-			 */
-			$user_query_args = apply_filters( 'wp_mem_mention_user_query_args', $user_query_args, $query );
-			// Never allow email search even if modified by filters.
-			if ( isset( $user_query_args['search_columns'] ) && is_array( $user_query_args['search_columns'] ) ) {
-				$user_query_args['search_columns'] = array_values(
-					array_diff( $user_query_args['search_columns'], array( 'user_email' ) )
-				);
-			}
+			$user_query_args = wp_mem_mentions_query_args_without_email( $user_query_args, $query );
 
 			$required_level = wp_mem_mentions_required_candidate_level( $scope );
 			$people_count   = 0;

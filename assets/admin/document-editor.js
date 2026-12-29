@@ -238,7 +238,6 @@
 						dispatchEditor.editPost({ parent: Number(config.parentId) }, { undoIgnore: true });
 					}
 				} catch (_err) {
-					// Ignore if parent cannot be pre-populated.
 				}
 			}
 			if (initialPrivate && config.isNew) {

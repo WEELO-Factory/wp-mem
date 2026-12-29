@@ -1,10 +1,8 @@
 /**
- * wp-mem embedded editor bridge (loaded ONLY on post.php/post-new.php?wp_mem_embed=1).
+ * wp-mem embedded editor bridge for the workspace frame.
  *
  * Reports live block cursor position, selected quote for anchored editorial notes,
- * dirty-draft state (so stale server revisions never overwrite local edits), and
- * native WordPress core collaborative editing availability to the same-origin
- * parent wp-mem workspace frame.
+ * dirty-draft state, and native WordPress core collaborative editing availability.
  */
 ( function () {
 	'use strict';

@@ -1213,7 +1213,6 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ): WP_REST_Respon
 	$include_comments         = ( 'all' === $type || 'comment' === $type );
 	$collect_comment_results  = $include_comments && ( '' !== $query || 'comment' === $type || $author > 0 || '' !== $from || '' !== $to );
 
-	// Always scan readable workspace document types within the bounded scan cap so authorized authors remain discoverable across type filters (#36).
 	$post_scan_state = new stdClass();
 	$page_query      = wp_mem_workspace_posts(
 		array(
