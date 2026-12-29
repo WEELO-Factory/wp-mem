@@ -359,6 +359,40 @@ test('#653 raw script check fails on a reintroduced script tag and names the cor
 	});
 });
 
+test('#653 raw script check ignores a comment that mentions script tags and fails on inline HTML', () => {
+	const commentPhp = [
+		'<?php',
+		'// Example docs mention <script src="app.js"> without emitting markup.',
+		'/** Also ignore <script> inside a doc comment. */',
+		'function wp_mem_comment_script_sample(): void {}',
+		'',
+	].join('\n');
+
+	withTempPhpFile(commentPhp, (file) => {
+		const res = runPhpLint(['--scripts', file]);
+		assert.equal(res.status, 0, res.stderr);
+		assert.match(res.stdout, /Raw script tag check passed/);
+	});
+
+	const inlineHtmlPhp = [
+		'<?php',
+		'function wp_mem_inline_html_script_sample() {',
+		'\t?>',
+		'\t<script>alert(1)</script>',
+		'\t<?php',
+		'}',
+		'',
+	].join('\n');
+
+	withTempPhpFile(inlineHtmlPhp, (file) => {
+		const res = runPhpLint(['--scripts', file]);
+		assert.notEqual(res.status, 0, 'Expected the raw script check to reject <script> in inline HTML');
+		assert.match(res.stderr, /raw <script tag is not allowed/);
+		assert.match(res.stderr, /wp_enqueue_script\(\)/);
+		assert.match(res.stderr, /wp_print_inline_script_tag\(\)/);
+	});
+});
+
 test('#653 raw script check passes when inline JavaScript is printed through wp_print_inline_script_tag', () => {
 	const fixedPhp = [
 		'<?php',
@@ -379,42 +413,6 @@ test('#653 includes PHP files pass the raw script tag check', () => {
 	const res = runPhpLint(['--scripts']);
 	assert.equal(res.status, 0, res.stderr);
 	assert.match(res.stdout, /Raw script tag check passed/);
-});
-
-test('#653 PHPCS EnqueuedResources fails on a reintroduced raw script tag and names wp_enqueue_script', { skip: !existsSync(phpcsBin) }, () => {
-	const rawPhp = [
-		'<?php',
-		'function wp_mem_raw_enqueued_script_sample() {',
-		'\techo \'<script src="https://example.test/app.js"></script>\';',
-		'}',
-		'',
-	].join('\n');
-
-	withTempPhpFile(rawPhp, (file) => {
-		const res = spawnSync(phpcsBin, [`--standard=${phpcsStandard}`, file], {
-			cwd: rootDir,
-			encoding: 'utf8',
-		});
-		assert.notEqual(res.status, 0, 'Expected PHPCS EnqueuedResources to reject a raw <script> tag');
-		assert.match(res.stdout, /WordPress\.WP\.EnqueuedResources/);
-		assert.match(res.stdout, /Scripts must be registered\/enqueued via wp_enqueue_script\(\)/);
-	});
-});
-
-test('#653 PHPCS EnqueuedResources passes on the enqueued feature 18 script and workspace inline printer', { skip: !existsSync(phpcsBin) }, () => {
-	const res = spawnSync(
-		phpcsBin,
-		[
-			`--standard=${phpcsStandard}`,
-			join(rootDir, 'includes', 'features', '18.php'),
-			join(rootDir, 'includes', 'templates', 'workspace.php'),
-		],
-		{
-			cwd: rootDir,
-			encoding: 'utf8',
-		},
-	);
-	assert.equal(res.status, 0, res.stdout + res.stderr);
 });
 
 test('#465 PHPCS security and prepared-SQL rules catch real violations', { skip: !existsSync(phpcsBin) }, () => {

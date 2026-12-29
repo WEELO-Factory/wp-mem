@@ -25,6 +25,7 @@
 		"lint:scripts": "@php scripts/php-lint.php --scripts",
 		"lint:types": "@php scripts/php-lint-types.php",
 		"lint:phpcs": "phpcs",
+		"lint:enqueued": "@php scripts/php-lint-enqueued-resources.php",
 		"lint:phpstan": [
 			"phpstan analyse --memory-limit=1G",
 			"phpstan analyse -c phpstan-tests.neon.dist --memory-limit=1G"
@@ -35,6 +36,7 @@
 			"@lint:scripts",
 			"@lint:types",
 			"@lint:phpcs",
+			"@lint:enqueued",
 			"@lint:phpstan"
 		]
 	}

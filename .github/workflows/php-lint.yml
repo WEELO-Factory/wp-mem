@@ -35,6 +35,8 @@ jobs:
         run: composer lint:types
       - name: Run WPCS security, prepared-SQL, and PHP 8.1+ compatibility checks
         run: composer lint:phpcs
+      - name: Prove EnqueuedResources rejects raw script tags
+        run: composer lint:enqueued
 
   phpstan:
     name: PHPStan (PHP ${{ matrix.php-version }})

@@ -155,14 +155,56 @@ function wp_mem_lint_check_ignores( array $files ): array {
 	return $violations;
 }
 
-/**
- * @param string $file Absolute or relative PHP path.
- * @param string $root Repository root.
- */
 function wp_mem_lint_is_export_builder( string $file, string $root ): bool {
 	$relative = str_starts_with( $file, $root . '/' ) ? substr( $file, strlen( $root ) + 1 ) : $file;
 	$relative = str_replace( '\\', '/', $relative );
 	return in_array( $relative, array( 'includes/transfer.php', 'includes/workspace-export.php' ), true );
+}
+
+function wp_mem_lint_is_script_output_token( array|string $token ): bool {
+	if ( ! is_array( $token ) ) {
+		return false;
+	}
+
+	return in_array(
+		$token[0],
+		array( T_INLINE_HTML, T_CONSTANT_ENCAPSED_STRING, T_ENCAPSED_AND_WHITESPACE ),
+		true
+	);
+}
+
+/**
+ * @return array<int, int>
+ */
+function wp_mem_lint_raw_script_offsets( string $text ): array {
+	$offsets = array();
+	$length  = strlen( $text );
+	$lower   = strtolower( $text );
+	$pos     = 0;
+
+	while ( $pos < $length ) {
+		$lt = strpos( $lower, '<', $pos );
+		if ( false === $lt ) {
+			break;
+		}
+
+		$cursor = $lt + 1;
+		while ( $cursor < $length && ctype_space( $text[ $cursor ] ) ) {
+			++$cursor;
+		}
+
+		if ( $cursor + 6 <= $length && 'script' === substr( $lower, $cursor, 6 ) ) {
+			$after = $cursor + 6;
+			$next  = $after < $length ? $lower[ $after ] : '';
+			if ( '' === $next || ( ! ctype_alnum( $next ) && '_' !== $next ) ) {
+				$offsets[] = $lt;
+			}
+		}
+
+		$pos = $lt + 1;
+	}
+
+	return $offsets;
 }
 
 /**
@@ -172,7 +214,6 @@ function wp_mem_lint_is_export_builder( string $file, string $root ): bool {
  */
 function wp_mem_lint_check_raw_scripts( array $files, string $root ): array {
 	$violations = array();
-	$pattern    = '/<\s*script\b/i';
 
 	foreach ( $files as $file ) {
 		if ( wp_mem_lint_is_export_builder( $file, $root ) ) {
@@ -189,19 +230,19 @@ function wp_mem_lint_check_raw_scripts( array $files, string $root ): array {
 			continue;
 		}
 
-		$matches = array();
-		if ( preg_match_all( $pattern, $source, $matches, PREG_OFFSET_CAPTURE ) < 1 ) {
-			continue;
-		}
+		foreach ( token_get_all( $source ) as $token ) {
+			if ( ! wp_mem_lint_is_script_output_token( $token ) ) {
+				continue;
+			}
 
-		foreach ( $matches[0] as $match ) {
-			$offset = (int) $match[1];
-			$line   = substr_count( substr( $source, 0, $offset ), "\n" ) + 1;
-			$violations[] = array(
-				'file' => $file,
-				'line' => $line,
-				'text' => trim( $match[0] ),
-			);
+			$text = $token[1];
+			foreach ( wp_mem_lint_raw_script_offsets( $text ) as $offset ) {
+				$violations[] = array(
+					'file' => $file,
+					'line' => (int) $token[2] + substr_count( substr( $text, 0, $offset ), "\n" ),
+					'text' => '<script',
+				);
+			}
 		}
 	}
 
