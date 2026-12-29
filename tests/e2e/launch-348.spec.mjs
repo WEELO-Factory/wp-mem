@@ -219,19 +219,20 @@ test('#348 password reset login honors saved personal opening preferences (WordP
         await visitor.click('#wp-submit');
         await expect(visitor.locator('.message.reset-pass')).toContainText(/password has been reset/i);
 
-        await test.step('Confirmation Log in link must not force workspace redirect_to when no explicit return target exists.', async () => {
-            const loginLink = visitor.locator('.message.reset-pass a', { hasText: 'Log in' });
-            await expect(loginLink).not.toHaveAttribute('href', /redirect_to=/);
-            await loginLink.click();
-            await expect(visitor).toHaveURL(/\/wp-login\.php$/);
+        const loginLink = visitor.locator('.message.reset-pass a', { hasText: 'Log in' });
+        await expect(
+            loginLink,
+            'Confirmation Log in link must not force workspace redirect_to when no explicit return target exists.'
+        ).not.toHaveAttribute('href', /redirect_to=/);
+        await loginLink.click();
+        await expect(visitor).toHaveURL(/\/wp-login\.php$/);
 
-            await fillFreshLogin(visitor, username, nextPassword);
-            await Promise.all([
-                visitor.waitForNavigation({ waitUntil: 'domcontentloaded' }),
-                visitor.click('#wp-submit'),
-            ]);
-            return visitor;
-        });
+        await fillFreshLogin(visitor, username, nextPassword);
+        await Promise.all([
+            visitor.waitForNavigation({ waitUntil: 'domcontentloaded' }),
+            visitor.click('#wp-submit'),
+        ]);
+        return visitor;
     }
 
     let afterNative;
