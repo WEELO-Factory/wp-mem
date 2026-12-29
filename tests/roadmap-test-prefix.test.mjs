@@ -29,6 +29,7 @@ const MUTATED_CASES_FOR_TITLE = '`' + '$' + '{description} (#' + '$' + '{issue})
 const NON_ROADMAP_UNIT_FILES = new Set([
     'blue-finch-formal.test.mjs',
     'comment-hygiene.test.mjs',
+    'comment-line-refs.test.mjs',
     'deploy.test.mjs',
     'e2e-coverage.test.mjs',
     'formal-live-editing.test.mjs',
