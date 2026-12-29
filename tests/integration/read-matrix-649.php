@@ -1,0 +1,280 @@
+<?php
+if ( 'cli' !== PHP_SAPI ) {
+	exit( 1 );
+}
+
+$root = getenv( 'WP_MEM_E2E_ROOT' );
+if ( ! is_string( $root ) || '' === $root ) {
+	fwrite( STDERR, "WP_MEM_E2E_ROOT is required.\n" );
+	exit( 2 );
+}
+
+$_SERVER['HTTP_HOST']       = '127.0.0.1';
+$_SERVER['SERVER_PORT']     = '80';
+$_SERVER['REQUEST_URI']     = '/';
+$_SERVER['SERVER_PROTOCOL'] = 'HTTP/1.1';
+require $root . '/wordpress/wp-load.php';
+
+if ( ! function_exists( 'wp_mem_mcp_pages_can_read_document' ) ) {
+	require_once WP_PLUGIN_DIR . '/wp-mem/includes/abilities/pages.php';
+}
+if ( ! function_exists( 'wp_mem_mcp_navigation_can_read_document' ) ) {
+	require_once WP_PLUGIN_DIR . '/wp-mem/includes/abilities/navigation.php';
+}
+
+function wp_mem_read_matrix_assert( bool $ok, string $why ): void {
+	if ( ! $ok ) {
+		throw new RuntimeException( $why );
+	}
+}
+
+function wp_mem_read_matrix_user_id( string $login ): int {
+	$user = get_user_by( 'login', $login );
+	wp_mem_read_matrix_assert( $user instanceof WP_User, 'Missing user ' . $login );
+	return (int) $user->ID;
+}
+
+function wp_mem_read_matrix_insert( array $args ): int {
+	$id = wp_insert_post( $args, true );
+	wp_mem_read_matrix_assert( ! is_wp_error( $id ) && $id > 0, 'Could not insert fixture post.' );
+	return (int) $id;
+}
+
+function wp_mem_read_matrix_publish_public( int $post_id ): void {
+	update_post_meta( $post_id, '_wp_mem_explicit_public', '1' );
+	$updated = wp_update_post(
+		array(
+			'ID'          => $post_id,
+			'post_status' => 'publish',
+		),
+		true
+	);
+	wp_mem_read_matrix_assert( ! is_wp_error( $updated ) && 'publish' === get_post_status( $post_id ), 'Could not publish a public fixture.' );
+}
+
+function wp_mem_read_matrix_grant_users( int $page_id, array $user_ids ): void {
+	$grants = array();
+	foreach ( $user_ids as $user_id ) {
+		$grants[] = array(
+			'id'         => 'grt_649_' . $page_id . '_' . $user_id,
+			'page_id'    => $page_id,
+			'user_id'    => (int) $user_id,
+			'level'      => 'view',
+			'created_at' => time(),
+			'revoked_at' => 0,
+		);
+	}
+	$saved = wp_mem_sharing_save_grants( $page_id, $grants );
+	wp_mem_read_matrix_assert( $saved, 'Could not save sharing grant.' );
+}
+
+function wp_mem_read_matrix_bool( mixed $value ): bool {
+	if ( $value instanceof WP_Error ) {
+		return false;
+	}
+	return (bool) $value;
+}
+
+wp_set_current_user( 1 );
+
+$admin_id  = 1;
+$editor_id = wp_mem_read_matrix_user_id( 'editor' );
+$reader_id = wp_mem_read_matrix_user_id( 'reader' );
+$guest_id  = wp_insert_user(
+	array(
+		'user_login' => 'guest649',
+		'user_email' => 'guest649@example.test',
+		'user_pass'  => wp_generate_password( 24 ),
+		'role'       => 'subscriber',
+	)
+);
+wp_mem_read_matrix_assert( ! is_wp_error( $guest_id ), 'Could not create guest user.' );
+$guest_id = (int) $guest_id;
+update_user_option( $guest_id, WP_MEM_GUEST_ACCOUNT_OPTION, 1, false );
+
+$publish_id = wp_mem_read_matrix_insert(
+	array(
+		'post_type'    => 'page',
+		'post_status'  => 'draft',
+		'post_title'   => 'Publish 649',
+		'post_content' => 'publish',
+		'post_author'  => $admin_id,
+	)
+);
+wp_mem_read_matrix_publish_public( $publish_id );
+$private_id = wp_mem_read_matrix_insert(
+	array(
+		'post_type'    => 'page',
+		'post_status'  => 'private',
+		'post_title'   => 'Private 649',
+		'post_content' => 'private',
+		'post_author'  => $admin_id,
+	)
+);
+update_post_meta( $private_id, '_wp_mem_audience', 'private' );
+$internal_id = wp_mem_read_matrix_insert(
+	array(
+		'post_type'    => 'page',
+		'post_status'  => 'private',
+		'post_title'   => 'Internal 649',
+		'post_content' => 'internal',
+		'post_author'  => $admin_id,
+	)
+);
+update_post_meta( $internal_id, '_wp_mem_audience', 'internal' );
+$draft_id = wp_mem_read_matrix_insert(
+	array(
+		'post_type'    => 'page',
+		'post_status'  => 'draft',
+		'post_title'   => 'Draft 649',
+		'post_content' => 'draft',
+		'post_author'  => $admin_id,
+	)
+);
+$password_id = wp_mem_read_matrix_insert(
+	array(
+		'post_type'     => 'page',
+		'post_status'   => 'draft',
+		'post_title'    => 'Password 649',
+		'post_content'  => 'password',
+		'post_password' => 'secret649',
+		'post_author'   => $admin_id,
+	)
+);
+wp_mem_read_matrix_publish_public( $password_id );
+wp_update_post(
+	array(
+		'ID'            => $password_id,
+		'post_password' => 'secret649',
+	)
+);
+$shared_id = wp_mem_read_matrix_insert(
+	array(
+		'post_type'    => 'page',
+		'post_status'  => 'private',
+		'post_title'   => 'Shared 649',
+		'post_content' => 'shared',
+		'post_author'  => $admin_id,
+	)
+);
+update_post_meta( $shared_id, '_wp_mem_audience', 'private' );
+wp_mem_read_matrix_grant_users( $shared_id, array( $reader_id, $guest_id ) );
+$post_id = wp_mem_read_matrix_insert(
+	array(
+		'post_type'    => 'post',
+		'post_status'  => 'draft',
+		'post_title'   => 'Post 649',
+		'post_content' => 'post',
+		'post_author'  => $admin_id,
+	)
+);
+wp_mem_read_matrix_publish_public( $post_id );
+$db_id = wp_mem_read_matrix_insert(
+	array(
+		'post_type'    => 'wp_mem_db',
+		'post_status'  => 'publish',
+		'post_title'   => 'Database 649',
+		'post_content' => 'db',
+		'post_author'  => $admin_id,
+	)
+);
+$record_id = wp_mem_read_matrix_insert(
+	array(
+		'post_type'    => 'wp_mem_record',
+		'post_status'  => 'publish',
+		'post_title'   => 'Record 649',
+		'post_content' => 'record',
+		'post_author'  => $admin_id,
+	)
+);
+update_post_meta( $record_id, '_wp_mem_db', $db_id );
+$orphan_record_id = wp_mem_read_matrix_insert(
+	array(
+		'post_type'    => 'wp_mem_record',
+		'post_status'  => 'publish',
+		'post_title'   => 'Orphan record 649',
+		'post_content' => 'orphan',
+		'post_author'  => $admin_id,
+	)
+);
+$trash_id = wp_mem_read_matrix_insert(
+	array(
+		'post_type'    => 'page',
+		'post_status'  => 'publish',
+		'post_title'   => 'Trash 649',
+		'post_content' => 'trash',
+		'post_author'  => $admin_id,
+	)
+);
+wp_trash_post( $trash_id );
+
+$posts = array(
+	'publish'       => $publish_id,
+	'private'       => $private_id,
+	'internal'      => $internal_id,
+	'draft'         => $draft_id,
+	'password'      => $password_id,
+	'shared'        => $shared_id,
+	'post'          => $post_id,
+	'record'        => $record_id,
+	'orphan_record' => $orphan_record_id,
+	'trash'         => $trash_id,
+);
+$users = array(
+	'admin'     => $admin_id,
+	'editor'    => $editor_id,
+	'reader'    => $reader_id,
+	'guest'     => $guest_id,
+	'anonymous' => 0,
+);
+
+$results = array();
+foreach ( $users as $user_label => $user_id ) {
+	wp_set_current_user( $user_id );
+	foreach ( $posts as $post_label => $post_id_value ) {
+		$post = get_post( $post_id_value );
+		wp_mem_read_matrix_assert( $post instanceof WP_Post, 'Missing fixture ' . $post_label );
+		$row = array(
+			'transfer'     => wp_mem_transfer_can_read_page( $post ),
+			'commands'     => wp_mem_commands_can_read_page( $post ),
+			'tree'         => wp_mem_tree_can_read_page( $post, $user_id ),
+			'document'     => wp_mem_document_can_read( $post ),
+			'mentions'     => wp_mem_mentions_can_read_page( $post, $user_id ),
+			'feature23'    => wp_mem_feature_23_can_read_source_page( $post, $user_id ),
+			'databases'    => wp_mem_databases_can_read_post( $post ),
+			'feature22'    => wp_mem_feature_22_can_read_target( $post, $user_id ),
+			'export'       => wp_mem_workspace_export_can_read_document(
+				$post,
+				array(
+					'includePrivate' => true,
+					'includeDrafts'  => true,
+				)
+			),
+			'initial'      => wp_mem_initial_access_can_read_parent( $post, $user_id ),
+			'navigation'   => wp_mem_mcp_navigation_can_read_document( (int) $post->ID, $user_id ),
+			'pages'        => wp_mem_read_matrix_bool( wp_mem_mcp_pages_can_read_document( (int) $post->ID ) ),
+			'wiki'         => class_exists( 'WP_Mem_Feature_38_Wiki' ) ? WP_Mem_Feature_38_Wiki::can_read_page( $post, $user_id ) : false,
+			'coreReadPost' => $user_id > 0 ? user_can( $user_id, 'read_post', $post->ID ) : false,
+		);
+		$results[ $user_label ][ $post_label ] = $row;
+	}
+}
+
+$snapshot_path = getenv( 'WP_MEM_READ_MATRIX_SNAPSHOT' );
+$encoded       = wp_json_encode( $results );
+wp_mem_read_matrix_assert( is_string( $encoded ), 'Could not encode matrix.' );
+
+if ( is_string( $snapshot_path ) && '' !== $snapshot_path ) {
+	if ( ! is_file( $snapshot_path ) ) {
+		file_put_contents( $snapshot_path, $encoded );
+		fwrite( STDOUT, "Wrote read-matrix snapshot.\n" );
+		exit( 0 );
+	}
+	$expected = json_decode( (string) file_get_contents( $snapshot_path ), true );
+	wp_mem_read_matrix_assert( is_array( $expected ), 'Snapshot is not an array.' );
+	wp_mem_read_matrix_assert( $expected === $results, 'Read matrix drifted from the pinned snapshot: ' . wp_json_encode( array( 'expected' => $expected, 'actual' => $results ) ) );
+	fwrite( STDOUT, "Read matrix matches pinned snapshot.\n" );
+	exit( 0 );
+}
+
+fwrite( STDOUT, $encoded . "\n" );
