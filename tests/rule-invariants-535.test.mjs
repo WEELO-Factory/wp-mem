@@ -21,6 +21,8 @@ const databasesPhp = fileURLToPath(new URL('../includes/databases.php', import.m
 const loginPhp = fileURLToPath(new URL('../includes/login.php', import.meta.url));
 const guestsPhp = fileURLToPath(new URL('../includes/guests.php', import.meta.url));
 const feature22Php = fileURLToPath(new URL('../includes/features/22.php', import.meta.url));
+const mediaPhp = fileURLToPath(new URL('../includes/media.php', import.meta.url));
+const rolesPhp = fileURLToPath(new URL('../includes/roles.php', import.meta.url));
 
 /**
  * @param {string} code
@@ -62,11 +64,13 @@ class WP_User {
     public array $roles;
     public string $user_pass;
     public string $user_activation_key;
+    public array $allcaps = [];
     public function __construct(array $props) {
         foreach ($props as $key => $value) {
             $this->$key = $value;
         }
     }
+    public function exists() { return $this->ID > 0; }
 }
 class WP_Post {
     public int $ID = 0;
@@ -729,4 +733,95 @@ test('#535 an accepted invitation without a grant does not stay active', () => {
     const orphan = entries.find((entry) => entry.recordId === 'inv_orphan' || entry.guestEmail === 'guest@example.test');
     assert.ok(orphan, JSON.stringify(result));
     assert.notEqual(orphan.state, 'active');
+});
+
+test('#535 a visitor cannot read a private attachment permalink', () => {
+    const result = runPhp(
+        `
+        ${phpPrelude}
+        class GuardStop extends Exception {
+            public int $status;
+            public function __construct(string $message, int $status) {
+                parent::__construct($message);
+                $this->status = $status;
+            }
+        }
+        function is_attachment() { return true; }
+        function get_queried_object() {
+            return new WP_Post([
+                'ID' => 41,
+                'post_type' => 'attachment',
+                'post_status' => 'private',
+                'post_parent' => 12,
+            ]);
+        }
+        function get_post_meta() { return ''; }
+        function get_post_mime_type() { return 'text/plain'; }
+        function get_current_user_id() { return 0; }
+        function is_user_logged_in() { return false; }
+        function user_can() { return false; }
+        function nocache_headers() {}
+        function wp_die($message, $title = '', $args = []) {
+            throw new GuardStop((string) $message, (int) ($args['response'] ?? 0));
+        }
+        function absint($value) { return abs((int) $value); }
+        function esc_html__($text) { return (string) $text; }
+        require $input['media'];
+        try {
+            wp_mem_media_guard_attachment_template();
+            echo json_encode(['blocked' => false], JSON_THROW_ON_ERROR);
+        } catch (GuardStop $stop) {
+            echo json_encode(['blocked' => true, 'status' => $stop->status], JSON_THROW_ON_ERROR);
+        }
+        `,
+        { media: mediaPhp },
+    );
+    assert.equal(result.blocked, true);
+    assert.equal(result.status, 401);
+});
+
+test('#535 roles/me returns the signed-in user without a member directory', () => {
+    const result = runPhp(
+        `
+        ${phpPrelude}
+        class WP_REST_Request {
+            public function get_param($key) { return null; }
+        }
+        class WP_REST_Response {
+            public $data;
+            public function __construct($data, $status = 200) { $this->data = $data; }
+            public function get_data() { return $this->data; }
+        }
+        function wp_get_current_user() {
+            $user = new WP_User([
+                'ID' => 3,
+                'user_login' => 'reader',
+                'user_email' => 'reader@example.test',
+                'display_name' => 'Reader',
+                'roles' => ['subscriber'],
+                'user_pass' => 'x',
+                'user_activation_key' => '',
+            ]);
+            $user->allcaps = ['read' => true];
+            return $user;
+        }
+        function get_current_blog_id() { return 1; }
+        function get_current_user_id() { return 3; }
+        function current_user_can() { return false; }
+        function wp_roles() {
+            return (object) ['roles' => [
+                'subscriber' => ['name' => 'Subscriber', 'capabilities' => ['read' => true]],
+            ]];
+        }
+        function get_editable_roles() { return wp_roles()->roles; }
+        require $input['roles'];
+        $response = wp_mem_roles_rest_me(new WP_REST_Request());
+        echo json_encode($response->get_data(), JSON_THROW_ON_ERROR);
+        `,
+        { roles: rolesPhp },
+    );
+    assert.equal(result.user.id, 3);
+    assert.equal(result.members, undefined);
+    assert.equal(result.ownerCount, undefined);
+    assert.equal(JSON.stringify(result).includes('admin@example.test'), false);
 });

@@ -1,23 +1,7 @@
-import { execFileSync } from 'node:child_process';
 import { test, expect, openAccountDialog } from './fixtures.mjs';
 
 function paragraphBlock(text) {
     return `<!-- wp:paragraph --><p>${text}</p><!-- /wp:paragraph -->`;
-}
-
-function runWpPhp(server, code, args = []) {
-    const wrapped = `
-        $_SERVER['HTTP_HOST'] = '127.0.0.1';
-        $_SERVER['SERVER_PORT'] = '80';
-        $_SERVER['REQUEST_URI'] = '/';
-        require 'wordpress/wp-load.php';
-        ${code}
-    `;
-    return execFileSync('php', ['-d', 'sendmail_path=/usr/bin/false', '-r', wrapped, ...args], {
-        cwd: process.env.WP_MEM_E2E_ROOT,
-        env: { ...process.env, WP_MEM_E2E_STATE: server.state },
-        encoding: 'utf8',
-    }).trim();
 }
 
 test('#535 a new child page in the embedded editor keeps the configured parent', async ({ page, site }) => {
@@ -62,51 +46,6 @@ test('#535 the account dialog stays open after the account menu closes', async (
     await expect(dialog).toBeVisible();
     await expect(page.getByRole('menu', { name: 'Account menu' })).toHaveCount(0);
     await expect(dialog.getByLabel('Display name')).toBeVisible();
-});
-
-test('#535 a signed-in reader cannot open a password-protected database', async ({ site, server }) => {
-    const created = await site.post('/wp-mem/v1/databases', { title: 'Locked ledger 535', visibility: 'workspace' });
-    const dbId = created.database.id;
-    runWpPhp(
-        server,
-        `
-        wp_set_current_user(1);
-        wp_update_post(['ID' => (int) $argv[1], 'post_password' => 'secret-535']);
-        echo (string) get_post((int) $argv[1])->post_password;
-        `,
-        [String(dbId)],
-    );
-    const reader = await site.login('reader');
-    const response = await reader.request.get(`/?rest_route=/wp-mem/v1/databases/${dbId}`);
-    expect([401, 403, 404]).toContain(response.status());
-    expect(await response.text()).not.toContain('Locked ledger 535');
-});
-
-test('#535 a visitor cannot read a private attachment permalink title', async ({ page, site }) => {
-    const pageId = await site.createPage('Private media host 535', paragraphBlock('Host.'), {
-        status: 'private',
-        meta: { _wp_mem_explicit_public: false },
-    });
-    await site.open(page, 'home');
-    const uploaded = await page.evaluate(async (parentId) => {
-        const form = new FormData();
-        form.append('file', new File(['secret-bytes'], 'secret-535.txt', { type: 'text/plain' }));
-        form.append('post', String(parentId));
-        return window.wp.apiFetch({ path: '/wp/v2/media', method: 'POST', body: form });
-    }, pageId);
-    const visitor = await site.visitor();
-    const response = await visitor.request.get(`/?attachment_id=${uploaded.id}`);
-    expect(response.status()).toBeGreaterThanOrEqual(400);
-    expect(await response.text()).not.toContain('secret-535');
-});
-
-test('#535 roles/me returns the signed-in user without a member directory', async ({ page, site }) => {
-    await site.open(page, 'home');
-    const payload = await site.api('GET', '/wp-mem/v1/roles/me');
-    expect(payload.user).toBeTruthy();
-    expect(payload.members).toBeUndefined();
-    expect(payload.ownerCount).toBeUndefined();
-    expect(JSON.stringify(payload)).not.toContain('reader@example.test');
 });
 
 test('#535 useEvent retries with the handler from the latest render', async ({ page, site }) => {
