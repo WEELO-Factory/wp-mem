@@ -25,12 +25,17 @@ import {
     validateCsvCells,
 } from './transfer.mjs';
 import { canConfigureWikiRoot } from './wiki.mjs';
+import { compactActionLabel } from './responsive.mjs';
 
 const sizes = { __nextHasNoMarginBottom: true, __next40pxDefaultSize: true };
 const PREVIEW_MESSAGE_LIMIT = 10;
-export function TransferActions() {
+/**
+ * @param {{ onAction?: () => void }} [props]
+ */
+export function TransferActions({ onAction } = {}) {
     const {
         app,
+        compact,
         header: { page, database },
         open,
     } = useWorkspace();
@@ -43,26 +48,42 @@ export function TransferActions() {
             app.notice(e.message, 'error');
         }
     };
+    const run = (action) => () => {
+        if (onAction) {
+            document.getElementById('wm-page-options')?.focus();
+            onAction();
+        }
+        action();
+    };
+    const label = database ? 'Export' : 'Export and history';
     const controls = database
         ? [
-              { title: 'Export database CSV', onClick: () => download('database/' + database.id) },
+              { title: 'Export database CSV', onClick: run(() => download('database/' + database.id)) },
               {
                   title: 'Export filtered CSV',
-                  onClick: () =>
-                      download(query('database/' + database.id, { query: JSON.stringify(database.query) })),
+                  onClick: run(() =>
+                      download(query('database/' + database.id, { query: JSON.stringify(database.query) }))
+                  ),
               },
           ]
         : [
-              { title: 'Export Markdown', onClick: () => download('page/' + page.id + '?format=markdown') },
-              { title: 'Export HTML', onClick: () => download('page/' + page.id + '?format=html') },
+              { title: 'Export Markdown', onClick: run(() => download('page/' + page.id + '?format=markdown')) },
+              { title: 'Export HTML', onClick: run(() => download('page/' + page.id + '?format=html')) },
               ...(page.postType === 'page' && !page.isRecord && canConfigureWikiRoot(app.config) && page.canEdit
-                  ? [{ title: 'Wiki setup', onClick: () => app.go('wiki') }]
+                  ? [{ title: 'Wiki setup', onClick: run(() => app.go('wiki')) }]
                   : []),
-              ...(page.canNativeEdit ? [{ title: 'Version history', onClick: () => open('history') }] : []),
-              ...(page.canDelete ? [{ title: 'Move to trash', onClick: () => open('trash-page') }] : []),
+              ...(page.canNativeEdit ? [{ title: 'Version history', onClick: run(() => open('history')) }] : []),
+              ...(page.canDelete ? [{ title: 'Move to trash', onClick: run(() => open('trash-page')) }] : []),
           ];
     return (
-        <DropdownMenu icon={moreVertical} label={database ? 'Export' : 'Export and history'} controls={controls} />
+        <DropdownMenu
+            icon={moreVertical}
+            label={label}
+            text={compactActionLabel(compact, label)}
+            toggleProps={compact ? { showTooltip: false } : undefined}
+            popoverProps={compact ? { placement: 'bottom-end', shift: true } : undefined}
+            controls={controls}
+        />
     );
 }
 

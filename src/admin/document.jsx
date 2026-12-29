@@ -2,6 +2,7 @@ import { createPortal, useEffect, useLayoutEffect, useRef, useState } from '@wor
 import { Button, Flex, Icon, MenuItem, Notice, SearchControl, TextControl, TextareaControl } from '@wordpress/components';
 import { caution, check, chevronDown, chevronUp, closeSmall, copy, external, info, page as pageIcon, search } from '@wordpress/icons';
 import { useWorkspace, useResource, useEvent, Loading, FormDialog, post } from './ui.jsx';
+import { compactActionLabel } from './responsive.mjs';
 import { sharingLabel } from './tree.mjs';
 import {
     documentRoute,
@@ -81,6 +82,8 @@ function Find({ target, inputRef, contentVersion, close }) {
             className="wm-find"
             role="search"
             aria-label="Find in page"
+            align="center"
+            gap={2}
             onKeyDown={(e) => {
                 if (e.key === 'Escape') {
                     e.preventDefault();
@@ -95,7 +98,11 @@ function Find({ target, inputRef, contentVersion, close }) {
             }}
         >
             <SearchControl ref={inputRef} label="Find in page" value={q} onChange={set} __nextHasNoMarginBottom />
-            <span role="status" aria-label={noMatches ? `No matches (${countLabel})` : undefined}>
+            <span
+                className="wm-find__count"
+                role="status"
+                aria-label={noMatches ? `No matches (${countLabel})` : undefined}
+            >
                 {countLabel}
             </span>
             <Button label="Previous match" icon={chevronUp} onClick={() => step('previous')} />
@@ -402,7 +409,7 @@ function CodeBlockBar({ wrapper, code }) {
 }
 
 function Reader({ page }) {
-    const { app, route, setHeader } = useWorkspace();
+    const { app, route, setHeader, compact } = useWorkspace();
     const resharing = useResharingSummary();
     const [find, showFind] = useState(false);
     const [embeds, setEmbeds] = useState([]);
@@ -457,17 +464,6 @@ function Reader({ page }) {
     };
 
     useLayoutEffect(() => {
-        const pageChanged = pageIdRef.current !== page.id;
-        pageIdRef.current = page.id;
-        if (pageChanged) {
-            findSnapshotRef.current = null;
-            preCaptureRef.current = null;
-            pendingRestoreRef.current = null;
-            if (findOpenRef.current) {
-                findOpenRef.current = false;
-                showFind(false);
-            }
-        }
         setHeader({
             ...page,
             page,
@@ -476,6 +472,7 @@ function Reader({ page }) {
                     <Button
                         icon={search}
                         label="Find in page"
+                        showTooltip={compact ? false : undefined}
                         onMouseDown={(event) => {
                             if (findOpenRef.current) return;
                             preCaptureRef.current = captureFindContext({
@@ -493,7 +490,9 @@ function Reader({ page }) {
                             preCaptureRef.current = null;
                             openFind(event.currentTarget, event.detail > 0 ? pre : null);
                         }}
-                    />
+                    >
+                        {compactActionLabel(compact, 'Find in page')}
+                    </Button>
                     <WikiHomeToggle page={page} />
                     {app.config.canCreate && page.postType === 'page' && (
                         <Button variant="secondary" onClick={() => app.go('new', page.id)}>
@@ -508,6 +507,20 @@ function Reader({ page }) {
                 </>
             ),
         });
+    }, [page, compact]);
+
+    useLayoutEffect(() => {
+        const pageChanged = pageIdRef.current !== page.id;
+        pageIdRef.current = page.id;
+        if (pageChanged) {
+            findSnapshotRef.current = null;
+            preCaptureRef.current = null;
+            pendingRestoreRef.current = null;
+            if (findOpenRef.current) {
+                findOpenRef.current = false;
+                showFind(false);
+            }
+        }
         const { fragment } = sanitizeHtmlToFragment(page.html, document);
         for (const task of fragment.querySelectorAll('[data-wp-mem-checklist]')) {
             const checklist = /** @type {HTMLElement} */ (task);
@@ -679,7 +692,7 @@ function Reader({ page }) {
 }
 
 function Editor({ initial }) {
-    const { app, setHeader, toggle } = useWorkspace();
+    const { app, setHeader, toggle, compact } = useWorkspace();
     const isPost = initial.postType === 'post';
     const [page, setPage] = useState(initial);
     const [state, update] = useState(/** @type {{ title: string, content: string, dirty: boolean, saving?: boolean }} */ ({
@@ -830,10 +843,13 @@ function Editor({ initial }) {
                         <Button
                             icon={external}
                             label="Open native editor"
+                            showTooltip={compact ? false : undefined}
                             target="_blank"
                             rel="noopener"
                             href={page.nativeEditUrl}
-                        />
+                        >
+                            {compactActionLabel(compact, 'Open native editor')}
+                        </Button>
                     )}
                     <Button variant="primary" disabled={state.saving} isBusy={state.saving} onClick={save}>
                         Save
@@ -841,7 +857,7 @@ function Editor({ initial }) {
                 </>
             ),
         });
-    }, [state, page]);
+    }, [state, page, compact]);
     const edit = (key) => (value) => update((s) => ({ ...s, [key]: value, dirty: true }));
     return (
         <>

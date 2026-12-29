@@ -143,3 +143,12 @@ export function drawerState(input = {}) {
         focus: null,
     };
 }
+
+export function compactActionLabel(compact, label) {
+    return compact && typeof label === 'string' && label ? label : undefined;
+}
+
+export function shouldCloseCompactOptions(target) {
+    const trigger = target?.closest?.('button, a');
+    return Boolean(trigger && !trigger.hasAttribute('aria-haspopup'));
+}
