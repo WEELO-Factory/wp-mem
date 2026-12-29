@@ -198,6 +198,20 @@ function skipJsxElement(contents, start, jsx) {
             index = nested.index + 1;
             continue;
         }
+        if (char === '/' && contents[index + 1] === '/') {
+            const lineEnd = contents.indexOf('\n', index);
+            const end = lineEnd === -1 ? contents.length : lineEnd;
+            comments.push({ line: lineNumberAt(contents, index), text: contents.slice(index, end) });
+            index = lineEnd === -1 ? contents.length : lineEnd + 1;
+            continue;
+        }
+        if (char === '/' && contents[index + 1] === '*') {
+            const close = contents.indexOf('*/', index + 2);
+            const end = close === -1 ? contents.length : close + 2;
+            comments.push({ line: lineNumberAt(contents, index), text: contents.slice(index, end) });
+            index = end;
+            continue;
+        }
         if (char === '/' && contents[index + 1] === '>') {
             return { comments, index: index + 2 };
         }
@@ -405,10 +419,11 @@ export function extractYamlComments(contents) {
 export function extractHtmlComments(contents) {
     const comments = [];
     let index = 0;
+    let inTag = false;
     const lower = contents.toLowerCase();
     while (index < contents.length) {
         const char = contents[index];
-        if (char === "'" || char === '"') {
+        if (inTag && (char === "'" || char === '"')) {
             index = skipJsString(contents, index);
             continue;
         }
@@ -417,6 +432,7 @@ export function extractHtmlComments(contents) {
             const end = close === -1 ? contents.length : close + 3;
             comments.push({ line: lineNumberAt(contents, index), text: contents.slice(index, end) });
             index = end;
+            inTag = false;
             continue;
         }
         if (lower.startsWith('<script', index) && /[\s>]/.test(contents[index + 7] || '')) {
@@ -432,8 +448,11 @@ export function extractHtmlComments(contents) {
                 });
             }
             index = scriptClose === -1 ? contents.length : scriptClose + 9;
+            inTag = false;
             continue;
         }
+        if (char === '<') inTag = true;
+        else if (char === '>') inTag = false;
         index += 1;
     }
     return comments;

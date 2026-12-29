@@ -236,10 +236,20 @@ test('#539 parsers ignore comment markers inside PHP, JavaScript, TypeScript and
         ['<!-- real html -->'],
     );
     assert.deepEqual(
+        extractHtmlComments("<p>Don't hide this</p>\n<!-- real html after apostrophe -->\n").map((comment) => comment.text),
+        ['<!-- real html after apostrophe -->'],
+    );
+    assert.deepEqual(
         extractJsComments('const view = <p>Don\'t treat // as a comment</p>;\n// real jsx\n', 0, false, true).comments.map(
             (comment) => comment.text,
         ),
         ['// real jsx'],
+    );
+    assert.deepEqual(
+        extractJsComments('const view = <p /* tag comment */ title="x">ok</p>;\n', 0, false, true).comments.map(
+            (comment) => comment.text,
+        ),
+        ['/* tag comment */'],
     );
     assert.deepEqual(
         extractJsComments('const n = total / count; // after division\n').comments.map((comment) => comment.text),
