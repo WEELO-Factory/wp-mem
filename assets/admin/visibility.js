@@ -1,6 +1,7 @@
 // The editor owns the publication date and lifecycle. The audience is saved
 // with the post and only takes effect when WordPress publishes it.
-(function (wp) {
+{
+    const wp = window.wp;
     const { createElement: el, useLayoutEffect, useRef } = wp.element;
     const { __ } = wp.i18n;
     const { useSelect, useDispatch } = wp.data;
@@ -119,4 +120,4 @@
     }
 
     wp.plugins.registerPlugin('wp-mem-visibility', { render: Visibility });
-})(window.wp);
+}

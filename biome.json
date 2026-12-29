@@ -38,7 +38,7 @@
 		"enabled": false
 	},
 	"javascript": {
-		"globals": ["wp", "wpMemConfig", "wpMemDataViews", "React"]
+		"globals": ["wp", "wpMemConfig", "wpMemDataViews", "React", "jQuery"]
 	},
 	"overrides": [
 		{
@@ -55,15 +55,21 @@
 			}
 		},
 		{
-			"includes": ["assets/features/**/*.js", "assets/admin/**/*.js"],
-			"javascript": {
-				"globals": ["wp", "wpMemConfig", "wpMemDataViews", "React", "jQuery"]
-			},
+			"includes": [
+				"assets/admin/document-editor.js",
+				"assets/admin/media-warning.js",
+				"assets/admin/ownership-transfer.js",
+				"assets/admin/sharing-editor.js",
+				"assets/admin/two-factor-profile.js",
+				"assets/features/14.js",
+				"assets/features/347.js",
+				"assets/features/38.js",
+				"assets/features/5.js",
+				"assets/features/65.js",
+				"assets/features/66.js"
+			],
 			"linter": {
 				"rules": {
-					"correctness": {
-						"noComponentHookFactories": "off"
-					},
 					"suspicious": {
 						"noRedundantUseStrict": "off"
 					}

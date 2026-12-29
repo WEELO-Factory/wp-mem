@@ -18,4 +18,7 @@ interface Window {
 }
 
 declare var wp: any;
+declare var wpMemConfig: any;
+declare var wpMemDataViews: any;
+declare var React: any;
 declare var jQuery: any;

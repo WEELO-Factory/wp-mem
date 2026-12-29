@@ -100,6 +100,54 @@ test('#651 a new unbundled assets script is covered by the asset globs', () => {
 	);
 });
 
+test('#651 asset Biome overrides disable only noRedundantUseStrict on classic scripts', () => {
+	const assetOverrides = (biome.overrides || []).filter((override) =>
+		(override.includes || []).some((pattern) => pattern.startsWith('assets/')),
+	);
+	assert.equal(assetOverrides.length, 1, 'expected one asset override for classic-script false positives');
+	const override = assetOverrides[0];
+	assert.deepEqual(override.includes, [
+		'assets/admin/document-editor.js',
+		'assets/admin/media-warning.js',
+		'assets/admin/ownership-transfer.js',
+		'assets/admin/sharing-editor.js',
+		'assets/admin/two-factor-profile.js',
+		'assets/features/14.js',
+		'assets/features/347.js',
+		'assets/features/38.js',
+		'assets/features/5.js',
+		'assets/features/65.js',
+		'assets/features/66.js',
+	]);
+	assert.equal(
+		override.includes.some((pattern) => pattern.includes('*')),
+		false,
+		'asset rule overrides must list exact files, not globs',
+	);
+	assert.deepEqual(override.linter?.rules, {
+		suspicious: {
+			noRedundantUseStrict: 'off',
+		},
+	});
+	for (const rel of override.includes) {
+		const source = readFileSync(join(rootDir, rel), 'utf8');
+		assert.match(source, /['"]use strict['"]/, `${rel} must keep a meaningful classic-script 'use strict' directive`);
+		assert.equal(/\b(?:import|export)\b/.test(source), false, `${rel} must stay a classic script`);
+	}
+});
+
+test('#651 Biome globals and assets checkJs declarations stay aligned', () => {
+	const declared = [...readFileSync(join(rootDir, 'assets/checkjs-globals.d.ts'), 'utf8').matchAll(/^declare var ([A-Za-z_$][\w$]*):/gm)]
+		.map((match) => match[1])
+		.sort();
+	const biomeGlobals = [...(biome.javascript?.globals || [])].sort();
+	assert.deepEqual(
+		declared,
+		biomeGlobals,
+		'assets/checkjs-globals.d.ts declare var names must match biome.json javascript.globals',
+	);
+});
+
 test('#651 excluding a hand-written assets script fails coverage', () => {
 	const rel = 'assets/features/5.js';
 	const biomeWithout = biome.files.includes.concat(`!${rel}`);

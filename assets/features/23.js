@@ -1,26 +1,25 @@
-( function ( wp ) {
-	if ( ! wp || ! wp.plugins || ! wp.element || ! wp.data || ! wp.apiFetch ) {
-		return;
-	}
+{
+	const wp = window.wp;
+	if ( wp && wp.plugins && wp.element && wp.data && wp.apiFetch ) {
 
-	var registerPlugin = wp.plugins.registerPlugin;
-	var createElement = wp.element.createElement;
-	var Fragment = wp.element.Fragment;
-	var useState = wp.element.useState;
-	var useSelect = wp.data.useSelect;
-	var useDispatch = wp.data.useDispatch;
-	var apiFetch = wp.apiFetch;
-	var __ = wp.i18n ? wp.i18n.__ : function ( text ) {
+	let registerPlugin = wp.plugins.registerPlugin;
+	let createElement = wp.element.createElement;
+	let Fragment = wp.element.Fragment;
+	let useState = wp.element.useState;
+	let useSelect = wp.data.useSelect;
+	let useDispatch = wp.data.useDispatch;
+	let apiFetch = wp.apiFetch;
+	let __ = wp.i18n ? wp.i18n.__ : function ( text ) {
 		return text;
 	};
-	var Button = wp.components && wp.components.Button;
-	var PluginMoreMenuItem =
+	let Button = wp.components && wp.components.Button;
+	let PluginMoreMenuItem =
 		( wp.editor && wp.editor.PluginMoreMenuItem ) ||
 		( wp.editPost && wp.editPost.PluginMoreMenuItem );
-	var PluginPostStatusInfo =
+	let PluginPostStatusInfo =
 		( wp.editor && wp.editor.PluginPostStatusInfo ) ||
 		( wp.editPost && wp.editPost.PluginPostStatusInfo );
-	var useCommand = wp.commands && wp.commands.useCommand;
+	let useCommand = wp.commands && wp.commands.useCommand;
 
 	function checkEmbeddedEditor() {
 		var helpers = window.wpMemHelpers;
@@ -222,4 +221,5 @@
 	registerPlugin( 'wp-mem-duplicate-page', {
 		render: DuplicatePageAction,
 	} );
-} )( window.wp );
+	}
+}

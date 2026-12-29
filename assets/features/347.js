@@ -1,18 +1,14 @@
-(function (wp) {
-    'use strict';
-
-    if (!wp || !wp.element || !wp.components || !wp.apiFetch) {
-        return;
-    }
+'use strict';
+{
+    const wp = window.wp;
+    if (wp && wp.element && wp.components && wp.apiFetch) {
 
     const { createElement, useEffect, useRef, useState } = wp.element;
     const { Button, Flex, Modal, Notice, RadioControl, TextControl } = wp.components;
     const apiFetch = wp.apiFetch;
     let latestAccount = window.wpMemAccountConfig && window.wpMemAccountConfig.initial;
 
-    if (!latestAccount) {
-        return;
-    }
+    if (latestAccount) {
 
     function modeLabel(mode) {
         return mode === 'native' ? 'WordPress admin' : 'wp-mem workspace';
@@ -301,4 +297,6 @@
     }
 
     window.wpMemAccountConfig.Dialog = AccountDialog;
-})(window.wp);
+    }
+    }
+}
