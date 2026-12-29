@@ -59,7 +59,7 @@ Coverage checks apply independently as each feature arrives. A partial set of su
 
 ## Feature index
 
-Focused suites also cover empty Inbox recovery (#485), wiki root selection (#493), page ownership (#494), review after edits (#495), wiki inventory search (#497), concurrent last-owner role changes (#553), wrapped search excerpts (#614) and sidebar keyboard order (#615). Run them with `npm --prefix tests/e2e test -- --grep '#(485|493|494|495|497|553|614|615) '`.
+Focused suites also cover empty Inbox recovery (#485), wiki root selection (#493), page ownership (#494), review after edits (#495), wiki inventory search (#497), concurrent last-owner role changes (#553), wrapped search excerpts (#614), sidebar keyboard order (#615) and HTTPS login redirects (#637). Run them with `npm --prefix tests/e2e test -- --grep '#(485|493|494|495|497|553|614|615|637) '`.
 
 The [workspace appearance tests](appearance.spec.mjs) cover [#452](https://github.com/WEELO-Factory/wp-mem/issues/452) separately from the Notion catalog. Run them with `npm --prefix tests/e2e test -- appearance.spec.mjs`.
 
