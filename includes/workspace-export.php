@@ -924,7 +924,7 @@ function wp_mem_workspace_export_purge_legacy_webroot_dir( string $dir ): int {
 		}
 		$full = $dir . '/' . $entry;
 		wp_mem_workspace_export_untrack_temp( $full );
-		if ( is_file( $full ) && ! is_link( $full ) && unlink( $full ) ) {
+		if ( is_file( $full ) && ! is_link( $full ) && @unlink( $full ) ) {
 			++$removed;
 		}
 	}
@@ -964,7 +964,7 @@ function wp_mem_workspace_export_temp_dir( ?string $override_base = null ) {
 	}
 
 	// Enforce owner-only directory permissions (0700).
-	chmod( $dir, 0700 );
+	@chmod( $dir, 0700 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort permission hardening; filesystems that disallow chmod may emit warnings.
 
 	if ( ! is_writable( $dir ) ) {
 		return new WP_Error( 'wp_mem_export_temp_unwritable', __( 'Private temporary export directory is not writable.', 'wp-mem' ), array( 'status' => 500 ) );
@@ -1011,7 +1011,7 @@ function wp_mem_workspace_export_shutdown_cleanup(): void {
 	}
 	foreach ( array_keys( $active ) as $path ) {
 		if ( is_string( $path ) && '' !== $path && is_file( $path ) && ! is_link( $path ) ) {
-			unlink( $path );
+			@unlink( $path );
 		}
 	}
 	$GLOBALS['wp_mem_workspace_export_active_temps'] = array();
@@ -1076,7 +1076,7 @@ function wp_mem_workspace_export_delete_files( string $export_id, ?string $overr
 			$path = $dir . '/' . $export_id . $suffix;
 			wp_mem_workspace_export_untrack_temp( $path );
 			if ( is_file( $path ) && ! is_link( $path ) ) {
-				if ( unlink( $path ) ) {
+				if ( @unlink( $path ) ) {
 					$deleted = true;
 				}
 			}
@@ -1140,7 +1140,7 @@ function wp_mem_workspace_export_delete_legacy_owned( string $export_id, int $us
 		foreach ( array( '.zip', '.json', '.zip.part' ) as $suffix ) {
 			$path = $legacy_dir . '/' . $export_id . $suffix;
 			wp_mem_workspace_export_untrack_temp( $path );
-			if ( is_file( $path ) && ! is_link( $path ) && unlink( $path ) ) {
+			if ( is_file( $path ) && ! is_link( $path ) && @unlink( $path ) ) {
 				$deleted = true;
 			}
 		}
@@ -1196,7 +1196,7 @@ function wp_mem_workspace_export_cleanup_stale( ?int $ttl_seconds = null, ?strin
 		// Interrupted .part files have a shorter grace window (60s or ttl if smaller).
 		$limit = str_ends_with( $entry, '.part' ) ? min( $ttl, 60 ) : $ttl;
 		if ( $age >= $limit ) {
-			if ( unlink( $full ) ) {
+			if ( @unlink( $full ) ) {
 				++$removed;
 			}
 		}
@@ -1228,7 +1228,7 @@ function wp_mem_workspace_export_load_staged( string $export_id, int $user_id = 
 		return new WP_Error( 'wp_mem_export_not_found', __( 'Workspace export was not found or has already been removed.', 'wp-mem' ), array( 'status' => 404 ) );
 	}
 
-	$raw  = file_get_contents( $meta_path );
+	$raw  = @file_get_contents( $meta_path );
 	$meta = is_string( $raw ) ? json_decode( $raw, true ) : null;
 	if ( ! is_array( $meta ) || empty( $meta['ownerUserId'] ) ) {
 		wp_mem_workspace_export_delete_files( $export_id, $override_base );
@@ -1562,7 +1562,7 @@ function wp_mem_workspace_export_resolve_attachment_file( int $att_id, string $u
 		);
 	}
 
-	$size = filesize( $real_file );
+	$size = @filesize( $real_file );
 	if ( false === $size ) {
 		return array(
 			'ok'           => false,
@@ -1572,7 +1572,7 @@ function wp_mem_workspace_export_resolve_attachment_file( int $att_id, string $u
 		);
 	}
 
-	$hash = hash_file( 'sha256', $real_file );
+	$hash = @hash_file( 'sha256', $real_file ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Filesystem read warnings are suppressed and failure is handled via empty-hash check.
 	if ( ! is_string( $hash ) || '' === $hash ) {
 		return array(
 			'ok'           => false,
@@ -2367,7 +2367,7 @@ function wp_mem_workspace_export_generate( array $args = array() ) {
 		if ( ! touch( $working_path ) ) {
 			throw new RuntimeException( 'Could not allocate temporary export file.' );
 		}
-		chmod( $working_path, 0600 );
+		@chmod( $working_path, 0600 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort permission hardening; filesystems that disallow chmod may emit warnings.
 
 		if ( true !== $zip->open( $working_path, ZipArchive::OVERWRITE | ZipArchive::CREATE ) ) {
 			throw new RuntimeException( 'Could not open ZIP archive for writing.' );
@@ -2925,7 +2925,7 @@ function wp_mem_workspace_export_generate( array $args = array() ) {
 		}
 
 		if ( $options['ephemeral'] ) {
-			unlink( $working_path );
+			@unlink( $working_path );
 			wp_mem_workspace_export_untrack_temp( $working_path );
 			return $result;
 		}
@@ -2934,7 +2934,7 @@ function wp_mem_workspace_export_generate( array $args = array() ) {
 		if ( ! rename( $working_path, $final_path ) ) {
 			throw new RuntimeException( 'Could not finalize temporary export archive.' );
 		}
-		chmod( $final_path, 0600 );
+		@chmod( $final_path, 0600 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort permission hardening; filesystems that disallow chmod may emit warnings.
 		wp_mem_workspace_export_untrack_temp( $working_path );
 
 		$sidecar = $result;
@@ -2947,15 +2947,15 @@ function wp_mem_workspace_export_generate( array $args = array() ) {
 			wp_mem_workspace_export_delete_files( $export_id, $options['tempBaseDir'] );
 			throw new RuntimeException( 'Could not store export metadata.' );
 		}
-		chmod( $meta_path, 0600 );
+		@chmod( $meta_path, 0600 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort permission hardening; filesystems that disallow chmod may emit warnings.
 
 		return $result;
 	} catch ( Throwable $e ) {
 		if ( $zip instanceof ZipArchive ) {
-			$zip->close();
+			@$zip->close(); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort ZIP handle cleanup during error recovery when archive may already be closed.
 		}
 		if ( is_file( $working_path ) && ! is_link( $working_path ) ) {
-			unlink( $working_path );
+			@unlink( $working_path );
 		}
 		wp_mem_workspace_export_untrack_temp( $working_path );
 		wp_mem_workspace_export_delete_files( $export_id, $options['tempBaseDir'] );

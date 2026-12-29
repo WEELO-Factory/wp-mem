@@ -756,7 +756,7 @@ if ( ! function_exists( 'wp_mem_normalize_filesystem_path' ) ) {
 			return '';
 		}
 		$replaced = str_replace( '\\', '/', $path );
-		$real     = realpath( $path );
+		$real     = @realpath( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- open_basedir may warn on paths outside allowed directories; false return is handled.
 		if ( false !== $real ) {
 			return rtrim( str_replace( '\\', '/', $real ), '/' ) ?: '/';
 		}
@@ -772,7 +772,7 @@ if ( ! function_exists( 'wp_mem_normalize_filesystem_path' ) ) {
 			}
 			array_unshift( $segments, basename( $current ) );
 			$current       = $parent;
-			$ancestor_real = realpath( $current );
+			$ancestor_real = @realpath( $current ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- open_basedir may warn when probing ancestor directories; false return is handled.
 			if ( false !== $ancestor_real ) {
 				$base = rtrim( str_replace( '\\', '/', $ancestor_real ), '/' );
 				return $base . '/' . implode( '/', $segments );

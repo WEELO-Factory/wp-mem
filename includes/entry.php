@@ -210,7 +210,8 @@ function wp_mem_entry_is_home() {
 	if ( ! is_404() || 'page' !== get_option( 'show_on_front' ) ) {
 		return false;
 	}
-	$path = wp_parse_url( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ?? '/' ) ), PHP_URL_PATH );
+	// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Parsed via wp_parse_url() for path comparison only; sanitizing would strip percent-encoded octets.
+	$path = wp_parse_url( wp_unslash( $_SERVER['REQUEST_URI'] ?? '/' ), PHP_URL_PATH );
 	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only query key check for home route detection.
 	$query_keys = array_keys( $_GET );
 	return untrailingslashit( $path ) === untrailingslashit( wp_parse_url( home_url( '/' ), PHP_URL_PATH ) )

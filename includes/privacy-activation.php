@@ -72,22 +72,10 @@ function wp_mem_privacy_migrate_site() {
 
 		// Limit the write to the status column. A full wp_update_post() on an
 		// upgrade would rewrite timestamps and refilter other authors' content.
-		$ids     = array_map( 'intval', wp_list_pluck( $rows, 'ID' ) );
-		$updated = 0;
-		foreach ( $ids as $int_id ) {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Status-only update avoids wp_update_post() rewriting timestamps.
-			$row_updated = $wpdb->update(
-				$wpdb->posts,
-				array( 'post_status' => 'private' ),
-				array( 'ID' => $int_id ),
-				array( '%s' ),
-				array( '%d' )
-			);
-			if ( false === $row_updated ) {
-				return false;
-			}
-			$updated += (int) $row_updated;
-		}
+		$ids          = array_map( 'intval', wp_list_pluck( $rows, 'ID' ) );
+		$placeholders = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Dynamic %d placeholders match $ids; status-only bulk UPDATE avoids wp_update_post() rewriting timestamps.
+		$updated      = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->posts} SET post_status = 'private' WHERE ID IN ($placeholders) AND post_type IN ('page', 'post') AND post_status IN ('publish', 'future') AND NOT EXISTS ( SELECT 1 FROM {$wpdb->postmeta} WHERE post_id = {$wpdb->posts}.ID AND meta_key = '_wp_mem_explicit_public' AND meta_value = '1' )", $ids ) );
 		if ( ! $updated ) {
 			return false;
 		}

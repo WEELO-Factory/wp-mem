@@ -71,7 +71,8 @@ if ( ! function_exists( 'wp_mem_feature_22_extract_request_path' ) ) {
 	 */
 	function wp_mem_feature_22_extract_request_path( $request_uri = '', $home_url = '' ) {
 		if ( '' === $request_uri && isset( $_SERVER['REQUEST_URI'] ) && is_string( $_SERVER['REQUEST_URI'] ) ) {
-			$request_uri = sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) );
+			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Path matching must keep percent-encoded octets; wp_mem_feature_22_normalize_path() decodes and normalizes the URI.
+			$request_uri = function_exists( 'wp_unslash' ) ? wp_unslash( $_SERVER['REQUEST_URI'] ) : $_SERVER['REQUEST_URI'];
 		}
 
 		if ( '' === $home_url && function_exists( 'home_url' ) ) {

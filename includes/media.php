@@ -579,7 +579,7 @@ function wp_mem_media_private_storage_status(): array {
 	}
 
 	if ( ! is_dir( $candidate ) ) {
-		$created = function_exists( 'wp_mkdir_p' ) ? wp_mkdir_p( $candidate ) : mkdir( $candidate, 0700, true );
+		$created = function_exists( 'wp_mkdir_p' ) ? wp_mkdir_p( $candidate ) : @mkdir( $candidate, 0700, true );
 		if ( ! $created && ! is_dir( $candidate ) ) {
 			return array(
 				'configured'     => true,
@@ -591,7 +591,7 @@ function wp_mem_media_private_storage_status(): array {
 				'errorMessage'   => __( 'Could not create the private media storage directory.', 'wp-mem' ),
 			);
 		}
-		chmod( $candidate, 0700 );
+		@chmod( $candidate, 0700 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort permission hardening; filesystems that disallow chmod may emit warnings.
 	}
 
 	if ( ! is_writable( $candidate ) ) {
@@ -791,7 +791,7 @@ function wp_mem_media_resolve_private_disk_path( int $attachment_id, string $siz
 	if ( is_link( $full ) ) {
 		return false;
 	}
-	$real_full = realpath( $full );
+	$real_full = @realpath( $full ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- open_basedir may warn on unresolved paths; false return is handled.
 	if ( false === $real_full ) {
 		return false;
 	}
@@ -892,7 +892,7 @@ function wp_mem_media_is_valid_pdf_file( string $file_path ): bool {
 	if ( '' === $file_path || is_link( $file_path ) || ! is_file( $file_path ) || ! is_readable( $file_path ) ) {
 		return false;
 	}
-	$fh = fopen( $file_path, 'rb' );
+	$fh = @fopen( $file_path, 'rb' );
 	if ( ! is_resource( $fh ) ) {
 		return false;
 	}
@@ -1035,7 +1035,7 @@ function wp_mem_media_begin_private_upload( int $parent_id ) {
 	$path   = rtrim( $storage['dir'], '/' ) . $subdir;
 
 	if ( ! is_dir( $path ) ) {
-		$ok = function_exists( 'wp_mkdir_p' ) ? wp_mkdir_p( $path ) : mkdir( $path, 0700, true );
+		$ok = function_exists( 'wp_mkdir_p' ) ? wp_mkdir_p( $path ) : @mkdir( $path, 0700, true );
 		if ( ! $ok && ! is_dir( $path ) ) {
 			return new WP_Error(
 				'wp_mem_private_media_storage_unavailable',
@@ -1043,7 +1043,7 @@ function wp_mem_media_begin_private_upload( int $parent_id ) {
 				array( 'status' => 503 )
 			);
 		}
-		chmod( $path, 0700 );
+		@chmod( $path, 0700 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort permission hardening; filesystems that disallow chmod may emit warnings.
 	}
 
 	if ( ! isset( $GLOBALS['wp_mem_media_upload_stack'] ) || ! is_array( $GLOBALS['wp_mem_media_upload_stack'] ) ) {
@@ -1363,7 +1363,7 @@ function wp_mem_media_filter_relative_upload_path( $new_path, $path ) {
 	if ( str_starts_with( $norm_path, $norm_base ) ) {
 		return ltrim( substr( $norm_path, strlen( $norm_base ) ), '/' );
 	}
-	$real_path = realpath( (string) $path );
+	$real_path = @realpath( (string) $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- open_basedir may warn on paths outside allowed directories; false return is handled.
 	if ( false !== $real_path ) {
 		$norm_real = str_replace( '\\', '/', $real_path );
 		if ( str_starts_with( $norm_real, $norm_base ) ) {
@@ -1609,8 +1609,8 @@ function wp_mem_media_migrate_attachment_to_private( WP_Post $attachment ): arra
 	}
 
 	$uploads   = wp_get_upload_dir();
-	$real_file = realpath( $disk_path );
-	$real_up   = ! empty( $uploads['basedir'] ) ? realpath( (string) $uploads['basedir'] ) : false;
+	$real_file = @realpath( $disk_path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- open_basedir may warn on paths outside allowed directories; false return is handled.
+	$real_up   = ! empty( $uploads['basedir'] ) ? @realpath( (string) $uploads['basedir'] ) : false; // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- open_basedir may warn on paths outside allowed directories; false return is handled.
 	if ( false === $real_file || false === $real_up ) {
 		return array( 'migrated' => false, 'oldUrl' => $old_url, 'newUrl' => '' );
 	}
@@ -1628,24 +1628,24 @@ function wp_mem_media_migrate_attachment_to_private( WP_Post $attachment ): arra
 	$rel_dir  = gmdate( 'Y/m' ) . '/' . $token;
 	$dest_dir = rtrim( $storage['dir'], '/' ) . '/' . $rel_dir;
 	if ( ! is_dir( $dest_dir ) ) {
-		$ok = function_exists( 'wp_mkdir_p' ) ? wp_mkdir_p( $dest_dir ) : mkdir( $dest_dir, 0700, true );
+		$ok = function_exists( 'wp_mkdir_p' ) ? wp_mkdir_p( $dest_dir ) : @mkdir( $dest_dir, 0700, true );
 		if ( ! $ok && ! is_dir( $dest_dir ) ) {
 			return array( 'migrated' => false, 'oldUrl' => $old_url, 'newUrl' => '' );
 		}
-		chmod( $dest_dir, 0700 );
+		@chmod( $dest_dir, 0700 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort permission hardening; filesystems that disallow chmod may emit warnings.
 	}
 
 	$basename  = wp_basename( $real_file );
 	$dest_file = $dest_dir . '/' . $basename;
 	$src_hash  = (string) hash_file( 'sha256', $real_file );
-	if ( '' === $src_hash || ! copy( $real_file, $dest_file ) ) {
+	if ( '' === $src_hash || ! @copy( $real_file, $dest_file ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Filesystem copy warnings are suppressed and failure is handled via boolean return check.
 		return array( 'migrated' => false, 'oldUrl' => $old_url, 'newUrl' => '' );
 	}
 	if ( (string) hash_file( 'sha256', $dest_file ) !== $src_hash ) {
 		wp_delete_file( $dest_file );
 		return array( 'migrated' => false, 'oldUrl' => $old_url, 'newUrl' => '' );
 	}
-	chmod( $dest_file, 0600 );
+	@chmod( $dest_file, 0600 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort permission hardening; filesystems that disallow chmod may emit warnings.
 
 	// Verify every available file before updating metadata or removing any public copy.
 	$copied_subs = array();
@@ -1667,7 +1667,7 @@ function wp_mem_media_migrate_attachment_to_private( WP_Post $attachment ): arra
 			}
 			return array( 'migrated' => false, 'oldUrl' => $old_url, 'newUrl' => '' );
 		}
-		chmod( $sub_dst, 0600 );
+		@chmod( $sub_dst, 0600 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Best-effort permission hardening; filesystems that disallow chmod may emit warnings.
 		$copied_subs[ $sub_dst ] = $sub_src;
 	}
 
@@ -2037,7 +2037,7 @@ function wp_mem_media_handle_request( $wp = null ): void {
 		exit;
 	}
 
-	$fh = fopen( (string) $prepared['filePath'], 'rb' );
+	$fh = @fopen( (string) $prepared['filePath'], 'rb' );
 	if ( ! is_resource( $fh ) ) {
 		status_header( 500 );
 		exit;
