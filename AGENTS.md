@@ -18,7 +18,7 @@ Read back each board change. During implementation and review, keep **Next step*
 
 When Paolo asks to **tag a new version** or **cut a release**, follow the [release checklist](DEVELOPMENT.md#release-checklist). This includes publishing the stable GitHub release with `wp-mem.zip` and verifying `deploy`. If he specifies a narrower scope such as “tag only”, a draft or a pre-release, stop at that step.
 
-Hand the version PR to Paolo for merge and keep watching it. Once it merges, continue without waiting for another request. For a stable release, report the release link, the ZIP download and the verified `deploy` commit.
+When Paolo requests a release, watch the version PR and merge it yourself as soon as it is ready, unless he asks to handle the merge. Resolve conflicts, failing checks and review findings first. Continue through publication and deployment verification without waiting for another request. For a stable release, report the release link, the ZIP download and the verified `deploy` commit.
 
 ## Clean up merged branches
 

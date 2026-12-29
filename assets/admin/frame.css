@@ -90,6 +90,9 @@
 .wm-home-item .components-menu-item__item { display: inline-flex; min-width: 0; }
 .wm-search-item .components-menu-item__item { display: inline-flex; min-width: 0; max-width: 100%; }
 .wm-search-item .components-menu-item__info-wrapper { min-width: 0; max-width: 100%; }
+/* Core MenuItem buttons have a fixed height even when the excerpt wraps. */
+.components-button.wm-search-item:has(.components-menu-item__info) { height: auto; }
+.wm-search-item .components-menu-item__info { text-align: start; overflow-wrap: anywhere; }
 #wm-sidebar .wm-site strong,
 #wm-breadcrumbs span, #wm-breadcrumbs button {
     overflow: hidden;

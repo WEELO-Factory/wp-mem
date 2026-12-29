@@ -36,7 +36,6 @@ export function creationActions({ canCreate, canCreatePost }, canCreateDatabase)
         canCreate && 'new',
         canCreatePost && 'new-post',
         canCreateDatabase && 'new-database',
-        canCreate && 'capture',
     ].filter(Boolean);
 }
 
