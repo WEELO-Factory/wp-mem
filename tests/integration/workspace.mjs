@@ -424,7 +424,7 @@ try {
     q('#wm-tree [aria-label="Add to favorites — Plans"]').click();
     await settle();
     const favorite = '#wm-sidebar [aria-label="Unpin Plans"]';
-    assert(q(favorite), 'A saved pin must appear while the tree is still refreshing', 'Keep an acknowledged favorite across a page refresh, then let an unpin started before the next refresh finish against the newly loaded tree.');
+    assert(q(favorite), 'A saved pin must appear while the tree is still refreshing. Keep an acknowledged favorite across a page refresh, then let an unpin started before the next refresh finish against the newly loaded tree.');
     delayedRead.resolve(closedTree);
     await settle();
     assert(q(favorite), 'The delayed tree must not undo the pin');
@@ -563,7 +563,7 @@ try {
     appearanceControl().click();
     await settle();
     const appearanceMenu = document.querySelector('[role="menu"][aria-label="Appearance"]');
-    assert(appearanceMenu, 'Appearance menu must open', '#452 Appearance picker updates data-wp-mem-appearance, posts only {appearance}, stays focusable while busy, preserves selection across sidebar unmount and active route, and rolls back cleanly on save failure.');
+    assert(appearanceMenu, 'Appearance menu must open. #452 Appearance picker updates data-wp-mem-appearance, posts only {appearance}, stays focusable while busy, preserves selection across sidebar unmount and active route, and rolls back cleanly on save failure.');
     const appearanceChoices = [...appearanceMenu.querySelectorAll('[role="menuitemradio"]')];
     assert.deepEqual(
         appearanceChoices.map((item) => item.textContent.trim()),

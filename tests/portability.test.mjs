@@ -1238,7 +1238,7 @@ test('#412 WordPress importer isolates identically named rows across databases, 
     assert.equal(warnMap.get(dupDbChild)?.code, 'ambiguous_parent');
 
     for (const p of out.imported.pages) {
-        assert.equal(p.parentId, 0, `${p.path} must remain top-level`, 'Every unsupported/missing/ambiguous child stays cleanly at post_parent = 0 and never attaches to an unrelated record.');
+        assert.equal(p.parentId, 0, `${p.path} must remain top-level. Every unsupported/missing/ambiguous child stays cleanly at post_parent = 0 and never attaches to an unrelated record.`);
         assert.equal(out.posts[p.id].parent, 0, `${p.path} saved post_parent must be 0`);
     }
 

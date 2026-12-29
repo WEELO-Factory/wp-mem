@@ -187,7 +187,7 @@ test('#472 openLiveSession buffers response received while composing mid-request
         holdPostResolve();
         await syncPromise;
 
-        assert.equal(renderCalls, rendersBeforeResolve, 'Active IME textarea must NOT be disrupted while composing is true.', 'User begins IME composition and types \'!\' while POST #1 is still in flight.');
+        assert.equal(renderCalls, rendersBeforeResolve, 'Active IME textarea must NOT be disrupted while composing is true. User begins IME composition and types \'!\' while POST #1 is still in flight.');
 
         serverBlocks = serverBlocks.map((b) => (b.id === 'b2' ? { ...b, text: 'Notes updated' } : b));
         version = 'v-other';

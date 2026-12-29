@@ -2586,8 +2586,7 @@ test('#24 editor middleware distinguishes workspace failures from authoritative 
     assert.deepEqual(
         mixedAuthEmpty.map((r) => `${r.subtype}:${r.id}`),
         ['book:701'],
-        'authoritative empty workspace response keeps locked/denied core pages and posts excluded while preserving non-workspace CPTs',
-        'Authoritative empty workspace result (e.g. password-locked pages/posts excluded): drops covered workspace subtypes while preserving non-workspace CPTs.'
+        'authoritative empty workspace response keeps locked/denied core pages and posts excluded while preserving non-workspace CPTs. Authoritative empty workspace result (e.g. password-locked pages/posts excluded): drops covered workspace subtypes while preserving non-workspace CPTs.'
     );
 
     let coreCalledForPagesOnlyOk = false;
@@ -2617,8 +2616,7 @@ test('#24 editor middleware distinguishes workspace failures from authoritative 
     assert.deepEqual(
         mixedFallback.map((r) => `${r.subtype}:${r.id}`),
         ['page:201', 'post:601'],
-        'mixed search preserves safe core public results when workspace lookup fails',
-        'Workspace 500 failure: preserves safe core public results for BOTH mixed and pages-only searches.'
+        'mixed search preserves safe core public results when workspace lookup fails. Workspace 500 failure: preserves safe core public results for BOTH mixed and pages-only searches.'
     );
 
     const pagesOnlyFallback = await middleware(

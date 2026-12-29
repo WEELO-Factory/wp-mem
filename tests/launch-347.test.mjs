@@ -255,7 +255,7 @@ test('#452 updates appearance without resetting unrelated fields and rejects inv
             current: { ...baseAccount, storedPreference: 'native', storedAppearance: 'light' },
             input: { displayName: 'Should Not Apply', openingPreference: 'workspace', appearance: bad },
         });
-        assert.equal(res.ok, false, `Expected rejection for ${JSON.stringify(bad)}`, 'Invalid appearance values are rejected atomically before mutating other fields.');
+        assert.equal(res.ok, false, `Expected rejection for ${JSON.stringify(bad)}. Invalid appearance values are rejected atomically before mutating other fields.`);
         assert.equal(res.status, 400);
         assert.equal(res.code, 'wp_mem_account_invalid_appearance');
         assert.equal(res.account.displayName, 'Original Name');
