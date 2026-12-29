@@ -1,4 +1,13 @@
 /* Workspace layout only. WordPress owns component appearance, focus and states. */
+:root {
+    --wm-safe-inline-start: env(safe-area-inset-left, 0px);
+    --wm-safe-inline-end: env(safe-area-inset-right, 0px);
+}
+[dir="rtl"] {
+    --wm-safe-inline-start: env(safe-area-inset-right, 0px);
+    --wm-safe-inline-end: env(safe-area-inset-left, 0px);
+}
+html, body.wp-mem-workspace { overscroll-behavior: none; }
 .wp-mem-ready #wp-mem-root {
     position: fixed;
     inset: 0;
@@ -47,18 +56,38 @@
     box-sizing: border-box;
 }
 /* Keep the account controls visible while the destinations scroll in the drawer. */
+.components-modal__frame {
+    box-sizing: border-box;
+    padding-inline-end: var(--wm-safe-inline-end);
+    padding-block-end: env(safe-area-inset-bottom, 0px);
+    padding-inline-start: var(--wm-safe-inline-start);
+}
+@media (max-width: 599px) {
+    .components-modal__frame {
+        max-height: calc(100% - max(var(--wpds-dimension-gap-3xl, 40px), env(safe-area-inset-top, 0px)));
+    }
+}
 .wm-sidebar-modal .components-modal__content,
 .wm-sidebar-modal .components-modal__children-container { display: flex; }
 .wm-sidebar-modal .components-modal__children-container { flex: 1; min-width: 0; }
 .wm-sidebar-modal #wm-sidebar { width: 100%; }
 /* The default modal margins can leave no room for navigation in landscape. */
 @media (max-height: 480px) {
-    .wm-sidebar-modal.components-modal__frame { max-height: 100%; }
+    .wm-sidebar-modal.components-modal__frame {
+        max-height: calc(100% - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+    }
     .wm-sidebar-modal .wm-destinations { min-height: 80px; }
 }
-#wm-sidebar .wm-destinations { overflow: auto; }
+#wm-sidebar .wm-destinations { overflow: auto; overscroll-behavior-y: contain; }
 #wm-sidebar .wm-site, #wm-sidebar .wm-nav, #wm-admin {
     padding: var(--wpds-dimension-gap-sm, 8px) var(--wpds-dimension-gap-lg, 16px);
+}
+#wp-mem-root > #wm-sidebar .wm-site {
+    padding-block-start: calc(var(--wpds-dimension-gap-sm, 8px) + env(safe-area-inset-top, 0px));
+    padding-inline-start: max(var(--wpds-dimension-gap-lg, 16px), var(--wm-safe-inline-start));
+}
+#wp-mem-root > #wm-sidebar .wm-nav {
+    padding-inline-start: max(var(--wpds-dimension-gap-lg, 16px), var(--wm-safe-inline-start));
 }
 #wm-sidebar .wm-nav > button { width: 100%; }
 /* PanelBody wraps its entire title in a toggle. Keep the info button a sibling. */
@@ -102,6 +131,15 @@
 #wm-admin {
     margin-block-start: auto;
     border-block-start: 1px solid var(--wpds-color-stroke-surface-neutral, ButtonBorder);
+    padding-inline-end: max(var(--wpds-dimension-gap-lg, 16px), var(--wm-safe-inline-end));
+    padding-block-end: calc(var(--wpds-dimension-gap-sm, 8px) + env(safe-area-inset-bottom, 0px));
+    padding-inline-start: max(var(--wpds-dimension-gap-lg, 16px), var(--wm-safe-inline-start));
+}
+#wp-mem-root > #wm-sidebar #wm-admin {
+    padding-inline-end: var(--wpds-dimension-gap-lg, 16px);
+}
+.wm-sidebar-modal #wm-admin {
+    padding: var(--wpds-dimension-gap-sm, 8px) var(--wpds-dimension-gap-lg, 16px);
 }
 /* Keep the account's original casing and wrap long names inside the core menu label. */
 .wm-identity {
@@ -111,14 +149,31 @@
     text-transform: none;
 }
 #wp-mem-root .wm-toolbar {
-    padding: var(--wpds-dimension-gap-sm, 8px) var(--wpds-dimension-gap-lg, 16px);
+    padding-block-start: calc(var(--wpds-dimension-gap-sm, 8px) + env(safe-area-inset-top, 0px));
+    padding-inline-end: max(var(--wpds-dimension-gap-lg, 16px), var(--wm-safe-inline-end));
+    padding-block-end: var(--wpds-dimension-gap-sm, 8px);
+    padding-inline-start: max(var(--wpds-dimension-gap-lg, 16px), var(--wm-safe-inline-start));
     border-block-end: 1px solid var(--wpds-color-stroke-surface-neutral, ButtonBorder);
     box-sizing: border-box;
+}
+#wm-sidebar + #wm-main .wm-toolbar {
+    padding-inline-start: var(--wpds-dimension-gap-lg, 16px);
 }
 /* Leave a readable path when the toolbar actions need to wrap. */
 #wm-breadcrumbs { flex: 1; min-width: min(25%, 16rem); }
 #wm-breadcrumbs button { display: block; min-width: 0; }
-#wm-content { flex: 1; overflow: auto; }
+#wm-content {
+    flex: 1;
+    overflow: auto;
+    overscroll-behavior-y: contain;
+    box-sizing: border-box;
+    padding-inline-end: var(--wm-safe-inline-end);
+    padding-block-end: env(safe-area-inset-bottom, 0px);
+    padding-inline-start: var(--wm-safe-inline-start);
+}
+#wm-sidebar + #wm-main #wm-content {
+    padding-inline-start: 0;
+}
 #wm-content .wm-screen, #wm-content .wm-database {
     box-sizing: border-box;
     padding: clamp(16px, 4vw, 48px);
@@ -127,7 +182,12 @@
 #wm-content .wm-screen { max-width: 896px; }
 #wm-content .wm-database { padding: clamp(12px, 3vw, 24px); }
 #wm-content .wm-database > [aria-busy] { min-width: 0; }
-#wp-mem-root .wm-notifications { position: absolute; inset-inline-start: 16px; bottom: 16px; }
+#wp-mem-root .wm-notifications {
+    position: absolute;
+    inset-inline-start: calc(16px + var(--wm-safe-inline-start));
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    max-width: calc(100% - 32px - var(--wm-safe-inline-start) - var(--wm-safe-inline-end));
+}
 #wm-content:has(.wm-editor) { display: flex; flex-direction: column; }
 #wm-content .wm-editor { display: block; width: 100%; flex: 1; min-height: 0; height: 100%; border: 0; }
 #wm-content .wm-initial-access-preview {
