@@ -136,16 +136,19 @@ test('#663 frame and appearance CSS scroll reader tables horizontally without cr
     assert.match(cellWrapRule[1], /overflow-wrap:\s*break-word/);
     assert.match(cellWrapRule[1], /word-break:\s*normal/);
 
-    const mobileBlock = frameCss.match(/@media\s*\(pointer:\s*coarse\),\s*\(max-width:\s*900px\)\s*\{([\s\S]*?)\n\}/);
-    assert.ok(mobileBlock, 'Expected mobile media block in frame.css');
-    assert.match(mobileBlock[1], /table\.has-fixed-layout\s*\{[^}]*table-layout:\s*auto/);
+    const mobileBlocks = [
+        ...frameCss.matchAll(/@media\s*\(pointer:\s*coarse\),\s*\(max-width:\s*900px\)\s*\{([\s\S]*?)\n\}/g),
+    ];
+    assert.ok(mobileBlocks.length > 0, 'Expected mobile media block in frame.css');
+    const mobileCss = mobileBlocks.map((m) => m[1]).join('\n');
+    assert.match(mobileCss, /table\.has-fixed-layout\s*\{[^}]*table-layout:\s*auto/);
     assert.match(
-        mobileBlock[1],
+        mobileCss,
         /table:not\(\[data-wp-mem-embed-db\] table, \.dataviews-view-table, \.widefat\) :is\(th, td\)\s*\{[^}]*min-width:\s*6\.5rem/,
     );
-    assert.match(mobileBlock[1], /\.wm-code-block__bar \.components-button\s*\{[^}]*min-height:\s*36px/);
-    assert.match(mobileBlock[1], /\.wm-wiki-bar\s*\{[^}]*max-width:\s*100%/);
-    assert.match(mobileBlock[1], /\.wm-initial-access-preview \.components-notice/);
+    assert.match(mobileCss, /\.wm-code-block__bar \.components-button\s*\{[^}]*min-height:\s*36px/);
+    assert.match(mobileCss, /\.wm-wiki-bar\s*\{[^}]*max-width:\s*100%/);
+    assert.match(mobileCss, /\.wm-initial-access-preview \.components-notice/);
 
     assert.match(
         appearanceCss,
