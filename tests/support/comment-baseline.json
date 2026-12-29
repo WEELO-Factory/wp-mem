@@ -310,7 +310,7 @@
     "tests/editing.test.mjs": 9,
     "tests/export-security.test.mjs": 4,
     "tests/formal-live-editing.test.mjs": 14,
-    "tests/formal/blue-finch.mts": 147,
+    "tests/formal/blue-finch.mts": 146,
     "tests/formal/live-editing-model.mjs": 47,
     "tests/formal/lock-model.mjs": 1,
     "tests/formal/record-atomicity-model.mjs": 15,
