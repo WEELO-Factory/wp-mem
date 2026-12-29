@@ -234,12 +234,19 @@ function BackupDialog({ close }) {
                             <CardBody>
                                 <Flex direction="column" expanded={false} justify="flex-start" gap={2} align="stretch">
                                     {status.data.snapshots.map((snap) => (
-                                        <Flex key={snap.snapshotId} justify="space-between" wrap>
+                                        <Flex
+                                            key={snap.snapshotId}
+                                            justify="space-between"
+                                            align="center"
+                                            wrap
+                                            gap={2}
+                                            className="wm-member-row"
+                                        >
                                             <span>
                                                 <strong>{snap.label || snap.filename}</strong> · {formatSnapshotBytes(snap.bytes)} ·{' '}
                                                 {formatSnapshotCounts(snap.counts)}
                                             </span>
-                                            <Flex expanded={false} gap={2}>
+                                            <Flex expanded={false} gap={2} wrap>
                                                 <Button
                                                     variant="secondary"
                                                     size="small"
@@ -373,7 +380,7 @@ function BackupDialog({ close }) {
                                                 {restoreOp.error}
                                             </Notice>
                                         )}
-                                        <Flex justify="flex-end">
+                                        <Flex justify="flex-end" wrap gap={2}>
                                             <Button
                                                 variant="primary"
                                                 isDestructive

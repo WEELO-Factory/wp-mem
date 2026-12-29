@@ -136,7 +136,7 @@ export function Guests() {
                         }}
                     />
                 </FlexItem>
-                <FlexItem isBlock>
+                <FlexItem isBlock style={{ minWidth: 'min(260px, 100%)' }}>
                     <SearchControl
                         __nextHasNoMarginBottom
                         label="Filter guests"
@@ -168,7 +168,7 @@ export function Guests() {
                         <Card key={guest.guestKey} data-guest-key={guest.guestKey}>
                             <CardHeader>
                                 <Flex wrap gap={3} align="center" justify="space-between" style={{ width: '100%' }}>
-                                    <div>
+                                    <div style={{ minWidth: 0, maxWidth: '100%', overflowWrap: 'anywhere' }}>
                                         <strong>{guest.name}</strong>
                                         {accountScopeLabel(guest) && (
                                             <small> · {accountScopeLabel(guest)}</small>
@@ -206,10 +206,11 @@ export function Guests() {
                                             data-entry-id={item.entryId}
                                             data-state={item.state}
                                         >
-                                            <FlexItem>
+                                            <FlexItem style={{ minWidth: 0, maxWidth: '100%' }}>
                                                 <Flex gap={2} align="center" justify="flex-start" wrap>
                                                     <Button
                                                         variant="link"
+                                                        className="wm-wrap-link"
                                                         icon={
                                                             item.pageType === 'wp_mem_db'
                                                                 ? databaseIcon
@@ -254,7 +255,7 @@ export function Guests() {
             )}
 
             {data && pagination.totalPages > 1 && (
-                <Flex justify="space-between" align="center">
+                <Flex justify="space-between" align="center" wrap gap={2}>
                     <Button
                         variant="secondary"
                         disabled={busy || pagination.page <= 1}
@@ -289,7 +290,7 @@ export function Guests() {
                             databases you manage. Their WordPress account and other guests&rsquo; access will not be
                             affected.
                         </p>
-                        <Flex justify="flex-end" gap={2}>
+                        <Flex justify="flex-end" wrap gap={2}>
                             <Button variant="tertiary" disabled={busy} onClick={() => setConfirmGuest(null)}>
                                 Cancel
                             </Button>
