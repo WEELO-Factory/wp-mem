@@ -10,6 +10,8 @@
 ( function ( wp ) {
 	'use strict';
 
+	var ownsProperty = Object.prototype.hasOwnProperty;
+
 	if ( ! wp || ! wp.data || ! wp.richText ) {
 		return;
 	}
@@ -341,10 +343,10 @@
 
 		const attrs = targetEntry.block.attributes || {};
 		const candidateKeys = [];
-		if ( anchor.attributeKey && Object.hasOwn( attrs, anchor.attributeKey ) ) {
+		if ( anchor.attributeKey && ownsProperty.call( attrs, anchor.attributeKey ) ) {
 			candidateKeys.push( anchor.attributeKey );
 		}
-		if ( Object.hasOwn( attrs, 'content' ) && ! candidateKeys.includes( 'content' ) ) {
+		if ( ownsProperty.call( attrs, 'content' ) && ! candidateKeys.includes( 'content' ) ) {
 			candidateKeys.push( 'content' );
 		}
 		for ( const key of Object.keys( attrs ) ) {

@@ -1,6 +1,7 @@
 (function () {
     'use strict';
 
+    var ownsProperty = Object.prototype.hasOwnProperty;
     var CALLOUT_TONES = {
         info: { label: 'Info', defaultIcon: 'info' },
         warning: { label: 'Warning', defaultIcon: 'alert' },
@@ -226,7 +227,7 @@
                     }
                     if (attrName === 'target') {
                         target = attrVal.trim().toLowerCase();
-                        if (Object.hasOwn(ALLOWED_LINK_TARGETS, target)) {
+                        if (ownsProperty.call(ALLOWED_LINK_TARGETS, target)) {
                             linkTarget = target;
                             node.setAttribute('target', linkTarget);
                             continue;
