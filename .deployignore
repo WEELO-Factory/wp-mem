@@ -17,6 +17,7 @@
 /.gitignore
 /biome.json
 /tsconfig.json
+/tsconfig.tests.json
 /composer.json
 /composer.lock
 /phpcs.xml.dist
