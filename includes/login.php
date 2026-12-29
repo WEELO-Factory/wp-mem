@@ -553,7 +553,7 @@ function wp_mem_login_resolve_destination( array $context = array() ) {
 			unset( $query['wp_mem_invite'], $query['wp_mem_share'], $query['wp_mem_page'], $query['wp_mem_scope'], $query['wp_mem_thread'], $query['wp_mem_message'] );
 		}
 
-		// Preserve scheme if explicitly upgraded to https on the same host/port, else use site base origin.
+		// Keep the supplied scheme when host and port already match; otherwise use the site base origin.
 		$origin = $base['origin'];
 		if ( ! empty( $parts['scheme'] ) && ! empty( $parts['host'] ) ) {
 			$origin = strtolower( $parts['scheme'] ) . '://' . $base['host']
