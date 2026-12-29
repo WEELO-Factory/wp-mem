@@ -1,0 +1,17 @@
+includes:
+	- phpstan-tests-baseline.neon
+	- vendor/szepeviktor/phpstan-wordpress/extension.neon
+
+parameters:
+	level: 5
+	phpVersion: 80100
+	paths:
+		- tests/e2e/wordpress
+		- tests/integration/hooks.php
+		- tests/integration/live.php
+		- tests/integration/settings.php
+		- tests/integration/transfer.php
+	scanFiles:
+		- wp-mem.php
+	scanDirectories:
+		- includes

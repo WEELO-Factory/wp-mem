@@ -93,11 +93,10 @@ mcp_call( 'grant-page-access', array( 'pageId' => $page_race, 'userId' => 3, 'le
 mcp_call( 'grant-page-access', array( 'pageId' => $page_race, 'userId' => $guest_b, 'level' => 'view' ) );
 
 $race_grants = wp_mem_sharing_get_grants( $page_race );
-$rg1_id      = (string) $race_grants[0]['id'];
 $rg2_id      = (string) $race_grants[1]['id'];
 $injected    = false;
 
-$inject_overlap = static function ( $check, $object_id, $meta_key ) use ( &$injected, &$inject_overlap, $page_race, $rg1_id ) {
+$inject_overlap = static function ( $check, $object_id, $meta_key ) use ( &$injected, &$inject_overlap, $page_race ) {
 	if ( ! $injected && (int) $object_id === $page_race && '_wp_mem_sharing_grants' === $meta_key ) {
 		$injected = true;
 		remove_filter( 'update_post_metadata', $inject_overlap, 10 );

@@ -6,6 +6,11 @@
 defined( 'ABSPATH' ) || exit;
 require_once ABSPATH . 'wp-admin/includes/plugin.php';
 
+global $wpdb;
+if ( ! isset( $phase ) || ! is_string( $phase ) ) {
+	throw new RuntimeException( 'Missing activation phase.' );
+}
+
 function wp_mem_activation_check( $ok, $message ) {
 	if ( ! $ok ) {
 		throw new RuntimeException( $message );

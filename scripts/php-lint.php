@@ -63,7 +63,7 @@ function wp_mem_lint_collect_php_files( array $targets ): array {
  */
 function wp_mem_lint_check_syntax( array $files ): int {
 	$failures = 0;
-	$php_bin  = PHP_BINARY ?: 'php';
+	$php_bin  = PHP_BINARY;
 
 	foreach ( $files as $file ) {
 		$command = escapeshellarg( $php_bin ) . ' -l ' . escapeshellarg( $file ) . ' 2>&1';

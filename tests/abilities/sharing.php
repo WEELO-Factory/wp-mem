@@ -332,7 +332,7 @@ mcp_denied( 'redeem-share-token', array( 'type' => 'link', 'token' => $fresh_com
 // #579 Regression: enabling comments while sharing as a document owner without unfiltered_html
 // preserves stored block HTML, fires native WordPress hooks, and keeps delegate restrictions intact.
 wp_set_current_user( 1 );
-$author_share_579 = (int) wp_insert_user(
+$author_share_579 = wp_insert_user(
 	array(
 		'user_login' => 'author_share_579',
 		'user_email' => 'author-share-579@example.test',
@@ -340,7 +340,7 @@ $author_share_579 = (int) wp_insert_user(
 		'role'       => 'author',
 	)
 );
-mcp_assert( $author_share_579 > 0 && ! user_can( $author_share_579, 'unfiltered_html' ), '#579 created author owner without unfiltered_html for sharing test' );
+mcp_assert( ! is_wp_error( $author_share_579 ) && $author_share_579 > 0 && ! user_can( $author_share_579, 'unfiltered_html' ), '#579 created author owner without unfiltered_html for sharing test' );
 $share_kses_markup_579 = '<!-- wp:html --><iframe src="https://example.test/share-embed" title="Shared chart"></iframe><!-- /wp:html -->' . "\n\n"
 	. '<!-- wp:paragraph --><p>Shared document body.</p><!-- /wp:paragraph -->';
 $share_post_579 = wp_insert_post(
@@ -1389,7 +1389,8 @@ try {
 	global $wpdb;
 	wp_set_current_user( 1 );
 	$cat_564 = wp_insert_term( 'Engineering 564', 'category' );
-	$cat_id  = is_array( $cat_564 ) ? (int) $cat_564['term_id'] : (int) $cat_564;
+	mcp_assert( is_array( $cat_564 ), '#564 created Engineering category fixture' );
+	$cat_id = (int) $cat_564['term_id'];
 
 	$post_564 = wp_insert_post(
 		wp_slash(

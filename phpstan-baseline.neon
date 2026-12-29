@@ -1913,3 +1913,303 @@ parameters:
 			identifier: function.alreadyNarrowedType
 			count: 1
 			path: wp-mem.php
+
+		-
+			message: '#^Comparison operation "\>" between int\<1, max\> and 0 is always true\.$#'
+			identifier: greater.alwaysTrue
+			count: 1
+			path: tests/abilities/blocks.php
+
+		-
+			message: '#^Call to function is_int\(\) with int\<0, max\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: tests/abilities/bounded-scans.php
+
+		-
+			message: '#^Comparison operation "\<\=" between 0 and 16 is always true\.$#'
+			identifier: smallerOrEqual.alwaysTrue
+			count: 1
+			path: tests/abilities/bounded-scans.php
+
+		-
+			message: '#^Comparison operation "\<\=" between 0 and 2 is always true\.$#'
+			identifier: smallerOrEqual.alwaysTrue
+			count: 3
+			path: tests/abilities/bounded-scans.php
+
+		-
+			message: '#^Comparison operation "\<\=" between 0 and 8 is always true\.$#'
+			identifier: smallerOrEqual.alwaysTrue
+			count: 5
+			path: tests/abilities/bounded-scans.php
+
+		-
+			message: '#^Comparison operation "\<\=" between 0 and 9 is always true\.$#'
+			identifier: smallerOrEqual.alwaysTrue
+			count: 1
+			path: tests/abilities/bounded-scans.php
+
+		-
+			message: '#^Offset int on array\{\} in isset\(\) does not exist\.$#'
+			identifier: isset.offset
+			count: 2
+			path: tests/abilities/bounded-scans.php
+
+		-
+			message: '#^Result of && is always true\.$#'
+			identifier: booleanAnd.alwaysTrue
+			count: 1
+			path: tests/abilities/bounded-scans.php
+
+		-
+			message: '#^Strict comparison using \=\=\= between 0 and 0 will always evaluate to true\.$#'
+			identifier: identical.alwaysTrue
+			count: 13
+			path: tests/abilities/bounded-scans.php
+
+		-
+			message: '#^Comparison operation "\>" between int\<1, max\> and 0 is always true\.$#'
+			identifier: greater.alwaysTrue
+			count: 2
+			path: tests/abilities/content.php
+
+		-
+			message: '#^Comparison operation "\>" between int\<1, max\> and 0 is always true\.$#'
+			identifier: greater.alwaysTrue
+			count: 5
+			path: tests/abilities/discussions.php
+
+		-
+			message: '#^Comparison operation "\>" between int\<1, max\> and 0 is always true\.$#'
+			identifier: greater.alwaysTrue
+			count: 2
+			path: tests/abilities/guest-revoke-persistence.php
+
+		-
+			message: '#^Access to constant PROVIDER_USER_META_KEY on an unknown class Two_Factor_Core\.$#'
+			identifier: class.notFound
+			count: 1
+			path: tests/abilities/launch-349.php
+
+		-
+			message: '#^Call to static method calc_totp\(\) on an unknown class Two_Factor_Totp\.$#'
+			identifier: class.notFound
+			count: 1
+			path: tests/abilities/launch-349.php
+
+		-
+			message: '#^Call to static method codes_remaining_for_user\(\) on an unknown class Two_Factor_Backup_Codes\.$#'
+			identifier: class.notFound
+			count: 1
+			path: tests/abilities/launch-349.php
+
+		-
+			message: '#^Call to static method enable_provider_for_user\(\) on an unknown class Two_Factor_Core\.$#'
+			identifier: class.notFound
+			count: 1
+			path: tests/abilities/launch-349.php
+
+		-
+			message: '#^Call to static method generate_key\(\) on an unknown class Two_Factor_Totp\.$#'
+			identifier: class.notFound
+			count: 1
+			path: tests/abilities/launch-349.php
+
+		-
+			message: '#^Call to static method get_instance\(\) on an unknown class Two_Factor_Backup_Codes\.$#'
+			identifier: class.notFound
+			count: 1
+			path: tests/abilities/launch-349.php
+
+		-
+			message: '#^Call to static method get_instance\(\) on an unknown class Two_Factor_Email\.$#'
+			identifier: class.notFound
+			count: 1
+			path: tests/abilities/launch-349.php
+
+		-
+			message: '#^Call to static method get_instance\(\) on an unknown class Two_Factor_Totp\.$#'
+			identifier: class.notFound
+			count: 1
+			path: tests/abilities/launch-349.php
+
+		-
+			message: '#^Call to static method is_user_api_login_enabled\(\) on an unknown class Two_Factor_Core\.$#'
+			identifier: class.notFound
+			count: 2
+			path: tests/abilities/launch-349.php
+
+		-
+			message: '#^Call to static method is_user_using_two_factor\(\) on an unknown class Two_Factor_Core\.$#'
+			identifier: class.notFound
+			count: 4
+			path: tests/abilities/launch-349.php
+
+		-
+			message: '#^Call to static method is_valid_authcode\(\) on an unknown class Two_Factor_Totp\.$#'
+			identifier: class.notFound
+			count: 1
+			path: tests/abilities/launch-349.php
+
+		-
+			message: '#^Comparison operation "\>" between int\<1, max\> and 0 is always true\.$#'
+			identifier: greater.alwaysTrue
+			count: 1
+			path: tests/abilities/launch-351.php
+
+		-
+			message: '#^Comparison operation "\>" between int\<1, max\> and 0 is always true\.$#'
+			identifier: greater.alwaysTrue
+			count: 1
+			path: tests/abilities/launch-352.php
+
+		-
+			message: '#^Comparison operation "\>" between int\<1, max\> and 0 is always true\.$#'
+			identifier: greater.alwaysTrue
+			count: 2
+			path: tests/abilities/launch-353.php
+
+		-
+			message: '#^Comparison operation "\>" between int\<1, max\> and 0 is always true\.$#'
+			identifier: greater.alwaysTrue
+			count: 1
+			path: tests/abilities/launch-355.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, string\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: tests/abilities/launch-356.php
+
+		-
+			message: '#^Comparison operation "\>" between int\<1, max\> and 0 is always true\.$#'
+			identifier: greater.alwaysTrue
+			count: 1
+			path: tests/abilities/launch-356.php
+
+		-
+			message: '#^Comparison operation "\>" between int\<1, max\> and 0 is always true\.$#'
+			identifier: greater.alwaysTrue
+			count: 1
+			path: tests/abilities/launch-357.php
+
+		-
+			message: '#^Comparison operation "\>" between int\<1, max\> and 0 is always true\.$#'
+			identifier: greater.alwaysTrue
+			count: 2
+			path: tests/abilities/launch-358.php
+
+		-
+			message: '#^Comparison operation "\>" between int\<1, max\> and 0 is always true\.$#'
+			identifier: greater.alwaysTrue
+			count: 8
+			path: tests/abilities/launch-359.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 2
+			path: tests/abilities/launch-361.php
+
+		-
+			message: '#^Call to function is_wp_error\(\) with int\<0, max\> will always evaluate to false\.$#'
+			identifier: function.impossibleType
+			count: 1
+			path: tests/abilities/launch-361.php
+
+		-
+			message: '#^Offset ''error'' on array\{error\: string, \.\.\.\}\|array\{file\: non\-empty\-string, url\: non\-empty\-string, type\: string\|false, error\: false\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: tests/abilities/launch-361.php
+
+		-
+			message: '#^Call to function is_wp_error\(\) with int\<0, max\> will always evaluate to false\.$#'
+			identifier: function.impossibleType
+			count: 1
+			path: tests/abilities/navigation.php
+
+		-
+			message: '#^Comparison operation "\>" between int\<1, max\> and 0 is always true\.$#'
+			identifier: greater.alwaysTrue
+			count: 1
+			path: tests/abilities/navigation.php
+
+		-
+			message: '#^Offset 1 on array\{list\<string\>, list\<non\-empty\-string\>\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 4
+			path: tests/abilities/pages.php
+
+		-
+			message: '#^Comparison operation "\>" between int\<1, max\> and 0 is always true\.$#'
+			identifier: greater.alwaysTrue
+			count: 6
+			path: tests/abilities/sharing.php
+
+		-
+			message: '#^Call to function method_exists\(\) with ZipArchive and ''setExternalAttribut…'' will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: tests/abilities/transfer.php
+
+		-
+			message: '#^Offset ''1'' does not exist on array\<string, non\-empty\-list\<string\|null\>\>\.$#'
+			identifier: offsetAccess.notFound
+			count: 3
+			path: tests/abilities/transfer.php
+
+		-
+			message: '#^Offset ''1'' on array\<string, non\-empty\-list\<string\|null\>\> in isset\(\) does not exist\.$#'
+			identifier: isset.offset
+			count: 1
+			path: tests/abilities/transfer.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between '''' and non\-falsy\-string will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 1
+			path: tests/abilities/transfer.php
+
+		-
+			message: '#^Comparison operation "\>" between int\<1, max\> and 0 is always true\.$#'
+			identifier: greater.alwaysTrue
+			count: 1
+			path: tests/abilities/views.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<int, array\<string, array\<string, array\{schedule\: string\|false, args\: array\<mixed\>, interval\?\: int\<0, max\>\}\>\>\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: tests/abilities/wiki-expiry.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, array\<string, array\{schedule\: string\|false, args\: array\<mixed\>, interval\?\: int\<0, max\>\}\>\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: tests/abilities/wiki-expiry.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\{schedule\: string\|false, args\: array\<mixed\>, interval\?\: int\<0, max\>\} will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: tests/abilities/wiki-expiry.php
+
+		-
+			message: '#^Offset ''args'' on array\{schedule\: string\|false, args\: array\<mixed\>, interval\?\: int\<0, max\>\} in isset\(\) always exists and is not nullable\.$#'
+			identifier: isset.offset
+			count: 1
+			path: tests/abilities/wiki-expiry.php
+
+		-
+			message: '#^Right side of && is always true\.$#'
+			identifier: booleanAnd.rightAlwaysTrue
+			count: 1
+			path: tests/abilities/wiki-expiry.php
+
+		-
+			message: '#^Comparison operation "\>" between int\<1, max\> and 0 is always true\.$#'
+			identifier: greater.alwaysTrue
+			count: 1
+			path: tests/abilities/wiki-homes.php
