@@ -103,6 +103,11 @@ test('#354 root and unconfigured nested pages stay private by default', () => {
 });
 
 test('#354 configured members policy applies only intended grants and skips self or stale users', () => {
+    const creatorSelfGrant = { userId: 1, level: 'edit' };
+    const readerViewGrant = { userId: 3, level: 'view' };
+    const collaboratorCommentGrant = { userId: 4, level: 'comment' };
+    const suspendedEditGrant = { userId: 5, level: 'edit' };
+    const deletedUserViewGrant = { userId: 999, level: 'view' };
     const plan = runPhp('resolve', {
         users: USERS,
         context: {
@@ -113,11 +118,11 @@ test('#354 configured members policy applies only intended grants and skips self
             parentPolicy: {
                 audience: 'members',
                 grants: [
-                    { userId: 1, level: 'edit' }, // creator self -> skip
-                    { userId: 3, level: 'view' },
-                    { userId: 4, level: 'comment' },
-                    { userId: 5, level: 'edit' }, // canRead=false -> stale
-                    { userId: 999, level: 'view' }, // deleted user -> stale
+                    creatorSelfGrant,
+                    readerViewGrant,
+                    collaboratorCommentGrant,
+                    suspendedEditGrant,
+                    deletedUserViewGrant,
                 ],
             },
             creatorId: 1,
@@ -148,7 +153,7 @@ test('#354 configured members policy applies only intended grants and skips self
             parentPolicy: {
                 audience: 'members',
                 grants: [
-                    { userId: 1, level: 'edit' },
+                    creatorSelfGrant,
                     { userId: 5, level: 'view' },
                     { userId: 999, level: 'comment' },
                 ],
@@ -166,6 +171,30 @@ test('#354 configured members policy applies only intended grants and skips self
 
 test('#354 parent_collaborators excludes revoked, expired, cross-page, and stale grants and never escalates level caps', () => {
     const now = 1_800_000_000;
+    const activeReaderGrant = { page_id: 20, user_id: 3, level: 'view', revoked_at: 0, expires_at: 0 };
+    const activeCollaboratorGrant = {
+        page_id: 20,
+        user_id: 4,
+        level: 'edit',
+        revoked_at: 0,
+        expires_at: now + 3600,
+    };
+    const revokedEditorGrant = {
+        page_id: 20,
+        user_id: 2,
+        level: 'edit',
+        revoked_at: now - 10,
+        expires_at: 0,
+    };
+    const suspendedReaderGrant = { page_id: 20, user_id: 5, level: 'view', revoked_at: 0, expires_at: 0 };
+    const expiredEditorGrant = {
+        page_id: 20,
+        user_id: 8,
+        level: 'edit',
+        revoked_at: 0,
+        expires_at: now - 5,
+    };
+    const otherPageGrant = { page_id: 99, user_id: 2, level: 'edit', revoked_at: 0, expires_at: 0 };
     const plan = runPhp('resolve', {
         users: USERS,
         context: {
@@ -178,12 +207,12 @@ test('#354 parent_collaborators excludes revoked, expired, cross-page, and stale
                 defaultLevel: 'comment',
             },
             parentCollaborators: [
-                { page_id: 20, user_id: 3, level: 'view', revoked_at: 0, expires_at: 0 },
-                { page_id: 20, user_id: 4, level: 'edit', revoked_at: 0, expires_at: now + 3600 },
-                { page_id: 20, user_id: 2, level: 'edit', revoked_at: now - 10, expires_at: 0 },
-                { page_id: 20, user_id: 5, level: 'view', revoked_at: 0, expires_at: 0 }, // suspended -> stale
-                { page_id: 20, user_id: 8, level: 'edit', revoked_at: 0, expires_at: now - 5 },
-                { page_id: 99, user_id: 2, level: 'edit', revoked_at: 0, expires_at: 0 },
+                activeReaderGrant,
+                activeCollaboratorGrant,
+                revokedEditorGrant,
+                suspendedReaderGrant,
+                expiredEditorGrant,
+                otherPageGrant,
             ],
             creatorId: 1,
             creatorCanCreate: true,
