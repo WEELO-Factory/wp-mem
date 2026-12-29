@@ -21,6 +21,6 @@ test('a launch feature can land independently with all three suites', () => {
 test('a missing unit, browser or ability suite fails coverage for that issue', () => {
     for (const file of ['launch-347.test.mjs', 'e2e/launch-347.spec.mjs', 'abilities/launch-347.php']) {
         assert.throws(() => launchFeatures(path => path !== file),
-            error => error.message === 'Missing tests for #347: ' + file);
+            error => error instanceof Error && error.message === 'Missing tests for #347: ' + file);
     }
 });

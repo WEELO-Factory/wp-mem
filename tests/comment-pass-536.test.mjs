@@ -305,7 +305,7 @@ test('#536 parent cycles stay reachable as top-level sidebar rows', () => {
         expanded: [1, 2, 3],
     });
     assert.deepEqual(
-        rows.map((row) => row.id).sort((a, b) => a - b),
+        rows.map((row) => row.id).sort((a, b) => Number(a) - Number(b)),
         [1, 2, 3],
     );
 });

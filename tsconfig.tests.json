@@ -1,0 +1,39 @@
+{
+	"compilerOptions": {
+		"target": "es2024",
+		"module": "esnext",
+		"moduleResolution": "bundler",
+		"lib": ["es2024", "dom", "dom.iterable"],
+		"typeRoots": ["./scripts/dataviews/node_modules/@types"],
+		"types": ["node"],
+		"allowJs": true,
+		"checkJs": true,
+		"noEmit": true,
+		"strict": false,
+		"skipLibCheck": true,
+		"allowImportingTsExtensions": true,
+		"jsx": "react-jsx"
+	},
+	"include": [
+		"src/**/*.mjs",
+		"src/admin/*.d.ts",
+		"tests/**/*.mjs",
+		"tests/**/*.mts"
+	],
+	"exclude": [
+		"tests/**/node_modules",
+		"tests/e2e",
+		"tests/integration",
+		"tests/formal-live-editing.test.mjs",
+		"tests/formal-lock.test.mjs",
+		"tests/formal/lock-model.mjs",
+		"tests/launch-356.test.mjs",
+		"tests/launch-357.test.mjs",
+		"tests/php-js-parity.test.mjs",
+		"tests/shared-helpers.test.mjs",
+		"tests/wp-admin-commands.test.mjs",
+		"tests/wp-admin-document.test.mjs",
+		"tests/wp-admin-sharing.test.mjs",
+		"tests/wp-admin-tree.test.mjs"
+	]
+}

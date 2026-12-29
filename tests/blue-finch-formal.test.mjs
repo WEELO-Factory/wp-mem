@@ -81,6 +81,10 @@ function parseFormalContract(source) {
     };
 }
 
+/**
+ * @param {{ budget?: string, company?: string, scheduler?: string, windows?: Record<string, number>, runtime?: string, formal?: string }} [input]
+ * @returns {string[]}
+ */
 export function blueFinchFormalCouplingErrors({
     budget = budgetSource,
     company = companySource,

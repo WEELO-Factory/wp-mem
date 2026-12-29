@@ -46,7 +46,7 @@ export function shouldRenderWikiHomeIndex(page) {
  * Ordinary pages that only carry `canManageHome` (so editors see Turn into wiki)
  * do not render an empty review status bar.
  *
- * @param {{ isRoot?: boolean, inWiki?: boolean, rootPageId?: number, category?: string|null, section?: string|null, reviewStatus?: string|null }|null|undefined} wiki
+ * @param {{ canManageHome?: boolean, isRoot?: boolean, inWiki?: boolean, rootPageId?: number, category?: string|null, section?: string|null, reviewStatus?: string|null }|null|undefined} wiki
  * @param {{ rootPageId?: number, tab?: string }|null} [origin] Inventory from which the reader opened the page.
  * @returns {boolean}
  */

@@ -14,7 +14,7 @@ function creationStatuses(canPublish) {
         }
         require $argv[1];
         echo json_encode(array_map('wp_mem_databases_creation_status', ['private', 'workspace']));
-    `, databases, canPublish ? 'yes' : 'no']);
+    `, databases, canPublish ? 'yes' : 'no'], { encoding: 'utf8' });
     return JSON.parse(result);
 }
 
