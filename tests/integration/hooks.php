@@ -3,7 +3,9 @@
  * Load the WordPress hook dispatcher without opening a database or sending mail.
  * Run with php tests/integration/hooks.php /path/to/wordpress
  */
-$root = rtrim( $argv[1] ?? '', '/' );
+require_once dirname( __DIR__, 2 ) . '/scripts/php-cli-argv.php';
+$cli_argv = wp_mem_cli_argv();
+$root     = rtrim( $cli_argv[1] ?? '', '/' );
 if ( ! is_file( $root . '/wp-includes/plugin.php' ) ) {
 	fwrite( STDERR, "Pass the directory of an unpacked WordPress distribution.\n" );
 	exit( 2 );
