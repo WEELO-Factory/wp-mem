@@ -282,6 +282,7 @@ test('#539 allowlist accepts tool-read comments and rejects ordinary prose', () 
     );
     assert.equal(isAllowedComment('// Never expose a private title in REST search results.'), true);
     assert.equal(isAllowedComment('// Increment the retry counter.'), false);
+    assert.equal(isAllowedComment('// This note mentions biome-ignore without being a suppression.'), false);
     assert.equal(isAllowedComment('/**\n * Helper for the wiki view.\n *\n * @package wp-mem\n */'), false);
 });
 

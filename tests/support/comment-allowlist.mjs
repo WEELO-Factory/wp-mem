@@ -263,7 +263,7 @@ export function isAllowedComment(text, context = {}) {
     if (/\b(?:phpcs:(?:ignoreFile|ignore|disable|enable)|@codingStandardsIgnore(?:File|Start|End|Line))\b/i.test(body)) {
         return phpcsSuppressionHasReason(text);
     }
-    if (/\bbiome-ignore(?:-all|-start|-end)?\b/.test(body)) {
+    if (/^biome-ignore(?:-all|-start|-end)?\b/.test(body)) {
         return biomeSuppressionHasReason(text);
     }
     if (isConcise(text) && SECURITY_REASONING.test(body)) return true;
