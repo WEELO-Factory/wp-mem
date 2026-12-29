@@ -121,6 +121,19 @@ if ( ! function_exists( 'wp_mem_mentions_resolve_date_query' ) ) {
 	}
 }
 
+if ( ! function_exists( 'wp_mem_mentions_partial_date_prefix' ) ) {
+	/**
+	 * Sanitize a date suggestion query while preserving one trailing space on partial multiword prefixes.
+	 *
+	 * @param string $raw_no_at Mention query without a leading @.
+	 * @return string
+	 */
+	function wp_mem_mentions_partial_date_prefix( $raw_no_at ) {
+		$raw_no_at = (string) $raw_no_at;
+		return sanitize_text_field( rtrim( $raw_no_at, ' ' ) ) . ( preg_match( '/\s$/', $raw_no_at ) ? ' ' : '' );
+	}
+}
+
 if ( ! function_exists( 'wp_mem_mentions_suggest_dates' ) ) {
 	/**
 	 * Build unambiguous canonical YYYY-MM-DD date suggestions for exact or partial
@@ -452,8 +465,7 @@ if ( ! function_exists( 'wp_mem_mentions_rest_suggest' ) ) {
 	function wp_mem_mentions_rest_suggest( WP_REST_Request $request ) {
 		$raw_query  = (string) $request->get_param( 'q' );
 		$raw_no_at  = ltrim( $raw_query, '@' );
-		// Preserve a single trailing space for partial multiword date prefixes like "next ".
-		$date_query = sanitize_text_field( rtrim( $raw_no_at, ' ' ) ) . ( preg_match( '/\s$/', $raw_no_at ) ? ' ' : '' );
+		$date_query = wp_mem_mentions_partial_date_prefix( $raw_no_at );
 		$query      = sanitize_text_field( trim( $raw_no_at ) );
 		$today      = wp_mem_mentions_parse_iso_date( (string) $request->get_param( 'today' ) );
 		if ( null === $today ) {

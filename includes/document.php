@@ -346,84 +346,145 @@ function wp_mem_document_is_safe_color_value( $value ) {
 		return false;
 	}
 
-	// Hex color (#rgb, #rgba, #rrggbb, #rrggbbaa).
-	if ( preg_match( '/^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i', $value ) ) {
+	if ( wp_mem_document_is_hex_color( $value ) ) {
 		return true;
 	}
 
-	// WordPress core/theme palette CSS custom property only (no fallback expressions).
-	if ( preg_match( '/^var\(\s*--wp--preset--color--[a-z0-9-]+\s*\)$/i', $value ) ) {
+	if ( wp_mem_document_is_preset_color_variable( $value ) ) {
 		return true;
 	}
 
-	// Bounded rgb() / rgba() (comma-separated or CSS Color 4 space/slash form).
-	if ( preg_match( '/^rgba?\(\s*([^()]+?)\s*\)$/i', $value, $m ) ) {
-		$inner = trim( $m[1] );
-		if ( false !== strpos( $inner, ',' ) ) {
-			$parts = array_map( 'trim', explode( ',', $inner ) );
-			$count = count( $parts );
-			if ( 3 !== $count && 4 !== $count ) {
-				return false;
-			}
-			if ( ! wp_mem_document_is_valid_rgb_channel( $parts[0] )
-				|| ! wp_mem_document_is_valid_rgb_channel( $parts[1] )
-				|| ! wp_mem_document_is_valid_rgb_channel( $parts[2] ) ) {
-				return false;
-			}
-			return 3 === $count || wp_mem_document_is_valid_alpha_channel( $parts[3] );
-		}
-		if ( preg_match( '/^([^\s\/]+)\s+([^\s\/]+)\s+([^\s\/]+)(?:\s*\/\s*([^\s\/]+))?$/', $inner, $parts ) ) {
-			if ( ! wp_mem_document_is_valid_rgb_channel( $parts[1] )
-				|| ! wp_mem_document_is_valid_rgb_channel( $parts[2] )
-				|| ! wp_mem_document_is_valid_rgb_channel( $parts[3] ) ) {
-				return false;
-			}
-			return empty( $parts[4] ) || wp_mem_document_is_valid_alpha_channel( $parts[4] );
-		}
+	if ( wp_mem_document_is_bounded_rgb_color( $value ) ) {
+		return true;
+	}
+	if ( preg_match( '/^rgba?\(/i', $value ) ) {
 		return false;
 	}
 
-	// Bounded hsl() / hsla() (comma-separated or CSS Color 4 space/slash form).
-	if ( preg_match( '/^hsla?\(\s*([^()]+?)\s*\)$/i', $value, $m ) ) {
-		$inner = trim( $m[1] );
-		$h     = '';
-		$s     = '';
-		$l     = '';
-		$a     = '';
-		if ( false !== strpos( $inner, ',' ) ) {
-			$parts = array_map( 'trim', explode( ',', $inner ) );
-			$count = count( $parts );
-			if ( 3 !== $count && 4 !== $count ) {
-				return false;
-			}
-			list( $h, $s, $l ) = array( $parts[0], $parts[1], $parts[2] );
-			$a                 = 4 === $count ? $parts[3] : '';
-		} elseif ( preg_match( '/^([^\s\/]+)\s+([^\s\/]+)\s+([^\s\/]+)(?:\s*\/\s*([^\s\/]+))?$/', $inner, $parts ) ) {
-			list( $h, $s, $l ) = array( $parts[1], $parts[2], $parts[3] );
-			$a                 = isset( $parts[4] ) ? $parts[4] : '';
-		} else {
-			return false;
-		}
-		if ( ! preg_match( '/^(?:\d+(?:\.\d+)?|\.\d+)(?:deg)?$/i', $h ) ) {
-			return false;
-		}
-		$hue = (float) preg_replace( '/deg$/i', '', $h );
-		if ( $hue < 0.0 || $hue > 360.0 ) {
-			return false;
-		}
-		foreach ( array( $s, $l ) as $pct ) {
-			if ( ! preg_match( '/^(?:\d+(?:\.\d+)?|\.\d+)%$/', $pct ) ) {
-				return false;
-			}
-			$num = (float) substr( $pct, 0, -1 );
-			if ( $num < 0.0 || $num > 100.0 ) {
-				return false;
-			}
-		}
-		return '' === $a || wp_mem_document_is_valid_alpha_channel( $a );
+	if ( wp_mem_document_is_bounded_hsl_color( $value ) ) {
+		return true;
+	}
+	if ( preg_match( '/^hsla?\(/i', $value ) ) {
+		return false;
 	}
 
-	// Safe standard CSS named color keywords and transparent/currentcolor.
+	return wp_mem_document_is_named_css_color( $value );
+}
+
+/**
+ * Whether a CSS value is a hex color (#rgb, #rgba, #rrggbb, #rrggbbaa).
+ *
+ * @param string $value Candidate CSS color value.
+ * @return bool
+ */
+function wp_mem_document_is_hex_color( $value ) {
+	return 1 === preg_match( '/^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i', $value );
+}
+
+/**
+ * Whether a CSS value is a WordPress core/theme palette custom property with no fallback.
+ *
+ * @param string $value Candidate CSS color value.
+ * @return bool
+ */
+function wp_mem_document_is_preset_color_variable( $value ) {
+	return 1 === preg_match( '/^var\(\s*--wp--preset--color--[a-z0-9-]+\s*\)$/i', $value );
+}
+
+/**
+ * Whether a CSS value is a bounded rgb() or rgba() color.
+ *
+ * Accepts comma-separated channels and CSS Color 4 space/slash form.
+ *
+ * @param string $value Candidate CSS color value.
+ * @return bool
+ */
+function wp_mem_document_is_bounded_rgb_color( $value ) {
+	if ( ! preg_match( '/^rgba?\(\s*([^()]+?)\s*\)$/i', $value, $m ) ) {
+		return false;
+	}
+	$inner = trim( $m[1] );
+	if ( false !== strpos( $inner, ',' ) ) {
+		$parts = array_map( 'trim', explode( ',', $inner ) );
+		$count = count( $parts );
+		if ( 3 !== $count && 4 !== $count ) {
+			return false;
+		}
+		if ( ! wp_mem_document_is_valid_rgb_channel( $parts[0] )
+			|| ! wp_mem_document_is_valid_rgb_channel( $parts[1] )
+			|| ! wp_mem_document_is_valid_rgb_channel( $parts[2] ) ) {
+			return false;
+		}
+		return 3 === $count || wp_mem_document_is_valid_alpha_channel( $parts[3] );
+	}
+	if ( preg_match( '/^([^\s\/]+)\s+([^\s\/]+)\s+([^\s\/]+)(?:\s*\/\s*([^\s\/]+))?$/', $inner, $parts ) ) {
+		if ( ! wp_mem_document_is_valid_rgb_channel( $parts[1] )
+			|| ! wp_mem_document_is_valid_rgb_channel( $parts[2] )
+			|| ! wp_mem_document_is_valid_rgb_channel( $parts[3] ) ) {
+			return false;
+		}
+		return empty( $parts[4] ) || wp_mem_document_is_valid_alpha_channel( $parts[4] );
+	}
+	return false;
+}
+
+/**
+ * Whether a CSS value is a bounded hsl() or hsla() color.
+ *
+ * Accepts comma-separated channels and CSS Color 4 space/slash form.
+ *
+ * @param string $value Candidate CSS color value.
+ * @return bool
+ */
+function wp_mem_document_is_bounded_hsl_color( $value ) {
+	if ( ! preg_match( '/^hsla?\(\s*([^()]+?)\s*\)$/i', $value, $m ) ) {
+		return false;
+	}
+	$inner = trim( $m[1] );
+	$h     = '';
+	$s     = '';
+	$l     = '';
+	$a     = '';
+	if ( false !== strpos( $inner, ',' ) ) {
+		$parts = array_map( 'trim', explode( ',', $inner ) );
+		$count = count( $parts );
+		if ( 3 !== $count && 4 !== $count ) {
+			return false;
+		}
+		list( $h, $s, $l ) = array( $parts[0], $parts[1], $parts[2] );
+		$a                 = 4 === $count ? $parts[3] : '';
+	} elseif ( preg_match( '/^([^\s\/]+)\s+([^\s\/]+)\s+([^\s\/]+)(?:\s*\/\s*([^\s\/]+))?$/', $inner, $parts ) ) {
+		list( $h, $s, $l ) = array( $parts[1], $parts[2], $parts[3] );
+		$a                 = isset( $parts[4] ) ? $parts[4] : '';
+	} else {
+		return false;
+	}
+	if ( ! preg_match( '/^(?:\d+(?:\.\d+)?|\.\d+)(?:deg)?$/i', $h ) ) {
+		return false;
+	}
+	$hue = (float) preg_replace( '/deg$/i', '', $h );
+	if ( $hue < 0.0 || $hue > 360.0 ) {
+		return false;
+	}
+	foreach ( array( $s, $l ) as $pct ) {
+		if ( ! preg_match( '/^(?:\d+(?:\.\d+)?|\.\d+)%$/', $pct ) ) {
+			return false;
+		}
+		$num = (float) substr( $pct, 0, -1 );
+		if ( $num < 0.0 || $num > 100.0 ) {
+			return false;
+		}
+	}
+	return '' === $a || wp_mem_document_is_valid_alpha_channel( $a );
+}
+
+/**
+ * Whether a CSS value is a standard named color keyword, transparent, or currentcolor.
+ *
+ * @param string $value Candidate CSS color value.
+ * @return bool
+ */
+function wp_mem_document_is_named_css_color( $value ) {
 	$lower = strtolower( $value );
 	if ( ! preg_match( '/^[a-z]+$/', $lower ) ) {
 		return false;

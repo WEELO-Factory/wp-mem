@@ -111,10 +111,9 @@
 		}
 	}
 
-	// Suppress duplicate native browser beforeunload prompt once workspace confirmed discard.
 	window.addEventListener(
 		'beforeunload',
-		function (event) {
+		function suppressDuplicateBeforeUnloadAfterDiscard(event) {
 			if (allowUnload) {
 				event.stopImmediatePropagation();
 				window.onbeforeunload = null;

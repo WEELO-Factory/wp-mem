@@ -3060,6 +3060,16 @@ function wp_mem_transfer_resolve_import_status( $requested = 'draft' ) {
 }
 
 /**
+ * Convert a zero-based CSV data-row index to a 1-based source line number that includes the header row.
+ *
+ * @param int $zero_based_data_index Zero-based index among data rows.
+ * @return int
+ */
+function wp_mem_transfer_csv_source_line( $zero_based_data_index ) {
+	return (int) $zero_based_data_index + 2;
+}
+
+/**
  * Create a wp_mem_db database and typed record pages from parsed CSV data.
  *
  * @param string               $title        Database title.
@@ -3136,7 +3146,7 @@ function wp_mem_transfer_create_csv_database( $title, $headers, $rows, $column_t
 	$rejected_count = 0;
 
 	foreach ( $rows as $idx => $row ) {
-		$row_number   = $idx + 2; // 1-based line number including header row.
+		$row_number   = wp_mem_transfer_csv_source_line( $idx );
 		$row_errors   = array();
 		$row_warnings = array();
 		$fields       = array();

@@ -140,29 +140,11 @@ export function movePage({ pages, redirects = [], pageId, newParentId = null } =
     };
 }
 
-/**
- * Resolve a requested page path against current pages and recorded move redirects
- * without guessing unrelated same-slug pages or disclosing denied targets (#22).
- */
-export function resolvePagePath({ pages = [], redirects = [], path = '', viewer } = /** @type {any} */ ({})) {
-    const requested = normalizePath(path);
-    if (!requested || requested === '/') {
-        return { ok: false, status: 404, error: 'not_found' };
-    }
+function findLivePageByPath(pageList, requested) {
+    return pageList.find((page) => page && page.status !== 'trash' && normalizePath(page.path) === requested);
+}
 
-    const pageList = Array.isArray(pages) ? pages : [];
-    const pageById = new Map(pageList.map((page) => [page.id, page]));
-
-    // Direct live path match takes precedence.
-    const liveMatch = pageList.find((page) => page && page.status !== 'trash' && normalizePath(page.path) === requested);
-    if (liveMatch) {
-        if (!canViewPage(liveMatch, viewer)) {
-            return { ok: false, status: 404, error: 'denied' };
-        }
-        return { ok: true, status: 200, redirected: false, pageId: liveMatch.id, path: liveMatch.path };
-    }
-
-    // Unambiguous recorded move redirect (single hop to current page path).
+function unambiguousMovedPageIds(redirects, pageById, requested) {
     const matchingTargetIds = new Set();
     for (const entry of Array.isArray(redirects) ? redirects : []) {
         if (!entry || normalizePath(entry.fromPath) !== requested) {
@@ -177,6 +159,31 @@ export function resolvePagePath({ pages = [], redirects = [], path = '', viewer 
         }
         matchingTargetIds.add(target.id);
     }
+    return matchingTargetIds;
+}
+
+/**
+ * Resolve a requested page path against current pages and recorded move redirects
+ * without guessing unrelated same-slug pages or disclosing denied targets (#22).
+ */
+export function resolvePagePath({ pages = [], redirects = [], path = '', viewer } = /** @type {any} */ ({})) {
+    const requested = normalizePath(path);
+    if (!requested || requested === '/') {
+        return { ok: false, status: 404, error: 'not_found' };
+    }
+
+    const pageList = Array.isArray(pages) ? pages : [];
+    const pageById = new Map(pageList.map((page) => [page.id, page]));
+
+    const liveMatch = findLivePageByPath(pageList, requested);
+    if (liveMatch) {
+        if (!canViewPage(liveMatch, viewer)) {
+            return { ok: false, status: 404, error: 'denied' };
+        }
+        return { ok: true, status: 200, redirected: false, pageId: liveMatch.id, path: liveMatch.path };
+    }
+
+    const matchingTargetIds = unambiguousMovedPageIds(redirects, pageById, requested);
 
     if (matchingTargetIds.size > 1) {
         return { ok: false, status: 404, error: 'ambiguous' };

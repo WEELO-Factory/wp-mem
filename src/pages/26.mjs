@@ -11,16 +11,23 @@ function normalizePath(path) {
     return clean.toLowerCase();
 }
 
+function pageIdFromWorkspaceHashRoute(href) {
+    const workspaceHash = href.match(/#\/(?:read|edit)\/([1-9]\d*)(?:$|[/?#])/);
+    if (workspaceHash && !/^https?:\/\//i.test(href)) {
+        return Number(workspaceHash[1]);
+    }
+    return null;
+}
+
 function resolveHrefToPageId(href, pathToPageId, redirectToPageId) {
     if (typeof href !== 'string' || href.trim() === '') {
         return null;
     }
     const trimmed = href.trim();
 
-    // Workspace reader/editor hash routes: #/read/{id}, /#/read/{id}, /wp-admin/admin.php?page=wp-mem#/read/{id}
-    const workspaceHash = trimmed.match(/#\/(?:read|edit)\/([1-9]\d*)(?:$|[/?#])/);
-    if (workspaceHash && !/^https?:\/\//i.test(trimmed)) {
-        return Number(workspaceHash[1]);
+    const workspaceHashPageId = pageIdFromWorkspaceHashRoute(trimmed);
+    if (workspaceHashPageId != null) {
+        return workspaceHashPageId;
     }
     const queryPage = trimmed.match(/[?&](?:page_id|wp_mem_page)=([1-9]\d*)(?:&|#|$)/);
     if (queryPage && !/^https?:\/\//i.test(trimmed)) {
@@ -83,21 +90,7 @@ function collectReferencedPageIds(blocks, pathToPageId, redirectToPageId, target
     return targetIds;
 }
 
-export function buildBacklinkIndex(pages = [], redirects = []) {
-    const pageList = Array.isArray(pages) ? pages : [];
-    const activeIds = new Set();
-    const pathToPageId = new Map();
-    for (const page of pageList) {
-        if (!page || page.status === 'trash') {
-            continue;
-        }
-        activeIds.add(page.id);
-        if (typeof page.path === 'string') {
-            pathToPageId.set(normalizePath(page.path), page.id);
-        }
-    }
-
-    // Map unambiguous moved paths (#22) to active target IDs.
+function mapUnambiguousMovedPaths(redirects, activeIds) {
     const redirectCandidates = new Map();
     for (const entry of Array.isArray(redirects) ? redirects : []) {
         if (!entry || typeof entry.fromPath !== 'string' || !activeIds.has(entry.pageId)) {
@@ -115,6 +108,24 @@ export function buildBacklinkIndex(pages = [], redirects = []) {
             redirectToPageId.set(key, [...ids][0]);
         }
     }
+    return redirectToPageId;
+}
+
+export function buildBacklinkIndex(pages = [], redirects = []) {
+    const pageList = Array.isArray(pages) ? pages : [];
+    const activeIds = new Set();
+    const pathToPageId = new Map();
+    for (const page of pageList) {
+        if (!page || page.status === 'trash') {
+            continue;
+        }
+        activeIds.add(page.id);
+        if (typeof page.path === 'string') {
+            pathToPageId.set(normalizePath(page.path), page.id);
+        }
+    }
+
+    const redirectToPageId = mapUnambiguousMovedPaths(redirects, activeIds);
 
     const index = new Map();
     for (const sourcePage of pageList) {

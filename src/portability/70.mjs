@@ -469,8 +469,18 @@ function rewriteMarkdownSegment(segment, sourcePath, sourceDirSegments, maps, en
     });
 }
 
+function rewriteMarkdownLineOutsideInlineCode(line, sourcePath, sourceDirSegments, maps, entryWarnings) {
+    const parts = line.split(/(`+[^`]*`+)/g);
+    return parts
+        .map((part, idx) =>
+            idx % 2 === 1
+                ? part
+                : rewriteMarkdownSegment(part, sourcePath, sourceDirSegments, maps, entryWarnings),
+        )
+        .join('');
+}
+
 function rewriteMarkdownLinks(content, sourcePath, sourceDirSegments, maps, entryWarnings) {
-    // Split on fenced code blocks and inline code spans so code examples are never rewritten.
     const lines = content.split('\n');
     let inFence = false;
     let fenceChar = '';
@@ -497,15 +507,13 @@ function rewriteMarkdownLinks(content, sourcePath, sourceDirSegments, maps, entr
             return line;
         }
 
-        // Preserve inline code spans (`...`) while rewriting non-code parts.
-        const parts = line.split(/(`+[^`]*`+)/g);
-        return parts
-            .map((part, idx) =>
-                idx % 2 === 1
-                    ? part
-                    : rewriteMarkdownSegment(part, sourcePath, sourceDirSegments, maps, entryWarnings),
-            )
-            .join('');
+        return rewriteMarkdownLineOutsideInlineCode(
+            line,
+            sourcePath,
+            sourceDirSegments,
+            maps,
+            entryWarnings,
+        );
     });
 
     return outLines.join('\n');
