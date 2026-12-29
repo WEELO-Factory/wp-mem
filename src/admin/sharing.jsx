@@ -520,7 +520,7 @@ export function Sharing({ children }) {
 }
 
 export function SharingActions() {
-    const { app, open, route, header } = useWorkspace();
+    const { app, open, route, header, compact } = useWorkspace();
     const { controls, state, participants, discuss, details, level, isDatabase } = useContext(Collaboration);
     const data = details.data;
     const count = (data?.counts?.comments || 0) + (data?.counts?.openNotes || 0);
@@ -553,13 +553,16 @@ export function SharingActions() {
                 <Button
                     icon={people}
                     label="Active collaborators"
+                    showTooltip={compact ? false : undefined}
                     onClick={() => open(state.conflict ? 'conflict' : 'presence')}
                 >
                     {state.conflict
                         ? 'Review conflict'
                         : state.offline
                           ? 'Reconnecting…'
-                          : participants.length || 1}
+                          : compact
+                            ? `Active collaborators (${participants.length || 1})`
+                            : participants.length || 1}
                 </Button>
             )}
             {!isDatabase && controls.edit && route.view === 'read' && liveMode !== 'none' && (
