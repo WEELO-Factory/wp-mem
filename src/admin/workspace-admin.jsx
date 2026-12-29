@@ -78,19 +78,21 @@ function SiteDefaultsCard() {
     return (
         <Card>
             <CardHeader>
-                <strong>Site defaults</strong>
-                <Flex gap={3} expanded={false}>
-                    <Button variant="link" href={settings.data.urls.generalSettings}>
-                        Settings → General
-                    </Button>
-                    {settings.data.urls.discussionSettings && (
-                        <Button variant="link" href={settings.data.urls.discussionSettings}>
-                            Settings → Discussion
+                <Flex justify="space-between" align="center" wrap gap={2} style={{ width: '100%' }}>
+                    <strong>Site defaults</strong>
+                    <Flex gap={3} expanded={false} wrap>
+                        <Button variant="link" href={settings.data.urls.generalSettings}>
+                            Settings → General
                         </Button>
-                    )}
-                    <Button variant="link" href={settings.data.urls.wpMemSettings}>
-                        Settings → wp-mem
-                    </Button>
+                        {settings.data.urls.discussionSettings && (
+                            <Button variant="link" href={settings.data.urls.discussionSettings}>
+                                Settings → Discussion
+                            </Button>
+                        )}
+                        <Button variant="link" href={settings.data.urls.wpMemSettings}>
+                            Settings → wp-mem
+                        </Button>
+                    </Flex>
                 </Flex>
             </CardHeader>
             <CardBody>
@@ -368,18 +370,20 @@ function MembersCard({ caps }) {
         <>
             <Card>
                 <CardHeader>
-                    <strong>Members</strong>
-                    <Flex gap={3} expanded={false} align="center">
-                        {members.data?.urls?.users && (
-                            <Button variant="link" href={members.data.urls.users}>
-                                WordPress Users
-                            </Button>
-                        )}
-                        {caps.canCreateUsers && (
-                            <Button variant="primary" icon={plus} onClick={() => setAdding(true)}>
-                                Add member
-                            </Button>
-                        )}
+                    <Flex justify="space-between" align="center" wrap gap={2} style={{ width: '100%' }}>
+                        <strong>Members</strong>
+                        <Flex gap={3} expanded={false} align="center" wrap>
+                            {members.data?.urls?.users && (
+                                <Button variant="link" href={members.data.urls.users}>
+                                    WordPress Users
+                                </Button>
+                            )}
+                            {caps.canCreateUsers && (
+                                <Button variant="primary" icon={plus} onClick={() => setAdding(true)}>
+                                    Add member
+                                </Button>
+                            )}
+                        </Flex>
                     </Flex>
                 </CardHeader>
                 <CardBody>
@@ -387,7 +391,7 @@ function MembersCard({ caps }) {
                         {caps.canListUsers ? (
                             <>
                                 <Flex wrap gap={3} align="flex-end">
-                                    <FlexItem isBlock>
+                                    <FlexItem isBlock style={{ minWidth: 'min(260px, 100%)' }}>
                                         <SearchControl
                                             label="Search members"
                                             placeholder="Search by name, username or email"
@@ -446,7 +450,7 @@ function MembersCard({ caps }) {
                                                         {member.roleLabels.join(', ') || 'No role'}
                                                     </div>
                                                 </FlexItem>
-                                                <Flex expanded={false} gap={2}>
+                                                <Flex expanded={false} gap={2} wrap>
                                                     {member.editUrl && (
                                                         <Button variant="tertiary" size="small" href={member.editUrl}>
                                                             Edit in WordPress
@@ -469,7 +473,7 @@ function MembersCard({ caps }) {
                                     </Flex>
                                 )}
                                 {members.data && (
-                                    <Flex justify="space-between" align="center" wrap>
+                                    <Flex justify="space-between" align="center" wrap gap={2}>
                                         <span>
                                             {members.data.total}{' '}
                                             {members.data.total === 1 ? 'member' : 'members'} · Page{' '}

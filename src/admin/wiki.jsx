@@ -44,14 +44,14 @@ function WikiRow({ item, busy, draft, sections, onDraftChange, onSectionChange, 
         <div className="wm-member-row" data-wp-mem-wiki-row={String(item.id)}>
             <Flex direction="column" expanded={false} gap={2} align="stretch">
                 <Flex justify="space-between" wrap gap={2}>
-                    <Flex justify="flex-start" wrap gap={2}>
-                        <Button variant="link" icon={pageIcon} onClick={() => onOpen(item.id)}>
+                    <Flex justify="flex-start" wrap gap={2} style={{ minWidth: 0, maxWidth: '100%' }}>
+                        <Button variant="link" className="wm-wrap-link" icon={pageIcon} onClick={() => onOpen(item.id)}>
                             {item.title || '(Untitled)'}
                         </Button>
                         <strong data-wp-mem-wiki-status-badge="">{wikiStatusLabel(item.reviewStatus)}</strong>
                         {expirySummary && <span data-wp-mem-wiki-expiry="">{expirySummary}</span>}
                     </Flex>
-                    <span>{Array.isArray(item.path) ? item.path.join(' / ') : ''}</span>
+                    <span className="wm-wiki-path">{Array.isArray(item.path) ? item.path.join(' / ') : ''}</span>
                 </Flex>
                 <p>
                     <span>
@@ -488,7 +488,7 @@ export function Wiki() {
                             {activeRootId > 0 && data.rootTitle && (
                                 <Card data-wp-mem-wiki-home-card="">
                                     <CardHeader>
-                                        <Flex justify="space-between" align="center" wrap gap={2}>
+                                        <Flex justify="space-between" align="center" wrap gap={2} style={{ width: '100%' }}>
                                             <strong>{data.rootTitle}</strong>
                                             <Button
                                                 variant="link"
@@ -502,7 +502,7 @@ export function Wiki() {
                                 </Card>
                             )}
 
-                            <Flex justify="flex-end" align="flex-end" wrap gap={2} expanded={false}>
+                            <Flex justify="flex-start" align="flex-end" wrap gap={2} expanded={false}>
                                 {activeRootId > 0 && (
                                     <SelectControl
                                         label="Filter by status"
