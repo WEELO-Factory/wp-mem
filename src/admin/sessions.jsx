@@ -111,7 +111,7 @@ function SessionsModal() {
                                     ? '1 active session'
                                     : state.totalCount + ' active sessions'}
                             </strong>
-                            <Flex expanded={false} gap={2}>
+                            <Flex expanded={false} gap={2} wrap>
                                 <Button
                                     variant="tertiary"
                                     icon={update}
@@ -149,7 +149,7 @@ function SessionsModal() {
                                         <Card key={session.id} size="small" data-wm-session={session.id}>
                                             <CardBody>
                                                 <Flex justify="space-between" align="center" gap={3} wrap>
-                                                    <FlexItem>
+                                                    <FlexItem style={{ minWidth: 0, maxWidth: '100%', overflowWrap: 'anywhere' }}>
                                                         <Flex justify="flex-start" align="center" gap={2}>
                                                             <Icon icon={deviceIcon(session.deviceType)} />
                                                             <div>

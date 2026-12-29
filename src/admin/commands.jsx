@@ -822,7 +822,7 @@ function CaptureDestination({
                                             {setupError}
                                         </Notice>
                                     )}
-                                    <Flex justify="flex-end" gap={2}>
+                                    <Flex justify="flex-end" wrap gap={2}>
                                         <Button
                                             variant="tertiary"
                                             disabled={setupBusy}
@@ -876,7 +876,7 @@ function CaptureDestination({
                                             {setupError}
                                         </Notice>
                                     )}
-                                    <Flex justify="flex-end" gap={2}>
+                                    <Flex justify="flex-end" wrap gap={2}>
                                         <Button
                                             variant="tertiary"
                                             disabled={setupBusy}
@@ -1332,6 +1332,7 @@ function FollowUpList({ followUps, pagination, busy, error, onPageChange, app })
                             <Flex
                                 key={item.id}
                                 role="listitem"
+                                className="wm-member-row"
                                 data-wm-followup-kind={item.kind}
                                 data-wm-followup-id={item.id}
                                 wrap
@@ -1340,7 +1341,7 @@ function FollowUpList({ followUps, pagination, busy, error, onPageChange, app })
                                 gap={2}
                             >
                                 <Flex direction="column" expanded={false} gap={0} align="flex-start">
-                                    <Button variant="link" onClick={() => openFollowUp(item)}>
+                                    <Button variant="link" className="wm-wrap-link" onClick={() => openFollowUp(item)}>
                                         {item.title}
                                     </Button>
                                     {meta && <p>{meta}</p>}
@@ -1477,7 +1478,7 @@ export function Inbox() {
             gap={3}
             align="stretch"
         >
-            <Flex wrap>
+            <Flex wrap justify="space-between" align="center" gap={2}>
                 <h1 ref={headingRef} tabIndex={-1}>
                     Inbox
                 </h1>
@@ -1564,11 +1565,12 @@ export function Inbox() {
                 />
             )}
             {inbox.data.items.map((item) => (
-                <Card key={item.id}>
+                <Card key={item.id} className="wm-inbox-item">
                     <CardBody>
-                        <Flex wrap>
+                        <Flex wrap justify="space-between" align="center" gap={2}>
                             <Button
                                 variant="link"
+                                className="wm-wrap-link"
                                 onClick={() => {
                                     if (!item.read) mark({ id: item.id, read: true });
                                     const nav = inboxNavigation(item);

@@ -649,7 +649,7 @@ function Share() {
     const title =
         postType === 'wp_mem_db' ? 'Share database' : postType === 'post' ? 'Share post' : 'Share page';
     return (
-        <Modal title={title} onRequestClose={close} size="medium">
+        <Modal title={title} onRequestClose={close} size="medium" className="wm-share-modal">
             <Flex direction="column" expanded={false} justify="flex-start" gap={4} align="stretch">
                 <DelegateShareNotice resharing={resharing} />
                 {closedNotice && (
@@ -750,9 +750,10 @@ function Share() {
                                 expanded={false}
                                 gap={1}
                                 align="stretch"
+                                className="wm-member-row"
                             >
-                                <Flex wrap>
-                                    <span>{formatShareItemSummary(item)}</span>
+                                <Flex wrap justify="space-between" align="center" gap={2}>
+                                    <span className="wm-share-item-summary">{formatShareItemSummary(item)}</span>
                                     {group === 'grants' && rowActions.showLevelSelect && (
                                         <SelectControl
                                             {...sizes}
@@ -945,7 +946,7 @@ function Live({ cursor, reportCursor }) {
                         </ul>
                     </Notice>
                 )}
-                <Flex justify="flex-end">
+                <Flex justify="flex-end" wrap gap={2}>
                     {unsupported.length > 0 && header.page?.canNativeEdit && (
                         <Button
                             variant="secondary"
@@ -1200,7 +1201,7 @@ function Discuss({ target = null }) {
         };
     }, [resolvedTarget?.found, resolvedTarget?.targetKey, resolvedTarget?.showResolved, resolved, data]);
     return (
-        <Modal title="Discuss" onRequestClose={close} size="medium">
+        <Modal title="Discuss" onRequestClose={close} size="medium" className="wm-discuss-modal">
             {error && (
                 <Notice status="error" isDismissible={false}>
                     {error}

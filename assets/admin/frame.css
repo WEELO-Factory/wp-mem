@@ -147,6 +147,8 @@
 #wm-content .wm-doc-body audio { max-width: 100%; }
 #wm-content .wm-doc-body .wp-block-file__embed { display: block; width: 100%; border: 0; margin-block-end: var(--wpds-dimension-gap-sm, 8px); }
 #wm-content .wm-doc-body pre, .wm-import-preview, .wm-revisions { overflow: auto; }
+.wm-import-preview { overflow-wrap: normal; }
+.wm-import-preview table th { min-width: 140px; }
 #wm-content .wm-doc-body .wm-code-block { margin-block: 1em; }
 #wm-content .wm-doc-body .wm-code-block__bar {
     display: flex;
@@ -202,8 +204,47 @@
 .wm-member-row {
     padding: var(--wpds-dimension-gap-sm, 8px) 0;
     border-block-end: 1px solid var(--wpds-color-stroke-surface-neutral-weak, ButtonBorder);
+    overflow-wrap: anywhere;
 }
+.wm-member-row > * { min-width: 0; max-width: 100%; }
 .wm-member-row:last-child { border-block-end: 0; }
+.components-button.is-link.wm-wrap-link {
+    text-align: start;
+    white-space: normal;
+    height: auto;
+    overflow-wrap: anywhere;
+    min-width: 0;
+    max-width: 100%;
+}
+.components-button.is-link.wm-wrap-link svg { flex-shrink: 0; }
+.wm-inbox-item,
+[data-wm-view="guests"],
+.components-modal__children-container,
+.wm-share-modal,
+.wm-discuss-modal { overflow-wrap: anywhere; }
+.wm-wiki-path,
+.wm-share-item-summary,
+.wm-discuss-modal [data-wm-discussion-item] {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+.wm-discuss-modal blockquote {
+    margin-inline-end: 0;
+    overflow-wrap: anywhere;
+}
+@media (max-width: 600px) {
+    .wm-discuss-modal blockquote { margin-inline-start: 12px; }
+    .wm-discuss-modal blockquote blockquote blockquote { margin-inline-start: 8px; }
+    .wm-discuss-modal blockquote blockquote blockquote blockquote { margin-inline-start: 0; }
+}
+.components-modal__content .components-button:not(.is-small):not(.is-compact):not(.is-link):not(.has-icon) {
+    max-width: 100%;
+    white-space: normal;
+    height: auto;
+    min-height: 36px;
+    text-align: center;
+}
 .wm-wiki-table-wrap, .wm-wiki-dataviews { overflow-x: auto; }
 .wm-wiki-fallback-list {
     list-style: none;

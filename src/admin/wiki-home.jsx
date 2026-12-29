@@ -48,14 +48,14 @@ function WikiHomeEntryRow({ item, busy, note, onNoteChange, onReview, onOpen, is
         <div className="wm-member-row" data-wp-mem-wiki-row={String(item.id)}>
             <Flex direction="column" expanded={false} gap={2} align="stretch">
                 <Flex justify="space-between" wrap gap={2}>
-                    <Flex justify="flex-start" wrap gap={2}>
-                        <Button variant="link" icon={pageIcon} onClick={() => onOpen(item.id)}>
+                    <Flex justify="flex-start" wrap gap={2} style={{ minWidth: 0, maxWidth: '100%' }}>
+                        <Button variant="link" className="wm-wrap-link" icon={pageIcon} onClick={() => onOpen(item.id)}>
                             {item.title || '(Untitled)'}
                         </Button>
                         {isNestedHome && <span data-wp-mem-wiki-nested-badge="">Wiki home</span>}
                         <strong data-wp-mem-wiki-status-badge="">{wikiStatusLabel(item.reviewStatus)}</strong>
                     </Flex>
-                    <span>{Array.isArray(item.path) ? item.path.join(' / ') : ''}</span>
+                    <span className="wm-wiki-path">{Array.isArray(item.path) ? item.path.join(' / ') : ''}</span>
                 </Flex>
                 <p>
                     {wikiReviewedSummary(item)}
