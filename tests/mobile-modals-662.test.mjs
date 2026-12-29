@@ -38,7 +38,7 @@ function extractMediaBlock(css, mediaHeader) {
 
 test('#662 frame stylesheet prevents iOS Safari auto-zoom on coarse pointers and <= 900px viewports', () => {
     const block = extractMediaBlock(frameCss, '@media (pointer: coarse), (max-width: 900px)');
-    assert.match(block, /\.wp-mem-workspace\s+:is\(#wp-mem-root,\s*\.components-modal__frame,\s*\.components-popover\)/);
+    assert.match(block, /\.wp-mem-ready\s+:is\(#wp-mem-root,\s*\.components-modal__frame,\s*\.components-popover\)/);
     assert.match(block, /input:not\(\[type="checkbox"\],\s*\[type="radio"\],\s*\[type="range"\],\s*\[type="submit"\],\s*\[type="button"\],\s*\[type="file"\],\s*\[type="hidden"\]\)/);
     assert.match(block, /\bselect,/);
     assert.match(block, /\btextarea,/);
@@ -82,9 +82,9 @@ test('#662 AccountMenu, AppearanceMenu, and PersonalInfo popovers enable flip an
 
 test('#662 short landscape modal rules use full usable height and smooth scrolling', () => {
     const block = extractMediaBlock(frameCss, '@media (max-height: 500px)');
-    assert.match(block, /\.wp-mem-workspace\s+\.components-modal__frame:not\(\.is-full-screen\)\s*\{[^}]*max-height:\s*calc\(100dvh\s*-\s*16px\);/);
-    assert.match(block, /\.wp-mem-workspace\s+\.components-modal__header\s*\{[^}]*height:\s*52px;/);
-    assert.match(block, /\.wp-mem-workspace\s+\.components-modal__content\s*\{[^}]*margin-top:\s*52px;[^}]*overflow-y:\s*auto;[^}]*overscroll-behavior:\s*contain;/);
+    assert.match(block, /\.wp-mem-ready\s+\.components-modal__frame:not\(\.is-full-screen\)\s*\{[^}]*max-height:\s*calc\(100dvh\s*-\s*16px\);/);
+    assert.match(block, /\.wp-mem-ready\s+\.components-modal__header\s*\{[^}]*height:\s*52px;/);
+    assert.match(block, /\.wp-mem-ready\s+\.components-modal__content\s*\{[^}]*margin-top:\s*52px;[^}]*overflow-y:\s*auto;[^}]*overscroll-behavior:\s*contain;/);
     assert.match(block, /\.wm-sidebar-modal\.components-modal__frame\s*\{[^}]*max-height:\s*calc\(100dvh\s*-\s*16px\);/);
     assert.match(block, /\.wm-sidebar-modal\s+#wm-sidebar\s+\.wm-site\s*\{[^}]*min-height:\s*0;/);
     assert.match(block, /\.wm-sidebar-modal\s+\.wm-destinations\s*\{[^}]*min-height:\s*80px;/);
