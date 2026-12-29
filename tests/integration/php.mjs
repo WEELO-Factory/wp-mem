@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { WORDPRESS_ARCHIVE, extract } from '../e2e/setup.mjs';
+import setup, { WORDPRESS_ARCHIVE, extract } from '../e2e/setup.mjs';
 
 const here = import.meta.dirname;
 const root = mkdtempSync(join(tmpdir(), 'wp-mem-integration-'));
@@ -14,4 +14,15 @@ try {
     }
 } finally {
     rmSync(root, { force: true, recursive: true });
+}
+
+const clean = setup();
+try {
+    execFileSync('php', [join(here, 'admin-icons.php')], {
+        cwd: process.env.WP_MEM_E2E_ROOT,
+        env: { ...process.env, WP_MEM_E2E_STATE: process.env.WP_MEM_E2E_ROOT },
+        stdio: 'inherit',
+    });
+} finally {
+    clean();
 }
