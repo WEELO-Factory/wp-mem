@@ -571,22 +571,48 @@ test('#536 a partial date prefix with a trailing space still suggests matching m
         define('ABSPATH', '/tmp/');
         function add_action() {}
         function add_filter() {}
+        function apply_filters($tag, $value) { return $value; }
         function __($text) { return $text; }
         function sanitize_text_field($text) { return trim(preg_replace('/[\r\n\t ]+/', ' ', (string) $text)); }
+        function sanitize_key($text) { return strtolower(preg_replace('/[^a-z0-9_\\-]/', '', (string) $text)); }
+        function absint($value) { return abs((int) $value); }
+        function get_current_user_id() { return 1; }
+        function user_can($id, $cap) { return true; }
+        function current_user_can($cap) { return true; }
+        function get_current_blog_id() { return 1; }
+        function wp_date($format) { return '2026-12-21'; }
+        function rest_ensure_response($value) { return $value; }
+        class WP_REST_Request {
+            public function __construct(public array $params) {}
+            public function get_param($key) { return $this->params[$key] ?? null; }
+        }
+        class WP_User_Query {
+            public function __construct($args) {}
+            public function get_results() { return []; }
+        }
+        class WP_Query {
+            public $posts = [];
+            public function __construct($args) {}
+        }
+        class WP_User {}
+        class WP_Post {}
         require ${JSON.stringify(mentionsPhp)};
         $input = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
-        $spaced = wp_mem_mentions_partial_date_prefix($input['spaced']);
-        echo json_encode([
-            'prefix' => $spaced,
-            'spaced' => array_column(wp_mem_mentions_suggest_dates($spaced, $input['today'], false), 'hint'),
-            'trimmed' => array_column(wp_mem_mentions_suggest_dates($input['trimmed'], $input['today'], false), 'hint'),
-        ], JSON_THROW_ON_ERROR);
-    `, { spaced: 'next ', trimmed: 'next', today: '2026-12-21' });
+        $hints = [];
+        foreach ($input['queries'] as $query) {
+            $response = wp_mem_mentions_rest_suggest(new WP_REST_Request([
+                'q' => $query,
+                'today' => $input['today'],
+            ]));
+            $hints[$query] = array_values(array_filter(array_column($response['suggestions'], 'hint')));
+        }
+        echo json_encode($hints, JSON_THROW_ON_ERROR);
+    `, { queries: ['next ', 'next m', 'next m '], today: '2026-12-21' });
 
-    assert.equal(result.prefix, 'next ');
-    assert.ok(result.spaced.includes('Next week'));
-    assert.ok(result.spaced.includes('Next Monday'));
-    assert.ok(result.trimmed.includes('Next week'));
+    assert.ok(result['next '].includes('Next week'));
+    assert.ok(result['next '].includes('Next Monday'));
+    assert.deepEqual(result['next m'], ['Next Monday']);
+    assert.deepEqual(result['next m '], []);
 });
 
 test('#536 confirming discard suppresses a duplicate native beforeunload prompt', () => {
@@ -636,4 +662,75 @@ test('#536 confirming discard suppresses a duplicate native beforeunload prompt'
     });
     assert.equal(stopped, true);
     assert.equal(ctx.onbeforeunload, null);
+});
+
+function bootClassicEditor({ search, postId }) {
+    const posted = [];
+    const timers = [];
+    const form = {
+        querySelector() { return {}; },
+        appendChild() {},
+        addEventListener() {},
+    };
+    const elements = {
+        post: form,
+        title: { value: 'Launch notes', addEventListener() {} },
+        content: { value: '', addEventListener() {} },
+        post_ID: { value: String(postId) },
+    };
+    const ctx = {
+        URLSearchParams,
+        WeakSet,
+        document: {
+            readyState: 'complete',
+            body: {},
+            documentElement: {},
+            addEventListener() {},
+            querySelectorAll() { return []; },
+            getElementById(id) { return elements[id] || null; },
+            createElement() { return { type: '', name: '', value: '' }; },
+        },
+        location: { origin: 'https://workspace.invalid', search },
+        parent: {
+            postMessage(msg) { posted.push(msg); },
+        },
+        addEventListener() {},
+        setInterval(fn) { timers.push(fn); return timers.length; },
+        clearInterval() {},
+        wpMemHelpers: {
+            postToParent(msg) {
+                posted.push(msg);
+                return true;
+            },
+        },
+    };
+    ctx.window = ctx;
+    ctx.document.defaultView = ctx;
+    runInNewContext(readFileSync(documentEditorJs, 'utf8'), ctx);
+    for (let i = 0; i < 30; i += 1) {
+        timers[0]();
+    }
+    return posted.filter((msg) => msg.event === 'saved');
+}
+
+test('#536 a classic editor reload with any message query reports the page as saved', () => {
+    const saved = {
+        type: 'wp-mem:editor',
+        event: 'saved',
+        postId: 7,
+        title: 'Launch notes',
+        status: '',
+        isDirty: false,
+        isSaving: false,
+    };
+    assert.deepEqual(
+        JSON.parse(JSON.stringify(bootClassicEditor({ search: '?post=7&message=1', postId: 7 }))),
+        [saved],
+    );
+    assert.deepEqual(
+        JSON.parse(JSON.stringify(bootClassicEditor({ search: '?post=7&message=99', postId: 7 }))),
+        [saved],
+    );
+    assert.deepEqual(bootClassicEditor({ search: '?post=7', postId: 7 }), []);
+    assert.deepEqual(bootClassicEditor({ search: '?message=1', postId: 0 }), []);
 });

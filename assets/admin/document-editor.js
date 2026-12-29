@@ -401,7 +401,6 @@
 			isNew: Boolean(config.isNew),
 		});
 
-		// Detect classic save redirect (?message=1, 4, 6, 7, 8, 10).
 		var params = new URLSearchParams(window.location.search);
 		if (params.has('message') && currentPostId() > 0) {
 			emitEditorEvent('saved', {
