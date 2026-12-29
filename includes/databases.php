@@ -3140,16 +3140,6 @@ function wp_mem_record_meta_matches( $db_id, $schema, $filters, $sort, $search, 
 }
 
 /**
- * Sync reciprocal relation links on target records atomically (#55).
- * Checks edit permission on all affected targets BEFORE mutating any target.
- *
- * @param int                              $record_id  Source record ID.
- * @param array<string, mixed>             $old_fields Previous fields.
- * @param array<string, mixed>             $new_fields Next fields.
- * @param array<int, array<string, mixed>> $schema     Source schema.
- * @return true|WP_Error
- */
-/**
  * Write a single post meta value and distinguish genuine write failures from no-op updates.
  *
  * WordPress `update_post_meta()` returns `false` both when the stored value is unchanged

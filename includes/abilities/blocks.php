@@ -2789,7 +2789,7 @@ function wp_mem_mcp_blocks_remove_tag_from_text_node( DOMDocument $dom, DOMEleme
 		}
 	}
 
-	// If text_node is nested inside another tag inside $ancestor, split only if $ancestor has no siblings outside.
+	// Split when the text node is a direct child of $ancestor and that child has siblings.
 	if ( count( $path ) === 1 && ( $has_before || $has_after ) ) {
 		$parent = $ancestor->parentNode;
 		if ( $has_before ) {

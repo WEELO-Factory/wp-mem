@@ -395,8 +395,8 @@ $final_bulk = mcp_call( 'revoke-guest-access', array( 'email' => $mixed_guest_em
 mcp_assert( true === $final_bulk['complete'] && 0 === (int) $final_bulk['remainingCount'] && empty( $final_bulk['remainingPages'] ), 'Retry revoke-all completes with zero verified remaining access' );
 mcp_assert( in_array( (int) $admin_db['id'], $final_bulk['revokedPages'], true ), 'Retry revoke-all revoked the remaining database grant' );
 
-// Fresh reads as mixed guest confirm Admin's page, post, active DB, and pending DB invite are all denied,
-// while WP account is preserved and Writer's DB was left untouched by Admin? (Admin has manage_options so Admin manages all!)
+// Fresh reads as mixed guest confirm Admin's page, post, active DB, and pending DB invite are all denied.
+// The WordPress account is preserved. Admin has manage_options, so revoke-all also removes Writer's database grant.
 wp_set_current_user( $mixed_guest_id );
 mcp_assert( empty( mcp_call( 'list-shared-pages' )['pages'] ), 'Mixed guest has zero remaining shared pages' );
 mcp_assert( empty( mcp_call( 'list-databases' )['databases'] ), 'Mixed guest has zero remaining shared databases' );
