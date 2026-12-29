@@ -49,6 +49,16 @@ test('#660 builds manifest payload for root and subdirectory installs with bundl
                 'homeUrl'   => 'https://example.test/team/wiki',
                 'pluginUrl' => 'https://example.test/team/wiki/wp-content/plugins/wp-mem',
             )),
+            'utf8TrailingByte' => wp_mem_pwa_build_manifest(array(
+                'siteName'  => 'Team Notes À Extraordinary Workspace',
+                'homeUrl'   => 'https://notes.example.test/',
+                'pluginUrl' => 'https://notes.example.test/wp-content/plugins/wp-mem/',
+            )),
+            'emDash' => wp_mem_pwa_build_manifest(array(
+                'siteName'  => 'Team Notes — Extraordinary Workspace',
+                'homeUrl'   => 'https://notes.example.test/',
+                'pluginUrl' => 'https://notes.example.test/wp-content/plugins/wp-mem/',
+            )),
             'empty' => wp_mem_pwa_build_manifest(array(
                 'siteName'  => '   ',
                 'homeUrl'   => 'https://blank.example.test',
@@ -94,6 +104,9 @@ test('#660 builds manifest payload for root and subdirectory installs with bundl
         result.subdir.icons[1].src,
         'https://example.test/team/wiki/wp-content/plugins/wp-mem/assets/icons/icon-192.png',
     );
+
+    assert.equal(result.utf8TrailingByte.short_name, 'Team Notes À');
+    assert.equal(result.emDash.short_name, 'Team Notes');
 
     assert.equal(result.empty.name, 'wp-mem');
     assert.equal(result.empty.short_name, 'wp-mem');
@@ -258,7 +271,9 @@ test('#660 workspace template and frame stylesheet declare viewport-fit, overscr
     assert.match(css, /env\(safe-area-inset-right/);
     assert.match(css, /env\(safe-area-inset-bottom/);
     assert.match(css, /env\(safe-area-inset-left/);
+    assert.match(css, /\[dir="rtl"\]\s*\{[^}]*--wm-safe-inline-start:\s*env\(safe-area-inset-right/);
     assert.match(css, /\.components-modal__frame\s*\{[^}]*safe-area-inset-bottom/);
+    assert.equal(css.includes('.components-modal__header'), false);
     assert.match(css, /#wp-mem-root \.wm-toolbar\s*\{[^}]*safe-area-inset-top/);
     assert.match(css, /#wm-admin\s*\{[^}]*safe-area-inset-bottom/);
     assert.match(css, /#wp-mem-root \.wm-notifications\s*\{[^}]*safe-area-inset-bottom/);

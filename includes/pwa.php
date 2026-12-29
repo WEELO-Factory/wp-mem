@@ -32,8 +32,8 @@ function wp_mem_pwa_short_name( string $name ): string {
 	if ( false !== $space && $space >= 4 ) {
 		$slice = function_exists( 'mb_substr' ) ? mb_substr( $slice, 0, $space, 'UTF-8' ) : substr( $slice, 0, $space );
 	}
-	$trimmed = trim( $slice, " \t\n\r\0\x0B-_—–:," );
-	return '' !== $trimmed ? $trimmed : 'wp-mem';
+	$trimmed = preg_replace( '/^[\s\-_\x{2013}\x{2014}:,]+|[\s\-_\x{2013}\x{2014}:,]+$/u', '', $slice );
+	return is_string( $trimmed ) && '' !== $trimmed ? $trimmed : 'wp-mem';
 }
 
 function wp_mem_pwa_normalize_home_url( string $home_url ): string {
