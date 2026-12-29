@@ -2675,7 +2675,7 @@ test('#24 editor middleware distinguishes workspace failures from authoritative 
                     throw err;
                 }
             ),
-        (err) => err && err.name === 'AbortError'
+        (err) => err instanceof Error && err.name === 'AbortError'
     );
     assert.equal(forwardedSignal, controller.signal, 'AbortSignal must be forwarded to /wp-mem/v1/link-targets');
 

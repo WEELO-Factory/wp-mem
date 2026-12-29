@@ -231,11 +231,17 @@ test('#50 DataViews only offers operators supported by each database property', 
     const people = [{ id: 3, name: 'Owner' }];
     const person = describeProperty({ id: 'assignee', name: 'Assignee', type: 'person' }, people);
     assert.deepEqual(person.elements, [{ label: 'Owner', value: 3 }]);
-    assert.deepEqual(person.filterBy.operators, ['is', 'isNot']);
+    const personFilter = person.filterBy;
+    assert.ok(personFilter && typeof personFilter === 'object');
+    assert.deepEqual(personFilter.operators, ['is', 'isNot']);
     const status = describeProperty({ id: 'status', name: 'Status', type: 'status', options: ['To do', 'Done'] });
-    assert.deepEqual(status.filterBy.operators, ['isAny', 'isNone']);
+    const statusFilter = status.filterBy;
+    assert.ok(statusFilter && typeof statusFilter === 'object');
+    assert.deepEqual(statusFilter.operators, ['isAny', 'isNone']);
     const date = describeProperty({ id: 'due', type: 'date' });
-    assert.ok(date.filterBy.operators.includes('beforeInc'));
+    const dateFilter = date.filterBy;
+    assert.ok(dateFilter && typeof dateFilter === 'object');
+    assert.ok(dateFilter.operators.includes('beforeInc'));
     assert.equal(describeProperty({ id: 'link', type: 'relation' }).filterBy, false);
 });
 

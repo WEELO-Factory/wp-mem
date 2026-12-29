@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 const rootDir = fileURLToPath(new URL('..', import.meta.url));
 const biome = JSON.parse(readFileSync(join(rootDir, 'biome.json'), 'utf8'));
 const tsconfig = JSON.parse(readFileSync(join(rootDir, 'tsconfig.json'), 'utf8'));
+const testsTsconfig = JSON.parse(readFileSync(join(rootDir, 'tsconfig.tests.json'), 'utf8'));
 const generatedBundles = new Set([
 	'assets/admin/workspace.js',
 	'assets/admin/dataviews.js',
@@ -78,4 +79,19 @@ test('#603 checkJs covers src modules and admin JSX', () => {
 	assert.equal(tsconfig.compilerOptions.allowJs, true);
 	assert.deepEqual(tsconfig.include, ['src/**/*.mjs', 'src/admin/*.jsx', 'src/admin/*.d.ts']);
 	assert.equal(tsconfig.compilerOptions.jsx, 'react-jsx');
+});
+
+test('#635 checkJs covers test modules that currently type-check', () => {
+	assert.equal(testsTsconfig.compilerOptions.checkJs, true);
+	assert.equal(testsTsconfig.compilerOptions.allowJs, true);
+	assert.deepEqual(testsTsconfig.compilerOptions.types, ['node']);
+	assert.deepEqual(testsTsconfig.include, [
+		'src/**/*.mjs',
+		'src/admin/*.d.ts',
+		'tests/**/*.mjs',
+		'tests/**/*.mts',
+	]);
+	assert.ok(testsTsconfig.exclude.includes('tests/e2e'));
+	assert.ok(testsTsconfig.exclude.includes('tests/integration'));
+	assert.equal(testsTsconfig.compilerOptions.allowImportingTsExtensions, true);
 });

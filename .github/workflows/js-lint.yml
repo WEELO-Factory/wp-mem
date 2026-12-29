@@ -26,5 +26,5 @@ jobs:
         run: npm --prefix scripts/dataviews ci --ignore-scripts
       - name: Lint src, scripts, and tests
         run: npm --prefix scripts/dataviews run lint
-      - name: Typecheck src JSDoc and admin JSX (checkJs)
+      - name: Typecheck src JSDoc, admin JSX, and tests (checkJs)
         run: npm --prefix scripts/dataviews run typecheck
