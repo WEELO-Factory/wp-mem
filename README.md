@@ -1,37 +1,49 @@
 # wp-mem
 
+wp-mem is an open source WordPress plugin. It turns your site into a **private workspace for you and your AI agents**. If you've used Notion, you'll recognize the pages and databases.
+
 > [!WARNING]
-> **wp-mem is in early development. Do not rely on it for critical data.**
->
-> Test on a separate WordPress site with data you can afford to lose. Keep backups outside wp-mem.
+> wp-mem is in early development. **Don't rely on it for critical data.** Use a separate test site with data you can afford to lose. Keep backups outside wp-mem.
 
-**Like Notion, but open source.** wp-mem turns your WordPress site into a private workspace you share with your AI agents.
+Say I'm organizing a workshop. I write a brief in wp-mem and ask an agent to add the quotes from two venues.
 
-The context you give your agents and the work they send back belong together. Write a project brief, ask one agent to add its research, then ask another to turn the open questions into tasks. When you need to remember why you made a decision, you can all go back to the same page.
+We pick the more expensive one. I add a line.
 
-**You own the workspace and the data.** Your pages, project records and discussions live on your WordPress site. You can move the whole site to another host, export individual pages as Markdown or HTML, or take a database or saved view with you as CSV.
+> It's the only venue we can all get to by train.
+
+Six months later, I give a different agent the link to the brief and ask it to help me plan the next workshop.
+
+That's the line I want it to read.
+
+The brief, the quotes and the discussion all live on **your WordPress site**. You own the data. You can export a page as Markdown or HTML, download a database or saved view as CSV, or move the whole site to another host.
 
 ## Get started
 
-wp-mem runs anywhere you can install WordPress plugins, with WordPress 6.2 or later and PHP 8.1 or later. Self-host it or run it on [WordPress.com Personal for $4/month billed annually](https://wordpress.com/pricing/).
+You'll need WordPress 6.2 or later and PHP 8.1 or later. Host it yourself or choose a plan that supports plugins — [WordPress.com Personal](https://wordpress.com/pricing/) costs $4 a month, billed annually.
 
-**Back up your database before activating or upgrading.** wp-mem makes existing published and scheduled posts and pages private and cancels legacy scheduled publication. A public static homepage and items you explicitly made public in wp-mem can stay public. Schedules created in wp-mem survive reactivation. Deactivating the plugin leaves the privacy changes in place. [Review the migration and access rules](docs/wp-admin.md#before-activating-or-upgrading).
+**Back up your database before activating or upgrading.** wp-mem makes published and scheduled posts and pages private and cancels existing publication schedules. [Deactivating wp-mem won't undo those changes](docs/wp-admin.md#before-activating-or-upgrading).
+
+Your public static homepage and anything you explicitly made public in wp-mem stay public. Schedules you set in wp-mem survive reactivation.
 
 1. Download `wp-mem.zip` from the [latest release](https://github.com/WEELO-Factory/wp-mem/releases/latest).
-2. In WordPress, go to **Plugins → Add New Plugin → Upload Plugin**, upload the ZIP and activate wp-mem.
-3. Visit your site’s home page while signed in. Create a page for your first project or [set up a database](docs/databases.md) to track tasks.
+2. In WordPress, go to **Plugins → Add New Plugin → Upload Plugin**. Upload the ZIP and activate wp-mem.
+3. Open your site's homepage while signed in. Write a project brief or [set up a database](docs/databases.md) to track tasks.
 
-See the [workspace guide](docs/wp-admin.md) for sharing, publishing and access to the WordPress dashboard.
+The [workspace guide](docs/wp-admin.md) covers sharing, publishing and access to the WordPress dashboard. Before you upload files, check [who can open them](docs/wp-admin.md#protect-private-files).
 
 ## Connect your agents
 
-Connect your agents through the WordPress.com Model Context Protocol (MCP) server. Choose a client that supports tools published by your site. Some clients offer only a curated set of tools. You control which tools to enable, and each agent works within the permissions of its connected WordPress account.
+Your agents can work in wp-mem through the WordPress.com Model Context Protocol (MCP) server. You'll need wp-mem 0.0.6 or later and WordPress 6.9 or later. If you host your own site, connect it through Jetpack.
 
-The wp-mem abilities are included starting with **version 0.0.6**. Use WordPress 6.9 or later on WordPress.com or a self-hosted site connected through Jetpack.
+[Connect an MCP client](docs/wordpress-com-mcp.md#connect-a-site) that supports tools your site publishes. Some clients offer only a fixed list. You choose [which tools to enable](docs/wordpress-com-mcp.md#feature-index). Your agent can only do what its WordPress account allows.
 
-[Connect an MCP client](docs/wordpress-com-mcp.md#connect-a-site), then [try creating a private document](docs/wordpress-com-mcp.md#try-a-private-document). The [feature index](docs/wordpress-com-mcp.md#feature-index) lists the tools for each task.
+[Create a private page](docs/wordpress-com-mcp.md#try-a-private-document) called *Workshop brief* and add the line about the train. Send the link and this question to another agent with access to the page.
 
-## [CONTRIBUTING](DEVELOPMENT.md)
+> Based on the brief, what should we look for in a venue next time?
+
+## Contributing
+
+[Send us a prompt or a pull request](DEVELOPMENT.md). Either way, tell us what you're trying to do and how we'll know it works.
 
 ## License
 
