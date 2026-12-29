@@ -33,8 +33,6 @@ jobs:
         run: composer lint:types
       - name: Run WPCS security, prepared-SQL, and PHP 8.1+ compatibility checks
         run: composer lint:phpcs
-      - name: Run PHPStan Level 5 with WordPress stubs
-        run: composer lint:phpstan
 
   phpstan:
     name: PHPStan (PHP ${{ matrix.php-version }})
