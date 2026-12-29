@@ -41,30 +41,33 @@ $scripts = array_filter(
 	}
 	?>
 	<title><?php echo esc_html( get_bloginfo( 'name' ) ); ?> — wp-mem</title>
-	<?php if ( $can_set_appearance && ! $high_contrast ) : ?>
-	<script>
-	// Resolve the saved preference before first paint, even if the sidebar starts closed.
-	(() => {
-		const root = document.documentElement;
-		const dark = matchMedia('(prefers-color-scheme: dark)');
-		const contrast = matchMedia('(prefers-contrast: more), (forced-colors: active)');
-		const theme = document.querySelector('meta[name="theme-color"]');
-		function apply() {
-			const mode = root.dataset.wpMemAppearance;
-			const useDark = mode === 'dark' || (mode === 'system' && dark.matches);
-			const scheme = useDark && !contrast.matches ? 'dark' : 'light';
-			root.dataset.wpMemScheme = scheme;
-			if (theme) {
-				theme.setAttribute('content', scheme === 'dark' ? '#141517' : '#ffffff');
-			}
+	<?php
+	if ( $can_set_appearance && ! $high_contrast ) {
+		wp_print_inline_script_tag(
+			<<<'JS'
+(() => {
+	const root = document.documentElement;
+	const dark = matchMedia('(prefers-color-scheme: dark)');
+	const contrast = matchMedia('(prefers-contrast: more), (forced-colors: active)');
+	const theme = document.querySelector('meta[name="theme-color"]');
+	function apply() {
+		const mode = root.dataset.wpMemAppearance;
+		const useDark = mode === 'dark' || (mode === 'system' && dark.matches);
+		const scheme = useDark && !contrast.matches ? 'dark' : 'light';
+		root.dataset.wpMemScheme = scheme;
+		if (theme) {
+			theme.setAttribute('content', scheme === 'dark' ? '#141517' : '#ffffff');
 		}
-		apply();
-		dark.addEventListener('change', apply);
-		contrast.addEventListener('change', apply);
-		new MutationObserver(apply).observe(root, { attributeFilter: ['data-wp-mem-appearance'] });
-	})();
-	</script>
-	<?php endif; ?>
+	}
+	apply();
+	dark.addEventListener('change', apply);
+	contrast.addEventListener('change', apply);
+	new MutationObserver(apply).observe(root, { attributeFilter: ['data-wp-mem-appearance'] });
+})();
+JS
+		);
+	}
+	?>
 	<?php wp_site_icon(); ?>
 	<?php wp_print_styles( $styles ); ?>
 </head>
