@@ -141,7 +141,92 @@ function isJsRegexStart(contents, index) {
     const token = previousJsToken(contents, index);
     if (!token) return true;
     if (JS_REGEX_PREFIX_KEYWORDS.has(token)) return true;
-    return token.length === 1 && !/[A-Za-z0-9_$)\]]/.test(token);
+    if (token === '!') {
+        let cursor = index - 1;
+        while (cursor >= 0 && /\s/.test(contents[cursor])) cursor -= 1;
+        cursor -= 1;
+        while (cursor >= 0 && /\s/.test(contents[cursor])) cursor -= 1;
+        return cursor < 0 || !/[A-Za-z0-9_$)\]]/.test(contents[cursor]);
+    }
+    if (token === '+' || token === '-') {
+        let cursor = index - 1;
+        while (cursor >= 0 && /\s/.test(contents[cursor])) cursor -= 1;
+        if (contents[cursor] === token && contents[cursor - 1] === token) return false;
+    }
+    return token.length === 1 && !/[A-Za-z0-9_$)'"`\]\}>]/.test(token);
+}
+
+/**
+ * @param {string} contents
+ * @param {number} index
+ * @returns {boolean}
+ */
+function looksLikeJsxStart(contents, index) {
+    if (contents[index] !== '<') return false;
+    const next = contents[index + 1];
+    if (next !== '>' && !/[A-Za-z]/.test(next || '')) return false;
+    const token = previousJsToken(contents, index);
+    if (!token) return true;
+    if (JS_REGEX_PREFIX_KEYWORDS.has(token)) return true;
+    return token.length === 1 && /[({[=,:;!?&|+\-*%^~<>]/.test(token);
+}
+
+/**
+ * @param {string} contents
+ * @param {number} start
+ * @param {boolean} jsx
+ * @returns {{ comments: Array<{ line: number, text: string }>, index: number }}
+ */
+function skipJsxElement(contents, start, jsx) {
+    const comments = [];
+    let index = start;
+    if (contents[index] !== '<') return { comments, index };
+    index += 1;
+    if (contents[index] === '/') {
+        const close = contents.indexOf('>', index);
+        return { comments, index: close === -1 ? contents.length : close + 1 };
+    }
+    while (index < contents.length) {
+        const char = contents[index];
+        if (char === "'" || char === '"') {
+            index = skipJsString(contents, index);
+            continue;
+        }
+        if (char === '{') {
+            const nested = extractJsComments(contents, index + 1, true, jsx);
+            comments.push(...nested.comments);
+            index = nested.index + 1;
+            continue;
+        }
+        if (char === '/' && contents[index + 1] === '>') {
+            return { comments, index: index + 2 };
+        }
+        if (char === '>') {
+            index += 1;
+            break;
+        }
+        index += 1;
+    }
+    while (index < contents.length) {
+        if (contents[index] === '{') {
+            const nested = extractJsComments(contents, index + 1, true, jsx);
+            comments.push(...nested.comments);
+            index = nested.index + 1;
+            continue;
+        }
+        if (contents[index] === '<') {
+            if (contents[index + 1] === '/') {
+                const close = contents.indexOf('>', index);
+                return { comments, index: close === -1 ? contents.length : close + 1 };
+            }
+            const nested = skipJsxElement(contents, index, jsx);
+            comments.push(...nested.comments);
+            index = nested.index;
+            continue;
+        }
+        index += 1;
+    }
+    return { comments, index };
 }
 
 /**
@@ -173,7 +258,7 @@ function skipJsRegex(contents, start) {
  * @param {boolean} [stopAtUnmatchedBrace]
  * @returns {{ comments: Array<{ line: number, text: string }>, index: number }}
  */
-export function extractJsComments(contents, start = 0, stopAtUnmatchedBrace = false) {
+export function extractJsComments(contents, start = 0, stopAtUnmatchedBrace = false, jsx = false) {
     const comments = [];
     let index = start;
     let braceDepth = 0;
@@ -191,7 +276,13 @@ export function extractJsComments(contents, start = 0, stopAtUnmatchedBrace = fa
             continue;
         }
         if (char === '`') {
-            const nested = extractJsTemplate(contents, index);
+            const nested = extractJsTemplate(contents, index, jsx);
+            comments.push(...nested.comments);
+            index = nested.index;
+            continue;
+        }
+        if (jsx && looksLikeJsxStart(contents, index)) {
+            const nested = skipJsxElement(contents, index, jsx);
             comments.push(...nested.comments);
             index = nested.index;
             continue;
@@ -226,7 +317,7 @@ export function extractJsComments(contents, start = 0, stopAtUnmatchedBrace = fa
  * @param {number} start
  * @returns {{ comments: Array<{ line: number, text: string }>, index: number }}
  */
-function extractJsTemplate(contents, start) {
+function extractJsTemplate(contents, start, jsx = false) {
     const comments = [];
     let index = start + 1;
     while (index < contents.length) {
@@ -236,7 +327,7 @@ function extractJsTemplate(contents, start) {
         }
         if (contents[index] === '`') return { comments, index: index + 1 };
         if (contents[index] === '$' && contents[index + 1] === '{') {
-            const nested = extractJsComments(contents, index + 2, true);
+            const nested = extractJsComments(contents, index + 2, true, jsx);
             comments.push(...nested.comments);
             index = nested.index + 1;
             continue;
@@ -292,10 +383,13 @@ export function extractYamlComments(contents) {
                 continue;
             }
             if (char === "'" || char === '"') {
-                quote = char;
+                const prev = i === 0 ? '' : line[i - 1];
+                if (i === 0 || /[\s:\[{,]/.test(prev) || (prev === '-' && /^\s*-/.test(line.slice(0, i)))) {
+                    quote = char;
+                }
                 continue;
             }
-            if (char === '#') {
+            if (char === '#' && (i === 0 || /\s/.test(line[i - 1]))) {
                 comments.push({ line: lineIndex + 1, text: line.slice(i) });
                 break;
             }
@@ -313,28 +407,34 @@ export function extractHtmlComments(contents) {
     let index = 0;
     const lower = contents.toLowerCase();
     while (index < contents.length) {
-        const htmlStart = contents.indexOf('<!--', index);
-        const scriptStart = lower.indexOf('<script', index);
-        if (htmlStart === -1 && scriptStart === -1) break;
-        if (htmlStart !== -1 && (scriptStart === -1 || htmlStart < scriptStart)) {
-            const close = contents.indexOf('-->', htmlStart + 4);
+        const char = contents[index];
+        if (char === "'" || char === '"') {
+            index = skipJsString(contents, index);
+            continue;
+        }
+        if (contents.startsWith('<!--', index)) {
+            const close = contents.indexOf('-->', index + 4);
             const end = close === -1 ? contents.length : close + 3;
-            comments.push({ line: lineNumberAt(contents, htmlStart), text: contents.slice(htmlStart, end) });
+            comments.push({ line: lineNumberAt(contents, index), text: contents.slice(index, end) });
             index = end;
             continue;
         }
-        const tagEnd = contents.indexOf('>', scriptStart);
-        if (tagEnd === -1) break;
-        const scriptClose = lower.indexOf('</script>', tagEnd + 1);
-        const bodyEnd = scriptClose === -1 ? contents.length : scriptClose;
-        const body = contents.slice(tagEnd + 1, bodyEnd);
-        for (const comment of extractJsComments(body).comments) {
-            comments.push({
-                line: lineNumberAt(contents, tagEnd + 1) + comment.line - 1,
-                text: comment.text,
-            });
+        if (lower.startsWith('<script', index) && /[\s>]/.test(contents[index + 7] || '')) {
+            const tagEnd = contents.indexOf('>', index);
+            if (tagEnd === -1) break;
+            const scriptClose = lower.indexOf('</script>', tagEnd + 1);
+            const bodyEnd = scriptClose === -1 ? contents.length : scriptClose;
+            const body = contents.slice(tagEnd + 1, bodyEnd);
+            for (const comment of extractJsComments(body).comments) {
+                comments.push({
+                    line: lineNumberAt(contents, tagEnd + 1) + comment.line - 1,
+                    text: comment.text,
+                });
+            }
+            index = scriptClose === -1 ? contents.length : scriptClose + 9;
+            continue;
         }
-        index = scriptClose === -1 ? contents.length : scriptClose + 9;
+        index += 1;
     }
     return comments;
 }
@@ -402,7 +502,8 @@ export function phpcsSuppressionHasReason(text) {
 export function biomeSuppressionHasReason(text) {
     const body = commentBody(text);
     if (!/^biome-ignore(?:-all|-start|-end)?\b/.test(body)) return true;
-    const match = body.match(/^biome-ignore(?:-all|-start|-end)?\b[^:]*:\s*(.+)$/);
+    if (/^biome-ignore-end\b/.test(body)) return true;
+    const match = body.match(/^biome-ignore(?:-all|-start)?\b[^:]*:\s*(.+)$/);
     return Boolean(match && /[A-Za-z0-9]/.test(match[1]));
 }
 
@@ -446,6 +547,7 @@ export function languageFor(file, root = repoRoot) {
     if (ext === '.css') return 'css';
     if (ext === '.html') return 'html';
     if (ext === '.yml' || ext === '.yaml') return 'yaml';
+    if (ext === '.jsx' || ext === '.tsx') return 'jsx';
     return 'js';
 }
 
@@ -485,7 +587,7 @@ export function extractCommentsFromFile(file, root = repoRoot, phpComments = {})
     if (language === 'css') return extractCssComments(source);
     if (language === 'html') return extractHtmlComments(source);
     if (language === 'yaml') return extractYamlComments(source);
-    return extractJsComments(source).comments;
+    return extractJsComments(source, 0, false, language === 'jsx').comments;
 }
 
 /**

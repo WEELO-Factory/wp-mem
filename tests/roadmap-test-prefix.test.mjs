@@ -231,6 +231,28 @@ test('#539 parsers ignore comment markers inside PHP, JavaScript, TypeScript and
         ),
         ['<!-- html -->', '// html js'],
     );
+    assert.deepEqual(
+        extractHtmlComments('<div title="<!-- not a comment -->"></div>\n<!-- real html -->\n').map((comment) => comment.text),
+        ['<!-- real html -->'],
+    );
+    assert.deepEqual(
+        extractJsComments('const view = <p>Don\'t treat // as a comment</p>;\n// real jsx\n', 0, false, true).comments.map(
+            (comment) => comment.text,
+        ),
+        ['// real jsx'],
+    );
+    assert.deepEqual(
+        extractJsComments('const n = total / count; // after division\n').comments.map((comment) => comment.text),
+        ['// after division'],
+    );
+    assert.deepEqual(
+        extractJsComments('const n = value++ / 2; // after postfix\n').comments.map((comment) => comment.text),
+        ['// after postfix'],
+    );
+    assert.deepEqual(
+        extractYamlComments("run: echo Don't hide this\n# real yaml after apostrophe\n").map((comment) => comment.text),
+        ['# real yaml after apostrophe'],
+    );
 });
 
 test('#539 allowlist accepts tool-read comments and rejects ordinary prose', () => {
@@ -267,6 +289,7 @@ test('#539 allowlist accepts tool-read comments and rejects ordinary prose', () 
 test('#539 suppressions without reasons fail even when the ratchet count is unchanged', () => {
     assert.equal(isAllowedComment('// phpcs:ignore WordPress.Security.NonceVerification.Recommended'), false);
     assert.equal(isAllowedComment('// biome-ignore lint/correctness/noEmptyPattern'), false);
+    assert.equal(isAllowedComment('// biome-ignore-end lint/correctness/noEmptyPattern'), true);
     const violations = commentRatchetViolations(
         { 'sample.php': 0 },
         { 'sample.php': 0 },
