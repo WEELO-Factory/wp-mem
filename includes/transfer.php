@@ -65,9 +65,6 @@ function wp_mem_transfer_maybe_register_db_type() {
 	);
 }
 
-/**
- * Register wp-mem/v1 transfer, export, trash, and revision routes.
- */
 function wp_mem_transfer_register_routes() {
 	$namespace = 'wp-mem/v1';
 
@@ -1260,7 +1257,6 @@ function wp_mem_transfer_md_apply_emphasis( $text, array $placeholders ) {
 		}
 	}
 
-	// Render final safe HTML.
 	$out = '';
 	foreach ( $nodes as $node ) {
 		if ( 'html' === $node['kind'] ) {
@@ -2475,7 +2471,6 @@ function wp_mem_transfer_markdown_to_blocks( $markdown, $link_rewriter = null ) 
 				$item_ordered = $matched_list['ordered'];
 				$item_html    = wp_mem_transfer_markdown_inline( $matched_list['text'], $link_rewriter, $warnings );
 
-				// Pop deeper levels when indentation decreases.
 				while ( count( $stack ) > 1 && $item_indent < $stack[ count( $stack ) - 1 ]['indent'] ) {
 					array_pop( $stack );
 				}
@@ -2499,7 +2494,6 @@ function wp_mem_transfer_markdown_to_blocks( $markdown, $link_rewriter = null ) 
 					$child_idx = count( $stack[ $top_idx ]['items'][ $last_item_idx ]['children'] ) - 1;
 					$stack[]   = &$stack[ $top_idx ]['items'][ $last_item_idx ]['children'][ $child_idx ];
 				} elseif ( $item_ordered !== $stack[ $top_idx ]['ordered'] ) {
-					// Different list type at the same indentation level.
 					if ( 0 === $top_idx ) {
 						// Top-level switch (e.g. bullet -> numbered): end this list block so next loop starts a new one.
 						break;
@@ -2686,7 +2680,6 @@ function wp_mem_transfer_parse_csv( $content ) {
 		$rows[] = $row;
 	}
 
-	// Remove trailing completely empty line if present.
 	while ( ! empty( $rows ) ) {
 		$last = end( $rows );
 		if ( 1 === count( $last ) && '' === $last[0] ) {
@@ -3368,7 +3361,6 @@ function wp_mem_transfer_resolve_archive_target_detail( $source_path, $raw_targe
 		);
 	}
 
-	// Strip fragment or query suffix before path matching.
 	$clean = preg_replace( '/[?#].*$/', '', $target );
 	$clean = rawurldecode( (string) $clean );
 	if ( '' === $clean ) {

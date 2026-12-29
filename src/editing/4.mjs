@@ -200,9 +200,6 @@ export function createPage({
     };
 }
 
-/**
- * Reopen a stored page by ID, restoring its parsed block content and collection membership.
- */
 export function reopenPage({ pageId, storedPages = [], collections = [] } = /** @type {any} */ ({})) {
     const storedPage = storedPages.find((page) => page.id === pageId);
     if (!storedPage) {

@@ -1779,9 +1779,7 @@ function wp_mem_mcp_pages_hierarchy_node_schema(): array {
 	);
 }
 
-// ============================================================================
 // Register wp-mem MCP page & document abilities
-// ============================================================================
 
 wp_mem_mcp_register(
 	'get-document',

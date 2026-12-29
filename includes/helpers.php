@@ -1,9 +1,4 @@
 <?php
-/**
- * Shared client helper script registration for classic admin and block editor scripts.
- *
- * @package wp-mem
- */
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;

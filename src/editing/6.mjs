@@ -57,7 +57,6 @@ function decodeHtml(value) {
     );
 }
 
-
 function openingTag(mark) {
     switch (mark.type) {
         case 'bold':
@@ -300,9 +299,6 @@ function parseAttributes(attrString) {
     return attrs;
 }
 
-/**
- * Parse inline-formatted paragraph HTML back into plain text and range-based marks.
- */
 export function parseInlineParagraph({ html = '' } = /** @type {any} */ ({})) {
     const source = String(html ?? '');
     const tokenPattern = /(<\/?[a-zA-Z][a-zA-Z0-9]*(?:\s[^>]*)?\/?>)/g;

@@ -293,7 +293,6 @@ function matchesRule(record, rule, viewerId, accessibleTargets) {
         return operator === 'is' && fieldValue === value;
     }
 
-    // Default / status
     if (operator === 'is') {
         if (Array.isArray(value)) {
             return !isEmptyFieldValue(fieldValue) && value.includes(fieldValue);

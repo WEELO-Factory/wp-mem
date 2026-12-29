@@ -1,9 +1,4 @@
 <?php
-/**
- * Workspace commands, unified search, quick capture and inbox.
- *
- * @package wp-mem
- */
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -29,9 +24,6 @@ if ( function_exists( 'add_action' ) ) {
 	add_action( 'before_delete_post', 'wp_mem_commands_on_database_removed', 10, 1 );
 }
 
-/**
- * Register REST API routes for workspace commands (#83).
- */
 function wp_mem_commands_register_routes() {
 	register_rest_route(
 		'wp-mem/v1',

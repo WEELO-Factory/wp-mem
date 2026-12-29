@@ -1,10 +1,4 @@
 <?php
-/**
- * WordPress Abilities API operations for wp-mem database embeds, views,
- * projections, filters, search, presets and pagination (#43–53, #58).
- *
- * @package wp-mem
- */
 
 defined( 'ABSPATH' ) || exit;
 
@@ -1038,9 +1032,7 @@ function wp_mem_mcp_views_describe_embed( array $entry, bool $include_records ):
 	);
 }
 
-// -----------------------------------------------------------------------------
 // Permission callbacks
-// -----------------------------------------------------------------------------
 
 /**
  * Permission callback for embedding a database in a page (#43, #44).
@@ -1332,9 +1324,7 @@ function wp_mem_mcp_views_can_mutate_view( array $input ) {
 	return true;
 }
 
-// -----------------------------------------------------------------------------
 // Execute callbacks
-// -----------------------------------------------------------------------------
 
 /**
  * Repair an unavailable view without removing its block. Resolve the old view
@@ -2299,9 +2289,7 @@ function wp_mem_mcp_views_exec_delete_preset( array $input ) {
 	);
 }
 
-// -----------------------------------------------------------------------------
 // Ability registrations
-// -----------------------------------------------------------------------------
 
 wp_mem_mcp_register(
 	'embed-database',

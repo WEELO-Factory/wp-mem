@@ -1,5 +1,4 @@
 <?php
-/** Audience choices for ordinary WordPress posts and pages. */
 defined( 'ABSPATH' ) || exit;
 
 const WP_MEM_DOCUMENT_VISIBILITIES = array( 'private', 'internal', 'public' );
@@ -322,7 +321,6 @@ function wp_mem_classic_audience( $id ) {
 	return in_array( $choice, WP_MEM_DOCUMENT_VISIBILITIES, true ) ? $choice : 'private';
 }
 
-/** Use the standard Publish box when the block editor is disabled. */
 function wp_mem_classic_visibility( $post ) {
 	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, array( 'page', 'post' ), true )
 		|| '' !== $post->post_password

@@ -1,9 +1,4 @@
 <?php
-/**
- * Sidebar page tree, favorites, recents, and branch state REST API for wp-mem (#81).
- *
- * @package wp-mem
- */
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -778,7 +773,6 @@ function wp_mem_tree_query_accessible_pages( $user_id ) {
 
 		if ( ! wp_mem_tree_is_record( $id ) ) {
 			$documents[] = $post;
-			// Only pages can be parents or expanded branches.
 			if ( 'page' === $post->post_type ) {
 				$document_ids[ $id ] = true;
 			}

@@ -11,9 +11,6 @@
 
 defined( 'ABSPATH' ) || exit;
 
-/**
- * Shared JSON Schema for non-negative integer counts.
- */
 function wp_mem_mcp_backup_count_schema( string $description ): array {
 	return array(
 		'type'        => 'integer',
@@ -22,9 +19,6 @@ function wp_mem_mcp_backup_count_schema( string $description ): array {
 	);
 }
 
-/**
- * Shared JSON Schema for workspace counts object.
- */
 function wp_mem_mcp_backup_counts_schema(): array {
 	return wp_mem_mcp_object(
 		array(
@@ -47,9 +41,6 @@ function wp_mem_mcp_backup_can_manage( array $input = array() ): bool {
 	return function_exists( 'wp_mem_backup_can_manage' ) && wp_mem_backup_can_manage();
 }
 
-/**
- * 1. wp-mem/get-backup-status
- */
 wp_mem_mcp_register(
 	'get-backup-status',
 	array( 360 ),
@@ -75,9 +66,6 @@ wp_mem_mcp_register(
 	)
 );
 
-/**
- * 2. wp-mem/create-workspace-backup
- */
 wp_mem_mcp_register(
 	'create-workspace-backup',
 	array( 360 ),
@@ -195,9 +183,6 @@ wp_mem_mcp_register(
 	)
 );
 
-/**
- * 4. wp-mem/restore-workspace-backup
- */
 wp_mem_mcp_register(
 	'restore-workspace-backup',
 	array( 360 ),
@@ -257,9 +242,6 @@ wp_mem_mcp_register(
 	)
 );
 
-/**
- * 5. wp-mem/delete-workspace-backup
- */
 wp_mem_mcp_register(
 	'delete-workspace-backup',
 	array( 360 ),

@@ -117,10 +117,6 @@ function wp_mem_mcp_roles_member_schema( bool $include_admin = false ): array {
 	return wp_mem_mcp_object( $props, $required );
 }
 
-// -----------------------------------------------------------------------------
-// #356 — Inspect own effective role & site role capabilities
-// -----------------------------------------------------------------------------
-
 wp_mem_mcp_register(
 	'get-role-capabilities',
 	array( 356 ),
@@ -167,10 +163,6 @@ wp_mem_mcp_register(
 	)
 );
 
-// -----------------------------------------------------------------------------
-// #356 — List site members, effective capabilities, and editable roles
-// -----------------------------------------------------------------------------
-
 wp_mem_mcp_register(
 	'list-member-roles',
 	array( 356 ),
@@ -215,10 +207,6 @@ wp_mem_mcp_register(
 		'members'        => wp_mem_mcp_list( wp_mem_mcp_roles_member_schema( true ) ),
 	)
 );
-
-// -----------------------------------------------------------------------------
-// #356 — Change a site member's WordPress role with core checks & last-owner guard
-// -----------------------------------------------------------------------------
 
 wp_mem_mcp_register(
 	'change-member-role',

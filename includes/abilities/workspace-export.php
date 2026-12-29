@@ -12,9 +12,6 @@
 
 defined( 'ABSPATH' ) || exit;
 
-/**
- * Shared JSON Schema fragment for non-negative integer counts.
- */
 function wp_mem_mcp_workspace_export_non_negative_int( string $description ): array {
 	return array(
 		'type'        => 'integer',
@@ -30,9 +27,6 @@ function wp_mem_mcp_workspace_export_can_export(): bool {
 	return function_exists( 'wp_mem_workspace_export_can_export' ) && wp_mem_workspace_export_can_export();
 }
 
-/**
- * Shared JSON Schema fragment describing a workspace export summary and manifest payload.
- */
 function wp_mem_mcp_workspace_export_output_properties(): array {
 	return array(
 		'exportId'             => wp_mem_mcp_string( 'Opaque temporary export identifier owned by the connected user.' ),
@@ -191,7 +185,6 @@ function wp_mem_mcp_workspace_export_delete( array $input ) {
 	return wp_mem_mcp_request( 'DELETE', '/workspace-export/' . $export_id );
 }
 
-// #361: Generate a portable offline workspace archive (pages, hierarchy, databases, records, attachments, manifest).
 wp_mem_mcp_register(
 	'export-workspace',
 	array( 361 ),
@@ -218,7 +211,6 @@ wp_mem_mcp_register(
 	wp_mem_mcp_workspace_export_output_properties()
 );
 
-// #361: Retrieve metadata, manifest, and optional base64 ZIP bytes for an owner's staged export.
 wp_mem_mcp_register(
 	'get-workspace-export',
 	array( 361 ),
@@ -238,7 +230,6 @@ wp_mem_mcp_register(
 	wp_mem_mcp_workspace_export_output_properties()
 );
 
-// #361: Delete a temporary workspace export archive immediately after retrieval.
 wp_mem_mcp_register(
 	'delete-workspace-export',
 	array( 361 ),

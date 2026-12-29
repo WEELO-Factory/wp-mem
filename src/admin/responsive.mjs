@@ -38,9 +38,6 @@ export function preferenceKey(config = {}) {
     return `${STORAGE_PREFIX}${sitePart}:${userPart}`;
 }
 
-/**
- * Pure state machine for the desktop collapsible rail and compact modal drawer.
- */
 export function drawerState(input = {}) {
     const compact = Boolean(input?.compact);
     const prevCollapsed = Boolean(input?.collapsed);

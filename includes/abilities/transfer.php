@@ -1,15 +1,7 @@
 <?php
-/**
- * WordPress.com MCP abilities for import, export, trash recovery and page revisions (#70–76).
- *
- * @package wp-mem
- */
 
 defined( 'ABSPATH' ) || exit;
 
-/**
- * Shared JSON Schema fragment for non-negative integer counts and IDs.
- */
 function wp_mem_mcp_transfer_non_negative_int( string $description ): array {
 	return array(
 		'type'        => 'integer',
@@ -18,9 +10,6 @@ function wp_mem_mcp_transfer_non_negative_int( string $description ): array {
 	);
 }
 
-/**
- * Shared JSON Schema fragment for import warning entries.
- */
 function wp_mem_mcp_transfer_warning_schema(): array {
 	return wp_mem_mcp_object(
 		array(
@@ -37,9 +26,6 @@ function wp_mem_mcp_transfer_warning_schema(): array {
 	);
 }
 
-/**
- * Shared JSON Schema fragment for CSV cell validation and row rejection errors.
- */
 function wp_mem_mcp_transfer_csv_error_schema(): array {
 	return wp_mem_mcp_object(
 		array(
@@ -53,9 +39,6 @@ function wp_mem_mcp_transfer_csv_error_schema(): array {
 	);
 }
 
-/**
- * Shared JSON Schema fragment for CSV column type maps.
- */
 function wp_mem_mcp_transfer_column_types_schema( string $description ): array {
 	return array(
 		'type'                 => 'object',
@@ -387,16 +370,10 @@ function wp_mem_mcp_transfer_dispatch_upload( string $path, array $prepared, arr
 	}
 }
 
-/**
- * Permission callback for import preview.
- */
 function wp_mem_mcp_transfer_can_import( array $input = array() ): bool {
 	return wp_mem_transfer_can_import();
 }
 
-/**
- * Permission callback for import execution, including destination parent page checks.
- */
 function wp_mem_mcp_transfer_can_import_target( array $input ): bool {
 	if ( ! wp_mem_transfer_can_import() ) {
 		return false;
@@ -493,9 +470,6 @@ function wp_mem_mcp_transfer_import_content( array $input ) {
 	return wp_mem_mcp_transfer_dispatch_upload( '/transfer/import', $prepared, $extra );
 }
 
-/**
- * Permission callback for reading/exporting a workspace page.
- */
 function wp_mem_mcp_transfer_can_read_page_input( array $input ): bool {
 	return wp_mem_transfer_can_read_page( (int) ( $input['pageId'] ?? 0 ) );
 }
@@ -522,9 +496,6 @@ function wp_mem_mcp_transfer_export_page( array $input ) {
 	);
 }
 
-/**
- * Permission callback for reading/exporting a workspace database.
- */
 function wp_mem_mcp_transfer_can_read_database_input( array $input ): bool {
 	return wp_mem_transfer_can_read_database( (int) ( $input['databaseId'] ?? 0 ) );
 }
@@ -613,9 +584,6 @@ function wp_mem_mcp_transfer_export_database( array $input ) {
 	return wp_mem_mcp_request( 'GET', '/transfer/export/database/' . $db_id, $params );
 }
 
-/**
- * Per-object permission callback for trashing and restoring workspace pages.
- */
 function wp_mem_mcp_transfer_can_manage_trash_page( array $input ): bool {
 	$page_id = (int) ( $input['pageId'] ?? 0 );
 	if ( $page_id <= 0 ) {
@@ -628,9 +596,6 @@ function wp_mem_mcp_transfer_can_manage_trash_page( array $input ): bool {
 	return current_user_can( 'delete_pages' );
 }
 
-/**
- * Per-object permission callback for listing, comparing and restoring page revisions.
- */
 function wp_mem_mcp_transfer_can_edit_revisions( array $input ): bool {
 	$page_id = (int) ( $input['pageId'] ?? 0 );
 	return $page_id > 0
@@ -731,7 +696,6 @@ wp_mem_mcp_register(
 	)
 );
 
-// #70–72: Bounded JSON-safe import execution.
 wp_mem_mcp_register(
 	'import-content',
 	array( 70, 71, 72 ),
@@ -833,7 +797,6 @@ wp_mem_mcp_register(
 	)
 );
 
-// #73: Export an individual page as Markdown or standalone HTML.
 wp_mem_mcp_register(
 	'export-page',
 	array( 73 ),
@@ -856,7 +819,6 @@ wp_mem_mcp_register(
 	)
 );
 
-// #74: Export a whole database or a filtered/sorted saved view as RFC 4180 CSV.
 wp_mem_mcp_register(
 	'export-database',
 	array( 74 ),
@@ -993,7 +955,6 @@ wp_mem_mcp_register(
 	)
 );
 
-// #75: Restore a recoverable page from the trash with original content and parent hierarchy.
 wp_mem_mcp_register(
 	'restore-trashed-page',
 	array( 75 ),
@@ -1018,7 +979,6 @@ wp_mem_mcp_register(
 	)
 );
 
-// #76: List saved revisions for an editable workspace page.
 wp_mem_mcp_register(
 	'list-revisions',
 	array( 76 ),
@@ -1058,7 +1018,6 @@ wp_mem_mcp_register(
 	)
 );
 
-// #76: Compare a revision against the current version or another historical revision of the same page.
 wp_mem_mcp_register(
 	'compare-revisions',
 	array( 76 ),
@@ -1110,7 +1069,6 @@ wp_mem_mcp_register(
 	)
 );
 
-// #76: Restore an earlier revision belonging to the requested page while preserving history.
 wp_mem_mcp_register(
 	'restore-revision',
 	array( 76 ),
