@@ -251,7 +251,7 @@
           {
             "when": "canCreate",
             "items": [
-              "Press {shiftMod}K (or click Quick capture) to jot down a note or task without losing your current page.",
+              "Press {shiftMod}K or choose Quick capture below Home to jot down a note or task without losing your current page.",
               "Review matching existing notes shown while typing to append follow-up details intentionally without overwriting existing content.",
               "{noteGuidance}"
             ]
@@ -401,7 +401,7 @@
               {
                 "when": "hasAccessibleWiki",
                 "items": [
-                  "Open a readable handbook from the sidebar below Inbox, or pin your preferred wiki home to Favorites for quick access.",
+                  "Open a readable handbook from the sidebar below Search, or pin your preferred wiki home to Favorites for quick access.",
                   "A wiki home shows the page content and its readable subpages. Each entry shows its path and verification status (Unreviewed, Verified, or Needs review)."
                 ]
               },

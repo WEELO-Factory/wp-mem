@@ -5,6 +5,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import {
+    BUILT_BUNDLES,
+    commentRatchetViolations,
+    extractCssComments,
+    extractJsComments,
+    extractPhpComments,
+    isAllowedComment,
+    listScanFiles,
+    repositoryCommentViolations,
+} from './support/comment-allowlist.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const testsDir = join(repoRoot, 'tests');
@@ -150,4 +160,184 @@ test('#605 prefix check fails when casesFor drops the leading issue number', () 
             'emitted: Creating Sprint Retro (#4)',
         ]);
     });
+});
+
+function withTempFile(name, contents, run) {
+    const directory = mkdtempSync(join(tmpdir(), 'wp-mem-comment-allowlist-'));
+    const file = join(directory, name);
+    writeFileSync(file, contents);
+    try {
+        return run(file, directory);
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+    }
+}
+
+test('#539 repository comments stay within the per-file allowlist ratchet', async () => {
+    assert.deepEqual(await repositoryCommentViolations(), []);
+    assert.equal(roadmapPrefixViolations().length, 0);
+});
+
+test('#539 parsers ignore comment markers inside PHP, JavaScript, TypeScript and CSS strings', async () => {
+    withTempFile(
+        'sample.php',
+        [
+            '<?php',
+            '$url = "https://example.test/path";',
+            "$slash = '// not a comment';",
+            "$block = '/* not a comment */';",
+            "$hash = '# not a comment';",
+            '// real php comment',
+            '',
+        ].join('\n'),
+        (file) => {
+            const comments = extractPhpComments([file])[file];
+            assert.deepEqual(
+                comments.map((comment) => comment.text),
+                ['// real php comment'],
+            );
+        },
+    );
+
+    assert.deepEqual(
+        (await extractJsComments('const url = "https://example.test//path"; const re = /\\/\\//;\n// real js\n')).map(
+            (comment) => comment.text,
+        ),
+        ['// real js'],
+    );
+    assert.deepEqual(
+        (await extractJsComments('const label = `value $' + '{/* inner */ "/* no */"}`;\n')).map((comment) => comment.text),
+        ['/* inner */'],
+    );
+    assert.deepEqual(
+        (
+            await extractJsComments(
+                'type Pair = { left: string; right: string };\n// ts comment\nconst n: number = 1;\n',
+                'sample.ts',
+            )
+        ).map((comment) => comment.text),
+        ['// ts comment'],
+    );
+    assert.deepEqual(
+        extractCssComments('.icon::before { content: "/* not a comment */"; }\n/* real css */\n').map((comment) => comment.text),
+        ['/* real css */'],
+    );
+    assert.deepEqual(
+        (await extractJsComments('const view = <p>Don\'t treat // as a comment</p>;\n// real jsx\n', 'sample.jsx')).map(
+            (comment) => comment.text,
+        ),
+        ['// real jsx'],
+    );
+    assert.deepEqual(
+        (await extractJsComments('const view = <p /* tag comment */ title="x">ok</p>;\n', 'sample.jsx')).map(
+            (comment) => comment.text,
+        ),
+        ['/* tag comment */'],
+    );
+    assert.deepEqual(
+        (await extractJsComments('if (ok) /["\']/.test(value); // after control regex\n')).map((comment) => comment.text),
+        ['// after control regex'],
+    );
+    assert.deepEqual(
+        (await extractJsComments('() => /["\']/.test(value); // after arrow regex\n')).map((comment) => comment.text),
+        ['// after arrow regex'],
+    );
+});
+
+test('#539 allowlist accepts tool-read comments and rejects ordinary prose', () => {
+    assert.equal(isAllowedComment('/* translators: %s: page title */'), true);
+    assert.equal(
+        isAllowedComment(
+            '/**\n * Plugin Name: wp-mem\n * License: GPL-2.0-or-later\n *\n * @package wp-mem\n */',
+            { file: 'wp-mem.php' },
+        ),
+        true,
+    );
+    assert.equal(isAllowedComment('/** @license React */'), true);
+    assert.equal(
+        isAllowedComment('/**\n * Copyright Example\n * @license MIT\n */'),
+        true,
+    );
+    assert.equal(isAllowedComment('// This file is GPL-2.0 and needs a rewrite.'), false);
+    assert.equal(isAllowedComment('/* REPORT */'), true);
+    assert.equal(isAllowedComment('/**\n * @param string $html Raw HTML.\n * @return string\n */'), true);
+    assert.equal(isAllowedComment('/** @type {Record<string, string>} */'), true);
+    assert.equal(
+        isAllowedComment('/** @param {{ id: number, title: string }} props */'),
+        true,
+    );
+    assert.equal(
+        isAllowedComment('// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only display filter.'),
+        true,
+    );
+    assert.equal(
+        isAllowedComment(
+            '// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only display filter. Keep this next to the query.',
+        ),
+        true,
+    );
+    assert.equal(
+        isAllowedComment('// biome-ignore lint/suspicious/noControlCharactersInRegex: reject ASCII controls in archive entry paths'),
+        true,
+    );
+    assert.equal(isAllowedComment('// Never expose a private title in REST search results.'), true);
+    assert.equal(isAllowedComment('// Increment the retry counter.'), false);
+    assert.equal(isAllowedComment('// This note mentions biome-ignore without being a suppression.'), false);
+    assert.equal(isAllowedComment('/**\n * Helper for the wiki view.\n *\n * @package wp-mem\n */'), false);
+});
+
+test('#539 suppressions without reasons fail even when the ratchet count is unchanged', () => {
+    assert.equal(isAllowedComment('// phpcs:ignore WordPress.Security.NonceVerification.Recommended'), false);
+    assert.equal(
+        isAllowedComment(
+            '/* phpcs:ignore WordPress.Security.NonceVerification.Recommended\n * phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static verified HTML. */',
+        ),
+        false,
+    );
+    assert.equal(isAllowedComment('// biome-ignore lint/correctness/noEmptyPattern'), false);
+    assert.equal(isAllowedComment('// biome-ignore-end lint/correctness/noEmptyPattern'), true);
+    const violations = commentRatchetViolations(
+        { 'sample.php': 0 },
+        { 'sample.php': 0 },
+        {},
+        ['sample.php:2: suppression comment requires a reason'],
+    );
+    assert.deepEqual(violations, ['sample.php:2: suppression comment requires a reason']);
+});
+
+test('#539 per-file ratchet fails on increases, new files, and unrecorded decreases', () => {
+    assert.deepEqual(commentRatchetViolations({ 'a.php': 2 }, { 'a.php': 2 }), []);
+    assert.match(
+        commentRatchetViolations(
+            { 'a.php': 3 },
+            { 'a.php': 2 },
+            { 'a.php': [{ line: 9, text: '// extra' }] },
+        )[0],
+        /a\.php: non-allowed comments increased from 2 to 3/,
+    );
+    assert.match(
+        commentRatchetViolations({ 'new.mjs': 1 }, {}, { 'new.mjs': [{ line: 1, text: '// fresh' }] })[0],
+        /new\.mjs: non-allowed comments increased from 0 to 1/,
+    );
+    assert.match(
+        commentRatchetViolations({ 'a.php': 1 }, { 'a.php': 2 })[0],
+        /a\.php: non-allowed comments dropped from 2 to 1; lower the baseline/,
+    );
+    assert.match(
+        commentRatchetViolations(
+            { 'a.php': 3 },
+            { 'a.php': 2 },
+            { 'a.php': [{ line: 4, text: '// one' }, { line: 8, text: '// two' }, { line: 12, text: '// three' }] },
+        ).join('\n'),
+        /a\.php:12: non-allowed comment/,
+    );
+});
+
+test('#539 scan excludes built admin bundles', () => {
+    const files = listScanFiles().map((file) => file.slice(repoRoot.length));
+    for (const bundle of BUILT_BUNDLES) {
+        assert.equal(files.includes(bundle), false, bundle);
+    }
+    assert.equal(files.includes('src/admin/wiki.mjs'), true);
+    assert.equal(files.includes('assets/admin/appearance.css'), true);
 });

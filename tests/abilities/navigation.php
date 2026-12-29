@@ -460,6 +460,7 @@ $empty_dests = mcp_call( 'list-capture-destinations' );
 mcp_assert( $empty_dests['canCreate'] && empty( $empty_dests['databases'] ), '#33 a creator can capture notes before setting up any task databases' );
 $capture_help = mcp_call( 'get-workspace-help', array( 'topic' => 'capture' ) );
 $capture_text = implode( ' ', $capture_help['topics'][0]['steps'] );
+mcp_assert( str_contains( $capture_text, 'Quick capture below Home' ), '#615 creator help locates Quick capture below Home' );
 mcp_assert( str_contains( $capture_text, 'draft page under Personal' ) && str_contains( $capture_text, 'can edit the draft' ) && str_contains( $capture_text, 'choose Share' ), '#33 capture help explains where notes go and who can see them' );
 mcp_assert( str_contains( $capture_text, 'database you can edit' ) && str_contains( $capture_text, 'New database' ), '#33 capture help explains how to get a task destination' );
 mcp_assert( in_array( 'wp-mem/create-database', $capture_help['topics'][0]['registeredAbilities'], true ), '#33 agents can discover how to create a missing task destination' );
@@ -2809,7 +2810,7 @@ mcp_assert( str_contains( $import_steps, 'WordPress logo next to the profile ico
 $wiki_search = mcp_call( 'get-workspace-help', array( 'query' => 'wiki' ) );
 mcp_assert( 1 === $wiki_search['total'] && 'wiki' === $wiki_search['topics'][0]['id'], '#39 search for wiki finds team wiki topic' );
 mcp_assert( true === ( $wiki_search['permissions']['hasAccessibleWiki'] ?? false ) && ! empty( $wiki_search['wikiHomes'] ), '#39/#496 help shares server wiki visibility and destinations' );
-mcp_assert( str_contains( implode( ' ', $wiki_search['topics'][0]['steps'] ), 'readable handbook from the sidebar below Inbox' ), '#39/#496 help points to readable handbooks in the sidebar' );
+mcp_assert( str_contains( implode( ' ', $wiki_search['topics'][0]['steps'] ), 'readable handbook from the sidebar below Search' ), '#39/#496 help points to readable handbooks in the sidebar' );
 mcp_assert( in_array( 'wp-mem/review-wiki-page', $wiki_search['topics'][0]['registeredAbilities'], true ), '#39 editor wiki help includes review-wiki-page ability' );
 
 $step_search = mcp_call( 'get-workspace-help', array( 'query' => 'column type mapping' ) );
@@ -2842,6 +2843,7 @@ mcp_assert( ! str_contains( $reader_edit_text, 'New page' ), '#39 reader editing
 mcp_assert( ! in_array( 'wp-mem/create-document', $reader_help_edit['topics'][0]['abilities'], true ), '#39 reader editing abilities exclude create-document' );
 
 $reader_help_cap = mcp_call( 'get-workspace-help', array( 'topic' => 'capture' ) );
+mcp_assert( ! str_contains( implode( ' ', $reader_help_cap['topics'][0]['steps'] ), 'Quick capture below Home' ), '#615 reader help omits the unavailable shortcut' );
 mcp_assert( str_contains( implode( ' ', $reader_help_cap['topics'][0]['steps'] ), 'Quick capture requires page creation permissions.' ), '#39 reader capture topic matches buildHelpTopics read-only copy' );
 mcp_assert( ! in_array( 'wp-mem/quick-capture', $reader_help_cap['topics'][0]['abilities'], true ), '#39 reader capture abilities exclude quick-capture' );
 mcp_assert( ! in_array( 'wp-mem/create-database', $reader_help_cap['topics'][0]['abilities'], true ), '#39 reader capture help excludes database creation' );

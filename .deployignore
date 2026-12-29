@@ -22,5 +22,7 @@
 /phpcs.xml.dist
 /phpstan.neon.dist
 /phpstan-baseline.neon
+/phpstan-tests.neon.dist
+/phpstan-tests-baseline.neon
 /vendor
 /vendor/**
