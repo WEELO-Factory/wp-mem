@@ -157,7 +157,7 @@ export function WikiSectionsManager({ app, index, onUpdated, onFeedback }) {
                                         <Notice status="warning" isDismissible={false}>
                                             {wikiRemoveSectionImpact(removingSection, index)}
                                         </Notice>
-                                        <Flex justify="flex-end" gap={2}>
+                                        <Flex justify="flex-end" wrap gap={2}>
                                             <Button
                                                 variant="tertiary"
                                                 disabled={busy}
@@ -240,7 +240,7 @@ export function WikiSectionsManager({ app, index, onUpdated, onFeedback }) {
                                                                         __next40pxDefaultSize
                                                                         __nextHasNoMarginBottom
                                                                     />
-                                                                    <Flex justify="flex-end" gap={2} expanded={false}>
+                                                                    <Flex justify="flex-end" wrap gap={2} expanded={false}>
                                                                         <Button
                                                                             type="submit"
                                                                             variant="primary"
@@ -272,7 +272,7 @@ export function WikiSectionsManager({ app, index, onUpdated, onFeedback }) {
                                                                         ({count} {count === 1 ? 'page' : 'pages'})
                                                                     </span>
                                                                 </span>
-                                                                <Flex justify="flex-end" gap={2} expanded={false}>
+                                                                <Flex justify="flex-end" wrap gap={2} expanded={false}>
                                                                     <Button
                                                                         variant="secondary"
                                                                         disabled={busy}

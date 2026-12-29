@@ -364,7 +364,14 @@ function Trash() {
                             : 'Trash is empty.'}
                     </p>
                     {trash.data.items.map((entry) => (
-                        <Flex key={entry.id}>
+                        <Flex
+                            key={entry.id}
+                            wrap
+                            gap={2}
+                            align="center"
+                            justify="space-between"
+                            className="wm-member-row"
+                        >
                             <span>{entry.title}</span>
                             <span>{entry.daysRemaining} days left</span>
                             <Button variant="secondary" disabled={!entry.canRestore} onClick={() => select(entry)}>
