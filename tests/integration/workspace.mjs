@@ -349,6 +349,7 @@ try {
     await settle();
     const singleWikiBtn = q('#wm-sidebar [data-wm-action="wiki-home"][data-wiki-home-id="9"]');
     assert(singleWikiBtn, 'Single readable handbook must appear in sidebar');
+    assert.equal(singleWikiBtn.previousElementSibling, q('#wm-sidebar [data-wm-action="search"]'));
     singleWikiBtn.focus();
     assert.equal(document.activeElement, singleWikiBtn);
     wikiHomesState = [];

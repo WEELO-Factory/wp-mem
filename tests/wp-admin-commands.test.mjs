@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { createWorkspace, normalizeDiscussionTarget, parseDiscussionLinkParams, parseRoute } from '../src/admin/boot.mjs';
@@ -62,6 +63,17 @@ test('#35 marks empty drafts without mistaking media, embeds or dynamic blocks f
         echo json_encode(array_map(fn($case) => wp_mem_commands_is_empty_draft($case[0], $case[1]), $cases));
     `, fileURLToPath(new URL('../includes/commands.php', import.meta.url))], { input: JSON.stringify(cases) });
     assert.deepEqual(JSON.parse(result), cases.map(([, , empty]) => empty));
+});
+
+test('#614 search buttons grow with their excerpts and align wrapped text to the title', () => {
+    const css = readFileSync(new URL('../assets/admin/frame.css', import.meta.url), 'utf8');
+    const result = css.match(/^\.components-button\.wm-search-item:has\(\.components-menu-item__info\)\s*\{([^{}]+)/m)?.[1];
+    assert.ok(result, 'Only resize search results with an excerpt');
+    assert.match(result, /height:\s*auto/);
+    const excerpt = css.match(/^\.wm-search-item \.components-menu-item__info\s*\{([^{}]+)/m)?.[1];
+    assert.ok(excerpt);
+    assert.match(excerpt, /text-align:\s*start/);
+    assert.match(excerpt, /overflow-wrap:\s*anywhere/);
 });
 
 test('#35 search results format sharing status consistently with Recently visited while preserving empty-draft markers (#454)', () => {
@@ -2115,7 +2127,7 @@ test('#39 help role and topic matrix aligns visible controls, includes wiki guid
     });
     assert.match(
         editorWithWikiTopics.find((t) => t.id === 'wiki').steps.join(' '),
-        /Open a readable handbook from the sidebar below Inbox.*Favorites.*Verified.*Needs review.*Mark editable wiki pages/
+        /Open a readable handbook from the sidebar below Search.*Favorites.*Verified.*Needs review.*Mark editable wiki pages/
     );
     const readerWithWikiTopics = buildHelpTopics({
         canCreate: false,
@@ -2126,7 +2138,7 @@ test('#39 help role and topic matrix aligns visible controls, includes wiki guid
     });
     assert.match(
         readerWithWikiTopics.find((t) => t.id === 'wiki').steps.join(' '),
-        /Open a readable handbook from the sidebar below Inbox.*Favorites.*Verified.*Needs review/
+        /Open a readable handbook from the sidebar below Search.*Favorites.*Verified.*Needs review/
     );
     assert.doesNotMatch(readerWithWikiTopics.find((t) => t.id === 'wiki').steps.join(' '), /Mark editable wiki pages|Wiki setup/);
     assert.equal(
@@ -2147,7 +2159,7 @@ test('#39 help role and topic matrix aligns visible controls, includes wiki guid
     assert.doesNotMatch(viewOnlyReader.find((t) => t.id === 'sharing').steps.join(' '), /\b(Share|Discuss)\b/);
     assert.doesNotMatch(viewOnlyReader.find((t) => t.id === 'editing').steps.join(' '), /\bNew page\b/);
     assert.match(viewOnlyReader.find((t) => t.id === 'wiki').steps.join(' '), /wiki shortcuts are hidden from the sidebar/);
-    assert.doesNotMatch(viewOnlyReader.find((t) => t.id === 'wiki').steps.join(' '), /Mark editable wiki pages|Wiki setup|Choose Team Wiki below Inbox/);
+    assert.doesNotMatch(viewOnlyReader.find((t) => t.id === 'wiki').steps.join(' '), /Mark editable wiki pages|Wiki setup|Open a readable handbook/);
     assert.equal(
         viewOnlyReader.find((t) => t.id === 'shortcuts').shortcuts.some((s) => s.label.includes('Quick capture')),
         false
@@ -2902,6 +2914,8 @@ test('#413 PHP and JS high-contrast return validators keep selected calendar mon
 
 test('#33 capture help explains the draft destination and access only to people who can capture', () => {
     const steps = (canCreate) => buildHelpTopics({ canCreate }).find(({ id }) => id === 'capture').steps.join(' ');
+    assert.match(steps(true), /Quick capture below Home/);
+    assert.doesNotMatch(steps(false), /Quick capture below Home/);
     assert.match(steps(true), /draft page under Personal.*can edit the draft.*Share/);
     assert.match(steps(true), /database you can edit.*New database/);
     assert.doesNotMatch(steps(false), /draft page under Personal/);

@@ -89,7 +89,7 @@ function findPhpSrcReferences(source) {
     return hits;
 }
 
-test('#469 .deployignore excludes src/ while keeping compiled assets/admin/workspace.js', () => {
+test('#469 .deployignore excludes sources and test tooling while keeping compiled assets/admin/workspace.js', () => {
     const deployIgnore = readFileSync(join(root, '.deployignore'), 'utf8');
     const rules = deployIgnore
         .split(/\r?\n/)
@@ -98,6 +98,9 @@ test('#469 .deployignore excludes src/ while keeping compiled assets/admin/works
 
     assert.ok(rules.includes('/src'), '.deployignore must exclude /src');
     assert.ok(rules.includes('/src/**'), '.deployignore must exclude /src/**');
+    for (const file of ['phpstan.neon.dist', 'phpstan-baseline.neon', 'phpstan-tests.neon.dist', 'phpstan-tests-baseline.neon']) {
+        assert.ok(rules.includes('/' + file), `.deployignore must exclude ${file}`);
+    }
     assert.equal(
         /keep\s+src\//i.test(deployIgnore),
         false,

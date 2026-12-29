@@ -31,12 +31,16 @@ On Linux, use `npx playwright install --with-deps --only-shell chromium` inside 
 
 ## GitHub Actions
 
-The [workflow](../../.github/workflows/e2e.yml) runs on pull requests, pushes to branches other than the generated parity dashboard, and manual runs. It reports two independent checks.
+The [workflow](../../.github/workflows/e2e.yml) runs PHP syntax, unit, parity, integration and Blue Finch checks on every branch push except the generated `parity` branch. To run the full suite before opening a pull request, select the branch under **Actions → Frontend E2E → Run workflow**.
 
-- **Unit and parity tests** runs `node --test tests/*.test.mjs scripts/parity/*.test.mjs` on a GitHub-hosted Ubuntu runner.
-- **Frontend E2E (Chromium)** uses an 8-vCPU Blacksmith runner to rebuild the frontend, check feature coverage, run the [WordPress REST and MCP suites](../../docs/wordpress-com-mcp.md#verify-the-integration) and run the full browser suite with six Playwright workers. Failed runs retain test artifacts for seven days.
+Pull requests and manual runs start two [required checks](https://github.com/WEELO-Factory/wp-mem/settings/rules) in parallel.
 
-If either job name changes, update the corresponding required check in the [repository rules](https://github.com/WEELO-Factory/wp-mem/settings/rules).
+- **Unit and parity tests** also runs the [WordPress Abilities REST and MCP suites](../../docs/wordpress-com-mcp.md#verify-the-integration) on GitHub-hosted Ubuntu. A failure in either suite blocks merging.
+- **Frontend E2E (Chromium)** rebuilds the frontend, verifies committed bundles and feature coverage, and runs all browser tests on an 8-vCPU Blacksmith x64 runner with six Playwright workers.
+
+Each push to `main` runs the full suite with Chromium split across four GitHub-hosted Ubuntu runners. Each shard uses the [CI default](playwright.config.mjs) of two workers and finishes even if another shard fails. Failed browser jobs retain traces and screenshots for seven days.
+
+A new commit on a pull request cancels its previous run. Each push to `main` and each manual run completes independently.
 
 ## How isolation works
 
@@ -55,7 +59,7 @@ Coverage checks apply independently as each feature arrives. A partial set of su
 
 ## Feature index
 
-Focused suites also cover empty Inbox recovery (#485), wiki root selection (#493), page ownership (#494), review after edits (#495), wiki inventory search (#497) and concurrent last-owner role changes (#553). Run them with `npm --prefix tests/e2e test -- --grep '#(485|493|494|495|497|553) '`.
+Focused suites also cover empty Inbox recovery (#485), wiki root selection (#493), page ownership (#494), review after edits (#495), wiki inventory search (#497), concurrent last-owner role changes (#553), wrapped search excerpts (#614) and sidebar keyboard order (#615). Run them with `npm --prefix tests/e2e test -- --grep '#(485|493|494|495|497|553|614|615) '`.
 
 The [workspace appearance tests](appearance.spec.mjs) cover [#452](https://github.com/WEELO-Factory/wp-mem/issues/452) separately from the Notion catalog. Run them with `npm --prefix tests/e2e test -- appearance.spec.mjs`.
 

@@ -121,7 +121,7 @@ async function runCli() {
     // and nested suites. A disabled or expected-to-fail case cannot satisfy a slot.
     const cases = new Map(Array.from({ length: 73 }, (_, i) => [i + 4, new Set()]));
     // Follow-up workflows have separate suites beyond the original issue range.
-    for (const id of [452, 485, 493, 494, 495, 497, 499, 553]) cases.set(id, new Set());
+    for (const id of [452, 485, 493, 494, 495, 497, 499, 553, 614, 615]) cases.set(id, new Set());
     for (const { issue, active } of launchFeatures()) {
         if (active) cases.set(issue, new Set());
     }

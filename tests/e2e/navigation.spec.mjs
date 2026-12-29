@@ -136,14 +136,14 @@ test('#29 orders workspace navigation and keeps a single permission-aware accoun
     const nav = page.locator('#wm-sidebar');
     await expect(nav.locator('strong').first()).toHaveText('Test workspace');
     await checkSidebarHeader(page);
-    const destinations = ['Home', 'Search', 'Inbox'];
+    const destinations = ['Home', 'Inbox', 'Search'];
     await expect(nav.locator('.wm-nav')).toHaveCount(1);
     await expect(nav.locator('[data-wm-action="wiki"], [data-wm-action="wiki-home"]')).toHaveCount(0);
     await expect(nav.locator('.wm-nav > button, .components-panel__body-title button')).toHaveText([
-        ...destinations, 'Create', 'Favorites', 'Recent', 'Personal', 'Shared', 'Databases',
+        'Home', 'Quick capture', 'Inbox', 'Search', 'Create', 'Favorites', 'Recent', 'Personal', 'Shared', 'Databases',
     ]);
     await expect(sidebarPanel(page, 'Create').locator('[data-wm-action]')).toHaveText([
-        'New page', 'New post', 'New database', 'Quick capture',
+        'New page', 'New post', 'New database',
     ]);
     await expect(nav.locator('[data-wm-action="new-database"]')).toHaveCount(1);
     const createToggle = nav.getByRole('button', { name: 'Create', exact: true });
@@ -191,7 +191,7 @@ test('#29 orders workspace navigation and keeps a single permission-aware accoun
     const drawer = reader.getByRole('dialog', { name: 'Workspace', exact: true });
     await expect(drawer.locator('.wm-nav > button')).toHaveText(destinations);
     await expect(drawer.locator('[data-wm-action="wiki"], [data-wm-action="wiki-home"]')).toHaveCount(0);
-    await drawer.getByRole('button', { name: 'Search', exact: true }).press('ArrowDown');
+    await drawer.getByRole('button', { name: 'Home', exact: true }).press('ArrowDown');
     await expect(drawer.getByRole('button', { name: 'Inbox', exact: true })).toBeFocused();
     await reader.keyboard.press('Enter');
     await expect(drawer).toBeHidden();
@@ -210,6 +210,35 @@ test('#29 orders workspace navigation and keeps a single permission-aware accoun
     await writerNav.getByRole('button', { name: 'New post', exact: true }).click();
     await expect(author).toHaveURL(/#\/new-post/);
 });
+
+for (const width of [1440, 375]) {
+    test(`#615 follows sidebar order by keyboard with and without Quick capture at ${width}px`, async ({ page, site }) => {
+        async function checkNavigation(user, destinations) {
+            await site.open(user);
+            await user.setViewportSize({ width, height: 800 });
+            if (width === 375) await user.locator('#wm-toggle').click();
+            const buttons = user.locator('#wm-sidebar .wm-nav > button');
+            await expect(buttons).toHaveText(destinations);
+            await buttons.first().focus();
+            for (let i = 1; i < destinations.length; i++) {
+                await user.keyboard.press('ArrowDown');
+                await expect(buttons.nth(i)).toBeFocused();
+            }
+        }
+
+        await checkNavigation(page, ['Home', 'Quick capture', 'Inbox', 'Search']);
+        const capture = page.locator('#wm-sidebar [data-wm-action="capture"]');
+        await expect(capture).toHaveCount(1);
+        await capture.press('Enter');
+        await expect(page.getByRole('dialog', { name: 'Quick capture' })).toBeVisible();
+
+        const reader = await site.login('reader');
+        await checkNavigation(reader, ['Home', 'Inbox', 'Search']);
+        await expect(reader.locator('#wm-sidebar [data-wm-action="capture"]')).toHaveCount(0);
+        await reader.keyboard.press('Enter');
+        await expect(reader.getByRole('dialog', { name: 'Search workspace' })).toBeVisible();
+    });
+}
 
 test('#17 opens the account menu and returns from a dialog with the keyboard on a narrow screen', async ({ page, site }) => {
     await site.open(page);
@@ -4846,7 +4875,7 @@ test('#39 aligns help with active page permissions, includes wiki guidance, filt
         await readerFilter.fill('wiki');
         await expect(readerModal).toContainText('1 matching help topic.');
         await expect(readerModal).toContainText('wiki shortcuts are hidden from the sidebar');
-        await expect(readerModal).not.toContainText('Choose Team Wiki below Inbox');
+        await expect(readerModal).not.toContainText('Open a readable handbook');
 
         await readerFilter.fill('verification status');
         await expect(readerModal).toContainText('1 matching help topic.');
@@ -5264,7 +5293,7 @@ test('#39 shows readable handbook shortcuts for one and two homes, integrates Fa
         await page.locator('#wm-sidebar [data-wm-action="help"]').click();
         const helpDialog = page.getByRole('dialog', { name: 'Workspace help' });
         await helpDialog.getByRole('searchbox', { name: 'Filter help' }).fill('wiki');
-        await expect(helpDialog).toContainText('Open a readable handbook from the sidebar below Inbox');
+        await expect(helpDialog).toContainText('Open a readable handbook from the sidebar below Search');
         await page.keyboard.press('Escape');
 
     });
