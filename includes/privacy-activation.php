@@ -96,7 +96,7 @@ function wp_mem_privacy_migrate_site() {
 }
 
 /** Updates can skip activation hooks. Finish before front-end, feed or REST queries. */
-function wp_mem_privacy_ensure_site( $activating = false ) {
+function wp_mem_privacy_ensure_site( bool $activating = false ): void {
 	if ( ! $activating && 1 === (int) get_option( 'wp_mem_privacy_version' ) ) {
 		return;
 	}
@@ -112,7 +112,7 @@ function wp_mem_privacy_ensure_site( $activating = false ) {
 add_action( 'init', 'wp_mem_privacy_ensure_site', 11, 0 );
 
 /** Recheck content created while the plugin was inactive, once per site. */
-function wp_mem_privacy_activate( $network_wide = false ) {
+function wp_mem_privacy_activate( bool $network_wide = false ): void {
 	if ( ! $network_wide || ! is_multisite() ) {
 		wp_mem_privacy_ensure_site( true );
 		return;

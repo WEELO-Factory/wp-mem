@@ -56,7 +56,7 @@ function wp_mem_mcp_transfer_column_types_schema( string $description ): array {
  *
  * @return array{filename:string,kind:string}|WP_Error
  */
-function wp_mem_mcp_transfer_validate_filename( string $raw ) {
+function wp_mem_mcp_transfer_validate_filename( string $raw ): array|WP_Error {
 	$trimmed = trim( $raw );
 	if (
 		'' === $trimmed ||
@@ -103,7 +103,7 @@ function wp_mem_mcp_transfer_validate_filename( string $raw ) {
  *
  * @return array{kind:string,filename:string,text:?string,bytes:?string}|WP_Error
  */
-function wp_mem_mcp_transfer_prepare_upload( array $input ) {
+function wp_mem_mcp_transfer_prepare_upload( array $input ): array|WP_Error {
 	$file_info = wp_mem_mcp_transfer_validate_filename( (string) ( $input['filename'] ?? '' ) );
 	if ( is_wp_error( $file_info ) ) {
 		return $file_info;
@@ -247,7 +247,7 @@ function wp_mem_mcp_transfer_prepare_upload( array $input ) {
  * @param array<string,mixed>                                           $requested_types Caller overrides.
  * @return array{headers:string[],rows:array[],effective:array<string,string>}|WP_Error
  */
-function wp_mem_mcp_transfer_validate_csv_types( array $prepared, array $requested_types ) {
+function wp_mem_mcp_transfer_validate_csv_types( array $prepared, array $requested_types ): array|WP_Error {
 	$raw  = null !== $prepared['text'] ? $prepared['text'] : (string) $prepared['bytes'];
 	$text = wp_mem_transfer_validate_utf8_text( $raw );
 	if ( is_wp_error( $text ) ) {
@@ -305,9 +305,8 @@ function wp_mem_mcp_transfer_validate_csv_types( array $prepared, array $request
  * @param string                                                        $path         REST suffix.
  * @param array{kind:string,filename:string,text:?string,bytes:?string} $prepared     Prepared upload.
  * @param array<string,mixed>                                           $extra_params Additional body params.
- * @return array|WP_Error
  */
-function wp_mem_mcp_transfer_dispatch_upload( string $path, array $prepared, array $extra_params = array() ) {
+function wp_mem_mcp_transfer_dispatch_upload( string $path, array $prepared, array $extra_params = array() ): array|WP_Error {
 	if ( null !== $prepared['text'] ) {
 		$params = $extra_params + array(
 			'filename' => $prepared['filename'],

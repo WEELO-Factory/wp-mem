@@ -32,9 +32,8 @@ if ( ! function_exists( 'wp_mem_core_notes_supported' ) ) {
 	 * for the given post object (matching WP 7.2 WP_REST_Comments_Controller).
 	 *
 	 * @param WP_Post|null $post Post object.
-	 * @return bool
 	 */
-	function wp_mem_core_notes_supported( $post ) {
+	function wp_mem_core_notes_supported( mixed $post ): bool {
 		if ( ! ( $post instanceof WP_Post ) || ! function_exists( 'get_all_post_type_supports' ) ) {
 			return false;
 		}
@@ -58,7 +57,7 @@ if ( ! function_exists( 'wp_mem_core_notes_parse_id' ) ) {
 	 * @param string $note_id Note identifier.
 	 * @return int Positive comment ID or 0 if not a core note identifier.
 	 */
-	function wp_mem_core_notes_parse_id( $note_id ) {
+	function wp_mem_core_notes_parse_id( mixed $note_id ): int {
 		if ( ! is_string( $note_id ) ) {
 			return 0;
 		}
@@ -74,9 +73,8 @@ if ( ! function_exists( 'wp_mem_core_notes_format_id' ) ) {
 	 * Format a numeric core Note comment ID into its wp-mem identifier.
 	 *
 	 * @param int $comment_id Core note comment ID.
-	 * @return string
 	 */
-	function wp_mem_core_notes_format_id( $comment_id ) {
+	function wp_mem_core_notes_format_id( int $comment_id ): string {
 		return WP_MEM_CORE_NOTE_PREFIX . absint( $comment_id );
 	}
 }
@@ -88,7 +86,7 @@ if ( ! function_exists( 'wp_mem_core_notes_parse_tag_attrs' ) ) {
 	 * @param string $attr_string Raw attribute substring.
 	 * @return array<string, string>
 	 */
-	function wp_mem_core_notes_parse_tag_attrs( $attr_string ) {
+	function wp_mem_core_notes_parse_tag_attrs( string $attr_string ): array {
 		$attrs = array();
 		if ( preg_match_all( '/([a-zA-Z0-9:_-]+)\s*=\s*(?:"([^"]*)"|\'([^\']*)\')/', (string) $attr_string, $matches, PREG_SET_ORDER ) ) {
 			foreach ( $matches as $match ) {
@@ -106,9 +104,8 @@ if ( ! function_exists( 'wp_mem_core_notes_html_to_plain' ) ) {
 	 * Convert an HTML fragment inside a single block to entity-decoded plain text.
 	 *
 	 * @param string $html HTML fragment.
-	 * @return string
 	 */
-	function wp_mem_core_notes_html_to_plain( $html ) {
+	function wp_mem_core_notes_html_to_plain( string $html ): string {
 		$html = (string) preg_replace( '/<br\s*\/?>/i', "\n", (string) $html );
 		$text = wp_strip_all_tags( $html, false );
 		return html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
@@ -122,9 +119,8 @@ if ( ! function_exists( 'wp_mem_core_notes_sanitize_context' ) ) {
 	 * @param mixed  $value   Raw context text.
 	 * @param string $side    'prefix' or 'suffix'.
 	 * @param int    $max_len Maximum characters.
-	 * @return string
 	 */
-	function wp_mem_core_notes_sanitize_context( $value, $side = 'prefix', $max_len = 64 ) {
+	function wp_mem_core_notes_sanitize_context( mixed $value, string $side = 'prefix', int $max_len = 64 ): string {
 		if ( function_exists( 'wp_mem_sharing_sanitize_anchor_context' ) ) {
 			return wp_mem_sharing_sanitize_anchor_context( $value, $side, $max_len );
 		}
@@ -149,7 +145,7 @@ if ( ! function_exists( 'wp_mem_core_notes_extract_markers' ) ) {
 	 * @param string $post_content Raw post_content block markup.
 	 * @return array<int, array<string, mixed>> Map keyed by integer core note comment ID.
 	 */
-	function wp_mem_core_notes_extract_markers( $post_content ) {
+	function wp_mem_core_notes_extract_markers( string $post_content ): array {
 		$post_content = (string) $post_content;
 		if ( '' === trim( $post_content ) ) {
 			return array();
@@ -158,7 +154,7 @@ if ( ! function_exists( 'wp_mem_core_notes_extract_markers' ) ) {
 		$blocks  = function_exists( 'parse_blocks' ) ? parse_blocks( $post_content ) : array();
 		$markers = array();
 
-		$walk = static function ( array $list, string $parent_path ) use ( &$walk, &$markers ) {
+		$walk = static function ( array $list, string $parent_path ) use ( &$walk, &$markers ): void {
 			$idx = 0;
 			foreach ( $list as $block ) {
 				if ( ! is_array( $block ) || empty( $block['blockName'] ) ) {
@@ -268,9 +264,8 @@ if ( ! function_exists( 'wp_mem_core_notes_capture_anchors_for_post' ) ) {
 	 *
 	 * @param int     $post_id Post ID.
 	 * @param WP_Post $post    Post object.
-	 * @return void
 	 */
-	function wp_mem_core_notes_capture_anchors_for_post( $post_id, $post ) {
+	function wp_mem_core_notes_capture_anchors_for_post( int $post_id, mixed $post ): void {
 		if ( defined( 'DOING_AUTOSAVE' ) && DOING_AUTOSAVE ) {
 			return;
 		}
@@ -337,9 +332,8 @@ if ( ! function_exists( 'wp_mem_core_notes_on_status_change' ) ) {
 	 *
 	 * @param int|string $comment_id Comment ID.
 	 * @param string     $status     New status ('approve', 'hold', '1', '0', ...).
-	 * @return void
 	 */
-	function wp_mem_core_notes_on_status_change( $comment_id, $status ) {
+	function wp_mem_core_notes_on_status_change( int|string $comment_id, string $status ): void {
 		$comment = get_comment( absint( $comment_id ) );
 		if ( ! ( $comment instanceof WP_Comment ) || 'note' !== $comment->comment_type || (int) $comment->comment_parent !== 0 ) {
 			return;
@@ -388,7 +382,7 @@ if ( ! function_exists( 'wp_mem_core_notes_resolve_anchor' ) ) {
 	 * @param string                              $plain_text Full document plain text.
 	 * @return array<string, mixed>|null
 	 */
-	function wp_mem_core_notes_resolve_anchor( $core_id, $post, array $markers, $plain_text ) {
+	function wp_mem_core_notes_resolve_anchor( int $core_id, WP_Post $post, array $markers, string $plain_text ): ?array {
 		$core_id = absint( $core_id );
 		$live    = $markers[ $core_id ] ?? null;
 		$saved   = get_comment_meta( $core_id, WP_MEM_CORE_NOTE_ANCHOR_META, true );
@@ -447,7 +441,7 @@ if ( ! function_exists( 'wp_mem_core_notes_get_threads' ) ) {
 	 * @param int|WP_Post $post_or_id Post object or ID.
 	 * @return array<int, array<string, mixed>>
 	 */
-	function wp_mem_core_notes_get_threads( $post_or_id ) {
+	function wp_mem_core_notes_get_threads( mixed $post_or_id ): array {
 		$post = $post_or_id instanceof WP_Post ? $post_or_id : get_post( absint( $post_or_id ) );
 		if ( ! ( $post instanceof WP_Post ) || ! wp_mem_core_notes_supported( $post ) ) {
 			return array();
@@ -568,7 +562,7 @@ if ( ! function_exists( 'wp_mem_core_notes_create' ) ) {
 	 * @param array<string, mixed>|null $anchor   Optional anchor payload.
 	 * @return string|WP_Error Formatted core note ID ('note_core_<id>') or WP_Error.
 	 */
-	function wp_mem_core_notes_create( WP_Post $post, $user_id, $content, array $mentions = array(), $anchor = null ) {
+	function wp_mem_core_notes_create( WP_Post $post, int $user_id, string $content, array $mentions = array(), mixed $anchor = null ): string|WP_Error {
 		$user = get_userdata( absint( $user_id ) );
 		$cid  = wp_insert_comment(
 			array(
@@ -622,7 +616,7 @@ if ( ! function_exists( 'wp_mem_core_notes_reply' ) ) {
 	 * @param array<int, array> $mentions Sanitized mention descriptors.
 	 * @return array{replyId: string, participants: int[]}|WP_Error
 	 */
-	function wp_mem_core_notes_reply( WP_Post $post, $core_id, $user_id, $content, array $mentions = array() ) {
+	function wp_mem_core_notes_reply( WP_Post $post, int $core_id, int $user_id, string $content, array $mentions = array() ): array|WP_Error {
 		$root = get_comment( absint( $core_id ) );
 		if ( ! ( $root instanceof WP_Comment ) || 'note' !== $root->comment_type || (int) $root->comment_parent !== 0 || (int) $root->comment_post_ID !== (int) $post->ID ) {
 			return new WP_Error( 'wp_mem_not_found', __( 'Editorial note not found.', 'wp-mem' ), array( 'status' => 404 ) );
@@ -687,7 +681,7 @@ if ( ! function_exists( 'wp_mem_core_notes_set_status' ) ) {
 	 * @param string  $status  'open' or 'resolved'.
 	 * @return true|WP_Error
 	 */
-	function wp_mem_core_notes_set_status( WP_Post $post, $core_id, $user_id, $status ) {
+	function wp_mem_core_notes_set_status( WP_Post $post, int $core_id, int $user_id, string $status ): bool|WP_Error {
 		$root = get_comment( absint( $core_id ) );
 		if ( ! ( $root instanceof WP_Comment ) || 'note' !== $root->comment_type || (int) $root->comment_parent !== 0 || (int) $root->comment_post_ID !== (int) $post->ID ) {
 			return new WP_Error( 'wp_mem_not_found', __( 'Editorial note not found.', 'wp-mem' ), array( 'status' => 404 ) );
@@ -736,10 +730,8 @@ if ( ! function_exists( 'wp_mem_core_notes_register_rest' ) ) {
 	 * Expose preserved core Note anchor metadata strictly to editors of that post
 	 * and provide an editor-only route for saving a minimal quote before core removes
 	 * `<mark class="wp-note">` on resolve.
-	 *
-	 * @return void
 	 */
-	function wp_mem_core_notes_register_rest() {
+	function wp_mem_core_notes_register_rest(): void {
 		register_rest_field(
 			'comment',
 			'wp_mem_note_anchor',
@@ -799,9 +791,8 @@ if ( ! function_exists( 'wp_mem_core_notes_rest_save_anchor' ) ) {
 	 * before the first post save still retains the exact quoted selection.
 	 *
 	 * @param WP_REST_Request $request REST request.
-	 * @return WP_REST_Response|WP_Error
 	 */
-	function wp_mem_core_notes_rest_save_anchor( WP_REST_Request $request ) {
+	function wp_mem_core_notes_rest_save_anchor( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 		$page_id = absint( $request['id'] );
 		$user_id = get_current_user_id();
 		if ( ! function_exists( 'wp_mem_sharing_can' ) || ! wp_mem_sharing_can( $page_id, 'edit', $user_id ) ) {
@@ -854,10 +845,8 @@ if ( ! function_exists( 'wp_mem_core_notes_rest_save_anchor' ) ) {
 if ( ! function_exists( 'wp_mem_core_notes_enqueue_editor_assets' ) ) {
 	/**
 	 * Enqueue the core Notes anchor preservation & reopen restoration helper in the block editor.
-	 *
-	 * @return void
 	 */
-	function wp_mem_core_notes_enqueue_editor_assets() {
+	function wp_mem_core_notes_enqueue_editor_assets(): void {
 		if ( ! current_user_can( 'edit_posts' ) ) {
 			return;
 		}
@@ -885,7 +874,7 @@ if ( ! function_exists( 'wp_mem_core_notes_private_comment_types' ) ) {
 	 *
 	 * @return string[]
 	 */
-	function wp_mem_core_notes_private_comment_types() {
+	function wp_mem_core_notes_private_comment_types(): array {
 		return array( 'note', 'reaction', 'wp_mem_note', 'wp_mem_editorial_note', 'editorial_note' );
 	}
 }
@@ -895,9 +884,8 @@ if ( ! function_exists( 'wp_mem_core_notes_is_private_comment' ) ) {
 	 * Determine whether a comment is a private editorial note, reaction, or private reply.
 	 *
 	 * @param mixed $comment Candidate WP_Comment object.
-	 * @return bool
 	 */
-	function wp_mem_core_notes_is_private_comment( $comment ) {
+	function wp_mem_core_notes_is_private_comment( mixed $comment ): bool {
 		if ( ! ( $comment instanceof WP_Comment ) ) {
 			return false;
 		}
@@ -918,9 +906,8 @@ if ( ! function_exists( 'wp_mem_core_notes_user_can_access_post' ) ) {
 	 *
 	 * @param int $post_id Target post ID (0 for orphaned comments).
 	 * @param int $user_id Optional user ID (defaults to current user).
-	 * @return bool
 	 */
-	function wp_mem_core_notes_user_can_access_post( $post_id, $user_id = 0 ) {
+	function wp_mem_core_notes_user_can_access_post( int $post_id, int $user_id = 0 ): bool {
 		$user_id = $user_id > 0
 			? absint( $user_id )
 			: ( function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0 );
@@ -964,7 +951,7 @@ if ( ! function_exists( 'wp_mem_core_notes_query_type_scope' ) ) {
 	 * @param mixed $type_not_in Query 'type__not_in' var.
 	 * @return array{privateTypes: string[], privateOnly: bool, canMatchMetaFlag: bool}
 	 */
-	function wp_mem_core_notes_query_type_scope( $type, $type_in = array(), $type_not_in = array() ) {
+	function wp_mem_core_notes_query_type_scope( mixed $type, mixed $type_in = array(), mixed $type_not_in = array() ): array {
 		$private_types = wp_mem_core_notes_private_comment_types();
 		$legacy_types  = array( 'wp_mem_note', 'wp_mem_editorial_note', 'editorial_note' );
 
@@ -1021,9 +1008,8 @@ if ( ! function_exists( 'wp_mem_core_notes_filter_comment_query' ) ) {
 	 * cannot read or count them through get_comments() or /wp/v2/comments.
 	 *
 	 * @param WP_Comment_Query $query Active comment query.
-	 * @return void
 	 */
-	function wp_mem_core_notes_filter_comment_query( $query ) {
+	function wp_mem_core_notes_filter_comment_query( WP_Comment_Query $query ): void {
 		static $filtering = false;
 		$bypassing        = function_exists( 'wp_mem_comment_query_bypass' ) && wp_mem_comment_query_bypass( 0, $query );
 		if ( $filtering || $bypassing || ( function_exists( 'wp_doing_cron' ) && wp_doing_cron() ) ) {
@@ -1068,7 +1054,7 @@ if ( ! function_exists( 'wp_mem_core_notes_filter_comment_query' ) ) {
 				return $access_cache[ $pid ];
 			};
 
-			$prime_posts = static function ( array $pids ) {
+			$prime_posts = static function ( array $pids ): void {
 				$pids = array_values( array_unique( array_filter( array_map( 'intval', $pids ) ) ) );
 				if ( empty( $pids ) || ! function_exists( '_prime_post_caches' ) ) {
 					return;
@@ -1086,7 +1072,7 @@ if ( ! function_exists( 'wp_mem_core_notes_filter_comment_query' ) ) {
 				}
 			};
 
-			$add_type_not_in = static function ( array $types_to_exclude ) use ( &$vars ) {
+			$add_type_not_in = static function ( array $types_to_exclude ) use ( &$vars ): void {
 				$existing             = array_map( 'strval', (array) ( $vars['type__not_in'] ?? array() ) );
 				$merged               = array_values( array_unique( array_filter( array_merge( $existing, $types_to_exclude ) ) ) );
 				sort( $merged, SORT_STRING );
@@ -1250,9 +1236,8 @@ if ( ! function_exists( 'wp_mem_core_notes_rest_access' ) ) {
 	 * @param mixed           $response Existing REST response or WP_Error.
 	 * @param array           $handler  Matched route handler.
 	 * @param WP_REST_Request $request  REST request.
-	 * @return mixed
 	 */
-	function wp_mem_core_notes_rest_access( $response, $handler, $request ) {
+	function wp_mem_core_notes_rest_access( mixed $response, array $handler, WP_REST_Request $request ): mixed {
 		if ( is_wp_error( $response ) || 'OPTIONS' === $request->get_method() ) {
 			return $response;
 		}

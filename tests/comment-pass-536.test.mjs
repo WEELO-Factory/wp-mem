@@ -581,7 +581,22 @@ test('#536 a partial date prefix with a trailing space still suggests matching m
         function current_user_can($cap) { return true; }
         function get_current_blog_id() { return 1; }
         function wp_date($format) { return '2026-12-21'; }
-        function rest_ensure_response($value) { return $value; }
+        if (!class_exists('WP_REST_Response')) {
+            class WP_REST_Response implements ArrayAccess, JsonSerializable {
+                private $data;
+                public function __construct($data = null, $status = 200) { $this->data = $data; }
+                public function get_data() { return $this->data; }
+                public function jsonSerialize(): mixed { return $this->data; }
+                public function offsetExists($offset): bool { return is_array($this->data) && array_key_exists($offset, $this->data); }
+                public function offsetGet($offset): mixed { return $this->data[$offset]; }
+                public function offsetSet($offset, $value): void { $this->data[$offset] = $value; }
+                public function offsetUnset($offset): void { unset($this->data[$offset]); }
+            }
+        }
+        function rest_ensure_response($value) {
+            if ((class_exists('WP_Error') && $value instanceof WP_Error) || $value instanceof WP_REST_Response) { return $value; }
+            return new WP_REST_Response($value);
+        }
         class WP_REST_Request {
             public function __construct(public array $params) {}
             public function get_param($key) { return $this->params[$key] ?? null; }

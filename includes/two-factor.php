@@ -31,9 +31,8 @@ const WP_MEM_TWO_FACTOR_BACKUP_META          = '_two_factor_backup_codes';
  * Normalize a user-entered verification or recovery code by stripping spaces and hyphens.
  *
  * @param mixed $code Raw code value.
- * @return string
  */
-function wp_mem_two_factor_normalize_code( $code ): string {
+function wp_mem_two_factor_normalize_code( mixed $code ): string {
 	if ( ! is_scalar( $code ) ) {
 		return '';
 	}
@@ -45,7 +44,6 @@ function wp_mem_two_factor_normalize_code( $code ): string {
  *
  * @param string $code Plain recovery code.
  * @param string $salt Optional per-user or site salt.
- * @return string
  */
 function wp_mem_two_factor_hash_recovery_code( string $code, string $salt = '' ): string {
 	$normalized = wp_mem_two_factor_normalize_code( $code );
@@ -59,7 +57,6 @@ function wp_mem_two_factor_hash_recovery_code( string $code, string $salt = '' )
  * @param string $stored_hash Stored hash string.
  * @param int    $user_id     Optional WordPress user ID for wp_check_password().
  * @param string $salt        Optional salt used for sha256: hashes.
- * @return bool
  */
 function wp_mem_two_factor_verify_recovery_hash( string $code, string $stored_hash, int $user_id = 0, string $salt = '' ): bool {
 	$normalized = wp_mem_two_factor_normalize_code( $code );
@@ -79,7 +76,6 @@ function wp_mem_two_factor_verify_recovery_hash( string $code, string $stored_ha
  * Defense-in-depth scrub ensuring no secret fields can leak into REST or ability output.
  *
  * @param array $payload Output array.
- * @return array
  */
 function wp_mem_two_factor_sanitize_output( array $payload ): array {
 	static $forbidden = array(
@@ -471,7 +467,6 @@ function wp_mem_two_factor_authorize_disable( array $request ): array {
  * registered or when the Two-Factor plugin is unavailable for an enrolled account.
  *
  * @param array $context Status inputs.
- * @return array
  */
 function wp_mem_two_factor_resolve_status( array $context ): array {
 	$user_id            = isset( $context['userId'] ) ? (int) $context['userId'] : 0;
@@ -828,8 +823,6 @@ function wp_mem_two_factor_map_generation_error( array $error, string $revalidat
 
 /**
  * Whether the maintained WordPress Two-Factor plugin is active.
- *
- * @return bool
  */
 function wp_mem_two_factor_is_plugin_active(): bool {
 	return class_exists( 'Two_Factor_Core' );
@@ -839,9 +832,8 @@ function wp_mem_two_factor_is_plugin_active(): bool {
  * Track application-password authenticated user IDs for the current request.
  *
  * @param WP_User|mixed $user Authenticated user.
- * @return void
  */
-function wp_mem_two_factor_track_app_password_auth( $user ): void {
+function wp_mem_two_factor_track_app_password_auth( mixed $user ): void {
 	if ( $user instanceof WP_User ) {
 		if ( ! isset( $GLOBALS['wp_mem_two_factor_app_pass_users'] ) || ! is_array( $GLOBALS['wp_mem_two_factor_app_pass_users'] ) ) {
 			$GLOBALS['wp_mem_two_factor_app_pass_users'] = array();
@@ -858,9 +850,8 @@ function wp_mem_two_factor_track_app_password_auth( $user ): void {
  * Application Passwords completely unaffected.
  *
  * @param WP_User|WP_Error|null $user Authenticated user or error.
- * @return WP_User|WP_Error|null
  */
-function wp_mem_two_factor_fail_closed_authenticate( $user ) {
+function wp_mem_two_factor_fail_closed_authenticate( mixed $user ): WP_User|WP_Error|null {
 	if ( wp_mem_two_factor_is_plugin_active() || ! ( $user instanceof WP_User ) ) {
 		return $user;
 	}
@@ -889,9 +880,8 @@ function wp_mem_two_factor_fail_closed_authenticate( $user ) {
  *
  * @param bool|WP_Error $can_edit Current permission result from Two_Factor_Core.
  * @param int           $user_id  Target user ID.
- * @return bool|WP_Error
  */
-function wp_mem_two_factor_guard_rest_disable( $can_edit, $user_id ) {
+function wp_mem_two_factor_guard_rest_disable( mixed $can_edit, int $user_id ): bool|WP_Error {
 	if ( ! $can_edit || is_wp_error( $can_edit ) ) {
 		return $can_edit;
 	}
@@ -947,7 +937,6 @@ function wp_mem_two_factor_guard_rest_disable( $can_edit, $user_id ) {
  *
  * @param int      $user_id Optional user ID. Defaults to current user.
  * @param int|null $now     Optional timestamp override for deterministic checks.
- * @return array
  */
 function wp_mem_two_factor_get_user_status( int $user_id = 0, ?int $now = null ): array {
 	if ( $user_id <= 0 && function_exists( 'get_current_user_id' ) ) {
@@ -1089,9 +1078,8 @@ function wp_mem_two_factor_self_service_urls(): array {
  *
  * @param int    $user_id Connected user ID.
  * @param string $action  Flow action (enroll, manage, recovery, disable, revalidate).
- * @return array|WP_Error
  */
-function wp_mem_two_factor_start_flow( int $user_id, string $action ) {
+function wp_mem_two_factor_start_flow( int $user_id, string $action ): array|WP_Error {
 	if ( $user_id <= 0 ) {
 		return new WP_Error(
 			'wp_mem_two_factor_unauthenticated',
@@ -1137,8 +1125,6 @@ function wp_mem_two_factor_start_flow( int $user_id, string $action ) {
 /**
  * Share the two-factor status and optional Profile link with the account menu
  * and the server-rendered fallback.
- *
- * @return void
  */
 function wp_mem_two_factor_render_workspace_control(): void {
 	if ( ! function_exists( 'is_user_logged_in' ) || ! is_user_logged_in() || ! current_user_can( 'read' ) ) {
@@ -1178,8 +1164,6 @@ function wp_mem_two_factor_render_workspace_control(): void {
 
 /**
  * Permission callback for self-only wp-mem two-factor REST routes.
- *
- * @return bool
  */
 function wp_mem_two_factor_rest_permission(): bool {
 	return is_user_logged_in() && current_user_can( 'read' );
@@ -1187,8 +1171,6 @@ function wp_mem_two_factor_rest_permission(): bool {
 
 /**
  * Register self-only REST routes backing both workspace clients and WP Abilities.
- *
- * @return void
  */
 function wp_mem_two_factor_register_rest_routes(): void {
 	register_rest_route(
@@ -1233,7 +1215,6 @@ function wp_mem_two_factor_register_rest_routes(): void {
  * Keeps all verification secrets strictly inside the Two-Factor provider UI.
  *
  * @param string $hook_suffix Current wp-admin screen hook.
- * @return void
  */
 function wp_mem_two_factor_enqueue_profile_assets( string $hook_suffix ): void {
 	if ( 'profile.php' !== $hook_suffix ) {

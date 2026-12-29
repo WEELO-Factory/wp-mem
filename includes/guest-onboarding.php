@@ -36,7 +36,7 @@ if ( ! defined( 'WP_MEM_GUEST_MIN_PASSWORD_LEN' ) ) {
  *
  * @return string[]
  */
-function wp_mem_guest_supported_object_types() {
+function wp_mem_guest_supported_object_types(): array {
 	if ( function_exists( 'wp_mem_permissions_object_types' ) ) {
 		return wp_mem_permissions_object_types();
 	}
@@ -52,9 +52,8 @@ function wp_mem_guest_supported_object_types() {
  *
  * @param mixed $post_type   WordPress post type.
  * @param mixed $post_status WordPress post status.
- * @return bool
  */
-function wp_mem_guest_is_supported_target( $post_type, $post_status ) {
+function wp_mem_guest_is_supported_target( mixed $post_type, mixed $post_status ): bool {
 	if ( ! is_string( $post_type ) || ! is_string( $post_status ) ) {
 		return false;
 	}
@@ -72,9 +71,8 @@ function wp_mem_guest_is_supported_target( $post_type, $post_status ) {
  *
  * @param string $post_type Target object post type.
  * @param int    $object_id Target object post ID.
- * @return string
  */
-function wp_mem_guest_target_route( $post_type, $object_id ) {
+function wp_mem_guest_target_route( string $post_type, int $object_id ): string {
 	$object_id = abs( (int) $object_id );
 	return ( 'wp_mem_db' === (string) $post_type ? '#/database/' : '#/read/' ) . $object_id;
 }
@@ -84,9 +82,8 @@ function wp_mem_guest_target_route( $post_type, $object_id ) {
  * across all supported workspace types (pages, posts, database records, and databases).
  *
  * @param int|WP_Post $object_or_id Candidate post object or ID.
- * @return WP_Post|null
  */
-function wp_mem_guest_resolve_target_object( $object_or_id ) {
+function wp_mem_guest_resolve_target_object( mixed $object_or_id ): ?object {
 	if ( function_exists( 'wp_mem_permissions_get_object' ) ) {
 		return wp_mem_permissions_get_object( $object_or_id );
 	}
@@ -113,7 +110,7 @@ function wp_mem_guest_resolve_target_object( $object_or_id ) {
  * @param mixed $email Raw email string.
  * @return string Lowercase normalized email or empty string when invalid.
  */
-function wp_mem_guest_normalize_email( $email ) {
+function wp_mem_guest_normalize_email( mixed $email ): string {
 	$raw = strtolower( trim( (string) $email ) );
 	if ( '' === $raw ) {
 		return '';
@@ -131,7 +128,7 @@ function wp_mem_guest_normalize_email( $email ) {
  * @param mixed $password Raw password candidate.
  * @return array{valid: bool, code: string, message: string}
  */
-function wp_mem_guest_validate_password( $password ) {
+function wp_mem_guest_validate_password( mixed $password ): array {
 	if ( ! is_string( $password ) ) {
 		return array(
 			'valid'   => false,
@@ -173,9 +170,8 @@ function wp_mem_guest_validate_password( $password ) {
  *
  * @param string        $email  Normalized email address.
  * @param callable|null $exists Optional predicate fn(string $login): bool.
- * @return string
  */
-function wp_mem_guest_generate_username( $email, $exists = null ) {
+function wp_mem_guest_generate_username( string $email, ?callable $exists = null ): string {
 	$clean = wp_mem_guest_normalize_email( $email );
 	$local = '' !== $clean ? (string) strstr( $clean, '@', true ) : '';
 	if ( function_exists( 'sanitize_user' ) ) {
@@ -231,7 +227,7 @@ function wp_mem_guest_generate_username( $email, $exists = null ) {
  * }
  * @return array{allowed: bool, action: string, code: string, status: int, message: string, level: string}
  */
-function wp_mem_guest_evaluate_invite( array $context ) {
+function wp_mem_guest_evaluate_invite( array $context ): array {
 	$invite      = isset( $context['invite'] ) && is_array( $context['invite'] ) ? $context['invite'] : null;
 	$now         = isset( $context['now'] ) ? (int) $context['now'] : time();
 	$page_valid  = ! empty( $context['targetPageValid'] );
@@ -435,9 +431,8 @@ function wp_mem_guest_evaluate_invite( array $context ) {
  *
  * @param string[]            $roles Assigned WordPress roles.
  * @param array<string, bool> $caps  Effective capabilities map.
- * @return bool
  */
-function wp_mem_guest_is_least_privilege( array $roles, array $caps = array() ) {
+function wp_mem_guest_is_least_privilege( array $roles, array $caps = array() ): bool {
 	$normalized_roles = array_values( array_filter( array_map( 'strval', $roles ) ) );
 	if ( array( 'subscriber' ) !== $normalized_roles ) {
 		return false;
@@ -480,7 +475,7 @@ function wp_mem_guest_is_least_privilege( array $roles, array $caps = array() ) 
  * @param array{existingUser: bool, existingRoles?: string[]} $context Decision inputs.
  * @return array{createUser: bool, assignedRole: string, markGuestOnly: bool, preservedRoles: string[]}
  */
-function wp_mem_guest_role_plan( array $context ) {
+function wp_mem_guest_role_plan( array $context ): array {
 	if ( ! empty( $context['existingUser'] ) ) {
 		$roles = isset( $context['existingRoles'] ) && is_array( $context['existingRoles'] )
 			? array_values( array_map( 'strval', $context['existingRoles'] ) )
@@ -516,9 +511,8 @@ function wp_mem_guest_role_plan( array $context ) {
  *     @type string   $requestedAction  'read'|'comment'|'edit'|'share'|'manage_users'.
  *     @type array    $grantedPages     Map of pageId => 'view'|'comment'|'edit'.
  * }
- * @return bool
  */
-function wp_mem_guest_resource_allowed( array $context ) {
+function wp_mem_guest_resource_allowed( array $context ): bool {
 	if ( empty( $context['isScopedGuest'] ) ) {
 		return false;
 	}
@@ -623,9 +617,8 @@ function wp_mem_guest_resource_allowed( array $context ) {
  * @param bool     $has_guest_marker Whether WP_MEM_GUEST_ACCOUNT_OPTION is set for this site.
  * @param string[] $roles            Assigned WordPress roles on this site.
  * @param bool     $is_super_admin   Whether the user is a multisite network super admin.
- * @return bool
  */
-function wp_mem_guest_is_scoped_account( $has_guest_marker, array $roles, $is_super_admin = false ) {
+function wp_mem_guest_is_scoped_account( bool $has_guest_marker, array $roles, bool $is_super_admin = false ): bool {
 	if ( ! $has_guest_marker || $is_super_admin ) {
 		return false;
 	}
@@ -646,9 +639,8 @@ function wp_mem_guest_is_scoped_account( $has_guest_marker, array $roles, $is_su
  * Extra capabilities on a guest-marked subscriber account never lift isolation.
  *
  * @param int $user_id Optional user ID (defaults to current user).
- * @return bool
  */
-function wp_mem_guest_is_scoped_guest( $user_id = 0 ) {
+function wp_mem_guest_is_scoped_guest( int $user_id = 0 ): bool {
 	if ( ! function_exists( 'get_user_option' ) || ! function_exists( 'get_userdata' ) ) {
 		return false;
 	}
@@ -675,9 +667,8 @@ function wp_mem_guest_is_scoped_guest( $user_id = 0 ) {
  *
  * @param int    $page_id   Target page ID (0 when omitted).
  * @param string $raw_token Raw invitation token.
- * @return string
  */
-function wp_mem_guest_login_url( $page_id, $raw_token ) {
+function wp_mem_guest_login_url( int $page_id, string $raw_token ): string {
 	$args = array(
 		'action'        => WP_MEM_GUEST_LOGIN_ACTION,
 		'wp_mem_invite' => rawurlencode( trim( (string) $raw_token ) ),
@@ -696,7 +687,7 @@ function wp_mem_guest_login_url( $page_id, $raw_token ) {
  * @param int    $page_id   Optional target object ID.
  * @return array{pageId: int, post: WP_Post|null, postType: string, invites: array, index: int, invite: array|null}
  */
-function wp_mem_guest_find_invite_by_token( $raw_token, $page_id = 0 ) {
+function wp_mem_guest_find_invite_by_token( string $raw_token, int $page_id = 0 ): array {
 	$raw_token = trim( sanitize_text_field( (string) $raw_token ) );
 	$page_id   = absint( $page_id );
 
@@ -760,9 +751,8 @@ function wp_mem_guest_find_invite_by_token( $raw_token, $page_id = 0 ) {
  * @param int    $page_id   Page ID.
  * @param string $invite_id Invitation ID.
  * @param int    $user_id   User ID.
- * @return bool
  */
-function wp_mem_guest_has_active_invite_grant( $page_id, $invite_id, $user_id ) {
+function wp_mem_guest_has_active_invite_grant( int $page_id, string $invite_id, int $user_id ): bool {
 	$page_id   = absint( $page_id );
 	$user_id   = absint( $user_id );
 	$invite_id = (string) $invite_id;
@@ -812,7 +802,7 @@ function wp_mem_guest_has_active_invite_grant( $page_id, $invite_id, $user_id ) 
  * @param string $password     Password chosen by the guest.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_guest_complete_onboarding( $raw_token, $page_id, $display_name, $password ) {
+function wp_mem_guest_complete_onboarding( string $raw_token, int $page_id, string $display_name, string $password ): array|WP_Error {
 	if ( is_user_logged_in() ) {
 		return new WP_Error(
 			'wp_mem_guest_already_signed_in',
@@ -921,9 +911,8 @@ function wp_mem_guest_complete_onboarding( $raw_token, $page_id, $display_name, 
  *
  * @param string $level     Access level ('view', 'comment', 'edit').
  * @param string $post_type Target object post type.
- * @return string
  */
-function wp_mem_guest_level_description( $level, $post_type = 'page' ) {
+function wp_mem_guest_level_description( string $level, string $post_type = 'page' ): string {
 	if ( 'wp_mem_db' === (string) $post_type ) {
 		if ( 'edit' === $level ) {
 			return __( 'Edit one shared database', 'wp-mem' );
@@ -944,10 +933,8 @@ function wp_mem_guest_level_description( $level, $post_type = 'page' ) {
  *
  * Uses core's login_header() and login_footer() so styling, accessibility, and
  * security defaults match native WordPress sign-in without enabling open registration.
- *
- * @return void
  */
-function wp_mem_guest_handle_login_action() {
+function wp_mem_guest_handle_login_action(): void {
 	nocache_headers();
 	if ( ! headers_sent() ) {
 		header( 'Referrer-Policy: no-referrer' );
@@ -1118,9 +1105,8 @@ function wp_mem_guest_handle_login_action() {
  * Show a helpful sign-in prompt on wp-login.php when an existing account opens an invitation.
  *
  * @param string $message Existing login message HTML.
- * @return string
  */
-function wp_mem_guest_login_message( $message ) {
+function wp_mem_guest_login_message( string $message ): string {
 	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Display-only hint flag.
 	$notice = isset( $_GET['wp_mem_invite_notice'] ) ? sanitize_key( wp_unslash( (string) $_GET['wp_mem_invite_notice'] ) ) : '';
 	if ( 'existing' === $notice ) {
@@ -1136,9 +1122,8 @@ function wp_mem_guest_login_message( $message ) {
  *
  * @param WP_Post $attachment Attachment post object.
  * @param int     $user_id    Guest user ID.
- * @return bool
  */
-function wp_mem_guest_can_access_attachment( WP_Post $attachment, $user_id ) {
+function wp_mem_guest_can_access_attachment( WP_Post $attachment, int $user_id ): bool {
 	if ( function_exists( 'wp_mem_permissions_can_access_attachment' ) ) {
 		return wp_mem_permissions_can_access_attachment( $attachment, (int) $user_id );
 	}
@@ -1159,7 +1144,7 @@ function wp_mem_guest_can_access_attachment( WP_Post $attachment, $user_id ) {
  * @param array    $args    Additional context arguments (e.g. post ID).
  * @return string[]
  */
-function wp_mem_guest_map_meta_cap( $caps, $cap, $user_id, $args ) {
+function wp_mem_guest_map_meta_cap( array $caps, string $cap, int $user_id, array $args ): array {
 	static $checking = array();
 
 	if ( ! in_array( $cap, array( 'read_post', 'read_page' ), true ) || empty( $args[0] ) ) {
@@ -1206,9 +1191,8 @@ function wp_mem_guest_map_meta_cap( $caps, $cap, $user_id, $args ) {
  * @param mixed           $response Existing response or error.
  * @param array           $handler  Matched route handler.
  * @param WP_REST_Request $request  REST request.
- * @return mixed
  */
-function wp_mem_guest_rest_guard( $response, $handler, $request ) {
+function wp_mem_guest_rest_guard( mixed $response, array $handler, WP_REST_Request $request ): mixed {
 	if ( is_wp_error( $response ) || 'OPTIONS' === $request->get_method() ) {
 		return $response;
 	}
@@ -1306,9 +1290,8 @@ function wp_mem_guest_can_inspect_invite( int $page_id, int $user_id, string $in
  * Never exposes raw tokens or stored token hashes.
  *
  * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_guest_rest_inspect_invite( WP_REST_Request $request ) {
+function wp_mem_guest_rest_inspect_invite( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id   = absint( $request['id'] );
 	$invite_id = sanitize_text_field( (string) $request['invite_id'] );
 	$user_id   = get_current_user_id();
@@ -1380,10 +1363,8 @@ function wp_mem_guest_rest_inspect_invite( WP_REST_Request $request ) {
 
 /**
  * Register the invitation inspection REST route under wp-mem/v1.
- *
- * @return void
  */
-function wp_mem_guest_register_routes() {
+function wp_mem_guest_register_routes(): void {
 	register_rest_route(
 		'wp-mem/v1',
 		'/sharing/pages/(?P<id>\d+)/invites/(?P<invite_id>[a-zA-Z0-9_-]+)',

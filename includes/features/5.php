@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  *
  * @return array<string, array{label: string, icon: string}>
  */
-function wp_mem_feature_5_callout_tones() {
+function wp_mem_feature_5_callout_tones(): array {
 	return array(
 		'info'    => array(
 			'label' => __( 'Info callout', 'wp-mem' ),
@@ -48,7 +48,7 @@ function wp_mem_feature_5_callout_tones() {
  *
  * @return array<string, array<string, bool>>
  */
-function wp_mem_feature_5_allowed_inline_html() {
+function wp_mem_feature_5_allowed_inline_html(): array {
 	return array(
 		'a'      => array(
 			'href'   => true,
@@ -85,7 +85,7 @@ function wp_mem_feature_5_allowed_inline_html() {
  * @param string $icon Icon identifier.
  * @return string Safe SVG markup.
  */
-function wp_mem_feature_5_callout_svg( $icon ) {
+function wp_mem_feature_5_callout_svg( string $icon ): string {
 	switch ( $icon ) {
 		case 'alert':
 			return '<svg class="wp-mem-callout__svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 8L12 13M12 14.5L12 16M4.75 12C4.75 7.99593 7.99594 4.75 12 4.75C16.0041 4.75 19.25 7.99594 19.25 12C19.25 16.0041 16.0041 19.25 12 19.25C7.99594 19.25 4.75 16.0041 4.75 12Z"></path></svg>';
@@ -103,9 +103,8 @@ function wp_mem_feature_5_callout_svg( $icon ) {
  * Compute asset version based on file modification time.
  *
  * @param string $relative_path Path relative to WP_MEM_DIR.
- * @return string
  */
-function wp_mem_feature_5_asset_version( $relative_path ) {
+function wp_mem_feature_5_asset_version( string $relative_path ): string {
 	$full_path = WP_MEM_DIR . $relative_path;
 	if ( file_exists( $full_path ) ) {
 		return (string) filemtime( $full_path );
@@ -113,7 +112,7 @@ function wp_mem_feature_5_asset_version( $relative_path ) {
 	return wp_mem_version();
 }
 
-function wp_mem_feature_5_register_blocks() {
+function wp_mem_feature_5_register_blocks(): void {
 	if ( ! defined( 'WP_MEM_DIR' ) || ! defined( 'WP_MEM_URL' ) ) {
 		return;
 	}
@@ -239,9 +238,8 @@ add_action( 'init', 'wp_mem_feature_5_register_blocks' );
  * @param array<string, mixed> $attributes Block attributes.
  * @param string               $content    Saved inner content (unused for dynamic checklist).
  * @param WP_Block             $block      Block instance.
- * @return string
  */
-function wp_mem_feature_5_render_checklist( $attributes, $content = '', $block = null ) {
+function wp_mem_feature_5_render_checklist( array $attributes, string $content = '', mixed $block = null ): string {
 	static $post_block_counters = array();
 	static $script_localized    = false;
 
@@ -407,9 +405,8 @@ function wp_mem_feature_5_render_checklist( $attributes, $content = '', $block =
  * @param array<string, mixed> $attributes Block attributes.
  * @param string               $content    Saved or rendered inner HTML.
  * @param WP_Block|null        $block      Block instance.
- * @return string
  */
-function wp_mem_feature_5_render_callout( $attributes, $content = '', $block = null ) {
+function wp_mem_feature_5_render_callout( array $attributes, string $content = '', mixed $block = null ): string {
 	$tones = wp_mem_feature_5_callout_tones();
 	$tone  = isset( $attributes['tone'] ) && is_string( $attributes['tone'] ) && isset( $tones[ $attributes['tone'] ] )
 		? $attributes['tone']
@@ -465,7 +462,7 @@ function wp_mem_feature_5_render_callout( $attributes, $content = '', $block = n
  * @param bool                             $updated       Whether an item was updated (by ref).
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_feature_5_update_checklist_in_tree( $blocks, $target_index, $item_id, $checked, &$current_index, &$updated ) {
+function wp_mem_feature_5_update_checklist_in_tree( array $blocks, int $target_index, string $item_id, bool $checked, int &$current_index, bool &$updated ): array {
 	foreach ( $blocks as $idx => $block ) {
 		if ( isset( $block['blockName'] ) && 'wp-mem/checklist' === $block['blockName'] ) {
 			if ( $current_index === $target_index ) {
@@ -514,9 +511,8 @@ function wp_mem_feature_5_update_checklist_in_tree( $blocks, $target_index, $ite
  * REST callback to persist a checklist item toggle from the reading view.
  *
  * @param WP_REST_Request $request REST request instance.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_feature_5_rest_toggle_checklist( WP_REST_Request $request ) {
+function wp_mem_feature_5_rest_toggle_checklist( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$post_id     = (int) $request->get_param( 'post_id' );
 	$block_index = (int) $request->get_param( 'block_index' );
 	$item_id     = (string) $request->get_param( 'item_id' );
@@ -618,7 +614,7 @@ function wp_mem_feature_5_register_rest_routes() {
 add_action( 'rest_api_init', 'wp_mem_feature_5_register_rest_routes' );
 
 /** The workspace inserts rendered blocks after the initial document loads. */
-function wp_mem_feature_5_workspace_assets() {
+function wp_mem_feature_5_workspace_assets(): void {
 	if ( ! function_exists( 'wp_mem_is_workspace_request' ) || ! wp_mem_is_workspace_request() ) {
 		return;
 	}

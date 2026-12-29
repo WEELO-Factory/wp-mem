@@ -15,8 +15,6 @@ defined( 'ABSPATH' ) || exit;
 
 /**
  * Maximum raw byte size accepted for JSON base64 media uploads (10 MB, capped by WP limit).
- *
- * @return int
  */
 function wp_mem_mcp_content_max_upload_bytes(): int {
 	$hard_cap = 10 * 1024 * 1024;
@@ -135,7 +133,6 @@ function wp_mem_mcp_content_media_kind_for_mime( string $mime_type ): string {
  *
  * @param string $claimed  Caller-supplied MIME type.
  * @param string $detected Server-detected MIME type.
- * @return bool
  */
 function wp_mem_mcp_content_mime_matches( string $claimed, string $detected ): bool {
 	$normalize = static function ( string $value ): string {
@@ -165,9 +162,8 @@ function wp_mem_mcp_content_mime_matches( string $claimed, string $detected ): b
  * object-level read/edit capability on unattached media.
  *
  * @param mixed $attachment Candidate WP_Post or attachment ID.
- * @return bool
  */
-function wp_mem_mcp_content_can_access_attachment( $attachment ): bool {
+function wp_mem_mcp_content_can_access_attachment( mixed $attachment ): bool {
 	if ( function_exists( 'wp_mem_permissions_can_access_attachment' ) ) {
 		return wp_mem_permissions_can_access_attachment( $attachment );
 	}
@@ -222,9 +218,8 @@ function wp_mem_mcp_content_can_access_attachment( $attachment ): bool {
  * Load and validate an accessible Media Library attachment.
  *
  * @param int $attachment_id Attachment post ID.
- * @return WP_Post|WP_Error
  */
-function wp_mem_mcp_content_get_accessible_attachment( int $attachment_id ) {
+function wp_mem_mcp_content_get_accessible_attachment( int $attachment_id ): WP_Post|WP_Error {
 	if ( $attachment_id <= 0 ) {
 		return new WP_Error(
 			'wp_mem_mcp_invalid_attachment',
@@ -314,7 +309,7 @@ function wp_mem_mcp_content_attachment_payload( WP_Post $attachment, ?string $sh
  * @param bool                 $explicit_public Explicit opt-in to public Media Library storage when unattached.
  * @return array{post: WP_Post, payload: array<string, mixed>}|WP_Error
  */
-function wp_mem_mcp_content_upload_local_media( array $upload, int $parent_id = 0, bool $explicit_public = false ) {
+function wp_mem_mcp_content_upload_local_media( array $upload, int $parent_id = 0, bool $explicit_public = false ): array|WP_Error {
 	if ( ! current_user_can( 'upload_files' ) ) {
 		return new WP_Error(
 			'wp_mem_mcp_cannot_upload',
@@ -583,7 +578,6 @@ function wp_mem_mcp_content_compact_blocks( array $blocks ): array {
  * Serialize a list of top-level blocks into canonical Gutenberg post content.
  *
  * @param array<int, array<string, mixed>> $blocks Parsed blocks.
- * @return string
  */
 function wp_mem_mcp_content_serialize_block_list( array $blocks ): string {
 	$chunks = array();
@@ -605,7 +599,7 @@ function wp_mem_mcp_content_serialize_block_list( array $blocks ): string {
  * @param string   $insert_mode   One of append, prepend, replace.
  * @return array{page: WP_Post, blockIndex: int, blockCount: int}|WP_Error
  */
-function wp_mem_mcp_content_save_inserted_blocks( WP_Post $page, array $block_markups, ?int $position = null, string $insert_mode = 'append' ) {
+function wp_mem_mcp_content_save_inserted_blocks( WP_Post $page, array $block_markups, ?int $position = null, string $insert_mode = 'append' ): array|WP_Error {
 	$existing = wp_mem_mcp_content_compact_blocks( parse_blocks( (string) $page->post_content ) );
 	$new_list = array();
 	foreach ( $block_markups as $markup ) {
@@ -793,7 +787,6 @@ function wp_mem_mcp_content_build_file_block( WP_Post $attachment, array $option
  * @param WP_Post     $attachment Accessible image attachment.
  * @param string|null $alt        Optional alt text override.
  * @param string|null $caption    Optional caption text.
- * @return string
  */
 function wp_mem_mcp_content_build_image_block( WP_Post $attachment, ?string $alt = null, ?string $caption = null ): string {
 	$payload      = wp_mem_mcp_content_attachment_payload( $attachment );
@@ -830,7 +823,6 @@ function wp_mem_mcp_content_build_image_block( WP_Post $attachment, ?string $alt
  *
  * @param WP_Post[]            $attachments Accessible image attachments.
  * @param array<string, mixed> $options     Optional columns, imageCrop, caption.
- * @return string
  */
 function wp_mem_mcp_content_build_gallery_block( array $attachments, array $options = array() ): string {
 	$attrs   = array( 'linkTo' => 'none' );
@@ -882,7 +874,6 @@ function wp_mem_mcp_content_build_gallery_block( array $attachments, array $opti
  *
  * @param WP_Post              $attachment Accessible audio attachment.
  * @param array<string, mixed> $options    Optional caption, loop, preload.
- * @return string
  */
 function wp_mem_mcp_content_build_audio_block( WP_Post $attachment, array $options = array() ): string {
 	$payload   = wp_mem_mcp_content_attachment_payload( $attachment );
@@ -917,7 +908,6 @@ function wp_mem_mcp_content_build_audio_block( WP_Post $attachment, array $optio
  *
  * @param WP_Post              $attachment Accessible video attachment.
  * @param array<string, mixed> $options    Optional caption, controls, loop, muted, playsInline, preload.
- * @return string
  */
 function wp_mem_mcp_content_build_video_block( WP_Post $attachment, array $options = array() ): string {
 	$payload   = wp_mem_mcp_content_attachment_payload( $attachment );
@@ -970,7 +960,6 @@ function wp_mem_mcp_content_build_video_block( WP_Post $attachment, array $optio
  * @param array<int, array<string, mixed>> $blocks   Parsed blocks.
  * @param array<int, array<string, mixed>> $output   Accumulator list.
  * @param WP_Post|null                     $document Optional readable containing document.
- * @return void
  */
 function wp_mem_mcp_content_collect_page_media( array $blocks, array &$output, ?WP_Post $document = null ): void {
 	$can_view = static function ( $att_post ) use ( $document ): bool {
@@ -1296,9 +1285,8 @@ function wp_mem_mcp_content_contrast_payload(): array {
  * Check whether a post is a live unsynced WordPress pattern (wp_block).
  *
  * @param mixed $post Candidate WP_Post or ID.
- * @return bool
  */
-function wp_mem_mcp_content_is_unsynced_pattern( $post ): bool {
+function wp_mem_mcp_content_is_unsynced_pattern( mixed $post ): bool {
 	$pattern = $post instanceof WP_Post ? $post : get_post( absint( $post ) );
 	if ( ! ( $pattern instanceof WP_Post ) || 'wp_block' !== $pattern->post_type ) {
 		return false;
@@ -1311,8 +1299,6 @@ function wp_mem_mcp_content_is_unsynced_pattern( $post ): bool {
 
 /**
  * Check whether the current user may list reusable unsynced patterns.
- *
- * @return bool
  */
 function wp_mem_mcp_content_can_list_patterns(): bool {
 	if ( ! is_user_logged_in() || ! current_user_can( 'read' ) ) {
@@ -1326,9 +1312,8 @@ function wp_mem_mcp_content_can_list_patterns(): bool {
  * Check whether the current user can read a specific unsynced pattern.
  *
  * @param mixed $post Candidate WP_Post or pattern ID.
- * @return bool
  */
-function wp_mem_mcp_content_can_read_pattern( $post ): bool {
+function wp_mem_mcp_content_can_read_pattern( mixed $post ): bool {
 	if ( ! wp_mem_mcp_content_can_list_patterns() ) {
 		return false;
 	}
@@ -1349,8 +1334,6 @@ function wp_mem_mcp_content_can_read_pattern( $post ): bool {
 
 /**
  * Check whether the current user can create unsynced WordPress patterns.
- *
- * @return bool
  */
 function wp_mem_mcp_content_can_create_pattern(): bool {
 	if ( ! is_user_logged_in() || ! current_user_can( 'read' ) ) {
@@ -1364,9 +1347,8 @@ function wp_mem_mcp_content_can_create_pattern(): bool {
  * Check whether the current user can edit a specific unsynced pattern.
  *
  * @param mixed $post Candidate WP_Post or pattern ID.
- * @return bool
  */
-function wp_mem_mcp_content_can_edit_pattern( $post ): bool {
+function wp_mem_mcp_content_can_edit_pattern( mixed $post ): bool {
 	if ( ! is_user_logged_in() || ! current_user_can( 'read' ) ) {
 		return false;
 	}
@@ -1379,8 +1361,6 @@ function wp_mem_mcp_content_can_edit_pattern( $post ): bool {
 
 /**
  * Generate a fresh persistent wp-mem block ID.
- *
- * @return string
  */
 function wp_mem_mcp_content_generate_block_id(): string {
 	if ( function_exists( 'wp_mem_feature_27_generate_block_id' ) ) {
@@ -1449,7 +1429,6 @@ function wp_mem_mcp_content_has_disallowed_markup( string $html, bool $allow_obj
  *
  * @param string $candidate      Candidate URL from block attributes or markup.
  * @param string $attachment_url Authoritative attachment URL from wp_get_attachment_url().
- * @return bool
  */
 function wp_mem_mcp_content_urls_match_attachment( string $candidate, string $attachment_url ): bool {
 	$candidate_parts  = wp_parse_url( html_entity_decode( trim( $candidate ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
@@ -1495,7 +1474,7 @@ function wp_mem_mcp_content_urls_match_attachment( string $candidate, string $at
  * @param string $style Raw style attribute string.
  * @return int|false Validated height in pixels (default 600 if height omitted) or false if invalid.
  */
-function wp_mem_mcp_content_parse_pdf_embed_style( string $style ) {
+function wp_mem_mcp_content_parse_pdf_embed_style( string $style ): int|bool {
 	$trimmed = trim( $style );
 	if ( '' === $trimmed ) {
 		return 600;
@@ -1546,7 +1525,7 @@ function wp_mem_mcp_content_parse_pdf_embed_style( string $style ) {
  * @param string[]             $protocols    Allowed URL protocols.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_content_validate_file_block( array $block, array $allowed_html, array $protocols ) {
+function wp_mem_mcp_content_validate_file_block( array $block, array $allowed_html, array $protocols ): array|WP_Error {
 	if ( ! empty( $block['innerBlocks'] ) && is_array( $block['innerBlocks'] ) ) {
 		return new WP_Error(
 			'wp_mem_mcp_unsafe_markup',
@@ -1942,7 +1921,7 @@ function wp_mem_mcp_content_validate_file_block( array $block, array $allowed_ht
  * @param array<int, array<string, mixed>> $blocks Parsed blocks.
  * @return array<int, array<string, mixed>>|WP_Error
  */
-function wp_mem_mcp_content_sanitize_template_blocks( array $blocks ) {
+function wp_mem_mcp_content_sanitize_template_blocks( array $blocks ): array|WP_Error {
 	$disallowed_blocks = array(
 		'core/html',
 		'core/shortcode',
@@ -2064,7 +2043,7 @@ function wp_mem_mcp_content_sanitize_template_blocks( array $blocks ) {
  * @param string $raw_content Candidate block markup.
  * @return string|WP_Error Sanitized canonical block markup or WP_Error.
  */
-function wp_mem_mcp_content_validate_template_content( string $raw_content ) {
+function wp_mem_mcp_content_validate_template_content( string $raw_content ): string|WP_Error {
 	$trimmed = trim( $raw_content );
 	if ( '' === $trimmed ) {
 		return new WP_Error(
@@ -2110,7 +2089,6 @@ function wp_mem_mcp_content_validate_template_content( string $raw_content ) {
  *
  * @param array<int, array<string, mixed>> $blocks   Parsed blocks.
  * @param array<string, bool>              $seen_ids Map of seen IDs.
- * @return void
  */
 function wp_mem_mcp_content_collect_block_ids( array $blocks, array &$seen_ids ): void {
 	foreach ( $blocks as $block ) {

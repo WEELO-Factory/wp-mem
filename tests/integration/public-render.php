@@ -2,13 +2,13 @@
 /** Disposable Playground fixture. Run through public-render.json only. */
 defined( 'ABSPATH' ) || exit;
 
-function wp_mem_render_assert( $ok, $message ) {
+function wp_mem_render_assert( $ok, $message ): void {
 	if ( ! $ok ) {
 		throw new RuntimeException( $message );
 	}
 }
 
-function wp_mem_render_request( $path, $params = array(), $expected = 200 ) {
+function wp_mem_render_request( $path, array $params = array(), int $expected = 200 ) {
 	$request = new WP_REST_Request( 'GET', $path );
 	$request->set_query_params( $params );
 	$response = rest_do_request( $request );
@@ -17,7 +17,7 @@ function wp_mem_render_request( $path, $params = array(), $expected = 200 ) {
 }
 
 wp_set_current_user( 1 );
-$make_public = static function ( $type, $title, $content = '' ) {
+$make_public = static function ( $type, $title, string $content = '' ) {
 	$id = wp_insert_post( array( 'post_type' => $type, 'post_title' => $title, 'post_status' => 'private', 'post_content' => $content ) );
 	wp_update_post( array( 'ID' => $id, 'post_status' => 'publish' ) );
 	wp_mem_render_assert( 'publish' === get_post_status( $id ), 'Fixture publication failed.' );

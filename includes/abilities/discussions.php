@@ -204,7 +204,7 @@ function wp_mem_mcp_discussions_inbox_output_properties(): array {
  * @param string $note_id Candidate note ID.
  * @return string|WP_Error Validated note ID or 400 WP_Error.
  */
-function wp_mem_mcp_discussions_validate_note_id( string $note_id ) {
+function wp_mem_mcp_discussions_validate_note_id( string $note_id ): string|WP_Error {
 	$note_id = trim( $note_id );
 	if ( ! preg_match( '/^[a-zA-Z0-9_-]{1,64}$/D', $note_id ) ) {
 		return new WP_Error(
@@ -222,7 +222,7 @@ function wp_mem_mcp_discussions_validate_note_id( string $note_id ) {
  * @param string $raw_today Optional YYYY-MM-DD input.
  * @return string|WP_Error Validated YYYY-MM-DD date or 400 WP_Error.
  */
-function wp_mem_mcp_discussions_resolve_today( string $raw_today ) {
+function wp_mem_mcp_discussions_resolve_today( string $raw_today ): string|WP_Error {
 	$trimmed = trim( $raw_today );
 	if ( '' === $trimmed ) {
 		return wp_date( 'Y-m-d' );
@@ -273,7 +273,7 @@ function wp_mem_mcp_discussions_readable_mention_page( int $target_id, int $user
  * @param int                  $user_id      Current authenticated user ID.
  * @return array{content: string, mentions: array<int, array<string, mixed>>}|WP_Error
  */
-function wp_mem_mcp_discussions_prepare_message_payload( string $raw_content, array $raw_mentions, int $user_id ) {
+function wp_mem_mcp_discussions_prepare_message_payload( string $raw_content, array $raw_mentions, int $user_id ): array|WP_Error {
 	$content = trim( $raw_content );
 	if ( '' === $content ) {
 		return new WP_Error(
@@ -485,7 +485,6 @@ function wp_mem_mcp_discussions_extract_page_mentions( WP_Post $post, int $user_
  *
  * @param WP_Post $post    Host page post object.
  * @param int     $user_id Viewing user ID.
- * @return string
  */
 function wp_mem_mcp_discussions_render_page_html( WP_Post $post, int $user_id ): string {
 	$resolved_raw = wp_mem_mentions_render_resolved_html( (string) $post->post_content );
@@ -505,7 +504,7 @@ function wp_mem_mcp_discussions_render_page_html( WP_Post $post, int $user_id ):
  * @param string $replace_text Optional plain text substring to replace inside text nodes.
  * @return string|WP_Error Updated inner HTML or 409 WP_Error if replaceText was not found.
  */
-function wp_mem_mcp_discussions_insert_into_block_html( string $html, string $insertion, string $replace_text ) {
+function wp_mem_mcp_discussions_insert_into_block_html( string $html, string $insertion, string $replace_text ): string|WP_Error {
 	if ( '' !== $replace_text ) {
 		$parts   = preg_split( '/(<[^>]+>)/', $html, -1, PREG_SPLIT_DELIM_CAPTURE );
 		$escaped = esc_html( $replace_text );
@@ -566,7 +565,7 @@ function wp_mem_mcp_discussions_insert_into_block_html( string $html, string $in
  * @param string               $replace_text Optional substring to replace.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_discussions_mutate_block( array $block, string $insertion, string $replace_text ) {
+function wp_mem_mcp_discussions_mutate_block( array $block, string $insertion, string $replace_text ): array|WP_Error {
 	$name = (string) ( $block['blockName'] ?? '' );
 
 	if ( 'core/quote' === $name && ! empty( $block['innerBlocks'] ) && is_array( $block['innerBlocks'] ) ) {
@@ -1581,7 +1580,7 @@ wp_mem_mcp_register(
 			$filtered['items'] = array_values(
 				array_filter(
 					$filtered['items'],
-					static function ( $item ) {
+					static function ( mixed $item ) {
 						return is_array( $item ) && empty( $item['read'] );
 					}
 				)

@@ -260,18 +260,18 @@ $on_empty_nested_579    = static function ( $maybe_empty, $postarr ) use ( $kses
 	}
 	return $maybe_empty;
 };
-$on_updated_579 = static function ( $post_id ) use ( $kses_page_579, &$hooks_579 ) {
+$on_updated_579 = static function ( $post_id ) use ( $kses_page_579, &$hooks_579 ): void {
 	if ( (int) $post_id === $kses_page_579 ) {
 		$hooks_579[] = 'post_updated';
 	}
 };
-$on_save_579 = static function ( $post_id ) use ( $kses_page_579, &$hooks_579, &$kses_in_save_hook ) {
+$on_save_579 = static function ( $post_id ) use ( $kses_page_579, &$hooks_579, &$kses_in_save_hook ): void {
 	if ( (int) $post_id === $kses_page_579 ) {
 		$hooks_579[]       = 'save_post_page';
 		$kses_in_save_hook = ( false !== has_filter( 'content_save_pre', 'wp_filter_post_kses' ) );
 	}
 };
-$on_after_579 = static function ( $post_id ) use ( $kses_page_579, &$hooks_579 ) {
+$on_after_579 = static function ( $post_id ) use ( $kses_page_579, &$hooks_579 ): void {
 	if ( (int) $post_id === $kses_page_579 ) {
 		$hooks_579[] = 'wp_after_insert_post';
 	}
@@ -1334,7 +1334,7 @@ mcp_assert( 0 === count( $editor_empty_inbox['items'] ?? array() ), 'Editor open
 $badge_request = new WP_REST_Request( 'GET', '/wp-mem/v1/inbox' );
 $badge_request->set_param( 'summary', 1 );
 $document_queries = 0;
-$count_queries = static function ( $query ) use ( &$document_queries ) {
+$count_queries = static function ( $query ) use ( &$document_queries ): void {
 	if ( WP_MEM_DOCUMENT_TYPES === $query->get( 'post_type' ) ) {
 		++$document_queries;
 	}

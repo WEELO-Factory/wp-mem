@@ -44,7 +44,7 @@ function wp_mem_validate_page_author( $post, $target ) {
 	return true;
 }
 
-function wp_mem_check_rest_page_author( $prepared ) {
+function wp_mem_check_rest_page_author( mixed $prepared ) {
 	if ( is_wp_error( $prepared ) || ! isset( $prepared->post_author ) ) {
 		return $prepared;
 	}

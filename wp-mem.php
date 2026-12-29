@@ -24,10 +24,8 @@ if ( ! function_exists( 'wp_mem_version' ) ) {
 	 * Return the active wp-mem plugin version.
 	 *
 	 * Centralizes the single fallback so callers never hardcode semver strings.
-	 *
-	 * @return string
 	 */
-	function wp_mem_version() {
+	function wp_mem_version(): string {
 		return defined( 'WP_MEM_VERSION' ) ? (string) WP_MEM_VERSION : '0.0.0-dev';
 	}
 }
@@ -52,10 +50,8 @@ if ( ! defined( 'WP_MEM_URL' ) ) {
 
 /**
  * Load all wp-mem PHP modules from includes/ and includes/features/.
- *
- * @return void
  */
-function wp_mem_bootstrap_load() {
+function wp_mem_bootstrap_load(): void {
 	static $loaded = false;
 	if ( $loaded ) {
 		return;

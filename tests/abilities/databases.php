@@ -1519,7 +1519,7 @@ try {
 global $wpdb;
 $cached_tpls = get_post_meta( $incidents_id, '_wp_mem_db_templates', true );
 $tpl_claim   = wp_mem_lock_acquire( $tpl_lock, array( 'ttl' => 60 ) );
-$tpl_hook    = static function ( $db_id, $collection, $attempt ) use ( $incidents_id, &$tpl_claim, $cached_tpls, $wpdb ) {
+$tpl_hook    = static function ( $db_id, $collection, $attempt ) use ( $incidents_id, &$tpl_claim, $cached_tpls, $wpdb ): void {
 	if ( (int) $db_id === (int) $incidents_id && 'templates' === $collection && 1 === (int) $attempt && is_array( $tpl_claim ) ) {
 		$next   = is_array( $cached_tpls ) ? $cached_tpls : array();
 		$next[] = array(
@@ -1605,7 +1605,7 @@ if ( function_exists( 'wp_mem_sharing_save_grants' ) ) {
 			'role'       => 'subscriber',
 		)
 	);
-	$grant_atomic_edit = static function ( array $post_ids ) use ( $midflight_user_id ) {
+	$grant_atomic_edit = static function ( array $post_ids ) use ( $midflight_user_id ): void {
 		foreach ( $post_ids as $pid ) {
 			wp_mem_sharing_save_grants(
 				$pid,
@@ -1628,7 +1628,7 @@ if ( function_exists( 'wp_mem_sharing_save_grants' ) ) {
 	$grant_atomic_edit( array( $atomic_source_id, $atomic_target_id, $t1_id ) );
 	wp_set_current_user( $midflight_user_id );
 	$revoked_once = false;
-	$revoke_midflight = static function () use ( &$revoked_once, $atomic_target_id, $t1_id ) {
+	$revoke_midflight = static function () use ( &$revoked_once, $atomic_target_id, $t1_id ): void {
 		if ( ! $revoked_once ) {
 			$revoked_once = true;
 			wp_mem_sharing_save_grants( $atomic_target_id, array() );

@@ -11,7 +11,6 @@ defined( 'ABSPATH' ) || exit;
  * Reusable page-scoped permission callback backed by wp_mem_sharing_can().
  *
  * @param string $level Required sharing level: 'read', 'share', or 'manage_sharing'.
- * @return callable
  */
 function wp_mem_mcp_resharing_can_callback( string $level ): callable {
 	return static function ( array $input ) use ( $level ): bool {
@@ -96,7 +95,7 @@ function wp_mem_mcp_resharing_summary_schema(): array {
  * @param array<string, mixed> $input Validated ability input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_resharing_set_policy( array $input ) {
+function wp_mem_mcp_resharing_set_policy( array $input ): array|WP_Error {
 	$body = array(
 		'mode' => (string) $input['mode'],
 	);

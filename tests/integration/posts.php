@@ -2,13 +2,13 @@
 /** Disposable Playground fixture. Run through posts.json only. */
 defined( 'ABSPATH' ) || exit;
 
-function wp_mem_posts_check( $ok, $why ) {
+function wp_mem_posts_check( $ok, $why ): void {
 	if ( ! $ok ) {
 		throw new RuntimeException( $why );
 	}
 }
 
-function wp_mem_posts_request( $method, $route, $params = array(), $expected = 200 ) {
+function wp_mem_posts_request( $method, $route, array $params = array(), int $expected = 200 ) {
 	$request = new WP_REST_Request( $method, '/wp-mem/v1' . $route );
 	if ( 'GET' === $method ) {
 		$request->set_query_params( $params );
@@ -21,7 +21,7 @@ function wp_mem_posts_request( $method, $route, $params = array(), $expected = 2
 	return $result->get_data();
 }
 
-function wp_mem_posts_verify() {
+function wp_mem_posts_verify(): void {
 	wp_set_current_user( 1 );
 	$users = array();
 	foreach ( array( 'author', 'contributor', 'editor', 'subscriber' ) as $role ) {

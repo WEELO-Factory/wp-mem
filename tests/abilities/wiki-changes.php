@@ -57,7 +57,7 @@ $base = str_repeat( 'a', 100 );
 wp_update_post( array( 'ID' => $id, 'post_content' => $base ) );
 // must use the same threshold and preserve the original deadline.
 $deadline = gmdate( 'Y-m-d\TH:i:s\Z', time() + DAY_IN_SECONDS );
-$at_limit = static function ( $meta_id, $object_id, $key, $value ) use ( $id, $base ) {
+$at_limit = static function ( $meta_id, $object_id, $key, $value ) use ( $id, $base ): void {
 	if ( $id === $object_id && '_wp_mem_wiki_review_status' === $key && 'verified' === $value ) {
 		wp_update_post( array( 'ID' => $id, 'post_content' => $base . '12345' ) );
 	}
@@ -107,7 +107,7 @@ mcp_assert(
 	&& 1 === $inventory['countsByStatus']['needs_review'],
 	'The same change must reach the filtered list and its counts. #38 index rows, reasons and totals include the changed page');
 
-$overlap = static function ( $meta_id, $object_id, $key, $value ) use ( $id ) {
+$overlap = static function ( $meta_id, $object_id, $key, $value ) use ( $id ): void {
 	if ( $id === $object_id && '_wp_mem_wiki_review_status' === $key && 'verified' === $value ) {
 		wp_update_post( array( 'ID' => $id, 'post_title' => 'Concurrent edit' ) );
 	}
@@ -130,7 +130,7 @@ mcp_call( 'review-wiki-page', $ref + array( 'status' => 'verified', 'expiresAt' 
 $old_cycle = get_post_meta( $id, WP_MEM_WIKI_META_REVIEW_TOKEN, true );
 wp_update_post( array( 'ID' => $id, 'post_content' => $base . '12345' ) );
 $renew_during_edit = static function ( $expires, $content ) use ( $id, $ref ) {
-	$edit = static function ( $meta_id, $object_id, $key ) use ( $id, $content ) {
+	$edit = static function ( $meta_id, $object_id, $key ) use ( $id, $content ): void {
 		if ( $id === $object_id && WP_MEM_WIKI_META_EXPIRES_AT === $key ) {
 			wp_update_post( array( 'ID' => $id, 'post_content' => $content ) );
 		}
@@ -158,7 +158,7 @@ mcp_assert( ! get_post_meta( $id, WP_MEM_WIKI_META_EXPIRES_AT, true ) && ! get_p
 
 mcp_call( 'review-wiki-page', $ref + array( 'status' => 'verified', 'expiresAt' => $deadline ) );
 $cycle = get_post_meta( $id, WP_MEM_WIKI_META_REVIEW_TOKEN, true );
-$edit_during_cleanup = static function ( $meta_ids, $object_id, $key ) use ( $id ) {
+$edit_during_cleanup = static function ( $meta_ids, $object_id, $key ) use ( $id ): void {
 	if ( $id === $object_id && WP_MEM_WIKI_META_EXPIRES_AT === $key ) {
 		wp_update_post( array( 'ID' => $id, 'post_content' => 'Edited during review' ) );
 	}

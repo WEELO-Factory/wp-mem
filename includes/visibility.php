@@ -19,7 +19,7 @@ function wp_mem_document_visibility( $post ) {
 		? 'public' : 'private';
 }
 
-function wp_mem_is_internal_document( $post ) {
+function wp_mem_is_internal_document( mixed $post ) {
 	return $post instanceof WP_Post && 'private' === $post->post_status
 		&& in_array( $post->post_type, array( 'page', 'post' ), true )
 		&& 'internal' === get_post_meta( $post->ID, '_wp_mem_audience', true )
@@ -115,7 +115,7 @@ function wp_mem_default_visibility( $data, $postarr ) {
 add_filter( 'wp_insert_post_data', 'wp_mem_default_visibility', 20, 2 );
 
 /** Synchronize after core has written the REST metadata as well as the post. */
-function wp_mem_track_visibility( $id, $post, $update, $before ) {
+function wp_mem_track_visibility( $id, $post, $update, $before ): void {
 	if ( ! in_array( $post->post_type, array( 'page', 'post' ), true ) ) {
 		return;
 	}
@@ -135,7 +135,7 @@ function wp_mem_track_visibility( $id, $post, $update, $before ) {
 }
 add_action( 'wp_after_insert_post', 'wp_mem_track_visibility', 10, 4 );
 
-function wp_mem_restricted_schedule( $post ) {
+function wp_mem_restricted_schedule( mixed $post ) {
 	return $post instanceof WP_Post && 'future' === $post->post_status
 		&& in_array( $post->post_type, array( 'page', 'post' ), true )
 		&& 'public' !== wp_mem_document_visibility( $post );
@@ -156,7 +156,7 @@ function wp_mem_schedule_visibility( $event ) {
 }
 add_filter( 'schedule_event', 'wp_mem_schedule_visibility' );
 
-function wp_mem_prepare_visibility_transition( $new, $old, $post ) {
+function wp_mem_prepare_visibility_transition( $new, $old, $post ): void {
 	if ( ! in_array( $post->post_type, array( 'page', 'post' ), true ) ) {
 		return;
 	}
@@ -176,7 +176,7 @@ function wp_mem_prepare_visibility_transition( $new, $old, $post ) {
 }
 add_action( 'transition_post_status', 'wp_mem_prepare_visibility_transition', 10, 3 );
 
-function wp_mem_publish_restricted( $id ) {
+function wp_mem_publish_restricted( $id ): void {
 	global $wpdb;
 	$before = get_post( $id );
 	if ( ! wp_mem_restricted_schedule( $before ) || strtotime( $before->post_date_gmt . ' GMT' ) > time() ) {
@@ -248,7 +248,7 @@ function wp_mem_register_visibility() {
 add_action( 'init', 'wp_mem_register_visibility' );
 
 /** Core writes REST metadata after the post. Read the new choice before that write. */
-function wp_mem_rest_visibility( $prepared, $request ) {
+function wp_mem_rest_visibility( mixed $prepared, $request ) {
 	if ( is_wp_error( $prepared ) ) {
 		return $prepared;
 	}
@@ -289,7 +289,7 @@ function wp_mem_rest_visibility( $prepared, $request ) {
 add_filter( 'rest_pre_insert_page', 'wp_mem_rest_visibility', 10, 2 );
 add_filter( 'rest_pre_insert_post', 'wp_mem_rest_visibility', 10, 2 );
 
-function wp_mem_visibility_editor() {
+function wp_mem_visibility_editor(): void {
 	global $post;
 	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, array( 'page', 'post' ), true )
 		|| ! wp_mem_can_choose_visibility( $post->ID, get_current_user_id() ) ) {
@@ -321,7 +321,7 @@ function wp_mem_classic_audience( $id ) {
 	return in_array( $choice, WP_MEM_DOCUMENT_VISIBILITIES, true ) ? $choice : 'private';
 }
 
-function wp_mem_classic_visibility( $post ) {
+function wp_mem_classic_visibility( mixed $post ): void {
 	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, array( 'page', 'post' ), true )
 		|| '' !== $post->post_password
 		|| ! wp_mem_can_choose_visibility( $post->ID, get_current_user_id() ) ) {

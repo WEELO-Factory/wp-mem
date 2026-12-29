@@ -33,7 +33,7 @@ if ( ! defined( 'WP_MEM_SHARING_INBOX_LIMIT' ) ) {
  *
  * @return array<string, int>
  */
-function wp_mem_sharing_level_ranks() {
+function wp_mem_sharing_level_ranks(): array {
 	return array(
 		'read'    => 1,
 		'view'    => 1,
@@ -48,7 +48,7 @@ function wp_mem_sharing_level_ranks() {
  * @param mixed $level Raw level input.
  * @return string Empty string if invalid.
  */
-function wp_mem_sharing_normalize_level( $level ) {
+function wp_mem_sharing_normalize_level( mixed $level ): string {
 	$normalized = strtolower( trim( (string) $level ) );
 	if ( 'read' === $normalized || 'view' === $normalized ) {
 		return 'view';
@@ -64,9 +64,8 @@ function wp_mem_sharing_normalize_level( $level ) {
  *
  * @param string $granted_level   Granted level ('view', 'comment', 'edit').
  * @param string $requested_level Requested level ('read', 'view', 'comment', 'edit', 'share').
- * @return bool
  */
-function wp_mem_sharing_level_satisfies( $granted_level, $requested_level ) {
+function wp_mem_sharing_level_satisfies( string $granted_level, string $requested_level ): bool {
 	if ( function_exists( 'wp_mem_permissions_grant_satisfies' ) ) {
 		return wp_mem_permissions_grant_satisfies( $granted_level, $requested_level );
 	}
@@ -90,9 +89,8 @@ function wp_mem_sharing_level_satisfies( $granted_level, $requested_level ) {
  * Raw tokens are never stored at rest.
  *
  * @param string $raw_token Raw token string.
- * @return string
  */
-function wp_mem_sharing_hash_token( $raw_token ) {
+function wp_mem_sharing_hash_token( string $raw_token ): string {
 	$salt = function_exists( 'wp_salt' ) ? wp_salt( 'auth' ) : 'wp-mem-sharing';
 	return hash( 'sha256', $salt . '|' . (string) $raw_token );
 }
@@ -101,9 +99,8 @@ function wp_mem_sharing_hash_token( $raw_token ) {
  * Generate an opaque cryptographically random token.
  *
  * @param int $bytes Number of random bytes (default 24 -> 48 hex chars).
- * @return string
  */
-function wp_mem_sharing_generate_token( $bytes = 24 ) {
+function wp_mem_sharing_generate_token( int $bytes = 24 ): string {
 	$bytes = max( 16, absint( $bytes ) );
 	try {
 		return bin2hex( random_bytes( $bytes ) );
@@ -116,9 +113,8 @@ function wp_mem_sharing_generate_token( $bytes = 24 ) {
  * Generate a prefixed opaque record ID.
  *
  * @param string $prefix Short prefix (e.g. 'lnk', 'inv', 'grt', 'note').
- * @return string
  */
-function wp_mem_sharing_generate_id( $prefix ) {
+function wp_mem_sharing_generate_id( string $prefix ): string {
 	$safe_prefix = preg_replace( '/[^a-z0-9]/', '', strtolower( (string) $prefix ) );
 	return $safe_prefix . '_' . substr( wp_mem_sharing_generate_token( 12 ), 0, 16 );
 }
@@ -127,9 +123,8 @@ function wp_mem_sharing_generate_id( $prefix ) {
  * Validate that a post ID refers to a real, non-trashed workspace document.
  *
  * @param int $page_id Post ID.
- * @return WP_Post|null
  */
-function wp_mem_sharing_get_valid_page( $page_id ) {
+function wp_mem_sharing_get_valid_page( int $page_id ): ?WP_Post {
 	$page_id = absint( $page_id );
 	if ( $page_id <= 0 ) {
 		return null;
@@ -158,7 +153,7 @@ function wp_mem_sharing_get_valid_page( $page_id ) {
  * @param int     $user_id User ID.
  * @return bool True if blocked by password protection.
  */
-function wp_mem_sharing_is_password_blocked( $post, $user_id ) {
+function wp_mem_sharing_is_password_blocked( WP_Post $post, int $user_id ): bool {
 	if ( empty( $post->post_password ) ) {
 		return false;
 	}
@@ -173,10 +168,8 @@ function wp_mem_sharing_is_password_blocked( $post, $user_id ) {
 
 /**
  * Read a request-supplied share token (header only for current user requests).
- *
- * @return string
  */
-function wp_mem_sharing_request_token() {
+function wp_mem_sharing_request_token(): string {
 	if ( ! empty( $_SERVER['HTTP_X_WP_MEM_SHARE_TOKEN'] ) ) {
 		return trim( sanitize_text_field( wp_unslash( $_SERVER['HTTP_X_WP_MEM_SHARE_TOKEN'] ) ) );
 	}
@@ -191,7 +184,7 @@ function wp_mem_sharing_request_token() {
  * @param array<int, mixed> $row_lists List of decoded metadata rows.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_sharing_merge_meta_rows( array $row_lists ) {
+function wp_mem_sharing_merge_meta_rows( array $row_lists ): array {
 	$merged      = array();
 	$index_by_id = array();
 
@@ -236,7 +229,7 @@ function wp_mem_sharing_merge_meta_rows( array $row_lists ) {
  * @param string $meta_key Sharing post-meta key.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_sharing_get_meta_list( $page_id, $meta_key ) {
+function wp_mem_sharing_get_meta_list( int $page_id, string $meta_key ): array {
 	$rows = get_post_meta( absint( $page_id ), $meta_key, false );
 	if ( ! is_array( $rows ) || empty( $rows ) ) {
 		return array();
@@ -256,7 +249,7 @@ function wp_mem_sharing_get_meta_list( $page_id, $meta_key ) {
  * @param int $page_id Page ID.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_sharing_get_grants( $page_id ) {
+function wp_mem_sharing_get_grants( int $page_id ): array {
 	return wp_mem_sharing_get_meta_list( $page_id, '_wp_mem_sharing_grants' );
 }
 
@@ -271,7 +264,7 @@ function wp_mem_sharing_get_grants( $page_id ) {
  * @param callable $fn       Critical section returning a non-false value on success.
  * @return mixed|false Callback result, or false if the lock could not be acquired.
  */
-function wp_mem_sharing_run_locked( $lock_key, callable $fn ) {
+function wp_mem_sharing_run_locked( string $lock_key, callable $fn ): mixed {
 	$can_lock = function_exists( 'wp_mem_with_lock' )
 		&& (
 			( function_exists( 'wp_mem_lock_test_backend' ) && null !== wp_mem_lock_test_backend() )
@@ -302,7 +295,7 @@ function wp_mem_sharing_run_locked( $lock_key, callable $fn ) {
  * @param string $meta_key Sharing post-meta key.
  * @return list<array{meta_id: int, meta_value: string}>|null
  */
-function wp_mem_sharing_consolidate_duplicate_meta_rows( $page_id, $meta_key ) {
+function wp_mem_sharing_consolidate_duplicate_meta_rows( int $page_id, string $meta_key ): ?array {
 	if (
 		! function_exists( 'wp_mem_meta_cas_lock_key' )
 		|| ! function_exists( 'wp_mem_meta_cas_read_rows' )
@@ -382,7 +375,7 @@ function wp_mem_sharing_consolidate_duplicate_meta_rows( $page_id, $meta_key ) {
  * @param array<int, mixed>|null $prev_values Expected previous list, or null for unconditional write.
  * @return bool True when the target value is confirmed persisted; false on conflict or write failure.
  */
-function wp_mem_sharing_save_meta_cas( $page_id, $meta_key, $values, $prev_values = null ) {
+function wp_mem_sharing_save_meta_cas( int $page_id, string $meta_key, array $values, ?array $prev_values = null ): bool {
 	$page_id    = absint( $page_id );
 	$normalized = array_values( $values );
 	if ( $page_id <= 0 ) {
@@ -596,7 +589,7 @@ function wp_mem_sharing_save_meta_cas( $page_id, $meta_key, $values, $prev_value
  * @param array<int, array<string, mixed>>|null $prev_grants Optional expected previous grants list for CAS.
  * @return bool True when persisted; false on conflict or write failure.
  */
-function wp_mem_sharing_save_grants( $page_id, $grants, $prev_grants = null ) {
+function wp_mem_sharing_save_grants( int $page_id, array $grants, ?array $prev_grants = null ): bool {
 	$page_id    = absint( $page_id );
 	$normalized = array_values( $grants );
 	$saved      = wp_mem_sharing_save_meta_cas( $page_id, '_wp_mem_sharing_grants', $normalized, $prev_grants );
@@ -612,7 +605,7 @@ function wp_mem_sharing_save_grants( $page_id, $grants, $prev_grants = null ) {
  * @param int $page_id Page ID.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_sharing_get_links( $page_id ) {
+function wp_mem_sharing_get_links( int $page_id ): array {
 	return wp_mem_sharing_get_meta_list( $page_id, '_wp_mem_sharing_links' );
 }
 
@@ -624,7 +617,7 @@ function wp_mem_sharing_get_links( $page_id ) {
  * @param array<int, array<string, mixed>>|null $prev_links Optional expected previous links list for CAS.
  * @return bool True when persisted; false on conflict or write failure.
  */
-function wp_mem_sharing_save_links( $page_id, $links, $prev_links = null ) {
+function wp_mem_sharing_save_links( int $page_id, array $links, ?array $prev_links = null ): bool {
 	$page_id    = absint( $page_id );
 	$normalized = array_values( $links );
 	return wp_mem_sharing_save_meta_cas( $page_id, '_wp_mem_sharing_links', $normalized, $prev_links );
@@ -636,7 +629,7 @@ function wp_mem_sharing_save_links( $page_id, $links, $prev_links = null ) {
  * @param int $page_id Page ID.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_sharing_get_invites( $page_id ) {
+function wp_mem_sharing_get_invites( int $page_id ): array {
 	return wp_mem_sharing_get_meta_list( $page_id, '_wp_mem_sharing_invites' );
 }
 
@@ -648,7 +641,7 @@ function wp_mem_sharing_get_invites( $page_id ) {
  * @param array<int, array<string, mixed>>|null $prev_invites Optional expected previous invites list for CAS.
  * @return bool True when persisted; false on conflict or write failure.
  */
-function wp_mem_sharing_save_invites( $page_id, $invites, $prev_invites = null ) {
+function wp_mem_sharing_save_invites( int $page_id, array $invites, ?array $prev_invites = null ): bool {
 	$page_id    = absint( $page_id );
 	$normalized = array_values( $invites );
 	return wp_mem_sharing_save_meta_cas( $page_id, '_wp_mem_sharing_invites', $normalized, $prev_invites );
@@ -667,7 +660,7 @@ function wp_mem_sharing_save_invites( $page_id, $invites, $prev_invites = null )
  * @param int      $max_attempts Maximum CAS attempts.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_sharing_mutate_meta( $page_id, $kind, callable $mutator, $max_attempts = 5 ) {
+function wp_mem_sharing_mutate_meta( int $page_id, string $kind, callable $mutator, int $max_attempts = 5 ): array|WP_Error {
 	$page_id      = absint( $page_id );
 	$is_grants    = ( 'grants' === $kind );
 	$is_links     = ( 'links' === $kind );
@@ -753,7 +746,7 @@ function wp_mem_sharing_mutate_meta( $page_id, $kind, callable $mutator, $max_at
  * @param int      $now        Revocation timestamp.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_sharing_revoke_grants_for_sources( $page_id, $field, array $source_ids, $now ) {
+function wp_mem_sharing_revoke_grants_for_sources( int $page_id, string $field, array $source_ids, int $now ): array|WP_Error {
 	$source_ids = array_values( array_unique( array_filter( array_map( 'strval', $source_ids ) ) ) );
 	if ( empty( $source_ids ) ) {
 		return array(
@@ -807,7 +800,7 @@ function wp_mem_sharing_revoke_grants_for_sources( $page_id, $field, array $sour
  * @param array<int, string> $remove_hashes Token hashes to remove.
  * @return bool True when the index update succeeded (or was a no-op); false on lock failure.
  */
-function wp_mem_sharing_update_invite_index( array $add_map = array(), array $remove_hashes = array() ) {
+function wp_mem_sharing_update_invite_index( array $add_map = array(), array $remove_hashes = array() ): bool {
 	if ( empty( $add_map ) && empty( $remove_hashes ) ) {
 		return true;
 	}
@@ -866,7 +859,7 @@ function wp_mem_sharing_update_invite_index( array $add_map = array(), array $re
  * @param array<int, array<string, mixed>> $grants  Raw grants list.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_sharing_filter_grants_against_revoked_sources( $page_id, array $grants ) {
+function wp_mem_sharing_filter_grants_against_revoked_sources( int $page_id, array $grants ): array {
 	if ( empty( $grants ) ) {
 		return array();
 	}
@@ -896,7 +889,7 @@ function wp_mem_sharing_filter_grants_against_revoked_sources( $page_id, array $
 	return array_values(
 		array_filter(
 			$grants,
-			static function ( $grant ) use ( $revoked_invites, $revoked_links ) {
+			static function ( mixed $grant ) use ( $revoked_invites, $revoked_links ) {
 				if ( ! is_array( $grant ) ) {
 					return false;
 				}
@@ -921,9 +914,8 @@ function wp_mem_sharing_filter_grants_against_revoked_sources( $page_id, array $
  *
  * @param int $page_id Page ID.
  * @param int $user_id User ID.
- * @return bool
  */
-function wp_mem_sharing_has_committed_user_grant( $page_id, $user_id ) {
+function wp_mem_sharing_has_committed_user_grant( int $page_id, int $user_id ): bool {
 	$page_id = absint( $page_id );
 	$user_id = absint( $user_id );
 	if ( $page_id <= 0 || $user_id <= 0 ) {
@@ -968,7 +960,7 @@ function wp_mem_sharing_has_committed_user_grant( $page_id, $user_id ) {
  * @param bool $add     True to add, false to remove.
  * @return bool True when the index update succeeded; false on invalid input or lock failure.
  */
-function wp_mem_sharing_update_user_shared_index( $user_id, $page_id, $add = true ) {
+function wp_mem_sharing_update_user_shared_index( int $user_id, int $page_id, bool $add = true ): bool {
 	$user_id = absint( $user_id );
 	$page_id = absint( $page_id );
 	if ( $user_id <= 0 || $page_id <= 0 ) {
@@ -1033,7 +1025,7 @@ function wp_mem_sharing_update_user_shared_index( $user_id, $page_id, $add = tru
  * @param int $page_id Page ID.
  * @return bool True when reconciled; false on invalid input or lock failure.
  */
-function wp_mem_sharing_reconcile_user_shared_index( $user_id, $page_id ) {
+function wp_mem_sharing_reconcile_user_shared_index( int $user_id, int $page_id ): bool {
 	$user_id = absint( $user_id );
 	$page_id = absint( $page_id );
 	if ( $user_id <= 0 || $page_id <= 0 ) {
@@ -1096,9 +1088,8 @@ function wp_mem_sharing_reconcile_user_shared_index( $user_id, $page_id ) {
  * @param int               $page_id  Page post ID.
  * @param int               $owner_id Owner user ID.
  * @param int               $now      Current Unix timestamp.
- * @return bool
  */
-function wp_mem_sharing_has_active_distribution( $grants, $links, $page_id, $owner_id, $now = 0 ) {
+function wp_mem_sharing_has_active_distribution( mixed $grants, mixed $links, int $page_id, int $owner_id, int $now = 0 ): bool {
 	$page_id  = absint( $page_id );
 	$owner_id = absint( $owner_id );
 	$now      = $now > 0 ? (int) $now : time();
@@ -1164,9 +1155,8 @@ function wp_mem_sharing_has_active_distribution( $grants, $links, $page_id, $own
  * @param int $page_id  Page post ID.
  * @param int $owner_id Optional owner user ID (defaults to post_author).
  * @param int $now      Optional Unix timestamp (defaults to time()).
- * @return bool
  */
-function wp_mem_sharing_is_shared( $page_id, $owner_id = 0, $now = 0 ) {
+function wp_mem_sharing_is_shared( int $page_id, int $owner_id = 0, int $now = 0 ): bool {
 	$post = wp_mem_sharing_get_valid_page( $page_id );
 	if ( ! $post ) {
 		return false;
@@ -1188,7 +1178,7 @@ function wp_mem_sharing_is_shared( $page_id, $owner_id = 0, $now = 0 ) {
  * @param int $user_id Optional user ID (defaults to current user).
  * @return array<int, int>
  */
-function wp_mem_sharing_get_shared_page_ids( $user_id = 0 ) {
+function wp_mem_sharing_get_shared_page_ids( int $user_id = 0 ): array {
 	$user_id = $user_id > 0 ? absint( $user_id ) : get_current_user_id();
 	if ( $user_id <= 0 ) {
 		return array();
@@ -1215,7 +1205,7 @@ function wp_mem_sharing_get_shared_page_ids( $user_id = 0 ) {
  * @param int $user_id User ID.
  * @return string '' | 'view' | 'comment' | 'edit'
  */
-function wp_mem_sharing_active_grant_level( $page_id, $user_id ) {
+function wp_mem_sharing_active_grant_level( int $page_id, int $user_id ): string {
 	$page_id = absint( $page_id );
 	$user_id = absint( $user_id );
 	if ( $page_id <= 0 || $user_id <= 0 ) {
@@ -1305,9 +1295,8 @@ function wp_mem_sharing_active_grant_level( $page_id, $user_id ) {
  * @param int    $page_id Page post ID.
  * @param string $level   Requested level: 'read' (default), 'comment', 'edit', or 'share'.
  * @param int    $user_id Optional user ID; defaults to current signed-in user.
- * @return bool
  */
-function wp_mem_sharing_can( $page_id, $level = 'read', $user_id = 0 ) {
+function wp_mem_sharing_can( int $page_id, string $level = 'read', int $user_id = 0 ): bool {
 	$post = function_exists( 'wp_mem_permissions_get_object' )
 		? wp_mem_permissions_get_object( $page_id )
 		: wp_mem_sharing_get_valid_page( $page_id );
@@ -1411,9 +1400,8 @@ function wp_mem_sharing_can( $page_id, $level = 'read', $user_id = 0 ) {
  * post->comment_status under lightweight CLI shims.
  *
  * @param WP_Post|int $post_or_id Document post or ID.
- * @return bool
  */
-function wp_mem_sharing_comments_open( $post_or_id ) {
+function wp_mem_sharing_comments_open( mixed $post_or_id ): bool {
 	$post = ( $post_or_id instanceof WP_Post )
 		? $post_or_id
 		: ( function_exists( 'wp_mem_permissions_get_object' )
@@ -1439,7 +1427,7 @@ function wp_mem_sharing_comments_open( $post_or_id ) {
  * @param string      $level      Stored level ('view', 'comment', 'edit').
  * @return string '' | 'view' | 'comment' | 'edit'
  */
-function wp_mem_sharing_effective_grant_level( $post_or_id, $level ) {
+function wp_mem_sharing_effective_grant_level( WP_Post|int $post_or_id, string $level ): string {
 	$normalized = wp_mem_sharing_normalize_level( $level );
 	if ( '' === $normalized ) {
 		return '';
@@ -1459,9 +1447,8 @@ function wp_mem_sharing_effective_grant_level( $post_or_id, $level ) {
  *
  * @param WP_Post|int $post_or_id Document post or ID.
  * @param int         $user_id    Optional user ID (defaults to current user).
- * @return bool
  */
-function wp_mem_sharing_can_enable_comments( $post_or_id, $user_id = 0 ) {
+function wp_mem_sharing_can_enable_comments( mixed $post_or_id, int $user_id = 0 ): bool {
 	$post = ( $post_or_id instanceof WP_Post )
 		? $post_or_id
 		: ( function_exists( 'wp_mem_permissions_get_object' )
@@ -1478,9 +1465,8 @@ function wp_mem_sharing_can_enable_comments( $post_or_id, $user_id = 0 ) {
  * Read the optional enableComments / enable_comments flag from a REST request.
  *
  * @param WP_REST_Request $request REST request.
- * @return bool
  */
-function wp_mem_sharing_parse_enable_comments( WP_REST_Request $request ) {
+function wp_mem_sharing_parse_enable_comments( WP_REST_Request $request ): bool {
 	$raw = $request->get_param( 'enable_comments' );
 	if ( null === $raw ) {
 		$raw = $request->get_param( 'enableComments' );
@@ -1509,7 +1495,7 @@ function wp_mem_sharing_parse_enable_comments( WP_REST_Request $request ) {
  * @param bool $open    True to open comments, false to close them.
  * @return int|WP_Error Updated post ID or WP_Error.
  */
-function wp_mem_sharing_update_comment_status( $post_id, $open ) {
+function wp_mem_sharing_update_comment_status( int $post_id, bool $open ): int|WP_Error {
 	$post_id = absint( $post_id );
 	$status  = $open ? 'open' : 'closed';
 	$before  = function_exists( 'get_post' ) ? get_post( $post_id ) : null;
@@ -1538,7 +1524,7 @@ function wp_mem_sharing_update_comment_status( $post_id, $open ) {
 		|| '' !== (string) ( $before->post_content ?? '' )
 		|| '' !== (string) ( $before->post_excerpt ?? '' );
 
-	$matches_operation = static function ( $postarr ) use ( $post_id, $token ) {
+	$matches_operation = static function ( mixed $postarr ) use ( $post_id, $token ) {
 		return is_array( $postarr )
 			&& (int) ( $postarr['ID'] ?? 0 ) === $post_id
 			&& isset( $postarr['_wp_mem_comment_status_only_token'] )
@@ -1548,7 +1534,7 @@ function wp_mem_sharing_update_comment_status( $post_id, $open ) {
 
 	$applied          = false;
 	$revision_applied = false;
-	$matches_revision = static function ( $arr, $unsanitized = null ) use ( &$applied, &$revision_applied, $post_id, $preserved_fields ) {
+	$matches_revision = static function ( mixed $arr, mixed $unsanitized = null ) use ( &$applied, &$revision_applied, $post_id, $preserved_fields ) {
 		if ( ! $applied || $revision_applied || ! is_array( $arr ) ) {
 			return false;
 		}
@@ -1578,7 +1564,7 @@ function wp_mem_sharing_update_comment_status( $post_id, $open ) {
 		return $maybe_empty;
 	};
 
-	$preserve_data = static function ( $data, $postarr, $unsanitized_postarr = array(), $update = false ) use ( &$applied, &$revision_applied, $preserved_fields, $matches_operation, $matches_revision ) {
+	$preserve_data = static function ( mixed $data, $postarr, mixed $unsanitized_postarr = array(), bool $update = false ) use ( &$applied, &$revision_applied, $preserved_fields, $matches_operation, $matches_revision ) {
 		if ( ! is_array( $data ) ) {
 			return $data;
 		}
@@ -1628,7 +1614,7 @@ function wp_mem_sharing_update_comment_status( $post_id, $open ) {
  * @param bool        $enable_comments Explicit opt-in to open comments on this document.
  * @return true|WP_Error
  */
-function wp_mem_sharing_enforce_comment_setting( $post_or_id, $level, $user_id, $enable_comments = false ) {
+function wp_mem_sharing_enforce_comment_setting( mixed $post_or_id, string $level, int $user_id, bool $enable_comments = false ): bool|WP_Error {
 	$post = ( $post_or_id instanceof WP_Post )
 		? $post_or_id
 		: ( function_exists( 'wp_mem_permissions_get_object' )
@@ -1706,7 +1692,7 @@ function wp_mem_sharing_enforce_comment_setting( $post_or_id, $level, $user_id, 
  * @param int $user_id Optional user ID.
  * @return array{level: string, access: array<string, bool>, controls: array<string, bool>}
  */
-function wp_mem_sharing_access_matrix( $page_id, $user_id = 0 ) {
+function wp_mem_sharing_access_matrix( int $page_id, int $user_id = 0 ): array {
 	$read = wp_mem_sharing_can( $page_id, 'read', $user_id );
 	if ( ! $read ) {
 		return array(
@@ -1763,7 +1749,7 @@ function wp_mem_sharing_access_matrix( $page_id, $user_id = 0 ) {
  *
  * @return array{supported: bool, active: bool, notesSupported: bool, wpVersion: string}
  */
-function wp_mem_sharing_native_collab_info() {
+function wp_mem_sharing_native_collab_info(): array {
 	global $wp_version;
 	$version = is_string( $wp_version ) ? $wp_version : '';
 
@@ -1820,7 +1806,7 @@ function wp_mem_sharing_native_collab_info() {
  * @param int $user_id User ID.
  * @return string Hex color.
  */
-function wp_mem_sharing_user_color( $user_id ) {
+function wp_mem_sharing_user_color( int $user_id ): string {
 	$palette = array(
 		'#2563eb',
 		'#0d9488',
@@ -1839,9 +1825,8 @@ function wp_mem_sharing_user_color( $user_id ) {
  * Get current monotonic collaborative revision number for a page.
  *
  * @param int $page_id Page ID.
- * @return int
  */
-function wp_mem_sharing_get_revision( $page_id ) {
+function wp_mem_sharing_get_revision( int $page_id ): int {
 	$page_id = absint( $page_id );
 	$rev     = absint( get_post_meta( $page_id, '_wp_mem_collab_revision', true ) );
 	if ( $rev <= 0 ) {
@@ -1860,9 +1845,8 @@ function wp_mem_sharing_get_revision( $page_id ) {
  * @param int     $post_id Post ID.
  * @param WP_Post $post    Post object.
  * @param bool    $update  Whether this is an existing post being updated.
- * @return void
  */
-function wp_mem_sharing_on_save_page( $post_id, $post, $update ) {
+function wp_mem_sharing_on_save_page( int $post_id, mixed $post, bool $update ): void {
 	if ( defined( 'DOING_AUTOSAVE' ) && DOING_AUTOSAVE ) {
 		return;
 	}
@@ -1890,7 +1874,7 @@ add_action( 'save_post_wp_mem_record', 'wp_mem_sharing_on_save_page', 20, 3 );
  *
  * @return bool True if live wp_mail() must NOT be called.
  */
-function wp_mem_sharing_is_email_suppressed() {
+function wp_mem_sharing_is_email_suppressed(): bool {
 	if ( defined( 'WP_TESTS_DOMAIN' ) || defined( 'PHPUNIT_COMPOSER_INSTALL' ) ) {
 		return true;
 	}
@@ -1916,9 +1900,8 @@ function wp_mem_sharing_is_email_suppressed() {
  * @param string $scope      'comment' | 'note'.
  * @param string $thread_id  Thread identifier (e.g. 'comment-15', '15', or 'note_abc').
  * @param string $message_id Optional specific reply/message identifier.
- * @return string
  */
-function wp_mem_sharing_discussion_thread_url( $page_id, $scope, $thread_id = '', $message_id = '' ) {
+function wp_mem_sharing_discussion_thread_url( int $page_id, string $scope, string $thread_id = '', string $message_id = '' ): string {
 	$page_id  = absint( $page_id );
 	$base_url = wp_mem_entry_workspace_url();
 	if ( $page_id <= 0 ) {
@@ -1983,7 +1966,7 @@ function wp_mem_sharing_discussion_thread_url( $page_id, $scope, $thread_id = ''
  * @param string $scope        'comment' | 'note' | 'invite'.
  * @return bool True if dispatched or hooked, false if blocked/suppressed.
  */
-function wp_mem_sharing_dispatch_email( $recipient_id, $to_email, $page_id, $kind, $subject, $preview, $url, $scope = 'comment' ) {
+function wp_mem_sharing_dispatch_email( int $recipient_id, string $to_email, int $page_id, string $kind, string $subject, string $preview, string $url, string $scope = 'comment' ): bool {
 	$to_email = sanitize_email( $to_email );
 	if ( '' === $to_email || ! is_email( $to_email ) ) {
 		return false;
@@ -2073,7 +2056,7 @@ function wp_mem_sharing_dispatch_email( $recipient_id, $to_email, $page_id, $kin
  * @param array<string, mixed> $entry        Notification data.
  * @return bool True if added, false if skipped (unauthorized or duplicate).
  */
-function wp_mem_sharing_add_inbox_item( $recipient_id, $entry ) {
+function wp_mem_sharing_add_inbox_item( int $recipient_id, array $entry ): bool {
 	$recipient_id = absint( $recipient_id );
 	$page_id      = absint( $entry['pageId'] ?? 0 );
 	$scope        = sanitize_key( $entry['scope'] ?? 'comment' );
@@ -2174,7 +2157,7 @@ function wp_mem_sharing_refresh_legacy_previews( $items, $user_id ) {
 }
 
 /** Format the public comment excerpt after protecting page mentions. */
-function wp_mem_sharing_comment_preview( $actor_name, $kind, $content, $scope = 'comment' ) {
+function wp_mem_sharing_comment_preview( $actor_name, $kind, $content, string $scope = 'comment' ) {
 	$excerpt = wp_trim_words( $content, 14, '…' );
 	if ( 'mention' === $kind ) {
 		return sprintf( __( '%1$s mentioned you: %2$s', 'wp-mem' ), $actor_name, $excerpt );
@@ -2208,9 +2191,8 @@ function wp_mem_sharing_comment_preview( $actor_name, $kind, $content, $scope = 
  * @param array<int, int>      $participant_ids  Genuine thread participant user IDs for replies.
  * @param array                $mentions         Structured mentions for this message.
  * @param array<string, mixed> $options          Optional context: ['isReply' => bool, 'pageAuthorId' => int, 'messageId' => string, 'targetUrl' => string].
- * @return void
  */
-function wp_mem_sharing_notify_discussion( $post, $actor_id, $scope, $thread_id, $event_id, $content, $mentioned_ids, $participant_ids, $mentions = array(), $options = array() ) {
+function wp_mem_sharing_notify_discussion( WP_Post $post, int $actor_id, string $scope, string $thread_id, string $event_id, string $content, array $mentioned_ids, array $participant_ids, array $mentions = array(), mixed $options = array() ): void {
 	$actor      = get_userdata( $actor_id );
 	$actor_name = $actor ? $actor->display_name : __( 'A collaborator', 'wp-mem' );
 	$page_title = '' !== trim( $post->post_title ) ? $post->post_title : __( 'Untitled page', 'wp-mem' );
@@ -2352,9 +2334,8 @@ function wp_mem_sharing_notify_discussion( $post, $actor_id, $scope, $thread_id,
  *
  * @param int $page_id Mentioned page ID.
  * @param int $user_id Viewing user ID (0 for anonymous / email-safe public check).
- * @return bool
  */
-function wp_mem_sharing_can_view_mentioned_page( $page_id, $user_id = 0 ) {
+function wp_mem_sharing_can_view_mentioned_page( int $page_id, int $user_id = 0 ): bool {
 	$page_id = absint( $page_id );
 	$user_id = absint( $user_id );
 	if ( $page_id <= 0 ) {
@@ -2373,9 +2354,8 @@ function wp_mem_sharing_can_view_mentioned_page( $page_id, $user_id = 0 ) {
  * @param string $text        Input text.
  * @param string $title       Page title to replace.
  * @param string $placeholder Replacement text or token.
- * @return string
  */
-function wp_mem_sharing_replace_title_with_placeholder( $text, $title, $placeholder ) {
+function wp_mem_sharing_replace_title_with_placeholder( string $text, string $title, string $placeholder ): string {
 	$title = trim( (string) $title );
 	if ( '' === $title || '' === $text ) {
 		return $text;
@@ -2401,9 +2381,8 @@ function wp_mem_sharing_replace_title_with_placeholder( $text, $title, $placehol
  * @param string $content      Submitted comment or note text.
  * @param mixed  $raw_mentions Raw mentions payload from request.
  * @param int    $author_id    Submitting user ID.
- * @return string
  */
-function wp_mem_sharing_tokenize_page_mentions( $content, $raw_mentions, $author_id ) {
+function wp_mem_sharing_tokenize_page_mentions( string $content, mixed $raw_mentions, int $author_id ): string {
 	$text      = (string) $content;
 	$author_id = absint( $author_id );
 	if ( '' === $text ) {
@@ -2481,9 +2460,8 @@ function wp_mem_sharing_tokenize_page_mentions( $content, $raw_mentions, $author
  * @param string                           $text            Text to sanitize.
  * @param array<int, array<string, mixed>> $stored_mentions Stored mentions metadata.
  * @param int                              $user_id         Viewing user ID.
- * @return string
  */
-function wp_mem_sharing_mask_legacy_page_titles( $text, $stored_mentions, $user_id ) {
+function wp_mem_sharing_mask_legacy_page_titles( string $text, mixed $stored_mentions, int $user_id ): string {
 	if ( '' === $text || ! is_array( $stored_mentions ) || empty( $stored_mentions ) ) {
 		return $text;
 	}
@@ -2536,9 +2514,8 @@ function wp_mem_sharing_mask_legacy_page_titles( $text, $stored_mentions, $user_
  * @param array<int, array<string, mixed>> $stored_mentions Stored mentions metadata.
  * @param int                              $user_id         Viewing user ID (0 for anonymous/public).
  * @param bool                             $escape_html     Whether to HTML-escape resolved titles.
- * @return string
  */
-function wp_mem_sharing_resolve_page_tokens_in_text( $text, $stored_mentions, $user_id, $escape_html = false ) {
+function wp_mem_sharing_resolve_page_tokens_in_text( string $text, array $stored_mentions, int $user_id, bool $escape_html = false ): string {
 	$text = (string) $text;
 	if ( '' === $text ) {
 		return '';
@@ -2579,9 +2556,8 @@ function wp_mem_sharing_resolve_page_tokens_in_text( $text, $stored_mentions, $u
  * @param string                           $content         Stored comment or note content.
  * @param array<int, array<string, mixed>> $stored_mentions Stored mentions metadata.
  * @param int                              $user_id         Viewing user ID.
- * @return string
  */
-function wp_mem_sharing_format_content_for_viewer( $content, $stored_mentions, $user_id ) {
+function wp_mem_sharing_format_content_for_viewer( string $content, array $stored_mentions, int $user_id ): string {
 	$plain = wp_strip_all_tags( (string) $content );
 	return wp_mem_sharing_resolve_page_tokens_in_text( $plain, $stored_mentions, $user_id );
 }
@@ -2593,7 +2569,7 @@ function wp_mem_sharing_format_content_for_viewer( $content, $stored_mentions, $
  * @param int   $author_id    Submitting user ID (defaults to current user).
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_sharing_sanitize_mentions( $raw_mentions, $author_id = 0 ) {
+function wp_mem_sharing_sanitize_mentions( mixed $raw_mentions, int $author_id = 0 ): array {
 	if ( ! is_array( $raw_mentions ) ) {
 		return array();
 	}
@@ -2647,7 +2623,7 @@ function wp_mem_sharing_sanitize_mentions( $raw_mentions, $author_id = 0 ) {
  * @param int                              $user_id  Viewing user ID.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_sharing_resolve_mentions_for_viewer( $mentions, $user_id ) {
+function wp_mem_sharing_resolve_mentions_for_viewer( mixed $mentions, int $user_id ): array {
 	if ( ! is_array( $mentions ) ) {
 		return array();
 	}
@@ -2702,7 +2678,7 @@ function wp_mem_sharing_resolve_mentions_for_viewer( $mentions, $user_id ) {
  * @param int $page_id Page ID.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_sharing_get_meta_editorial_notes( $page_id ) {
+function wp_mem_sharing_get_meta_editorial_notes( int $page_id ): array {
 	$raw = get_post_meta( absint( $page_id ), '_wp_mem_editorial_notes', true );
 	return is_array( $raw ) ? array_values( $raw ) : array();
 }
@@ -2713,7 +2689,7 @@ function wp_mem_sharing_get_meta_editorial_notes( $page_id ) {
  * @param int $page_id Page ID.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_sharing_get_editorial_notes( $page_id ) {
+function wp_mem_sharing_get_editorial_notes( int $page_id ): array {
 	$page_id    = absint( $page_id );
 	$core_notes = function_exists( 'wp_mem_core_notes_get_threads' )
 		? wp_mem_core_notes_get_threads( $page_id )
@@ -2742,9 +2718,8 @@ function wp_mem_sharing_get_editorial_notes( $page_id ) {
  *
  * @param int                              $page_id Page ID.
  * @param array<int, array<string, mixed>> $notes   Notes list.
- * @return void
  */
-function wp_mem_sharing_save_editorial_notes( $page_id, $notes ) {
+function wp_mem_sharing_save_editorial_notes( int $page_id, array $notes ): void {
 	update_post_meta( absint( $page_id ), '_wp_mem_editorial_notes', array_values( $notes ) );
 }
 
@@ -2761,7 +2736,7 @@ function wp_mem_sharing_mb_sub( $text, $start, $length = null ) {
 	return null === $length ? substr( $text, $start ) : substr( $text, $start, $length );
 }
 
-function wp_mem_sharing_mb_pos( $haystack, $needle, $offset = 0 ) {
+function wp_mem_sharing_mb_pos( $haystack, $needle, int $offset = 0 ) {
 	$haystack = (string) $haystack;
 	$needle   = (string) $needle;
 	if ( function_exists( 'mb_strpos' ) ) {
@@ -2777,9 +2752,8 @@ function wp_mem_sharing_mb_pos( $haystack, $needle, $offset = 0 ) {
  * @param mixed  $value   Raw context string.
  * @param string $side    'prefix' or 'suffix'.
  * @param int    $max_len Maximum character length (default 64).
- * @return string
  */
-function wp_mem_sharing_sanitize_anchor_context( $value, $side = 'prefix', $max_len = 64 ) {
+function wp_mem_sharing_sanitize_anchor_context( mixed $value, string $side = 'prefix', int $max_len = 64 ): string {
 	if ( ! is_string( $value ) && ! is_numeric( $value ) ) {
 		return '';
 	}
@@ -2805,9 +2779,8 @@ function wp_mem_sharing_sanitize_anchor_context( $value, $side = 'prefix', $max_
  *
  * @param WP_Post $post    Page or record post object.
  * @param int     $user_id Viewing editor ID.
- * @return string
  */
-function wp_mem_sharing_extract_plain_text( $post, $user_id = 0 ) {
+function wp_mem_sharing_extract_plain_text( WP_Post $post, int $user_id = 0 ): string {
 	$html = (string) $post->post_content;
 	if ( '' === trim( $html ) ) {
 		return '';
@@ -2830,9 +2803,8 @@ function wp_mem_sharing_extract_plain_text( $post, $user_id = 0 ) {
  * Normalize typographic quotes to ASCII equivalents for fallback comparison.
  *
  * @param string $text Input text.
- * @return string
  */
-function wp_mem_sharing_normalize_typography( $text ) {
+function wp_mem_sharing_normalize_typography( string $text ): string {
 	return str_replace(
 		array( "\u{2018}", "\u{2019}", "\u{201C}", "\u{201D}" ),
 		array( "'", "'", '"', '"' ),
@@ -2848,7 +2820,7 @@ function wp_mem_sharing_normalize_typography( $text ) {
  * @param string $quote      Quote text.
  * @return array<int, array{start: int, end: int}>
  */
-function wp_mem_sharing_find_normalized_matches( $plain_text, $quote ) {
+function wp_mem_sharing_find_normalized_matches( string $plain_text, string $quote ): array {
 	$norm_quote = wp_mem_sharing_normalize_typography(
 		trim( (string) preg_replace( '/[\s\x{00A0}]+/u', ' ', $quote ) )
 	);
@@ -2910,9 +2882,8 @@ function wp_mem_sharing_find_normalized_matches( $plain_text, $quote ) {
  * @param string $candidate     Candidate text preceding the quote.
  * @param string $anchor_prefix Stored anchor prefix.
  * @param int    $context_limit Context character limit.
- * @return int
  */
-function wp_mem_sharing_anchor_suffix_score( $candidate, $anchor_prefix, $context_limit = 64 ) {
+function wp_mem_sharing_anchor_suffix_score( string $candidate, string $anchor_prefix, int $context_limit = 64 ): int {
 	$c_chars = preg_split( '//u', $candidate, -1, PREG_SPLIT_NO_EMPTY );
 	$a_chars = preg_split( '//u', $anchor_prefix, -1, PREG_SPLIT_NO_EMPTY );
 	if ( ! is_array( $c_chars ) || ! is_array( $a_chars ) ) {
@@ -2949,9 +2920,8 @@ function wp_mem_sharing_anchor_suffix_score( $candidate, $anchor_prefix, $contex
  * @param string $candidate     Candidate text following the quote.
  * @param string $anchor_suffix Stored anchor suffix.
  * @param int    $context_limit Context character limit.
- * @return int
  */
-function wp_mem_sharing_anchor_prefix_score( $candidate, $anchor_suffix, $context_limit = 64 ) {
+function wp_mem_sharing_anchor_prefix_score( string $candidate, string $anchor_suffix, int $context_limit = 64 ): int {
 	$c_chars = preg_split( '//u', $candidate, -1, PREG_SPLIT_NO_EMPTY );
 	$a_chars = preg_split( '//u', $anchor_suffix, -1, PREG_SPLIT_NO_EMPTY );
 	if ( ! is_array( $c_chars ) || ! is_array( $a_chars ) ) {
@@ -2989,7 +2959,7 @@ function wp_mem_sharing_anchor_prefix_score( $candidate, $anchor_suffix, $contex
  * @param string                    $plain_text Block-separated page content text.
  * @return array<string, mixed>|null
  */
-function wp_mem_sharing_resolve_anchor( $anchor, $plain_text ) {
+function wp_mem_sharing_resolve_anchor( mixed $anchor, string $plain_text ): ?array {
 	if ( ! is_array( $anchor ) || empty( $anchor['quote'] ) ) {
 		return null;
 	}
@@ -3137,7 +3107,7 @@ function wp_mem_sharing_resolve_anchor( $anchor, $plain_text ) {
  * @param int|null $now     Optional Unix timestamp override (defaults to current server time).
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_sharing_get_active_presence( $page_id, $now = null ) {
+function wp_mem_sharing_get_active_presence( int $page_id, mixed $now = null ): array {
 	$page_id = absint( $page_id );
 	$key     = 'wp_mem_presence_' . $page_id;
 	$stored  = get_transient( $key );
@@ -3197,9 +3167,8 @@ function wp_mem_sharing_get_active_presence( $page_id, $now = null ) {
  * @param int    $page_id    Page ID.
  * @param int    $user_id    User ID.
  * @param string $session_id Optional specific session ID; if empty removes all sessions for user.
- * @return void
  */
-function wp_mem_sharing_remove_presence( $page_id, $user_id, $session_id = '' ) {
+function wp_mem_sharing_remove_presence( int $page_id, int $user_id, string $session_id = '' ): void {
 	$page_id = absint( $page_id );
 	$user_id = absint( $user_id );
 	$key     = 'wp_mem_presence_' . $page_id;
@@ -3238,7 +3207,7 @@ function wp_mem_sharing_remove_presence( $page_id, $user_id, $session_id = '' ) 
  * @param int $page_id Page ID.
  * @return array{locked: bool, userId: int, userName: string}
  */
-function wp_mem_sharing_get_post_lock( $page_id ) {
+function wp_mem_sharing_get_post_lock( int $page_id ): array {
 	if ( ! function_exists( 'wp_check_post_lock' ) ) {
 		$admin_post_file = ABSPATH . 'wp-admin/includes/post.php';
 		if ( file_exists( $admin_post_file ) ) {
@@ -3274,9 +3243,8 @@ function wp_mem_sharing_get_post_lock( $page_id ) {
  * @param int    $page_id Page ID.
  * @param string $param   Query parameter name ('wp_mem_share' or 'wp_mem_invite').
  * @param string $token   Raw opaque token.
- * @return string
  */
-function wp_mem_sharing_build_token_url( $page_id, $param, $token ) {
+function wp_mem_sharing_build_token_url( int $page_id, string $param, string $token ): string {
 	return add_query_arg(
 		array(
 			$param        => $token,
@@ -3294,7 +3262,7 @@ function wp_mem_sharing_build_token_url( $page_id, $param, $token ) {
  * @param int                              $actor_id Optional acting user ID for per-item actions.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_sharing_format_links( $links, $page_id = 0, $actor_id = 0 ) {
+function wp_mem_sharing_format_links( array $links, int $page_id = 0, int $actor_id = 0 ): array {
 	$now      = time();
 	$out      = array();
 	$page_id  = absint( $page_id );
@@ -3341,7 +3309,7 @@ function wp_mem_sharing_format_links( $links, $page_id = 0, $actor_id = 0 ) {
  * @param int                              $actor_id Optional acting user ID for per-item actions.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_sharing_format_invites( $invites, $page_id = 0, $actor_id = 0 ) {
+function wp_mem_sharing_format_invites( array $invites, int $page_id = 0, int $actor_id = 0 ): array {
 	$now      = time();
 	$out      = array();
 	$page_id  = absint( $page_id );
@@ -3392,7 +3360,7 @@ function wp_mem_sharing_format_invites( $invites, $page_id = 0, $actor_id = 0 ) 
  * @param int                              $actor_id Optional acting user ID for per-item actions.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_sharing_format_grants( $grants, $page_id = 0, $actor_id = 0 ) {
+function wp_mem_sharing_format_grants( array $grants, int $page_id = 0, int $actor_id = 0 ): array {
 	$now      = time();
 	$out      = array();
 	$page_id  = absint( $page_id );
@@ -3447,7 +3415,7 @@ function wp_mem_sharing_comment_is_private( $comment ) {
  * @param int $user_id Viewing user ID.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_sharing_get_threaded_comments( $page_id, $user_id ) {
+function wp_mem_sharing_get_threaded_comments( int $page_id, int $user_id ): array {
 	$raw_comments = get_comments(
 		array(
 			'post_id' => absint( $page_id ),
@@ -3519,7 +3487,7 @@ function wp_mem_sharing_get_threaded_comments( $page_id, $user_id ) {
  * @param int     $user_id Viewing editor ID.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_sharing_format_notes_for_editor( $post, $user_id ) {
+function wp_mem_sharing_format_notes_for_editor( WP_Post $post, int $user_id ): array {
 	if ( ! wp_mem_sharing_can( $post->ID, 'edit', $user_id ) ) {
 		return array();
 	}
@@ -3581,10 +3549,8 @@ function wp_mem_sharing_format_notes_for_editor( $post, $user_id ) {
 
 /**
  * REST permission helper: user must be signed in.
- *
- * @return bool|WP_Error
  */
-function wp_mem_sharing_perm_logged_in() {
+function wp_mem_sharing_perm_logged_in(): bool|WP_Error {
 	if ( ! is_user_logged_in() || ! current_user_can( 'read' ) ) {
 		return new WP_Error( 'wp_mem_unauthorized', __( 'Authentication required.', 'wp-mem' ), array( 'status' => 401 ) );
 	}
@@ -3595,9 +3561,8 @@ function wp_mem_sharing_perm_logged_in() {
  * Build a standard fail-closed 403 error without leaking page existence.
  *
  * @param string $message Optional safe message.
- * @return WP_Error
  */
-function wp_mem_sharing_forbidden( $message = '' ) {
+function wp_mem_sharing_forbidden( string $message = '' ): WP_Error {
 	return new WP_Error(
 		'wp_mem_forbidden',
 		'' !== $message ? $message : __( 'You do not have permission to access this page.', 'wp-mem' ),
@@ -3607,10 +3572,8 @@ function wp_mem_sharing_forbidden( $message = '' ) {
 
 /**
  * Register all wp-mem/v1 sharing, discussion, presence, mention, and sync REST routes.
- *
- * @return void
  */
-function wp_mem_sharing_register_routes() {
+function wp_mem_sharing_register_routes(): void {
 	$ns = 'wp-mem/v1';
 
 	// Page sharing summary, access matrix, controls, presence, links/invites/grants.
@@ -3835,9 +3798,8 @@ add_action( 'rest_api_init', 'wp_mem_sharing_register_routes' );
  * GET /wp-mem/v1/sharing/pages/{id}
  *
  * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_sharing_rest_get_page( WP_REST_Request $request ) {
+function wp_mem_sharing_rest_get_page( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id = absint( $request['id'] );
 	$user_id = get_current_user_id();
 
@@ -3923,9 +3885,8 @@ function wp_mem_sharing_rest_get_page( WP_REST_Request $request ) {
  * POST /wp-mem/v1/sharing/pages/{id}/links
  *
  * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_sharing_rest_create_link( WP_REST_Request $request ) {
+function wp_mem_sharing_rest_create_link( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id = absint( $request['id'] );
 	$user_id = get_current_user_id();
 
@@ -4005,9 +3966,8 @@ function wp_mem_sharing_rest_create_link( WP_REST_Request $request ) {
  * DELETE /wp-mem/v1/sharing/pages/{id}/links/{link_id}
  *
  * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_sharing_rest_revoke_link( WP_REST_Request $request ) {
+function wp_mem_sharing_rest_revoke_link( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id = absint( $request['id'] );
 	$link_id = sanitize_text_field( (string) $request['link_id'] );
 	$user_id = get_current_user_id();
@@ -4048,7 +4008,7 @@ function wp_mem_sharing_rest_revoke_link( WP_REST_Request $request ) {
 	$grants        = $grant_mutation['values'];
 	$affected_uids = $grant_mutation['affected_uids'] ?? array();
 
-	$cleanup_affected = static function ( array $uids ) use ( $page_id ) {
+	$cleanup_affected = static function ( array $uids ) use ( $page_id ): void {
 		foreach ( array_unique( array_map( 'absint', $uids ) ) as $uid ) {
 			if ( $uid <= 0 ) {
 				continue;
@@ -4138,9 +4098,8 @@ function wp_mem_sharing_rest_revoke_link( WP_REST_Request $request ) {
  * POST /wp-mem/v1/sharing/pages/{id}/invites
  *
  * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_sharing_rest_create_invite( WP_REST_Request $request ) {
+function wp_mem_sharing_rest_create_invite( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id = absint( $request['id'] );
 	$user_id = get_current_user_id();
 
@@ -4236,7 +4195,7 @@ function wp_mem_sharing_rest_create_invite( WP_REST_Request $request ) {
 				$filtered = array_values(
 					array_filter(
 						$current_invites,
-						static function ( $inv ) use ( $invite_id ) {
+						static function ( mixed $inv ) use ( $invite_id ) {
 							return ! is_array( $inv ) || (string) ( $inv['id'] ?? '' ) !== $invite_id;
 						}
 					)
@@ -4302,9 +4261,8 @@ function wp_mem_sharing_rest_create_invite( WP_REST_Request $request ) {
  * Revokes both the invitation and any page-scoped grant redeemed from it.
  *
  * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_sharing_rest_revoke_invite( WP_REST_Request $request ) {
+function wp_mem_sharing_rest_revoke_invite( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id   = absint( $request['id'] );
 	$invite_id = sanitize_text_field( (string) $request['invite_id'] );
 	$user_id   = get_current_user_id();
@@ -4347,7 +4305,7 @@ function wp_mem_sharing_rest_revoke_invite( WP_REST_Request $request ) {
 	$grants        = $grant_mutation['values'];
 	$affected_uids = $grant_mutation['affected_uids'] ?? array();
 
-	$cleanup_affected = static function ( array $uids ) use ( $page_id ) {
+	$cleanup_affected = static function ( array $uids ) use ( $page_id ): void {
 		foreach ( array_unique( array_map( 'absint', $uids ) ) as $uid ) {
 			if ( $uid <= 0 ) {
 				continue;
@@ -4457,9 +4415,8 @@ function wp_mem_sharing_rest_revoke_invite( WP_REST_Request $request ) {
  * Directly share a single page with an existing WordPress user on this site.
  *
  * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_sharing_rest_create_grant( WP_REST_Request $request ) {
+function wp_mem_sharing_rest_create_grant( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id = absint( $request['id'] );
 	$user_id = get_current_user_id();
 
@@ -4631,9 +4588,8 @@ function wp_mem_sharing_rest_create_grant( WP_REST_Request $request ) {
  * PATCH /wp-mem/v1/sharing/pages/{id}/grants/{grant_id}
  *
  * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_sharing_rest_update_grant( WP_REST_Request $request ) {
+function wp_mem_sharing_rest_update_grant( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id  = absint( $request['id'] );
 	$grant_id = sanitize_text_field( (string) $request['grant_id'] );
 	$user_id  = get_current_user_id();
@@ -4769,9 +4725,8 @@ function wp_mem_sharing_rest_update_grant( WP_REST_Request $request ) {
  * DELETE /wp-mem/v1/sharing/pages/{id}/grants/{grant_id}
  *
  * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_sharing_rest_revoke_grant( WP_REST_Request $request ) {
+function wp_mem_sharing_rest_revoke_grant( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id  = absint( $request['id'] );
 	$grant_id = sanitize_text_field( (string) $request['grant_id'] );
 	$user_id  = get_current_user_id();
@@ -4864,7 +4819,7 @@ function wp_mem_sharing_rest_revoke_grant( WP_REST_Request $request ) {
  * @param int    $user_id   WordPress user ID redeeming the invitation.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_sharing_redeem_invite_for_user( $raw_token, $page_id, $user_id ) {
+function wp_mem_sharing_redeem_invite_for_user( string $raw_token, int $page_id, int $user_id ): array|WP_Error {
 	$raw_token = trim( sanitize_text_field( (string) $raw_token ) );
 	$page_id   = absint( $page_id );
 	$user_id   = absint( $user_id );
@@ -5026,9 +4981,8 @@ function wp_mem_sharing_redeem_invite_for_user( $raw_token, $page_id, $user_id )
  * scoped strictly to the target page ID. Fails closed on revoked/expired/mismatched tokens.
  *
  * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_sharing_rest_redeem( WP_REST_Request $request ) {
+function wp_mem_sharing_rest_redeem( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$type      = sanitize_key( (string) $request->get_param( 'type' ) );
 	$raw_token = trim( sanitize_text_field( (string) $request->get_param( 'token' ) ) );
 	$page_id   = absint( $request->get_param( 'page_id' ) );
@@ -5204,10 +5158,8 @@ function wp_mem_sharing_rest_redeem( WP_REST_Request $request ) {
 
 /**
  * GET /wp-mem/v1/sharing/shared-with-me
- *
- * @return WP_REST_Response
  */
-function wp_mem_sharing_rest_shared_with_me() {
+function wp_mem_sharing_rest_shared_with_me(): WP_REST_Response {
 	$user_id = get_current_user_id();
 	$ids     = wp_mem_sharing_get_shared_page_ids( $user_id );
 	$pages   = array();
@@ -5233,9 +5185,8 @@ function wp_mem_sharing_rest_shared_with_me() {
  * GET /wp-mem/v1/sharing/pages/{id}/discussions
  *
  * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_sharing_rest_get_discussions( WP_REST_Request $request ) {
+function wp_mem_sharing_rest_get_discussions( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id = absint( $request['id'] );
 	$user_id = get_current_user_id();
 
@@ -5273,7 +5224,7 @@ function wp_mem_sharing_rest_get_discussions( WP_REST_Request $request ) {
  * @param array<string, mixed> $commentdata Prepared comment fields.
  * @return int|string|WP_Error 1 (approved), 0 (held), 'spam', 'trash', or WP_Error.
  */
-function wp_mem_sharing_resolve_comment_approval( WP_Post $post, $user_id, array $commentdata ) {
+function wp_mem_sharing_resolve_comment_approval( WP_Post $post, int $user_id, array $commentdata ): int|string|WP_Error {
 	$user_id = absint( $user_id );
 	$user    = $user_id > 0 ? get_userdata( $user_id ) : false;
 
@@ -5318,9 +5269,8 @@ function wp_mem_sharing_resolve_comment_approval( WP_Post $post, $user_id, array
  * POST /wp-mem/v1/sharing/pages/{id}/comments
  *
  * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_sharing_rest_create_comment( WP_REST_Request $request ) {
+function wp_mem_sharing_rest_create_comment( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id = absint( $request['id'] );
 	$user_id = get_current_user_id();
 
@@ -5472,9 +5422,8 @@ function wp_mem_sharing_rest_create_comment( WP_REST_Request $request ) {
  * POST /wp-mem/v1/sharing/pages/{id}/discussion-settings
  *
  * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_sharing_rest_discussion_settings( WP_REST_Request $request ) {
+function wp_mem_sharing_rest_discussion_settings( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id = absint( $request['id'] );
 	$user_id = get_current_user_id();
 
@@ -5503,9 +5452,8 @@ function wp_mem_sharing_rest_discussion_settings( WP_REST_Request $request ) {
  * Private editorial notes — strictly restricted to editors of this page.
  *
  * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_sharing_rest_create_note( WP_REST_Request $request ) {
+function wp_mem_sharing_rest_create_note( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id = absint( $request['id'] );
 	$user_id = get_current_user_id();
 
@@ -5601,9 +5549,8 @@ function wp_mem_sharing_rest_create_note( WP_REST_Request $request ) {
  * POST /wp-mem/v1/sharing/pages/{id}/notes/{note_id}/replies
  *
  * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_sharing_rest_reply_note( WP_REST_Request $request ) {
+function wp_mem_sharing_rest_reply_note( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id = absint( $request['id'] );
 	$note_id = sanitize_text_field( (string) $request['note_id'] );
 	$user_id = get_current_user_id();
@@ -5706,9 +5653,8 @@ function wp_mem_sharing_rest_reply_note( WP_REST_Request $request ) {
  * Resolve or reopen an editorial note thread (editors only).
  *
  * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_sharing_rest_note_status( WP_REST_Request $request ) {
+function wp_mem_sharing_rest_note_status( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id = absint( $request['id'] );
 	$note_id = sanitize_text_field( (string) $request['note_id'] );
 	$user_id = get_current_user_id();
@@ -5769,9 +5715,8 @@ function wp_mem_sharing_rest_note_status( WP_REST_Request $request ) {
  * inaccessible private pages are never revealed.
  *
  * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_sharing_rest_mentions( WP_REST_Request $request ) {
+function wp_mem_sharing_rest_mentions( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id = absint( $request->get_param( 'page_id' ) );
 	$user_id = get_current_user_id();
 	$scope   = sanitize_key( (string) $request->get_param( 'scope' ) );
@@ -5924,9 +5869,8 @@ function wp_mem_sharing_rest_mentions( WP_REST_Request $request ) {
  * GET /wp-mem/v1/sharing/pages/{id}/presence
  *
  * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_sharing_rest_get_presence( WP_REST_Request $request ) {
+function wp_mem_sharing_rest_get_presence( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id = absint( $request['id'] );
 	$user_id = get_current_user_id();
 	$post    = wp_mem_sharing_get_valid_page( $page_id );
@@ -5956,9 +5900,8 @@ function wp_mem_sharing_rest_get_presence( WP_REST_Request $request ) {
  * Records editor presence heartbeat & current block cursor position.
  *
  * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_sharing_rest_heartbeat_presence( WP_REST_Request $request ) {
+function wp_mem_sharing_rest_heartbeat_presence( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id = absint( $request['id'] );
 	$user_id = get_current_user_id();
 	$post    = wp_mem_sharing_get_valid_page( $page_id );
@@ -6054,9 +5997,8 @@ function wp_mem_sharing_rest_heartbeat_presence( WP_REST_Request $request ) {
  * DELETE / POST /wp-mem/v1/sharing/pages/{id}/presence(/leave)
  *
  * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response
  */
-function wp_mem_sharing_rest_leave_presence( WP_REST_Request $request ) {
+function wp_mem_sharing_rest_leave_presence( WP_REST_Request $request ): WP_REST_Response {
 	$page_id    = absint( $request['id'] );
 	$user_id    = get_current_user_id();
 	$session_id = sanitize_text_field( (string) $request->get_param( 'session_id' ) );
@@ -6074,9 +6016,8 @@ function wp_mem_sharing_rest_leave_presence( WP_REST_Request $request ) {
  * Returns current authoritative server revision and content snapshot for editors.
  *
  * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_sharing_rest_get_sync( WP_REST_Request $request ) {
+function wp_mem_sharing_rest_get_sync( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id = absint( $request['id'] );
 	$user_id = get_current_user_id();
 
@@ -6109,9 +6050,8 @@ function wp_mem_sharing_rest_get_sync( WP_REST_Request $request ) {
  * unless explicit conflict resolution (force=true) is submitted.
  *
  * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_sharing_rest_post_sync( WP_REST_Request $request ) {
+function wp_mem_sharing_rest_post_sync( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id = absint( $request['id'] );
 	$user_id = get_current_user_id();
 
@@ -6189,9 +6129,8 @@ function wp_mem_sharing_rest_post_sync( WP_REST_Request $request ) {
  * Never loads on ordinary admin screens or frontend.
  *
  * @param string $hook_suffix Current admin screen hook suffix.
- * @return void
  */
-function wp_mem_sharing_enqueue_editor_bridge( $hook_suffix ) {
+function wp_mem_sharing_enqueue_editor_bridge( string $hook_suffix ): void {
 	if ( ! in_array( $hook_suffix, array( 'post.php', 'post-new.php' ), true ) ) {
 		return;
 	}
@@ -6238,9 +6177,8 @@ add_action( 'admin_enqueue_scripts', 'wp_mem_sharing_enqueue_editor_bridge', 30 
  *
  * @param string          $comment_text Comment text.
  * @param WP_Comment|null $comment      Comment object.
- * @return string
  */
-function wp_mem_sharing_filter_comment_text( $comment_text, $comment = null ) {
+function wp_mem_sharing_filter_comment_text( mixed $comment_text, mixed $comment = null ): string {
 	if ( ! is_string( $comment_text ) || '' === $comment_text ) {
 		return $comment_text;
 	}
@@ -6269,9 +6207,8 @@ add_filter( 'comment_text', 'wp_mem_sharing_filter_comment_text', 20, 2 );
  * @param WP_Comment      $comment  Inserted/updated comment object.
  * @param WP_REST_Request $request  REST request (may be null).
  * @param bool            $creating True when creating a new comment/note.
- * @return void
  */
-function wp_mem_sharing_on_rest_insert_comment( $comment, $request = null, $creating = true ) {
+function wp_mem_sharing_on_rest_insert_comment( mixed $comment, ?WP_REST_Request $request = null, bool $creating = true ): void {
 	if ( ! ( $comment instanceof WP_Comment ) || 'note' !== $comment->comment_type ) {
 		return;
 	}
@@ -6365,9 +6302,8 @@ function wp_mem_sharing_on_rest_insert_comment( $comment, $request = null, $crea
  *
  * @param bool $maybe_notify Core's computed notification flag.
  * @param int  $comment_id   Comment ID.
- * @return bool
  */
-function wp_mem_sharing_filter_core_notify_post_author( $maybe_notify, $comment_id ) {
+function wp_mem_sharing_filter_core_notify_post_author( bool $maybe_notify, int $comment_id ): bool {
 	if ( ! $maybe_notify ) {
 		return false;
 	}
@@ -6416,9 +6352,8 @@ function wp_mem_sharing_filter_core_notify_post_author( $maybe_notify, $comment_
  *
  * @param string $notify_message Core notification email text.
  * @param int    $comment_id     Comment ID.
- * @return string
  */
-function wp_mem_sharing_filter_core_notification_text( $notify_message, $comment_id ) {
+function wp_mem_sharing_filter_core_notification_text( string $notify_message, int $comment_id ): string {
 	$comment = get_comment( $comment_id );
 	if ( ! ( $comment instanceof WP_Comment ) ) {
 		return $notify_message;
@@ -6457,10 +6392,8 @@ function wp_mem_sharing_filter_core_notification_text( $notify_message, $comment
 
 /**
  * Attach core comment/note notification guards after WordPress default filters load.
- *
- * @return void
  */
-function wp_mem_sharing_hook_core_notifications() {
+function wp_mem_sharing_hook_core_notifications(): void {
 	if ( function_exists( 'remove_action' ) ) {
 		remove_action( 'rest_insert_comment', 'wp_notify_note_mentions', 10 );
 	}

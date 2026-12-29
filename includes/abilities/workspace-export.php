@@ -123,10 +123,8 @@ function wp_mem_mcp_workspace_export_output_properties(): array {
 
 /**
  * Validate an exportId input before dispatching to REST.
- *
- * @return string|WP_Error
  */
-function wp_mem_mcp_workspace_export_validate_id( array $input ) {
+function wp_mem_mcp_workspace_export_validate_id( array $input ): string|WP_Error {
 	$export_id = trim( (string) ( $input['exportId'] ?? '' ) );
 	if ( ! function_exists( 'wp_mem_workspace_export_valid_id' ) || ! wp_mem_workspace_export_valid_id( $export_id ) ) {
 		return new WP_Error(
@@ -144,7 +142,7 @@ function wp_mem_mcp_workspace_export_validate_id( array $input ) {
  * @param array<string, mixed> $input Validated input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_workspace_export_create( array $input ) {
+function wp_mem_mcp_workspace_export_create( array $input ): array|WP_Error {
 	$params = array(
 		'includeDrafts'        => array_key_exists( 'includeDrafts', $input ) ? (bool) $input['includeDrafts'] : true,
 		'includePrivate'       => array_key_exists( 'includePrivate', $input ) ? (bool) $input['includePrivate'] : true,
@@ -159,7 +157,7 @@ function wp_mem_mcp_workspace_export_create( array $input ) {
  * @param array<string, mixed> $input Validated input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_workspace_export_get( array $input ) {
+function wp_mem_mcp_workspace_export_get( array $input ): array|WP_Error {
 	$export_id = wp_mem_mcp_workspace_export_validate_id( $input );
 	if ( is_wp_error( $export_id ) ) {
 		return $export_id;
@@ -177,7 +175,7 @@ function wp_mem_mcp_workspace_export_get( array $input ) {
  * @param array<string, mixed> $input Validated input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_workspace_export_delete( array $input ) {
+function wp_mem_mcp_workspace_export_delete( array $input ): array|WP_Error {
 	$export_id = wp_mem_mcp_workspace_export_validate_id( $input );
 	if ( is_wp_error( $export_id ) ) {
 		return $export_id;

@@ -777,7 +777,6 @@ function wp_mem_admin_current_permissions( int $user_id = 0 ): array {
  * Ordinary members receive all-false flags and no admin data.
  *
  * @param array $config Existing workspace boot config.
- * @return array
  */
 function wp_mem_admin_extend_config( array $config ): array {
 	$perms           = wp_mem_admin_current_permissions();

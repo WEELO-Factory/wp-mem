@@ -37,7 +37,7 @@ function &wp_mem_lock_held_map() {
  *
  * @return array<string, mixed>|null
  */
-function wp_mem_lock_test_backend() {
+function wp_mem_lock_test_backend(): ?array {
 	if ( isset( $GLOBALS['wp_mem_lock_test_backend'] ) && is_array( $GLOBALS['wp_mem_lock_test_backend'] ) ) {
 		return $GLOBALS['wp_mem_lock_test_backend'];
 	}
@@ -48,9 +48,8 @@ function wp_mem_lock_test_backend() {
  * Install or clear the unit-test lock storage backend.
  *
  * @param array<string, mixed>|null $backend Backend callbacks, or null to clear.
- * @return void
  */
-function wp_mem_lock_set_test_backend( $backend ) {
+function wp_mem_lock_set_test_backend( ?array $backend ): void {
 	if ( null === $backend ) {
 		unset( $GLOBALS['wp_mem_lock_test_backend'] );
 		return;
@@ -60,10 +59,8 @@ function wp_mem_lock_set_test_backend( $backend ) {
 
 /**
  * Whether `$wpdb` can run the atomic lock statements.
- *
- * @return bool
  */
-function wp_mem_lock_wpdb_ready() {
+function wp_mem_lock_wpdb_ready(): bool {
 	global $wpdb;
 	return is_object( $wpdb )
 		&& ! empty( $wpdb->options )
@@ -76,9 +73,8 @@ function wp_mem_lock_wpdb_ready() {
  * Drop cached option values after a direct lock write.
  *
  * @param string $key Lock option name.
- * @return void
  */
-function wp_mem_lock_forget_cache( $key ) {
+function wp_mem_lock_forget_cache( string $key ): void {
 	if ( function_exists( 'wp_cache_delete' ) ) {
 		wp_cache_delete( $key, 'options' );
 		wp_cache_delete( 'notoptions', 'options' );
@@ -91,7 +87,7 @@ function wp_mem_lock_forget_cache( $key ) {
  * @param string $key Lock option name.
  * @return string|null Stored value, empty string when absent, or null on failure.
  */
-function wp_mem_lock_read_value( $key ) {
+function wp_mem_lock_read_value( string $key ): ?string {
 	$backend = wp_mem_lock_test_backend();
 	if ( is_array( $backend ) && isset( $backend['read'] ) && is_callable( $backend['read'] ) ) {
 		$raw = call_user_func( $backend['read'], $key );
@@ -128,7 +124,7 @@ function wp_mem_lock_read_value( $key ) {
  * @param string $value Canonical lock value.
  * @return int 1 when inserted, 0 when the row already exists, -1 on failure.
  */
-function wp_mem_lock_insert_row( $key, $value ) {
+function wp_mem_lock_insert_row( string $key, string $value ): int {
 	$backend = wp_mem_lock_test_backend();
 	if ( is_array( $backend ) && isset( $backend['insert'] ) && is_callable( $backend['insert'] ) ) {
 		$result = call_user_func( $backend['insert'], $key, $value );
@@ -170,9 +166,8 @@ function wp_mem_lock_insert_row( $key, $value ) {
  * @param string $key      Lock option name.
  * @param string $expected Exact current option value.
  * @param string $next     Replacement option value.
- * @return bool
  */
-function wp_mem_lock_cas_row( $key, $expected, $next ) {
+function wp_mem_lock_cas_row( string $key, string $expected, string $next ): bool {
 	$backend = wp_mem_lock_test_backend();
 	if ( is_array( $backend ) && isset( $backend['cas'] ) && is_callable( $backend['cas'] ) ) {
 		return (bool) call_user_func( $backend['cas'], $key, $expected, $next );
@@ -204,9 +199,8 @@ function wp_mem_lock_cas_row( $key, $expected, $next ) {
  *
  * @param string $key      Lock option name.
  * @param string $expected Exact current option value.
- * @return bool
  */
-function wp_mem_lock_delete_row( $key, $expected ) {
+function wp_mem_lock_delete_row( string $key, string $expected ): bool {
 	$backend = wp_mem_lock_test_backend();
 	if ( is_array( $backend ) && isset( $backend['delete'] ) && is_callable( $backend['delete'] ) ) {
 		return (bool) call_user_func( $backend['delete'], $key, $expected );
@@ -240,7 +234,7 @@ function wp_mem_lock_delete_row( $key, $expected ) {
  * @param mixed $value Stored option value.
  * @return array{expires: int, acquired: int, token: string, format: string}
  */
-function wp_mem_lock_parse_value( $value ) {
+function wp_mem_lock_parse_value( mixed $value ): array {
 	if ( is_int( $value ) || is_float( $value ) ) {
 		$value = (string) (int) $value;
 	}
@@ -293,9 +287,8 @@ function wp_mem_lock_parse_value( $value ) {
  * @param string $value Stored option value.
  * @param int    $now   Current Unix timestamp.
  * @param int    $ttl   Lease TTL in seconds.
- * @return bool
  */
-function wp_mem_lock_is_reclaimable( $value, $now, $ttl = 60 ) {
+function wp_mem_lock_is_reclaimable( string $value, int $now, int $ttl = 60 ): bool {
 	$parsed = wp_mem_lock_parse_value( $value );
 	$now    = (int) $now;
 	$ttl    = max( 1, (int) $ttl );
@@ -322,7 +315,7 @@ function wp_mem_lock_is_reclaimable( $value, $now, $ttl = 60 ) {
  * @param array<string, mixed> $opts Caller options.
  * @return array{ttl: int, wait_ms: int, retry_ms: int, reentrant: bool, now: int}
  */
-function wp_mem_lock_normalize_opts( array $opts ) {
+function wp_mem_lock_normalize_opts( array $opts ): array {
 	$ttl      = isset( $opts['ttl'] ) ? (int) $opts['ttl'] : 60;
 	$wait_ms  = isset( $opts['wait_ms'] ) ? (int) $opts['wait_ms'] : 0;
 	$retry_ms = isset( $opts['retry_ms'] ) ? (int) $opts['retry_ms'] : 50;
@@ -359,7 +352,7 @@ function wp_mem_lock_normalize_opts( array $opts ) {
  * @param string $hold    Stable hold ID for this acquisition.
  * @return array{key: string, token: string, hold: string, value: string, expires: int, ttl: int, depth: int}
  */
-function wp_mem_lock_make_handle( $key, $token, $value, $expires, $ttl, $depth, $hold = '' ) {
+function wp_mem_lock_make_handle( string $key, string $token, string $value, int $expires, int $ttl, int $depth, string $hold = '' ): array {
 	$token = (string) $token;
 	$hold  = '' !== (string) $hold ? (string) $hold : $token;
 	return array(
@@ -377,9 +370,8 @@ function wp_mem_lock_make_handle( $key, $token, $value, $expires, $ttl, $depth, 
  * Stable hold ID for a lock handle.
  *
  * @param array<string, mixed> $handle Lock handle.
- * @return string
  */
-function wp_mem_lock_handle_hold( array $handle ) {
+function wp_mem_lock_handle_hold( array $handle ): string {
 	if ( ! empty( $handle['hold'] ) ) {
 		return (string) $handle['hold'];
 	}
@@ -393,7 +385,7 @@ function wp_mem_lock_handle_hold( array $handle ) {
  * @param int $ttl Lease TTL in seconds.
  * @return array{token: string, value: string, expires: int}
  */
-function wp_mem_lock_fresh_value( $now, $ttl ) {
+function wp_mem_lock_fresh_value( int $now, int $ttl ): array {
 	$token   = bin2hex( random_bytes( 16 ) );
 	$expires = (int) $now + (int) $ttl;
 	return array(
@@ -405,10 +397,8 @@ function wp_mem_lock_fresh_value( $now, $ttl ) {
 
 /**
  * Register shutdown cleanup for locks still held by this request.
- *
- * @return void
  */
-function wp_mem_lock_register_shutdown() {
+function wp_mem_lock_register_shutdown(): void {
 	static $registered = false;
 	if ( $registered ) {
 		return;
@@ -425,10 +415,8 @@ function wp_mem_lock_register_shutdown() {
 
 /**
  * Release every lock still recorded in the request-local map.
- *
- * @return void
  */
-function wp_mem_lock_shutdown_cleanup() {
+function wp_mem_lock_shutdown_cleanup(): void {
 	$held = &wp_mem_lock_held_map();
 	foreach ( $held as $key => $entry ) {
 		if ( ! empty( $entry['handle']['value'] ) ) {
@@ -445,7 +433,7 @@ function wp_mem_lock_shutdown_cleanup() {
  * @param array<string, mixed> $opts Normalized options.
  * @return array<string, mixed>|false
  */
-function wp_mem_lock_try_acquire( $key, array $opts ) {
+function wp_mem_lock_try_acquire( string $key, array $opts ): array|bool {
 	$held = &wp_mem_lock_held_map();
 
 	if ( $opts['reentrant'] && isset( $held[ $key ] ) ) {
@@ -521,7 +509,7 @@ function wp_mem_lock_try_acquire( $key, array $opts ) {
  * }
  * @return array<string, mixed>|false Handle on success, false when busy or unavailable.
  */
-function wp_mem_lock_acquire( $key, array $opts = array() ) {
+function wp_mem_lock_acquire( string $key, array $opts = array() ): array|bool {
 	$key = (string) $key;
 	if ( '' === $key ) {
 		return false;
@@ -549,9 +537,8 @@ function wp_mem_lock_acquire( $key, array $opts = array() ) {
  * Whether this request still owns the lock described by `$handle`.
  *
  * @param array<string, mixed> $handle Lock handle from `wp_mem_lock_acquire()`.
- * @return bool
  */
-function wp_mem_lock_owns( array $handle ) {
+function wp_mem_lock_owns( array $handle ): bool {
 	if ( empty( $handle['key'] ) || empty( $handle['value'] ) || empty( $handle['token'] ) ) {
 		return false;
 	}
@@ -573,7 +560,7 @@ function wp_mem_lock_owns( array $handle ) {
  * @param array<string, mixed> $opts   Optional `ttl` and `now` overrides.
  * @return array<string, mixed>|false Updated handle, or false if ownership was lost.
  */
-function wp_mem_lock_renew( array $handle, array $opts = array() ) {
+function wp_mem_lock_renew( array $handle, array $opts = array() ): array|bool {
 	if ( ! wp_mem_lock_owns( $handle ) ) {
 		return false;
 	}
@@ -610,9 +597,8 @@ function wp_mem_lock_renew( array $handle, array $opts = array() ) {
  * from a lost or re-acquired hold is a no-op.
  *
  * @param array<string, mixed> $handle Lock handle from `wp_mem_lock_acquire()`.
- * @return void
  */
-function wp_mem_lock_release( array $handle ) {
+function wp_mem_lock_release( array $handle ): void {
 	if ( empty( $handle['key'] ) ) {
 		return;
 	}
@@ -653,7 +639,7 @@ function wp_mem_lock_release( array $handle ) {
  * @param array<string, mixed>      $opts Acquisition options.
  * @return mixed|false Callback result, or false if any lock cannot be acquired.
  */
-function wp_mem_with_lock( $keys, callable $fn, array $opts = array() ) {
+function wp_mem_with_lock( mixed $keys, callable $fn, array $opts = array() ): mixed {
 	$list = is_array( $keys ) ? $keys : array( $keys );
 	$normalized_keys = array();
 	foreach ( $list as $key ) {

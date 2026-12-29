@@ -375,12 +375,12 @@ $share_on_empty_nested    = static function ( $maybe_empty, $postarr ) use ( $sh
 	}
 	return $maybe_empty;
 };
-$share_on_updated = static function ( $post_id ) use ( $share_post_579, &$share_hooks_579 ) {
+$share_on_updated = static function ( $post_id ) use ( $share_post_579, &$share_hooks_579 ): void {
 	if ( (int) $post_id === $share_post_579 ) {
 		$share_hooks_579[] = 'post_updated';
 	}
 };
-$share_on_save = static function ( $post_id ) use ( $share_post_579, &$share_hooks_579 ) {
+$share_on_save = static function ( $post_id ) use ( $share_post_579, &$share_hooks_579 ): void {
 	if ( (int) $post_id === $share_post_579 ) {
 		$share_hooks_579[] = 'save_post_post';
 	}

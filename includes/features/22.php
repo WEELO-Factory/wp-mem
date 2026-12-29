@@ -28,7 +28,7 @@ if ( ! function_exists( 'wp_mem_feature_22_normalize_path' ) ) {
 	 * @param string $raw_path Raw URL path or slug path.
 	 * @return string Normalized path without leading/trailing slashes (e.g. 'product/api-spec').
 	 */
-	function wp_mem_feature_22_normalize_path( $raw_path ) {
+	function wp_mem_feature_22_normalize_path( mixed $raw_path ): string {
 		if ( ! is_string( $raw_path ) ) {
 			return '';
 		}
@@ -67,9 +67,8 @@ if ( ! function_exists( 'wp_mem_feature_22_extract_request_path' ) ) {
 	 *
 	 * @param string $request_uri Optional raw request URI (defaults to $_SERVER['REQUEST_URI']).
 	 * @param string $home_url    Optional site home URL (defaults to home_url('/')).
-	 * @return string
 	 */
-	function wp_mem_feature_22_extract_request_path( $request_uri = '', $home_url = '' ) {
+	function wp_mem_feature_22_extract_request_path( string $request_uri = '', string $home_url = '' ): string {
 		if ( '' === $request_uri && isset( $_SERVER['REQUEST_URI'] ) && is_string( $_SERVER['REQUEST_URI'] ) ) {
 			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Normalized via wp_mem_feature_22_normalize_path(); fallback handles standalone CLI calls without wp_unslash().
 			$request_uri = function_exists( 'wp_unslash' ) ? wp_unslash( $_SERVER['REQUEST_URI'] ) : $_SERVER['REQUEST_URI'];
@@ -100,9 +99,8 @@ if ( ! function_exists( 'wp_mem_feature_22_is_record' ) ) {
 	 * Check whether a post ID is a database record rather than a standalone page.
 	 *
 	 * @param int $post_id Candidate post ID.
-	 * @return bool
 	 */
-	function wp_mem_feature_22_is_record( $post_id ) {
+	function wp_mem_feature_22_is_record( int $post_id ): bool {
 		if ( function_exists( 'wp_mem_tree_is_record' ) ) {
 			return (bool) wp_mem_tree_is_record( (int) $post_id );
 		}
@@ -123,7 +121,7 @@ if ( ! function_exists( 'wp_mem_feature_22_page_path' ) ) {
 	 * @param WP_Post|int $page Page post object or ID.
 	 * @return string Normalized path or empty string when unavailable.
 	 */
-	function wp_mem_feature_22_page_path( $page ) {
+	function wp_mem_feature_22_page_path( mixed $page ): string {
 		if ( ! function_exists( 'get_post' ) ) {
 			return '';
 		}
@@ -187,7 +185,7 @@ if ( ! function_exists( 'wp_mem_feature_22_collect_subtree' ) ) {
 	 * @param int $root_id Root page ID.
 	 * @return array<int, WP_Post>
 	 */
-	function wp_mem_feature_22_collect_subtree( $root_id ) {
+	function wp_mem_feature_22_collect_subtree( int $root_id ): array {
 		$root_id = absint( $root_id );
 		if ( $root_id <= 0 || ! function_exists( 'get_post' ) ) {
 			return array();
@@ -241,9 +239,8 @@ if ( ! function_exists( 'wp_mem_feature_22_snapshot_before_update' ) ) {
 	 *
 	 * @param int   $post_id Post ID being updated.
 	 * @param array $data    Updated post fields.
-	 * @return void
 	 */
-	function wp_mem_feature_22_snapshot_before_update( $post_id, $data ) {
+	function wp_mem_feature_22_snapshot_before_update( int $post_id, mixed $data ): void {
 		$post_id = absint( $post_id );
 		if ( $post_id <= 0 || ! is_array( $data ) ) {
 			return;
@@ -290,9 +287,8 @@ if ( ! function_exists( 'wp_mem_feature_22_record_moved_paths' ) ) {
 	 * @param int     $post_id     Updated post ID.
 	 * @param WP_Post $post_after  Post object after update.
 	 * @param WP_Post $post_before Post object before update.
-	 * @return void
 	 */
-	function wp_mem_feature_22_record_moved_paths( $post_id, $post_after, $post_before ) {
+	function wp_mem_feature_22_record_moved_paths( int $post_id, WP_Post $post_after, WP_Post $post_before ): void {
 		$post_id = absint( $post_id );
 		if ( ! isset( $GLOBALS['wp_mem_feature_22_pending_paths'][ $post_id ] ) ) {
 			return;
@@ -341,9 +337,8 @@ if ( ! function_exists( 'wp_mem_feature_22_can_read_target' ) ) {
 	 *
 	 * @param WP_Post|int $post    Candidate page post or ID.
 	 * @param int|null    $user_id Optional user ID (defaults to current viewer).
-	 * @return bool
 	 */
-	function wp_mem_feature_22_can_read_target( $post, $user_id = null ) {
+	function wp_mem_feature_22_can_read_target( mixed $post, ?int $user_id = null ): bool {
 		if ( ! function_exists( 'get_post' ) ) {
 			return false;
 		}
@@ -401,7 +396,7 @@ if ( ! function_exists( 'wp_mem_feature_22_resolve_old_path' ) ) {
 	 * @param string $raw_path Candidate path.
 	 * @return array{status:string,page_id:int} status is 'unique', 'ambiguous', or 'none'.
 	 */
-	function wp_mem_feature_22_resolve_old_path( $raw_path ) {
+	function wp_mem_feature_22_resolve_old_path( string $raw_path ): array {
 		$path = wp_mem_feature_22_normalize_path( $raw_path );
 		if ( '' === $path || ! function_exists( 'get_posts' ) ) {
 			return array(
@@ -465,9 +460,8 @@ if ( ! function_exists( 'wp_mem_feature_22_should_block_404_guess' ) ) {
 	 * to avoid sending a reader to an unrelated same-slug page.
 	 *
 	 * @param string $rel_path Normalized site-relative request path.
-	 * @return bool
 	 */
-	function wp_mem_feature_22_should_block_404_guess( $rel_path ) {
+	function wp_mem_feature_22_should_block_404_guess( string $rel_path ): bool {
 		if ( '' === $rel_path ) {
 			return false;
 		}
@@ -509,7 +503,7 @@ if ( ! function_exists( 'wp_mem_feature_22_pre_redirect_guess_404' ) ) {
 	 * @param null|string|false $pre Existing short-circuit value.
 	 * @return null|string|false
 	 */
-	function wp_mem_feature_22_pre_redirect_guess_404( $pre ) {
+	function wp_mem_feature_22_pre_redirect_guess_404( null|string|bool $pre ): null|string|bool {
 		if ( null !== $pre ) {
 			return $pre;
 		}
@@ -560,7 +554,7 @@ if ( ! function_exists( 'wp_mem_feature_22_guard_canonical_redirect' ) ) {
 	 * @param string       $requested_url Original requested URL.
 	 * @return string|false
 	 */
-	function wp_mem_feature_22_guard_canonical_redirect( $redirect_url, $requested_url ) {
+	function wp_mem_feature_22_guard_canonical_redirect( string|bool $redirect_url, string $requested_url ): string|bool {
 		if ( function_exists( 'wp_mem_is_workspace_request' ) && wp_mem_is_workspace_request() && is_404() ) {
 			return false;
 		}

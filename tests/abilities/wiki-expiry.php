@@ -406,7 +406,7 @@ $clock_now     = strtotime( '2026-07-11T10:00:00Z' );
 $mail_before_race    = count( $read_mail() );
 $interleaved_called  = false;
 $interleaved_result  = null;
-$add_meta_interleave = static function ( $object_id, $meta_key ) use ( $race_page, $race_token_v1, &$interleaved_called, &$interleaved_result ) {
+$add_meta_interleave = static function ( $object_id, $meta_key ) use ( $race_page, $race_token_v1, &$interleaved_called, &$interleaved_result ): void {
 	if ( ! $interleaved_called && (int) $object_id === (int) $race_page && WP_MEM_WIKI_META_REMINDER_SENT_TOKEN === $meta_key ) {
 		$interleaved_called = true;
 		$interleaved_result = wp_mem_wiki_expiry_handle_cron( $race_page, $race_token_v1 );

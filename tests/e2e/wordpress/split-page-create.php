@@ -7,7 +7,7 @@ if ( ! $state || ! is_file( $state . '/split-page-create' ) ) {
 }
 add_action(
 	'init',
-	static function () {
+	static function (): void {
 		$page = get_post_type_object( 'page' );
 		if ( $page && isset( $page->cap ) ) {
 			$page->cap->create_posts = 'wp_mem_test_create_pages';

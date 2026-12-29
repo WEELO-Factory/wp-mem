@@ -2,13 +2,13 @@
 /** Disposable WordPress Playground tests for first publication and access. */
 defined( 'ABSPATH' ) || exit;
 
-function wp_mem_privacy_assert( $ok, $why ) {
+function wp_mem_privacy_assert( $ok, $why ): void {
 	if ( ! $ok ) {
 		throw new RuntimeException( $why );
 	}
 }
 
-function wp_mem_privacy_request( $route, $data = null, $expected = 200 ) {
+function wp_mem_privacy_request( $route, $data = null, int $expected = 200 ) {
 	$request = new WP_REST_Request( null === $data ? 'GET' : 'POST', '/wp/v2/' . $route );
 	if ( null !== $data ) {
 		$request->set_header( 'Content-Type', 'application/json' );
@@ -21,7 +21,7 @@ function wp_mem_privacy_request( $route, $data = null, $expected = 200 ) {
 }
 
 /** Older comments and inbox previews stored page names in plain text. */
-function wp_mem_verify_legacy_mention( $host, $private, $reader ) {
+function wp_mem_verify_legacy_mention( $host, $private, $reader ): void {
 	$title = get_post_field( 'post_title', $private, 'raw' );
 	$text  = 'Please review ' . $title;
 	$cid   = wp_insert_comment( array( 'comment_post_ID' => $host, 'comment_content' => $text, 'comment_approved' => 1 ) );
@@ -61,7 +61,7 @@ function wp_mem_verify_legacy_mention( $host, $private, $reader ) {
 	wp_mem_privacy_assert( 'Open the workspace to view this update.' === $inbox['items'][0]['message'], 'A deleted comment exposed its cached preview.' );
 }
 
-function wp_mem_verify_privacy() {
+function wp_mem_verify_privacy(): void {
 	$admin      = get_user_by( 'id', 1 );
 	$subscriber = wp_insert_user( array( 'user_login' => 'reader', 'user_pass' => wp_generate_password(), 'role' => 'subscriber' ) );
 	$editor     = wp_insert_user( array( 'user_login' => 'publisher', 'user_pass' => wp_generate_password(), 'role' => 'editor' ) );

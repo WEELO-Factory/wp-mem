@@ -20,9 +20,8 @@ if ( ! function_exists( 'wp_mem_feature_23_can_read_source_page' ) ) {
 	 *
 	 * @param WP_Post $post    Source page post object.
 	 * @param int     $user_id WordPress user ID.
-	 * @return bool
 	 */
-	function wp_mem_feature_23_can_read_source_page( $post, $user_id ) {
+	function wp_mem_feature_23_can_read_source_page( mixed $post, int $user_id ): bool {
 		if ( ! ( $post instanceof WP_Post ) || 'page' !== $post->post_type ) {
 			return false;
 		}
@@ -84,9 +83,8 @@ if ( ! function_exists( 'wp_mem_feature_23_can_duplicate_page' ) ) {
 	 *
 	 * @param WP_Post|int $post    Source page object or ID.
 	 * @param int         $user_id WordPress user ID.
-	 * @return bool
 	 */
-	function wp_mem_feature_23_can_duplicate_page( $post, $user_id = 0 ) {
+	function wp_mem_feature_23_can_duplicate_page( mixed $post, int $user_id = 0 ): bool {
 		$source  = $post instanceof WP_Post ? $post : get_post( absint( $post ) );
 		$user_id = $user_id > 0 ? absint( $user_id ) : get_current_user_id();
 
@@ -117,10 +115,8 @@ if ( ! function_exists( 'wp_mem_feature_23_can_duplicate_page' ) ) {
 if ( ! function_exists( 'wp_mem_feature_23_generate_block_id' ) ) {
 	/**
 	 * Generate a fresh persistent block identifier for duplicated blocks.
-	 *
-	 * @return string
 	 */
-	function wp_mem_feature_23_generate_block_id() {
+	function wp_mem_feature_23_generate_block_id(): string {
 		try {
 			return 'b-' . bin2hex( random_bytes( 5 ) );
 		} catch ( Exception $e ) {
@@ -134,9 +130,8 @@ if ( ! function_exists( 'wp_mem_feature_23_clone_blocks_with_fresh_ids' ) ) {
 	 * Recursively clone parsed blocks, generating fresh block IDs while retaining media references.
 	 *
 	 * @param array $blocks Parsed Gutenberg blocks.
-	 * @return array
 	 */
-	function wp_mem_feature_23_clone_blocks_with_fresh_ids( array $blocks ) {
+	function wp_mem_feature_23_clone_blocks_with_fresh_ids( array $blocks ): array {
 		$cloned = array();
 
 		foreach ( $blocks as $block ) {
@@ -174,7 +169,7 @@ if ( ! function_exists( 'wp_mem_feature_23_allowed_meta_keys' ) ) {
 	 *
 	 * @return string[]
 	 */
-	function wp_mem_feature_23_allowed_meta_keys() {
+	function wp_mem_feature_23_allowed_meta_keys(): array {
 		return array(
 			'_wp_page_template',
 			'_thumbnail_id',
@@ -194,7 +189,7 @@ if ( ! function_exists( 'wp_mem_feature_23_filter_duplicate_meta' ) ) {
 	 * @param string[]|null        $allowlist   Optional explicit allowlist.
 	 * @return array<string, mixed>
 	 */
-	function wp_mem_feature_23_filter_duplicate_meta( array $source_meta, ?array $allowlist = null ) {
+	function wp_mem_feature_23_filter_duplicate_meta( array $source_meta, ?array $allowlist = null ): array {
 		$allowed  = null === $allowlist ? wp_mem_feature_23_allowed_meta_keys() : $allowlist;
 		$filtered = array();
 
@@ -217,7 +212,7 @@ if ( ! function_exists( 'wp_mem_feature_23_duplicate_page' ) ) {
 	 * @param int $user_id   Actor user ID.
 	 * @return int|WP_Error New draft page ID or WP_Error.
 	 */
-	function wp_mem_feature_23_duplicate_page( $source_id, $user_id = 0 ) {
+	function wp_mem_feature_23_duplicate_page( int $source_id, int $user_id = 0 ): int|WP_Error {
 		$source_id = absint( $source_id );
 		$user_id   = $user_id > 0 ? absint( $user_id ) : get_current_user_id();
 		$source    = get_post( $source_id );
@@ -345,9 +340,8 @@ if ( ! function_exists( 'wp_mem_feature_23_page_row_actions' ) ) {
 	 *
 	 * @param array   $actions Existing row action links.
 	 * @param WP_Post $post    Current page object.
-	 * @return array
 	 */
-	function wp_mem_feature_23_page_row_actions( $actions, $post ) {
+	function wp_mem_feature_23_page_row_actions( array $actions, mixed $post ): array {
 		if ( ! ( $post instanceof WP_Post ) || 'page' !== $post->post_type ) {
 			return $actions;
 		}
@@ -387,10 +381,8 @@ if ( ! function_exists( 'wp_mem_feature_23_page_row_actions' ) ) {
 if ( ! function_exists( 'wp_mem_feature_23_handle_admin_duplicate' ) ) {
 	/**
 	 * Handle admin_action_wp_mem_duplicate_page requests with nonce and capability checks.
-	 *
-	 * @return void
 	 */
-	function wp_mem_feature_23_handle_admin_duplicate() {
+	function wp_mem_feature_23_handle_admin_duplicate(): void {
 		$post_id = isset( $_GET['post'] ) ? absint( wp_unslash( $_GET['post'] ) ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Post-scoped nonce is verified immediately below via check_admin_referer().
 		if ( $post_id <= 0 ) {
 			wp_die( esc_html__( 'Invalid page request.', 'wp-mem' ), 400 );
@@ -418,10 +410,8 @@ if ( ! function_exists( 'wp_mem_feature_23_handle_admin_duplicate' ) ) {
 if ( ! function_exists( 'wp_mem_feature_23_register_rest_routes' ) ) {
 	/**
 	 * Register REST API route for one-action page duplication.
-	 *
-	 * @return void
 	 */
-	function wp_mem_feature_23_register_rest_routes() {
+	function wp_mem_feature_23_register_rest_routes(): void {
 		register_rest_route(
 			'wp-mem/v1',
 			'/pages/(?P<id>\d+)/duplicate',
@@ -432,7 +422,7 @@ if ( ! function_exists( 'wp_mem_feature_23_register_rest_routes' ) ) {
 				'args'                => array(
 					'id' => array(
 						'required'          => true,
-						'validate_callback' => static function ( $param ) {
+						'validate_callback' => static function ( mixed $param ) {
 							return is_numeric( $param ) && (int) $param > 0;
 						},
 						'sanitize_callback' => 'absint',
@@ -450,7 +440,7 @@ if ( ! function_exists( 'wp_mem_feature_23_rest_duplicate_permission' ) ) {
 	 * @param WP_REST_Request $request REST request.
 	 * @return true|WP_Error
 	 */
-	function wp_mem_feature_23_rest_duplicate_permission( WP_REST_Request $request ) {
+	function wp_mem_feature_23_rest_duplicate_permission( WP_REST_Request $request ): bool|WP_Error {
 		if ( ! is_user_logged_in() ) {
 			return new WP_Error(
 				'wp_mem_forbidden',
@@ -477,9 +467,8 @@ if ( ! function_exists( 'wp_mem_feature_23_rest_duplicate_page' ) ) {
 	 * REST handler to duplicate a page and return the new draft details.
 	 *
 	 * @param WP_REST_Request $request REST request.
-	 * @return WP_REST_Response|WP_Error
 	 */
-	function wp_mem_feature_23_rest_duplicate_page( WP_REST_Request $request ) {
+	function wp_mem_feature_23_rest_duplicate_page( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 		$source_id   = absint( $request['id'] );
 		$new_post_id = wp_mem_feature_23_duplicate_page( $source_id, get_current_user_id() );
 
@@ -512,10 +501,8 @@ if ( ! function_exists( 'wp_mem_feature_23_rest_duplicate_page' ) ) {
 if ( ! function_exists( 'wp_mem_feature_23_register_script_module' ) ) {
 	/**
 	 * Register the ES script module backing the WordPress 7.2 Page Actions menu item.
-	 *
-	 * @return void
 	 */
-	function wp_mem_feature_23_register_script_module() {
+	function wp_mem_feature_23_register_script_module(): void {
 		if ( ! function_exists( 'wp_register_script_module' ) || ! defined( 'WP_MEM_URL' ) || ! defined( 'WP_MEM_DIR' ) ) {
 			return;
 		}
@@ -537,10 +524,8 @@ if ( ! function_exists( 'wp_mem_feature_23_register_script_module' ) ) {
 if ( ! function_exists( 'wp_mem_feature_23_register_entity_actions' ) ) {
 	/**
 	 * Register Duplicate page in WordPress 7.2's native Page Actions menu via the Entity Actions API.
-	 *
-	 * @return void
 	 */
-	function wp_mem_feature_23_register_entity_actions() {
+	function wp_mem_feature_23_register_entity_actions(): void {
 		if ( ! function_exists( 'wp_register_entity_actions' ) ) {
 			return;
 		}
@@ -568,10 +553,8 @@ if ( ! function_exists( 'wp_mem_feature_23_register_entity_actions' ) ) {
 if ( ! function_exists( 'wp_mem_feature_23_enqueue_editor_assets' ) ) {
 	/**
 	 * Enqueue the block editor script for one-action page duplication.
-	 *
-	 * @return void
 	 */
-	function wp_mem_feature_23_enqueue_editor_assets() {
+	function wp_mem_feature_23_enqueue_editor_assets(): void {
 		if ( ! defined( 'WP_MEM_URL' ) || ! defined( 'WP_MEM_DIR' ) ) {
 			return;
 		}

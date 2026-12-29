@@ -74,7 +74,22 @@ test('#20 document lookup returns identical unavailable error for password-prote
         function admin_url($path = '') { return 'https://demo.invalid/wp-admin/' . $path; }
         function add_query_arg($args, $url) { return $url . '?' . http_build_query($args); }
         function wp_strip_all_tags($s) { return strip_tags((string) $s); }
-        function rest_ensure_response($data) { return ['ok' => true, 'data' => $data]; }
+        if (!class_exists('WP_REST_Response')) {
+            class WP_REST_Response implements ArrayAccess, JsonSerializable {
+                private $data;
+                public function __construct($data = null, $status = 200) { $this->data = $data; }
+                public function get_data() { return $this->data; }
+                public function jsonSerialize(): mixed { return $this->data; }
+                public function offsetExists($offset): bool { return is_array($this->data) && array_key_exists($offset, $this->data); }
+                public function offsetGet($offset): mixed { return $this->data[$offset]; }
+                public function offsetSet($offset, $value): void { $this->data[$offset] = $value; }
+                public function offsetUnset($offset): void { unset($this->data[$offset]); }
+            }
+        }
+        function rest_ensure_response($data) {
+            if ($data instanceof WP_Error || $data instanceof WP_REST_Response) { return $data; }
+            return new WP_REST_Response(['ok' => true, 'data' => $data]);
+        }
         function get_userdata($id) { return (object) ['display_name' => 'Author']; }
         function is_multisite() { return false; }
         function is_user_member_of_blog($uid) { return true; }
@@ -111,7 +126,8 @@ test('#20 document lookup returns identical unavailable error for password-prote
             if (is_bool($res)) {
                 return ['error' => false, 'allowed' => $res];
             }
-            return ['error' => false, 'passwordProtected' => $res['data']['passwordProtected'] ?? null];
+            $payload = $res instanceof WP_REST_Response ? $res->get_data() : $res;
+            return ['error' => false, 'passwordProtected' => $payload['data']['passwordProtected'] ?? null];
         };
 
         $out = [];

@@ -279,7 +279,7 @@ $measure_scan = static function ( callable $fn ) {
 		'post_query_count'   => 0,
 		'comment_query_count' => 0,
 	);
-	$on_pre_posts = static function ( $query ) use ( $stats ) {
+	$on_pre_posts = static function ( mixed $query ) use ( $stats ): void {
 		if ( ! ( $query instanceof WP_Query ) ) {
 			return;
 		}
@@ -298,7 +298,7 @@ $measure_scan = static function ( callable $fn ) {
 		}
 		return $posts;
 	};
-	$on_comment = static function ( $comment ) use ( $stats ) {
+	$on_comment = static function ( mixed $comment ) use ( $stats ) {
 		if ( $comment instanceof WP_Comment ) {
 			$stats->comment_ids[ (int) $comment->comment_ID ] = true;
 		}

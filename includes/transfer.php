@@ -43,7 +43,7 @@ add_action( 'rest_api_init', 'wp_mem_transfer_register_routes' );
 /**
  * Ensure wp_mem_db CPT exists if the databases module (#85) is not installed yet.
  */
-function wp_mem_transfer_maybe_register_db_type() {
+function wp_mem_transfer_maybe_register_db_type(): void {
 	if ( post_type_exists( 'wp_mem_db' ) ) {
 		return;
 	}
@@ -65,7 +65,7 @@ function wp_mem_transfer_maybe_register_db_type() {
 	);
 }
 
-function wp_mem_transfer_register_routes() {
+function wp_mem_transfer_register_routes(): void {
 	$namespace = 'wp-mem/v1';
 
 	register_rest_route(
@@ -232,27 +232,22 @@ function wp_mem_transfer_register_routes() {
  * Validate a positive numeric ID parameter.
  *
  * @param mixed $value Parameter value.
- * @return bool
  */
-function wp_mem_transfer_validate_positive_id( $value ) {
+function wp_mem_transfer_validate_positive_id( mixed $value ): bool {
 	return is_numeric( $value ) && (int) $value > 0;
 }
 
 /**
  * Baseline workspace access check.
- *
- * @return bool
  */
-function wp_mem_transfer_can_access_workspace() {
+function wp_mem_transfer_can_access_workspace(): bool {
 	return is_user_logged_in() && current_user_can( 'read' );
 }
 
 /**
  * Import permission check.
- *
- * @return bool
  */
-function wp_mem_transfer_can_import() {
+function wp_mem_transfer_can_import(): bool {
 	return is_user_logged_in() && current_user_can( 'edit_pages' );
 }
 
@@ -261,9 +256,8 @@ function wp_mem_transfer_can_import() {
  *
  * @param int    $post_id Post ID.
  * @param string $level   Access level: read, comment, edit.
- * @return bool
  */
-function wp_mem_transfer_sharing_can( $post_id, $level = 'read' ) {
+function wp_mem_transfer_sharing_can( int $post_id, string $level = 'read' ): bool {
 	if ( function_exists( 'wp_mem_sharing_can' ) ) {
 		return (bool) wp_mem_sharing_can( (int) $post_id, $level );
 	}
@@ -274,9 +268,8 @@ function wp_mem_transfer_sharing_can( $post_id, $level = 'read' ) {
  * Check whether the current user can read a real page object without leaking protected content.
  *
  * @param mixed $post Post object or ID.
- * @return bool
  */
-function wp_mem_transfer_can_read_page( $post ) {
+function wp_mem_transfer_can_read_page( mixed $post ): bool {
 	$post = get_post( $post );
 	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, WP_MEM_DOCUMENT_TYPES, true ) ) {
 		return false;
@@ -315,9 +308,8 @@ function wp_mem_transfer_can_read_page( $post ) {
  * Check whether the current user can read a workspace database object.
  *
  * @param mixed $db_post Database post object or ID.
- * @return bool
  */
-function wp_mem_transfer_can_read_database( $db_post ) {
+function wp_mem_transfer_can_read_database( mixed $db_post ): bool {
 	$db_post = get_post( $db_post );
 	if ( ! ( $db_post instanceof WP_Post ) || 'wp_mem_db' !== $db_post->post_type ) {
 		return false;
@@ -348,7 +340,7 @@ function wp_mem_transfer_can_read_database( $db_post ) {
  * @param string $filename Raw filename.
  * @return string|null One of 'zip', 'markdown', 'text', 'csv', or null.
  */
-function wp_mem_transfer_import_kind( $filename ) {
+function wp_mem_transfer_import_kind( mixed $filename ): ?string {
 	if ( ! is_string( $filename ) ) {
 		return null;
 	}
@@ -385,9 +377,8 @@ function wp_mem_transfer_import_kind( $filename ) {
  * Validate UTF-8 text and strip optional UTF-8 BOM.
  *
  * @param string $raw Raw file bytes.
- * @return string|WP_Error
  */
-function wp_mem_transfer_validate_utf8_text( $raw ) {
+function wp_mem_transfer_validate_utf8_text( mixed $raw ): string|WP_Error {
 	if ( ! is_string( $raw ) ) {
 		return new WP_Error( 'wp_mem_invalid_content', __( 'File content must be valid UTF-8 text.', 'wp-mem' ), array( 'status' => 400 ) );
 	}
@@ -415,9 +406,8 @@ function wp_mem_transfer_validate_utf8_text( $raw ) {
  * Extract and validate upload input from either multipart/form-data or JSON.
  *
  * @param WP_REST_Request $request REST request.
- * @return array|WP_Error
  */
-function wp_mem_transfer_extract_upload( WP_REST_Request $request ) {
+function wp_mem_transfer_extract_upload( WP_REST_Request $request ): array|WP_Error {
 	$files = $request->get_file_params();
 
 	if ( isset( $files['file'] ) && is_array( $files['file'] ) ) {
@@ -554,7 +544,7 @@ function wp_mem_transfer_extract_upload( WP_REST_Request $request ) {
  * @param bool   $allow_all_suffix Whether to recognize Notion's `<id>_all` suffix.
  * @return array{base:string,notionId:?string,isAll:bool,stemWithoutAll:string}
  */
-function wp_mem_transfer_parse_notion_stem( $stem, $allow_all_suffix = false ) {
+function wp_mem_transfer_parse_notion_stem( string $stem, bool $allow_all_suffix = false ): array {
 	$stem = (string) $stem;
 	if ( $allow_all_suffix && preg_match( '/^(.*?)\s+([0-9a-f]{32})(_all)?$/i', $stem, $m ) ) {
 		$base = rtrim( $m[1] );
@@ -591,9 +581,8 @@ function wp_mem_transfer_parse_notion_stem( $stem, $allow_all_suffix = false ) {
  *
  * @param string $dir  Parent directory (empty string for archive root).
  * @param string $name Child segment.
- * @return string
  */
-function wp_mem_transfer_join_archive_path( $dir, $name ) {
+function wp_mem_transfer_join_archive_path( string $dir, string $name ): string {
 	return '' === $dir ? $name : $dir . '/' . $name;
 }
 
@@ -601,9 +590,8 @@ function wp_mem_transfer_join_archive_path( $dir, $name ) {
  * Normalize a title for case- and whitespace-insensitive comparison.
  *
  * @param string $title Raw title.
- * @return string
  */
-function wp_mem_transfer_normalize_match_title( $title ) {
+function wp_mem_transfer_normalize_match_title( string $title ): string {
 	$clean = trim( preg_replace( '/\s+/', ' ', (string) $title ) );
 	return function_exists( 'mb_strtolower' ) ? mb_strtolower( $clean, 'UTF-8' ) : strtolower( $clean );
 }
@@ -613,9 +601,8 @@ function wp_mem_transfer_normalize_match_title( $title ) {
  * and clean a filename into a readable title.
  *
  * @param string $name Filename or stem.
- * @return string
  */
-function wp_mem_transfer_clean_title( $name ) {
+function wp_mem_transfer_clean_title( string $name ): string {
 	$stem = preg_replace( '/\.[^.]+$/', '', wp_basename( (string) $name ) );
 	$stem = preg_replace( '/\s+[0-9a-f]{32}(?:_all)?$/i', '', $stem );
 	$stem = str_replace( array( '_', '-' ), ' ', $stem );
@@ -630,7 +617,7 @@ function wp_mem_transfer_clean_title( $name ) {
  * @param bool   $allow_mailto Whether to allow mailto: URLs (true for links, false for images).
  * @return string Safe URL or empty string.
  */
-function wp_mem_transfer_sanitize_link_url( $url, $allow_mailto = true ) {
+function wp_mem_transfer_sanitize_link_url( string $url, bool $allow_mailto = true ): string {
 	$url = trim( (string) $url );
 	if ( ! wp_mem_is_safe_url( $url, array( 'allow_empty' => false, 'allow_tel' => false, 'allow_mailto' => $allow_mailto ) ) ) {
 		return '';
@@ -650,9 +637,8 @@ function wp_mem_transfer_sanitize_link_url( $url, $allow_mailto = true ) {
  * explicit, load-order-independent policy (disallowing tel:).
  *
  * @param string $html Sanitized HTML fragment.
- * @return string
  */
-function wp_mem_transfer_strip_unsafe_html_urls( $html ) {
+function wp_mem_transfer_strip_unsafe_html_urls( string $html ): string {
 	$html = (string) $html;
 	if ( '' === $html || ! class_exists( 'WP_HTML_Tag_Processor' ) ) {
 		return $html;
@@ -709,9 +695,8 @@ function wp_mem_transfer_strip_unsafe_html_urls( $html ) {
  *
  * @param mixed $value             Raw scalar value.
  * @param bool  $preserve_newlines Whether to preserve line breaks (true) or collapse them to spaces.
- * @return string
  */
-function wp_mem_transfer_sanitize_literal_text( $value, $preserve_newlines = true ) {
+function wp_mem_transfer_sanitize_literal_text( mixed $value, bool $preserve_newlines = true ): string {
 	if ( ! is_scalar( $value ) ) {
 		return '';
 	}
@@ -733,9 +718,8 @@ function wp_mem_transfer_sanitize_literal_text( $value, $preserve_newlines = tru
  * @param string                           $code     Machine-readable warning code.
  * @param string                           $message  Human-readable explanation.
  * @param array<string, mixed>             $extra    Optional context fields (path, row, column, value, expectedType, target).
- * @return void
  */
-function wp_mem_transfer_push_warning( array &$warnings, $code, $message, array $extra = array() ) {
+function wp_mem_transfer_push_warning( array &$warnings, string $code, string $message, array $extra = array() ): void {
 	$entry = array_merge(
 		array(
 			'code'    => (string) $code,
@@ -762,9 +746,8 @@ function wp_mem_transfer_push_warning( array &$warnings, $code, $message, array 
  * Serialize Gutenberg block attributes using WordPress core's serializer when available.
  *
  * @param array<string, mixed> $attrs Block attributes.
- * @return string
  */
-function wp_mem_transfer_serialize_block_attributes( array $attrs ) {
+function wp_mem_transfer_serialize_block_attributes( array $attrs ): string {
 	if ( function_exists( 'serialize_block_attributes' ) ) {
 		return serialize_block_attributes( $attrs );
 	}
@@ -788,9 +771,8 @@ function wp_mem_transfer_serialize_block_attributes( array $attrs ) {
  * Serialize a parsed Gutenberg block structure using WordPress core's serialize_block() when available.
  *
  * @param array<string, mixed> $block Parsed block array.
- * @return string
  */
-function wp_mem_transfer_serialize_block( array $block ) {
+function wp_mem_transfer_serialize_block( array $block ): string {
 	if ( function_exists( 'serialize_block' ) ) {
 		return serialize_block( $block );
 	}
@@ -825,7 +807,7 @@ function wp_mem_transfer_serialize_block( array $block ) {
  *
  * @return array<string, array<string, bool>>
  */
-function wp_mem_transfer_allowed_inline_html() {
+function wp_mem_transfer_allowed_inline_html(): array {
 	if ( function_exists( 'wp_mem_feature_5_allowed_inline_html' ) ) {
 		return wp_mem_feature_5_allowed_inline_html();
 	}
@@ -861,9 +843,8 @@ function wp_mem_transfer_allowed_inline_html() {
  * Sanitize inline HTML for checklist items (matching #5 / #8 allowlist).
  *
  * @param string $html Inline HTML fragment.
- * @return string
  */
-function wp_mem_transfer_sanitize_checklist_inline( $html ) {
+function wp_mem_transfer_sanitize_checklist_inline( string $html ): string {
 	if ( function_exists( 'wp_kses' ) ) {
 		return wp_kses( (string) $html, wp_mem_transfer_allowed_inline_html(), array( 'http', 'https', 'mailto', 'tel' ) );
 	}
@@ -875,9 +856,8 @@ function wp_mem_transfer_sanitize_checklist_inline( $html ) {
  * plus disabled read-only checklist checkboxes while forbidding scripts and forms.
  *
  * @param string $html Rendered HTML string.
- * @return string
  */
-function wp_mem_transfer_sanitize_export_html( $html ) {
+function wp_mem_transfer_sanitize_export_html( string $html ): string {
 	$html = (string) $html;
 	if ( '' === trim( $html ) ) {
 		return '';
@@ -918,9 +898,8 @@ function wp_mem_transfer_sanitize_export_html( $html ) {
  * Check whether a single UTF-8 character is whitespace (or string boundary).
  *
  * @param string $char UTF-8 character or empty string.
- * @return bool
  */
-function wp_mem_transfer_md_is_space( $char ) {
+function wp_mem_transfer_md_is_space( string $char ): bool {
 	return '' === $char || 1 === preg_match( '/^[\s\p{Z}]$/u', $char );
 }
 
@@ -928,9 +907,8 @@ function wp_mem_transfer_md_is_space( $char ) {
  * Check whether a single UTF-8 character is punctuation or symbol (CommonMark rule).
  *
  * @param string $char UTF-8 character or empty string.
- * @return bool
  */
-function wp_mem_transfer_md_is_punct( $char ) {
+function wp_mem_transfer_md_is_punct( string $char ): bool {
 	if ( '' === $char || "\x1A" === $char ) {
 		return false;
 	}
@@ -941,9 +919,8 @@ function wp_mem_transfer_md_is_punct( $char ) {
  * Read the last UTF-8 character from a string.
  *
  * @param string $str Input string.
- * @return string
  */
-function wp_mem_transfer_md_last_char( $str ) {
+function wp_mem_transfer_md_last_char( string $str ): string {
 	if ( '' === $str ) {
 		return '';
 	}
@@ -960,9 +937,8 @@ function wp_mem_transfer_md_last_char( $str ) {
  * Read the first UTF-8 character from a string.
  *
  * @param string $str Input string.
- * @return string
  */
-function wp_mem_transfer_md_first_char( $str ) {
+function wp_mem_transfer_md_first_char( string $str ): string {
 	if ( '' === $str ) {
 		return '';
 	}
@@ -985,7 +961,7 @@ function wp_mem_transfer_md_first_char( $str ) {
  * @param int    $open_bracket Byte offset of `[`.
  * @return array{label:string,url:string,end:int}|null
  */
-function wp_mem_transfer_md_parse_link_at( $text, $open_bracket ) {
+function wp_mem_transfer_md_parse_link_at( string $text, int $open_bracket ): ?array {
 	$len = strlen( $text );
 	if ( $open_bracket >= $len || '[' !== $text[ $open_bracket ] ) {
 		return null;
@@ -1118,16 +1094,15 @@ function wp_mem_transfer_md_parse_link_at( $text, $open_bracket ) {
  *
  * @param string                $text         Text containing `\x1A<idx>\x1A` placeholders for protected HTML.
  * @param array<string, string> $placeholders Placeholder key => already-escaped HTML map.
- * @return string
  */
-function wp_mem_transfer_md_apply_emphasis( $text, array $placeholders ) {
+function wp_mem_transfer_md_apply_emphasis( string $text, array $placeholders ): string {
 	// Split into atomic nodes: text chunks, protected placeholder HTML, and delimiter runs (`*`, `_`, `~`).
 	$nodes  = array();
 	$len    = strlen( $text );
 	$i      = 0;
 	$buffer = '';
 
-	$flush_text = static function () use ( &$nodes, &$buffer ) {
+	$flush_text = static function () use ( &$nodes, &$buffer ): void {
 		if ( '' !== $buffer ) {
 			$nodes[] = array( 'kind' => 'text', 'val' => $buffer );
 			$buffer  = '';
@@ -1286,9 +1261,8 @@ function wp_mem_transfer_md_apply_emphasis( $text, array $placeholders ) {
  * @param callable|null                          $link_rewriter Optional callback( string $url, bool $is_image ) => string.
  * @param array<int, array<string, mixed>>|null  $warnings      Optional warning collector (passed by reference).
  * @param bool                                   $allow_links   Whether to parse `[label](url)` links (false inside a link label).
- * @return string
  */
-function wp_mem_transfer_markdown_inline( $text, $link_rewriter = null, &$warnings = null, $allow_links = true ) {
+function wp_mem_transfer_markdown_inline( string $text, ?callable $link_rewriter = null, mixed &$warnings = null, bool $allow_links = true ): string {
 	$text         = (string) $text;
 	$placeholders = array();
 	$len          = strlen( $text );
@@ -1438,9 +1412,8 @@ function wp_mem_transfer_markdown_inline( $text, $link_rewriter = null, &$warnin
  *
  * @param string $markdown Markdown text.
  * @param string $filename Fallback filename.
- * @return string
  */
-function wp_mem_transfer_extract_md_title( $markdown, $filename ) {
+function wp_mem_transfer_extract_md_title( string $markdown, string $filename ): string {
 	$lines = preg_split( '/\r\n|\r|\n/', (string) $markdown );
 	foreach ( $lines as $line ) {
 		$trimmed = trim( $line );
@@ -1466,9 +1439,8 @@ function wp_mem_transfer_extract_md_title( $markdown, $filename ) {
  * reader does not render the page title twice. Later H1 headings stay intact.
  *
  * @param string $markdown Markdown text.
- * @return string
  */
-function wp_mem_transfer_strip_leading_md_title( $markdown ) {
+function wp_mem_transfer_strip_leading_md_title( string $markdown ): string {
 	$normalized = str_replace( array( "\r\n", "\r" ), "\n", (string) $markdown );
 	$lines      = explode( "\n", $normalized );
 	$total      = count( $lines );
@@ -1508,7 +1480,7 @@ function wp_mem_transfer_strip_leading_md_title( $markdown ) {
  * @param string[] $csv_columns CSV column headers of the parent database.
  * @return array{properties:array<string,string>,body:string,matchedPropertyCount:int}
  */
-function wp_mem_transfer_parse_notion_row_markdown( $markdown, $csv_columns ) {
+function wp_mem_transfer_parse_notion_row_markdown( string $markdown, array $csv_columns ): array {
 	$body_after_title = wp_mem_transfer_strip_leading_md_title( $markdown );
 	$normalized       = str_replace( array( "\r\n", "\r" ), "\n", $body_after_title );
 	$lines            = explode( "\n", $normalized );
@@ -1572,7 +1544,7 @@ function wp_mem_transfer_parse_notion_row_markdown( $markdown, $csv_columns ) {
  * @param bool   $allow_links Whether to extract `[label](url)` links (false inside link labels).
  * @return string[]
  */
-function wp_mem_transfer_extract_markdown_targets( $markdown, $allow_links = true ) {
+function wp_mem_transfer_extract_markdown_targets( string $markdown, bool $allow_links = true ): array {
 	$normalized = str_replace( array( "\r\n", "\r" ), "\n", (string) $markdown );
 	$lines      = explode( "\n", $normalized );
 	$total      = count( $lines );
@@ -1649,9 +1621,8 @@ function wp_mem_transfer_extract_markdown_targets( $markdown, $allow_links = tru
  * Compute visual indentation width of leading spaces/tabs (tab = 4 columns).
  *
  * @param string $ws Leading whitespace string.
- * @return int
  */
-function wp_mem_transfer_md_indent_width( $ws ) {
+function wp_mem_transfer_md_indent_width( string $ws ): int {
 	$width = 0;
 	$len   = strlen( $ws );
 	for ( $i = 0; $i < $len; $i++ ) {
@@ -1671,7 +1642,7 @@ function wp_mem_transfer_md_indent_width( $ws ) {
  * @param string $line Raw Markdown line.
  * @return string[]
  */
-function wp_mem_transfer_md_split_table_row( $line ) {
+function wp_mem_transfer_md_split_table_row( string $line ): array {
 	$trimmed = trim( (string) $line );
 	if ( '' === $trimmed ) {
 		return array();
@@ -1749,7 +1720,7 @@ function wp_mem_transfer_md_split_table_row( $line ) {
  * @param string $line Raw Markdown line.
  * @return string[]|null
  */
-function wp_mem_transfer_md_parse_table_alignments( $line ) {
+function wp_mem_transfer_md_parse_table_alignments( string $line ): ?array {
 	$trimmed = trim( (string) $line );
 	if ( '' === $trimmed || false === strpos( $trimmed, '|' ) ) {
 		return null;
@@ -1788,7 +1759,7 @@ function wp_mem_transfer_md_parse_table_alignments( $line ) {
  * @param int      $total Total line count.
  * @return array{headers:string[],alignments:string[]}|null
  */
-function wp_mem_transfer_md_match_table_start( array $lines, $i, $total ) {
+function wp_mem_transfer_md_match_table_start( array $lines, int $i, int $total ): ?array {
 	if ( $i + 1 >= $total ) {
 		return null;
 	}
@@ -1816,7 +1787,7 @@ function wp_mem_transfer_md_match_table_start( array $lines, $i, $total ) {
  * @param string $line Raw Markdown line.
  * @return array{indent:int,checked:bool,text:string}|null
  */
-function wp_mem_transfer_md_match_task_line( $line ) {
+function wp_mem_transfer_md_match_task_line( string $line ): ?array {
 	if ( preg_match( '/^([ \t]*)[-*+]\s+\[([ xX])\](?:\s+(.*))?$/', $line, $m ) ) {
 		return array(
 			'indent'  => wp_mem_transfer_md_indent_width( $m[1] ),
@@ -1840,7 +1811,7 @@ function wp_mem_transfer_md_match_task_line( $line ) {
  * @param string $line Raw Markdown line.
  * @return array{indent:int,ordered:bool,start:int,text:string}|null
  */
-function wp_mem_transfer_md_match_list_line( $line ) {
+function wp_mem_transfer_md_match_list_line( string $line ): ?array {
 	if ( null !== wp_mem_transfer_md_match_task_line( $line ) ) {
 		return null;
 	}
@@ -1867,9 +1838,8 @@ function wp_mem_transfer_md_match_list_line( $line ) {
  * Check whether a line opens an unsupported raw HTML block (not an autolink).
  *
  * @param string $trimmed Trimmed line.
- * @return bool
  */
-function wp_mem_transfer_md_is_raw_html_block( $trimmed ) {
+function wp_mem_transfer_md_is_raw_html_block( string $trimmed ): bool {
 	if ( '' === $trimmed || '<' !== $trimmed[0] ) {
 		return false;
 	}
@@ -1885,9 +1855,8 @@ function wp_mem_transfer_md_is_raw_html_block( $trimmed ) {
  * @param string[] $lines All Markdown lines.
  * @param int      $i     Current line index.
  * @param int      $total Total line count.
- * @return bool
  */
-function wp_mem_transfer_md_is_block_opener( array $lines, $i, $total ) {
+function wp_mem_transfer_md_is_block_opener( array $lines, int $i, int $total ): bool {
 	$line    = $lines[ $i ];
 	$trimmed = trim( $line );
 	if ( '' === $trimmed ) {
@@ -1916,7 +1885,7 @@ function wp_mem_transfer_md_is_block_opener( array $lines, $i, $total ) {
  * @param array{ordered:bool,start:int,items:array} $list_node Internal list tree node.
  * @return array<string, mixed>
  */
-function wp_mem_transfer_md_build_list_block( array $list_node ) {
+function wp_mem_transfer_md_build_list_block( array $list_node ): array {
 	$ordered = ! empty( $list_node['ordered'] );
 	$start   = isset( $list_node['start'] ) ? (int) $list_node['start'] : 1;
 	$attrs   = array();
@@ -1981,7 +1950,7 @@ function wp_mem_transfer_md_build_list_block( array $list_node ) {
  * @param string[]   $alignments Column alignments (`''`, `'left'`, `'center'`, `'right'`).
  * @return array<string, mixed>
  */
-function wp_mem_transfer_md_build_table_block( array $headers, array $body_rows, array $alignments ) {
+function wp_mem_transfer_md_build_table_block( array $headers, array $body_rows, array $alignments ): array {
 	$cell_attrs = static function ( $col_idx ) use ( $alignments ) {
 		$align = $alignments[ $col_idx ] ?? '';
 		if ( in_array( $align, array( 'left', 'center', 'right' ), true ) ) {
@@ -2023,7 +1992,7 @@ function wp_mem_transfer_md_build_table_block( array $headers, array $body_rows,
  * @param array<int, array{text:string,checked:bool}> $items Checklist items (text already safe inline HTML).
  * @return array<string, mixed>
  */
-function wp_mem_transfer_md_build_checklist_block( array $items ) {
+function wp_mem_transfer_md_build_checklist_block( array $items ): array {
 	$normalized = array();
 	foreach ( array_values( $items ) as $idx => $item ) {
 		$normalized[] = array(
@@ -2060,7 +2029,7 @@ function wp_mem_transfer_md_build_checklist_block( array $items ) {
  * @param callable|null $link_rewriter Optional URL rewriter callback.
  * @return array{blocks:string,blockCount:int,warnings:array<int,array<string,mixed>>}
  */
-function wp_mem_transfer_markdown_to_blocks( $markdown, $link_rewriter = null ) {
+function wp_mem_transfer_markdown_to_blocks( string $markdown, ?callable $link_rewriter = null ): array {
 	$normalized = str_replace( array( "\r\n", "\r" ), "\n", (string) $markdown );
 	$lines      = explode( "\n", $normalized );
 	$total      = count( $lines );
@@ -2569,7 +2538,7 @@ function wp_mem_transfer_markdown_to_blocks( $markdown, $link_rewriter = null ) 
  * @param string $text Plain text content.
  * @return array{blocks:string,blockCount:int,warnings:array<int,array<string,mixed>>}
  */
-function wp_mem_transfer_plaintext_to_blocks( $text ) {
+function wp_mem_transfer_plaintext_to_blocks( string $text ): array {
 	$normalized = str_replace( array( "\r\n", "\r" ), "\n", (string) $text );
 	$chunks     = preg_split( '/\n[ \t]*\n+/', trim( $normalized ) );
 	$blocks     = array();
@@ -2604,9 +2573,8 @@ function wp_mem_transfer_plaintext_to_blocks( $text ) {
  * RFC 4180 CSV parser preserving quoted commas, embedded newlines, escaped quotes, and empty cells.
  *
  * @param string $content UTF-8 CSV content.
- * @return array|WP_Error
  */
-function wp_mem_transfer_parse_csv( $content ) {
+function wp_mem_transfer_parse_csv( string $content ): array|WP_Error {
 	$len   = strlen( $content );
 	$rows  = array();
 	$row   = array();
@@ -2735,7 +2703,7 @@ function wp_mem_transfer_parse_csv( $content ) {
  * @param array[]  $rows    Associative rows.
  * @return array<string,string>
  */
-function wp_mem_transfer_infer_column_types( $headers, $rows ) {
+function wp_mem_transfer_infer_column_types( array $headers, array $rows ): array {
 	$types = array();
 	$limit = min( count( $rows ), 50 );
 
@@ -2791,7 +2759,7 @@ function wp_mem_transfer_infer_column_types( $headers, $rows ) {
  * @param string $type Declared type: text, number, date, boolean.
  * @return array{ok:bool,value?:mixed,message?:string}
  */
-function wp_mem_transfer_convert_csv_cell( $raw, $type ) {
+function wp_mem_transfer_convert_csv_cell( string $raw, string $type ): array {
 	$raw = (string) $raw;
 
 	if ( '' === trim( $raw ) ) {
@@ -2871,7 +2839,7 @@ function wp_mem_transfer_convert_csv_cell( $raw, $type ) {
  * @param mixed                $raw_types Optional JSON string or associative map of overrides.
  * @return array<string,string>|WP_Error
  */
-function wp_mem_transfer_resolve_csv_column_types( array $headers, array $rows, $raw_types = null ) {
+function wp_mem_transfer_resolve_csv_column_types( array $headers, array $rows, mixed $raw_types = null ): array|WP_Error {
 	$inferred = wp_mem_transfer_infer_column_types( $headers, $rows );
 	if ( null === $raw_types || '' === $raw_types ) {
 		return $inferred;
@@ -2939,7 +2907,7 @@ function wp_mem_transfer_resolve_csv_column_types( array $headers, array $rows, 
  * @param array<string,string> $column_types Effective column type mapping.
  * @return array{errors:array<int,array<string,mixed>>,warnings:array<int,array<string,mixed>>}
  */
-function wp_mem_transfer_evaluate_csv( array $headers, array $rows, array $column_types ) {
+function wp_mem_transfer_evaluate_csv( array $headers, array $rows, array $column_types ): array {
 	$errors   = array();
 	$warnings = array();
 
@@ -3018,9 +2986,8 @@ function wp_mem_transfer_evaluate_csv( array $headers, array $rows, array $colum
  * titles, leaving `content_save_pre` untouched. All output sites escape record titles.
  *
  * @param array<string, mixed> $postarr Unslashed post array.
- * @return int|WP_Error
  */
-function wp_mem_transfer_insert_record_post( array $postarr ) {
+function wp_mem_transfer_insert_record_post( array $postarr ): int|WP_Error {
 	if ( function_exists( 'wp_mem_databases_save_record_post' ) ) {
 		return wp_mem_databases_save_record_post( $postarr, false );
 	}
@@ -3042,9 +3009,8 @@ function wp_mem_transfer_insert_record_post( array $postarr ) {
  * Resolve safe post status for newly imported content based on user capabilities.
  *
  * @param string $requested Requested status.
- * @return string
  */
-function wp_mem_transfer_resolve_import_status( $requested = 'draft' ) {
+function wp_mem_transfer_resolve_import_status( mixed $requested = 'draft' ): string {
 	$requested = sanitize_key( (string) $requested );
 	if ( 'private' === $requested && current_user_can( 'publish_pages' ) ) {
 		return 'private';
@@ -3056,9 +3022,8 @@ function wp_mem_transfer_resolve_import_status( $requested = 'draft' ) {
  * Convert a zero-based CSV data-row index to a 1-based source line number that includes the header row.
  *
  * @param int $zero_based_data_index Zero-based index among data rows.
- * @return int
  */
-function wp_mem_transfer_csv_source_line( $zero_based_data_index ) {
+function wp_mem_transfer_csv_source_line( int $zero_based_data_index ): int {
 	return (int) $zero_based_data_index + 2;
 }
 
@@ -3071,9 +3036,8 @@ function wp_mem_transfer_csv_source_line( $zero_based_data_index ) {
  * @param array<string,string> $column_types Map of header => field type.
  * @param int                  $parent_id    Optional parent page ID.
  * @param string               $post_status  Safe post status.
- * @return array|WP_Error
  */
-function wp_mem_transfer_create_csv_database( $title, $headers, $rows, $column_types, $parent_id = 0, $post_status = 'draft' ) {
+function wp_mem_transfer_create_csv_database( string $title, array $headers, array $rows, array $column_types, int $parent_id = 0, string $post_status = 'draft' ): array|WP_Error {
 	$allowed_types = array( 'text', 'number', 'date', 'boolean' );
 	$schema        = array();
 	foreach ( $headers as $col ) {
@@ -3288,7 +3252,7 @@ function wp_mem_transfer_create_csv_database( $title, $headers, $rows, $column_t
  * @param string $raw_path Entry name from ZipArchive.
  * @return string|WP_Error Normalized POSIX relative path or WP_Error.
  */
-function wp_mem_transfer_validate_zip_path( $raw_path ) {
+function wp_mem_transfer_validate_zip_path( mixed $raw_path ): string|WP_Error {
 	if ( ! is_string( $raw_path ) || '' === $raw_path ) {
 		return new WP_Error( 'wp_mem_unsafe_path', __( 'Archive entry has an empty path.', 'wp-mem' ) );
 	}
@@ -3325,7 +3289,7 @@ function wp_mem_transfer_validate_zip_path( $raw_path ) {
  * @param string $bytes Raw binary bytes.
  * @return string|null Validated MIME type, or null if unsupported/mismatched.
  */
-function wp_mem_transfer_verify_asset_bytes( $ext, $bytes ) {
+function wp_mem_transfer_verify_asset_bytes( string $ext, string $bytes ): ?string {
 	if ( '' === $bytes ) {
 		return null;
 	}
@@ -3354,7 +3318,7 @@ function wp_mem_transfer_verify_asset_bytes( $ext, $bytes ) {
  * @param string $raw_target  Raw Markdown href/src.
  * @return array{kind:string,path:?string,rawTarget:string} kind is 'external', 'local', or 'invalid_local'.
  */
-function wp_mem_transfer_resolve_archive_target_detail( $source_path, $raw_target ) {
+function wp_mem_transfer_resolve_archive_target_detail( string $source_path, string $raw_target ): array {
 	$target = trim( (string) $raw_target );
 	if ( '' === $target || 0 === strpos( $target, '#' ) || 0 === strpos( $target, '//' ) ) {
 		return array(
@@ -3431,7 +3395,7 @@ function wp_mem_transfer_resolve_archive_target_detail( $source_path, $raw_targe
  * @param string $raw_target  Raw Markdown href/src.
  * @return string|null Normalized archive path or null if traversal/external.
  */
-function wp_mem_transfer_resolve_archive_target( $source_path, $raw_target ) {
+function wp_mem_transfer_resolve_archive_target( string $source_path, string $raw_target ): ?string {
 	$detail = wp_mem_transfer_resolve_archive_target_detail( $source_path, $raw_target );
 	return 'local' === $detail['kind'] ? $detail['path'] : null;
 }
@@ -3443,7 +3407,7 @@ function wp_mem_transfer_resolve_archive_target( $source_path, $raw_target ) {
  * @param array[] $raw_databases Parsed CSV entries.
  * @return array[]
  */
-function wp_mem_transfer_deduplicate_zip_databases( $raw_databases ) {
+function wp_mem_transfer_deduplicate_zip_databases( array $raw_databases ): array {
 	$databases  = array();
 	$pair_index = array();
 
@@ -3502,7 +3466,7 @@ function wp_mem_transfer_deduplicate_zip_databases( $raw_databases ) {
  * @param array<int,bool>    $consumed     Map of already-matched 0-based row indices.
  * @return array{rowIndex:int,score:int,parsed:array}|null
  */
-function wp_mem_transfer_match_notion_db_row( $raw_page, $db, $consumed ) {
+function wp_mem_transfer_match_notion_db_row( array $raw_page, array $db, array $consumed ): ?array {
 	if ( empty( $db['columns'] ) || empty( $db['rows'] ) ) {
 		return null;
 	}
@@ -3579,7 +3543,7 @@ function wp_mem_transfer_match_notion_db_row( $raw_page, $db, $consumed ) {
  * @param array<string,mixed>  $db_by_id      Unique Notion ID => database target.
  * @return array{kind:string,value:mixed}|null
  */
-function wp_mem_transfer_lookup_notion_id_target( $resolved_path, $page_by_id, $record_by_id, $db_by_id ) {
+function wp_mem_transfer_lookup_notion_id_target( string $resolved_path, array $page_by_id, array $record_by_id, array $db_by_id ): ?array {
 	$base = wp_basename( (string) $resolved_path );
 	$dot  = strrpos( $base, '.' );
 	$ext  = ( false !== $dot && $dot > 0 ) ? strtolower( substr( $base, $dot + 1 ) ) : '';
@@ -3621,7 +3585,7 @@ function wp_mem_transfer_lookup_notion_id_target( $resolved_path, $page_by_id, $
  * @param string $manifest_json Raw manifest.json bytes.
  * @return WP_Error|null Actionable format-mismatch error, or null if not a wp-mem archive.
  */
-function wp_mem_transfer_detect_wpmem_archive_manifest( $manifest_json ) {
+function wp_mem_transfer_detect_wpmem_archive_manifest( mixed $manifest_json ): ?WP_Error {
 	if ( ! is_string( $manifest_json ) || '' === trim( $manifest_json ) ) {
 		return null;
 	}
@@ -3658,9 +3622,8 @@ function wp_mem_transfer_detect_wpmem_archive_manifest( $manifest_json ) {
  *
  * @param string $tmp_path         Temporary upload path.
  * @param bool   $include_contents Whether to keep asset/file payloads for import.
- * @return array|WP_Error
  */
-function wp_mem_transfer_inspect_zip( $tmp_path, $include_contents = false ) {
+function wp_mem_transfer_inspect_zip( string $tmp_path, bool $include_contents = false ): array|WP_Error {
 	if ( ! class_exists( 'ZipArchive' ) ) {
 		return new WP_Error(
 			'wp_mem_zip_unavailable',
@@ -4599,7 +4562,7 @@ function wp_mem_transfer_inspect_zip( $tmp_path, $include_contents = false ) {
 			$unique_rec_by_id,
 			$unique_db_by_id,
 			&$warnings
-		) {
+		): void {
 			foreach ( wp_mem_transfer_extract_markdown_targets( $markdown ) as $raw_target ) {
 				$detail = wp_mem_transfer_resolve_archive_target_detail( $source_path, $raw_target );
 				if ( 'external' === $detail['kind'] ) {
@@ -4690,9 +4653,8 @@ function wp_mem_transfer_inspect_zip( $tmp_path, $include_contents = false ) {
  *
  * @param array $asset     Asset descriptor with fileName, mimeType, bytes.
  * @param int   $parent_id Owning page post ID.
- * @return array|WP_Error
  */
-function wp_mem_transfer_sideload_asset( $asset, $parent_id = 0 ) {
+function wp_mem_transfer_sideload_asset( array $asset, int $parent_id = 0 ): array|WP_Error {
 	if ( ! current_user_can( 'upload_files' ) ) {
 		return new WP_Error( 'wp_mem_cannot_upload', __( 'Your account does not have permission to upload media attachments.', 'wp-mem' ) );
 	}
@@ -4755,9 +4717,8 @@ function wp_mem_transfer_sideload_asset( $asset, $parent_id = 0 ) {
  * REST handler: POST /wp-mem/v1/transfer/preview
  *
  * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_transfer_rest_preview( WP_REST_Request $request ) {
+function wp_mem_transfer_rest_preview( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$upload = wp_mem_transfer_extract_upload( $request );
 	if ( is_wp_error( $upload ) ) {
 		return $upload;
@@ -4856,9 +4817,8 @@ function wp_mem_transfer_rest_preview( WP_REST_Request $request ) {
  * REST handler: POST /wp-mem/v1/transfer/import
  *
  * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_transfer_rest_import( WP_REST_Request $request ) {
+function wp_mem_transfer_rest_import( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$upload = wp_mem_transfer_extract_upload( $request );
 	if ( is_wp_error( $upload ) ) {
 		return $upload;
@@ -5312,7 +5272,7 @@ function wp_mem_transfer_rest_import( WP_REST_Request $request ) {
  * @param int $page_id Page post ID.
  * @return array[]
  */
-function wp_mem_transfer_page_attachments( $page_id ) {
+function wp_mem_transfer_page_attachments( int $page_id ): array {
 	$children = get_children(
 		array(
 			'post_parent' => (int) $page_id,
@@ -5354,9 +5314,8 @@ function wp_mem_transfer_page_attachments( $page_id ) {
  * (without WordPress `Private:` / `Protected:` prefixes or wptexturize substitutions).
  *
  * @param WP_Post|object|null $post Post object.
- * @return string
  */
-function wp_mem_transfer_canonical_post_title( $post ) {
+function wp_mem_transfer_canonical_post_title( mixed $post ): string {
 	$raw = ( is_object( $post ) && isset( $post->post_title ) ) ? (string) $post->post_title : '';
 	$raw = str_replace( "\0", '', $raw );
 	if ( is_object( $post ) && isset( $post->post_type ) && 'wp_mem_record' === $post->post_type ) {
@@ -5372,9 +5331,8 @@ function wp_mem_transfer_canonical_post_title( $post ) {
  * Wrap inline code in a backtick fence that safely avoids embedded backticks.
  *
  * @param string $code Raw code text.
- * @return string
  */
-function wp_mem_transfer_md_wrap_inline_code( $code ) {
+function wp_mem_transfer_md_wrap_inline_code( string $code ): string {
 	$code = (string) $code;
 	$max  = 0;
 	if ( preg_match_all( '/`+/', $code, $matches ) ) {
@@ -5396,9 +5354,8 @@ function wp_mem_transfer_md_wrap_inline_code( $code ) {
  * Wrap a multiline code block in a backtick fence longer than any run inside the code.
  *
  * @param string $code Raw code text.
- * @return string
  */
-function wp_mem_transfer_md_wrap_code_block( $code ) {
+function wp_mem_transfer_md_wrap_code_block( string $code ): string {
 	$code = trim( str_replace( array( "\r\n", "\r" ), "\n", (string) $code ), "\n" );
 	$max  = 2;
 	if ( preg_match_all( '/`{3,}/', $code, $matches ) ) {
@@ -5417,9 +5374,8 @@ function wp_mem_transfer_md_wrap_code_block( $code ) {
  * Escape Markdown cell text for GFM pipe tables (explicit pipe escaping, single-line cell).
  *
  * @param string $cell Rendered inline Markdown for a table cell.
- * @return string
  */
-function wp_mem_transfer_md_escape_table_cell( $cell ) {
+function wp_mem_transfer_md_escape_table_cell( string $cell ): string {
 	$cell = str_replace( array( "\r\n", "\r" ), "\n", (string) $cell );
 	$cell = preg_replace( '/\s*\n\s*/', ' ', $cell );
 	$cell = str_replace( '|', '\\|', (string) $cell );
@@ -5430,9 +5386,8 @@ function wp_mem_transfer_md_escape_table_cell( $cell ) {
  * Extract column alignment (`left`, `center`, `right`, or `''`) from a DOM table cell.
  *
  * @param DOMElement $cell Table cell element.
- * @return string
  */
-function wp_mem_transfer_dom_table_cell_align( DOMElement $cell ) {
+function wp_mem_transfer_dom_table_cell_align( DOMElement $cell ): string {
 	$data_align = strtolower( trim( $cell->getAttribute( 'data-align' ) ) );
 	if ( in_array( $data_align, array( 'left', 'center', 'right' ), true ) ) {
 		return $data_align;
@@ -5452,14 +5407,13 @@ function wp_mem_transfer_dom_table_cell_align( DOMElement $cell ) {
  * Convert an HTML `<table>` DOMElement into a GFM pipe table with explicit delimiters and escaped cells.
  *
  * @param DOMElement $table Table DOM element.
- * @return string
  */
-function wp_mem_transfer_dom_table_to_markdown( DOMElement $table ) {
+function wp_mem_transfer_dom_table_to_markdown( DOMElement $table ): string {
 	$header_rows = array();
 	$body_rows   = array();
 	$alignments  = array();
 
-	$collect_tr = static function ( DOMElement $tr, $is_header_section ) use ( &$header_rows, &$body_rows, &$alignments ) {
+	$collect_tr = static function ( DOMElement $tr, $is_header_section ) use ( &$header_rows, &$body_rows, &$alignments ): void {
 		$cells       = array();
 		$all_th      = true;
 		$col_idx     = 0;
@@ -5563,9 +5517,8 @@ function wp_mem_transfer_dom_table_to_markdown( DOMElement $table ) {
  *
  * @param DOMElement $list   List DOM element.
  * @param string     $indent Leading indentation prefix for this list level.
- * @return string
  */
-function wp_mem_transfer_dom_list_to_markdown( DOMElement $list, $indent = '' ) {
+function wp_mem_transfer_dom_list_to_markdown( DOMElement $list, string $indent = '' ): string {
 	$ordered = 'ol' === strtolower( $list->nodeName );
 	$start   = 1;
 	if ( $ordered ) {
@@ -5650,9 +5603,8 @@ function wp_mem_transfer_dom_list_to_markdown( DOMElement $list, $indent = '' ) 
  * Convert sanitized HTML fragments into readable Markdown.
  *
  * @param string $html Sanitized HTML content.
- * @return string
  */
-function wp_mem_transfer_html_to_markdown( $html ) {
+function wp_mem_transfer_html_to_markdown( string $html ): string {
 	$html = trim( (string) $html );
 	if ( '' === $html ) {
 		return '';
@@ -5680,9 +5632,8 @@ function wp_mem_transfer_html_to_markdown( $html ) {
  * strikethrough, inline code, and formatted links.
  *
  * @param string $html Inline HTML fragment.
- * @return string
  */
-function wp_mem_transfer_html_fragment_to_inline_markdown( $html ) {
+function wp_mem_transfer_html_fragment_to_inline_markdown( string $html ): string {
 	$md = wp_mem_transfer_html_to_markdown( $html );
 	return trim( $md );
 }
@@ -5692,9 +5643,8 @@ function wp_mem_transfer_html_fragment_to_inline_markdown( $html ) {
  *
  * @param DOMNode              $node Parent DOM node.
  * @param array<string, mixed> $ctx  Optional traversal context.
- * @return string
  */
-function wp_mem_transfer_dom_children_to_markdown( DOMNode $node, array $ctx = array() ) {
+function wp_mem_transfer_dom_children_to_markdown( DOMNode $node, array $ctx = array() ): string {
 	$out = '';
 	foreach ( $node->childNodes as $child ) {
 		$out .= wp_mem_transfer_dom_node_to_markdown( $child, $ctx );
@@ -5707,9 +5657,8 @@ function wp_mem_transfer_dom_children_to_markdown( DOMNode $node, array $ctx = a
  *
  * @param string $inner  Inner Markdown text.
  * @param string $marker Delimiter (`**`, `*`, `~~`).
- * @return string
  */
-function wp_mem_transfer_md_wrap_delim( $inner, $marker ) {
+function wp_mem_transfer_md_wrap_delim( string $inner, string $marker ): string {
 	if ( '' === trim( $inner ) ) {
 		return $inner;
 	}
@@ -5722,9 +5671,8 @@ function wp_mem_transfer_md_wrap_delim( $inner, $marker ) {
  *
  * @param DOMNode              $node DOM node.
  * @param array<string, mixed> $ctx  Optional traversal context.
- * @return string
  */
-function wp_mem_transfer_dom_node_to_markdown( DOMNode $node, array $ctx = array() ) {
+function wp_mem_transfer_dom_node_to_markdown( DOMNode $node, array $ctx = array() ): string {
 	if ( XML_TEXT_NODE === $node->nodeType ) {
 		$val = str_replace( array( "\r\n", "\r" ), "\n", $node->nodeValue );
 		return preg_replace( '/[ \t]+/', ' ', $val );
@@ -5837,9 +5785,8 @@ function wp_mem_transfer_dom_node_to_markdown( DOMNode $node, array $ctx = array
  *
  * @param array<string, mixed> $block  Parsed core/list block.
  * @param string               $indent Leading indentation prefix.
- * @return string
  */
-function wp_mem_transfer_list_block_to_markdown( array $block, $indent = '' ) {
+function wp_mem_transfer_list_block_to_markdown( array $block, string $indent = '' ): string {
 	$inner_blocks = isset( $block['innerBlocks'] ) && is_array( $block['innerBlocks'] ) ? $block['innerBlocks'] : array();
 	if ( empty( $inner_blocks ) ) {
 		// Legacy pre-WP-6.1 core/list stored directly as <ul><li>...</li></ul> in innerHTML.
@@ -5932,9 +5879,8 @@ function wp_mem_transfer_list_block_to_markdown( array $block, $indent = '' ) {
  * Serialize a single parsed Gutenberg block into portable Markdown.
  *
  * @param array<string, mixed> $block Parsed block array from parse_blocks().
- * @return string
  */
-function wp_mem_transfer_block_to_markdown( array $block ) {
+function wp_mem_transfer_block_to_markdown( array $block ): string {
 	$name         = $block['blockName'] ?? null;
 	$attrs        = isset( $block['attrs'] ) && is_array( $block['attrs'] ) ? $block['attrs'] : array();
 	$inner_blocks = isset( $block['innerBlocks'] ) && is_array( $block['innerBlocks'] ) ? $block['innerBlocks'] : array();
@@ -6101,9 +6047,8 @@ function wp_mem_transfer_block_to_markdown( array $block ) {
  * into portable GitHub Flavored Markdown. Falls back to HTML-to-Markdown for classic content.
  *
  * @param string $content Block or HTML post content (already viewer-filtered).
- * @return string
  */
-function wp_mem_transfer_blocks_to_markdown( $content ) {
+function wp_mem_transfer_blocks_to_markdown( string $content ): string {
 	$content = (string) $content;
 	if ( '' === trim( $content ) ) {
 		return '';
@@ -6136,9 +6081,8 @@ function wp_mem_transfer_blocks_to_markdown( $content ) {
  * REST handler: GET /wp-mem/v1/transfer/export/page/<id>?format=markdown|html
  *
  * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_transfer_rest_export_page( WP_REST_Request $request ) {
+function wp_mem_transfer_rest_export_page( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id = (int) $request->get_param( 'id' );
 	$format  = sanitize_key( (string) $request->get_param( 'format' ) );
 
@@ -6247,9 +6191,8 @@ function wp_mem_transfer_rest_export_page( WP_REST_Request $request ) {
  * Format a single RFC 4180 CSV line with spreadsheet formula neutralization.
  *
  * @param array $cells Scalar cell values.
- * @return string
  */
-function wp_mem_transfer_format_csv_line( $cells ) {
+function wp_mem_transfer_format_csv_line( array $cells ): string {
 	$escaped = array();
 	foreach ( $cells as $cell ) {
 		if ( is_bool( $cell ) ) {
@@ -6292,9 +6235,8 @@ function wp_mem_transfer_format_csv_line( $cells ) {
  * @param mixed                     $value              Stored field value.
  * @param array<int, array<string, mixed>> $resolved_relations Viewer-permitted resolved relation records.
  * @param callable|null             $person_resolver    Optional user ID => display name resolver.
- * @return string|int|float|bool|null
  */
-function wp_mem_transfer_format_database_csv_cell( array $field_def, $value, array $resolved_relations = array(), ?callable $person_resolver = null ) {
+function wp_mem_transfer_format_database_csv_cell( array $field_def, mixed $value, array $resolved_relations = array(), ?callable $person_resolver = null ): string|int|float|bool|null {
 	$type = (string) ( $field_def['type'] ?? 'text' );
 
 	// Preserve empty/missing boolean cells as empty strings rather than coercing to false.
@@ -6365,7 +6307,7 @@ function wp_mem_transfer_format_database_csv_cell( array $field_def, $value, arr
  * @param array<string, mixed>             $options Optional keys: title_column, title_field_id, visible_fields, person_resolver, empty_title_ids.
  * @return array{columns:string[],content:string,rowCount:int}
  */
-function wp_mem_transfer_build_database_csv( array $schema, array $records, array $options = array() ) {
+function wp_mem_transfer_build_database_csv( array $schema, array $records, array $options = array() ): array {
 	$title_column    = isset( $options['title_column'] ) && '' !== (string) $options['title_column']
 		? (string) $options['title_column']
 		: 'Title';
@@ -6456,9 +6398,8 @@ function wp_mem_transfer_build_database_csv( array $schema, array $records, arra
  * REST handler: GET /wp-mem/v1/transfer/export/database/<id>
  *
  * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_transfer_rest_export_database( WP_REST_Request $request ) {
+function wp_mem_transfer_rest_export_database( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$db_id   = (int) $request->get_param( 'id' );
 	$db_post = get_post( $db_id );
 
@@ -6559,10 +6500,8 @@ function wp_mem_transfer_rest_export_database( WP_REST_Request $request ) {
 
 /**
  * Determine WordPress trash retention window in days.
- *
- * @return int
  */
-function wp_mem_transfer_trash_retention_days() {
+function wp_mem_transfer_trash_retention_days(): int {
 	if ( defined( 'EMPTY_TRASH_DAYS' ) ) {
 		return max( 0, (int) EMPTY_TRASH_DAYS );
 	}
@@ -6571,10 +6510,8 @@ function wp_mem_transfer_trash_retention_days() {
 
 /**
  * REST handler: GET /wp-mem/v1/transfer/trash
- *
- * @return WP_REST_Response
  */
-function wp_mem_transfer_rest_list_trash() {
+function wp_mem_transfer_rest_list_trash(): WP_REST_Response {
 	$retention_days = wp_mem_transfer_trash_retention_days();
 	$trashed        = get_posts(
 		array(
@@ -6633,9 +6570,8 @@ function wp_mem_transfer_rest_list_trash() {
  * REST handler: POST /wp-mem/v1/transfer/trash/<id>
  *
  * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_transfer_rest_trash_page( WP_REST_Request $request ) {
+function wp_mem_transfer_rest_trash_page( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id = (int) $request->get_param( 'id' );
 	$post    = get_post( $page_id );
 
@@ -6668,9 +6604,8 @@ function wp_mem_transfer_rest_trash_page( WP_REST_Request $request ) {
  * REST handler: POST /wp-mem/v1/transfer/trash/<id>/restore
  *
  * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_transfer_rest_restore_trash( WP_REST_Request $request ) {
+function wp_mem_transfer_rest_restore_trash( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id = (int) $request->get_param( 'id' );
 	$post    = get_post( $page_id );
 
@@ -6738,7 +6673,7 @@ function wp_mem_transfer_rest_restore_trash( WP_REST_Request $request ) {
  * @param string $new_text Later text.
  * @return array[]
  */
-function wp_mem_transfer_diff_lines( $old_text, $new_text ) {
+function wp_mem_transfer_diff_lines( string $old_text, string $new_text ): array {
 	$old_norm = str_replace( array( "\r\n", "\r" ), "\n", trim( (string) $old_text ) );
 	$new_norm = str_replace( array( "\r\n", "\r" ), "\n", trim( (string) $new_text ) );
 
@@ -6804,9 +6739,8 @@ function wp_mem_transfer_diff_lines( $old_text, $new_text ) {
  * Resolve a readable author name for a post or revision.
  *
  * @param int $user_id User ID.
- * @return string
  */
-function wp_mem_transfer_author_name( $user_id ) {
+function wp_mem_transfer_author_name( int $user_id ): string {
 	$user = get_userdata( (int) $user_id );
 	if ( $user instanceof WP_User && '' !== trim( $user->display_name ) ) {
 		return $user->display_name;
@@ -6818,9 +6752,8 @@ function wp_mem_transfer_author_name( $user_id ) {
  * Render a clean plain-text representation of post content for revision comparison.
  *
  * @param string $content Post content.
- * @return string
  */
-function wp_mem_transfer_revision_plain_text( $content ) {
+function wp_mem_transfer_revision_plain_text( string $content ): string {
 	$html = function_exists( 'do_blocks' ) ? do_blocks( (string) $content ) : (string) $content;
 	$md   = wp_mem_transfer_html_to_markdown( wp_kses_post( $html ) );
 	return $md;
@@ -6830,9 +6763,8 @@ function wp_mem_transfer_revision_plain_text( $content ) {
  * REST handler: GET /wp-mem/v1/transfer/revisions/<id>
  *
  * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_transfer_rest_list_revisions( WP_REST_Request $request ) {
+function wp_mem_transfer_rest_list_revisions( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id = (int) $request->get_param( 'id' );
 	$post    = get_post( $page_id );
 
@@ -6879,9 +6811,8 @@ function wp_mem_transfer_rest_list_revisions( WP_REST_Request $request ) {
  * REST handler: GET /wp-mem/v1/transfer/revisions/<id>/compare?from=<revId>&to=<revId|current>
  *
  * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_transfer_rest_compare_revisions( WP_REST_Request $request ) {
+function wp_mem_transfer_rest_compare_revisions( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id = (int) $request->get_param( 'id' );
 	$post    = get_post( $page_id );
 
@@ -6948,9 +6879,8 @@ function wp_mem_transfer_rest_compare_revisions( WP_REST_Request $request ) {
  * REST handler: POST /wp-mem/v1/transfer/revisions/<id>/restore
  *
  * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_transfer_rest_restore_revision( WP_REST_Request $request ) {
+function wp_mem_transfer_rest_restore_revision( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id     = (int) $request->get_param( 'id' );
 	$revision_id = (int) $request->get_param( 'revisionId' );
 	$post        = get_post( $page_id );

@@ -34,9 +34,8 @@ if ( class_exists( 'WP_REST_Posts_Controller' ) ) {
  * Determine whether a post is a database, database record, or legacy page-backed record.
  *
  * @param WP_Post|int|null $post Post object or ID.
- * @return bool
  */
-function wp_mem_record_is_database_post( $post ) {
+function wp_mem_record_is_database_post( mixed $post ): bool {
 	if ( is_numeric( $post ) ) {
 		$post = function_exists( 'get_post' ) ? get_post( (int) $post ) : null;
 	}
@@ -56,9 +55,8 @@ function wp_mem_record_is_database_post( $post ) {
  * to keep comments on trashed records when explicitly requesting 'all' or 'post-trashed'.
  *
  * @param array<string, mixed> $query_vars WP_Comment_Query query vars.
- * @return bool
  */
-function wp_mem_record_query_allows_admin_trashed( array $query_vars ) {
+function wp_mem_record_query_allows_admin_trashed( array $query_vars ): bool {
 	if ( ! function_exists( 'current_user_can' ) || ! current_user_can( 'manage_options' ) ) {
 		return false;
 	}
@@ -77,9 +75,8 @@ function wp_mem_record_query_allows_admin_trashed( array $query_vars ) {
  *
  * @param WP_Post|int|null $post                Post object or ID.
  * @param bool             $allow_admin_trashed Whether admin full-status queries may read trashed records.
- * @return bool
  */
-function wp_mem_record_can_read_comment_post( $post, $allow_admin_trashed = false ) {
+function wp_mem_record_can_read_comment_post( mixed $post, bool $allow_admin_trashed = false ): bool {
 	if ( is_numeric( $post ) ) {
 		$post = function_exists( 'get_post' ) ? get_post( (int) $post ) : null;
 	}
@@ -110,7 +107,7 @@ function wp_mem_record_can_read_comment_post( $post, $allow_admin_trashed = fals
  * @param WP_Comment_Query|null $query Exact query being filtered, if any.
  * @return bool True while an internal authorization lookup is in progress.
  */
-function wp_mem_comment_query_bypass( $delta = 0, $query = null ) {
+function wp_mem_comment_query_bypass( int $delta = 0, ?WP_Comment_Query $query = null ): bool {
 	static $depth = 0;
 	$depth        = max( 0, $depth + (int) $delta );
 	return $depth > 0 || ( $query && function_exists( 'wp_mem_commands_comment_batches' ) && isset( wp_mem_commands_comment_batches()[ $query ] ) );
@@ -126,7 +123,7 @@ function wp_mem_comment_query_bypass( $delta = 0, $query = null ) {
  * @param bool $include_legacy_pages Whether to also check legacy page records with _wp_mem_db meta.
  * @return int[]
  */
-function wp_mem_record_commented_post_ids( $include_legacy_pages = true ) {
+function wp_mem_record_commented_post_ids( bool $include_legacy_pages = true ): array {
 	if ( ! function_exists( 'get_comments' ) ) {
 		return array();
 	}
@@ -190,7 +187,7 @@ function wp_mem_record_commented_post_ids( $include_legacy_pages = true ) {
  * @param mixed $raw Raw ID list.
  * @return int[]
  */
-function wp_mem_record_parse_id_list( $raw ) {
+function wp_mem_record_parse_id_list( mixed $raw ): array {
 	if ( function_exists( 'wp_parse_id_list' ) ) {
 		return array_values( array_filter( array_map( 'intval', wp_parse_id_list( $raw ) ) ) );
 	}
@@ -209,7 +206,7 @@ function wp_mem_record_parse_id_list( $raw ) {
  * @param mixed $raw Raw post type list.
  * @return string[]
  */
-function wp_mem_record_parse_type_list( $raw ) {
+function wp_mem_record_parse_type_list( mixed $raw ): array {
 	if ( function_exists( 'wp_parse_list' ) ) {
 		return array_values( array_filter( array_map( 'strval', wp_parse_list( $raw ) ), static function ( $type ) { return '' !== $type; } ) );
 	}
@@ -239,7 +236,7 @@ function wp_mem_record_parse_type_list( $raw ) {
  * }
  * @return array<string, mixed>
  */
-function wp_mem_record_filter_comment_query_vars( array $query_vars, array $context ) {
+function wp_mem_record_filter_comment_query_vars( array $query_vars, array $context ): array {
 	$logged_in = ! empty( $context['loggedIn'] );
 	$denied    = wp_mem_record_parse_id_list( $context['deniedPostIds'] ?? array() );
 	$internal  = array( 'wp_mem_record', 'wp_mem_db' );
@@ -289,7 +286,7 @@ function wp_mem_record_filter_comment_query_vars( array $query_vars, array $cont
 }
 
 /** Exclude inaccessible workspace database and record discussions from comment queries and counts. */
-function wp_mem_record_public_comments( $query ) {
+function wp_mem_record_public_comments( $query ): void {
 	if ( wp_mem_comment_query_bypass( 0, $query ) || ( function_exists( 'wp_doing_cron' ) && wp_doing_cron() ) ) {
 		return;
 	}
@@ -425,7 +422,7 @@ function wp_mem_record_public_comments( $query ) {
  * @param bool|null $suppress  True to increment, false to decrement, null to query.
  * @return bool True when the save_post_wp_mem_record hook is currently suppressed.
  */
-function wp_mem_record_saved_hook_suppressed( $record_id, $suppress = null ) {
+function wp_mem_record_saved_hook_suppressed( int $record_id, ?bool $suppress = null ): bool {
 	static $depth = array();
 
 	$id = (int) $record_id;
@@ -455,9 +452,8 @@ function wp_mem_record_saved_hook_suppressed( $record_id, $suppress = null ) {
  * Build the canonical wp_options lease lock key for a database record.
  *
  * @param int $record_id Record post ID.
- * @return string
  */
-function wp_mem_record_lock_key( $record_id ) {
+function wp_mem_record_lock_key( int $record_id ): string {
 	return 'wp_mem_rec_lock_' . (int) $record_id;
 }
 
@@ -472,7 +468,7 @@ function wp_mem_record_lock_key( $record_id ) {
  * @param array<string, mixed>|int $opts      Options array (`ttl`, `wait_ms`, `retry_ms`, `reentrant`, `now`) or integer TTL.
  * @return array<string, mixed>|false Lock handle on success, or false when busy/unavailable.
  */
-function wp_mem_record_lock( $record_id, $opts = array() ) {
+function wp_mem_record_lock( int $record_id, mixed $opts = array() ): array|bool {
 	$id = (int) $record_id;
 	if ( $id <= 0 ) {
 		return false;
@@ -525,9 +521,8 @@ function wp_mem_record_lock( $record_id, $opts = array() ) {
  * Release a record lease lock obtained from wp_mem_record_lock().
  *
  * @param array<string, mixed>|false $handle Lock handle returned by wp_mem_record_lock().
- * @return void
  */
-function wp_mem_record_unlock( $handle ) {
+function wp_mem_record_unlock( mixed $handle ): void {
 	if ( ! is_array( $handle ) || ! empty( $handle['local'] ) ) {
 		return;
 	}
@@ -541,7 +536,7 @@ function wp_mem_record_unlock( $handle ) {
  * @param bool $fresh     Whether to read directly from storage.
  * @return int Revision number (>= 1).
  */
-function wp_mem_record_get_revision( $record_id, $fresh = false ) {
+function wp_mem_record_get_revision( int $record_id, bool $fresh = false ): int {
 	$id = (int) $record_id;
 	if ( $id <= 0 ) {
 		return 1;
@@ -575,7 +570,7 @@ function wp_mem_record_get_revision( $record_id, $fresh = false ) {
  * @param int $next_rev     Target revision (strictly greater than `$expected_rev`).
  * @return bool True if the transition succeeded, false on conflict or storage error.
  */
-function wp_mem_record_compare_and_swap_revision( $record_id, $expected_rev, $next_rev ) {
+function wp_mem_record_compare_and_swap_revision( int $record_id, int $expected_rev, int $next_rev ): bool {
 	$id       = (int) $record_id;
 	$expected = (int) $expected_rev;
 	$next     = (int) $next_rev;
@@ -640,7 +635,7 @@ function wp_mem_record_compare_and_swap_revision( $record_id, $expected_rev, $ne
  * @param int $record_id Record post ID.
  * @return int|false The new revision number on success, or false on failure.
  */
-function wp_mem_record_increment_revision( $record_id ) {
+function wp_mem_record_increment_revision( int $record_id ): int|bool {
 	$id = (int) $record_id;
 	if ( $id <= 0 ) {
 		return false;
@@ -661,7 +656,7 @@ function wp_mem_record_increment_revision( $record_id ) {
 }
 
 /** Invalidate open property editors when Gutenberg saves a title or body. */
-function wp_mem_record_saved( $id, $post, $update ) {
+function wp_mem_record_saved( $id, $post, $update ): void {
 	if ( ! $update || ( defined( 'DOING_AUTOSAVE' ) && DOING_AUTOSAVE ) ) {
 		return;
 	}
@@ -673,7 +668,7 @@ function wp_mem_record_saved( $id, $post, $update ) {
 	update_post_meta( $id, '_wp_mem_modified_at', current_time( 'mysql', true ) );
 }
 
-function wp_mem_register_records() {
+function wp_mem_register_records(): void {
 	if ( function_exists( 'wp_register_entity_fields' ) ) {
 		wp_register_script_module( 'wp-mem/record', WP_MEM_URL . 'assets/admin/record.mjs', array(), WP_MEM_VERSION );
 	}
@@ -753,7 +748,7 @@ function wp_mem_record_parent_caps( $caps, $cap, $user_id, $args ) {
  * items as readable to anonymous REST clients, even on a non-public post type.
  * Collection reads go through the database endpoint with its own view policy.
  */
-function wp_mem_record_rest_access( $response, $handler, $request ) {
+function wp_mem_record_rest_access( mixed $response, $handler, $request ) {
 	if ( is_wp_error( $response ) || 'OPTIONS' === $request->get_method() ) {
 		return $response;
 	}
@@ -786,7 +781,7 @@ if ( function_exists( 'add_action' ) ) {
 	add_action( 'rest_api_init', 'wp_mem_register_record_attributes' );
 }
 
-function wp_mem_register_record_field() {
+function wp_mem_register_record_field(): void {
 	wp_register_entity_fields(
 		'wp-mem', 'postType', 'wp_mem_record',
 		array(
@@ -802,7 +797,7 @@ function wp_mem_register_record_field() {
 	);
 }
 
-function wp_mem_register_record_action() {
+function wp_mem_register_record_action(): void {
 	wp_register_entity_actions(
 		'wp-mem', 'postType', 'wp_mem_record',
 		array( array( 'id' => 'wp-mem-open', 'label' => __( 'Open in wp-mem', 'wp-mem' ) ) ),

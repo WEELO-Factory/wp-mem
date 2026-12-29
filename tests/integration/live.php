@@ -14,9 +14,9 @@ class LiveRequest extends ArrayObject {
 	public function get_method() { return isset( $this['changes'] ) ? 'POST' : 'GET'; }
 	public function get_param( $name ) { return $this[ $name ] ?? null; }
 }
-function is_wp_error( $value ) { return $value instanceof WP_Error; }
+function is_wp_error( mixed $value ) { return $value instanceof WP_Error; }
 function wp_slash( $data ) { return $data; }
-function update_post_meta( $id, $name, $value ) { $GLOBALS['meta'][ $id ][ $name ] = $value; }
+function update_post_meta( $id, $name, $value ): void { $GLOBALS['meta'][ $id ][ $name ] = $value; }
 function get_post_meta( $id, $name ) { return $GLOBALS['meta'][ $id ][ $name ] ?? ''; }
 function get_post( $id ) { return $GLOBALS['posts'][ $id ] ?? null; }
 function wp_update_post( $data ) {
@@ -24,7 +24,7 @@ function wp_update_post( $data ) {
 	++$GLOBALS['writes'];
 	return $data['ID'];
 }
-function clean_post_cache( $id ) {}
+function clean_post_cache( $id ): void {}
 function get_transient( $key ) { return false; }
 function add_option( $key, $value ) {
 	$site = get_current_blog_id();
@@ -32,8 +32,13 @@ function add_option( $key, $value ) {
 	$GLOBALS['site_options'][ $site ][ $key ] = $value;
 	return true;
 }
-function delete_option( $key ) { unset( $GLOBALS['site_options'][ get_current_blog_id() ][ $key ] ); }
-function rest_ensure_response( $v ) { return $v; }
+function delete_option( $key ): void { unset( $GLOBALS['site_options'][ get_current_blog_id() ][ $key ] ); }
+function rest_ensure_response( $v ) {
+	if ( $v instanceof WP_Error || ( class_exists( 'WP_REST_Response' ) && $v instanceof WP_REST_Response ) ) {
+		return $v;
+	}
+	return class_exists( 'WP_REST_Response' ) ? new WP_REST_Response( $v ) : $v;
+}
 
 class WP_Mem_Integration_Lock_Wpdb {
 	public $options = 'wp_options';

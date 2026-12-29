@@ -9,17 +9,17 @@ function update_option( $key, $value ) {
 	$GLOBALS['site_options'][ get_current_blog_id() ][ $key ] = $value;
 	return true;
 }
-function delete_user_option( $id, $key, $global = false ) {
+function delete_user_option( $id, $key, bool $global = false ) {
 	expect( ! $global, 'Unexpected network preference reset' );
 	unset( $GLOBALS['options'][ get_current_blog_id() ][ $id ][ $key ] );
 	return true;
 }
-function check_admin_referer( $action ) {
+function check_admin_referer( $action ): void {
 	if ( 'wp_mem_save_settings' !== $action || 'good' !== ( $_POST['_wpnonce'] ?? '' ) ) {
 		wp_die( 'Invalid nonce', '', array( 'response' => 403 ) );
 	}
 }
-function save_dashboard( $mode, $nonce = 'good', $method = 'POST' ) {
+function save_dashboard( $mode, string $nonce = 'good', string $method = 'POST' ) {
 	$_SERVER['REQUEST_METHOD'] = $method;
 	$_POST = array( '_wpnonce' => $nonce, 'default_mode' => $mode );
 	try {
@@ -35,7 +35,7 @@ function save_dashboard( $mode, $nonce = 'good', $method = 'POST' ) {
 class WP_User {
 	public function __construct( public int $ID ) {}
 }
-function login_destination( $requested = '' ) {
+function login_destination( string $requested = '' ) {
 	return apply_filters( 'login_redirect', $requested ?: admin_url(), $requested, new WP_User( get_current_user_id() ) );
 }
 $workspace = home_url( '/' );

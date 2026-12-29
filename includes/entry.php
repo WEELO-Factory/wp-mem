@@ -36,7 +36,7 @@ function wp_mem_home_route( array $context ) {
  *
  * @return string[]
  */
-function wp_mem_entry_module_order() {
+function wp_mem_entry_module_order(): array {
 	return array(
 		'frame',
 		'tree',
@@ -51,10 +51,8 @@ function wp_mem_entry_module_order() {
 
 /**
  * Return the plugin root filesystem directory with a trailing slash.
- *
- * @return string
  */
-function wp_mem_entry_plugin_dir() {
+function wp_mem_entry_plugin_dir(): string {
 	if ( defined( 'WP_MEM_DIR' ) && '' !== WP_MEM_DIR ) {
 		return rtrim( WP_MEM_DIR, '/\\' ) . '/';
 	}
@@ -63,10 +61,8 @@ function wp_mem_entry_plugin_dir() {
 
 /**
  * Return the plugin root URL with a trailing slash.
- *
- * @return string
  */
-function wp_mem_entry_plugin_url() {
+function wp_mem_entry_plugin_url(): string {
 	if ( defined( 'WP_MEM_URL' ) && '' !== WP_MEM_URL ) {
 		return rtrim( WP_MEM_URL, '/' ) . '/';
 	}
@@ -78,10 +74,8 @@ function wp_mem_entry_plugin_url() {
 
 /**
  * Return the workspace screen URL.
- *
- * @return string
  */
-function wp_mem_entry_workspace_url() {
+function wp_mem_entry_workspace_url(): string {
 	return home_url( '/' );
 }
 
@@ -107,10 +101,8 @@ function wp_mem_entry_link_url() {
 
 /**
  * Build the window.wpMemConfig payload exposed to the workspace script.
- *
- * @return array
  */
-function wp_mem_entry_build_config() {
+function wp_mem_entry_build_config(): array {
 	$site_name = '';
 	if ( function_exists( 'get_bloginfo' ) ) {
 		$site_name = (string) get_bloginfo( 'name', 'display' );
@@ -188,14 +180,14 @@ function wp_mem_entry_build_config() {
  * Preserve links from earlier releases, including incoming share links.
  * Browsers carry the original fragment across a redirect without a fragment.
  */
-function wp_mem_entry_register_menu() {
+function wp_mem_entry_register_menu(): void {
 	$hook = add_menu_page( 'wp-mem', 'wp-mem', 'read', 'wp-mem', '__return_empty_string', 'dashicons-edit-page', 2 );
 	if ( $hook ) {
 		add_action( 'load-' . $hook, 'wp_mem_entry_legacy_redirect' );
 	}
 }
 
-function wp_mem_entry_legacy_redirect() {
+function wp_mem_entry_legacy_redirect(): void {
 	wp_safe_redirect( wp_mem_entry_link_url() );
 	exit;
 }
@@ -232,7 +224,7 @@ function wp_mem_is_workspace_request() {
  * @param array $query_vars Parsed WordPress query variables (for example $wp->query_vars).
  * @return array<string, mixed>|null Sanitized singular WP_Query args, or null when ineligible.
  */
-function wp_mem_entry_shared_query_args( array $query_vars ) {
+function wp_mem_entry_shared_query_args( array $query_vars ): ?array {
 	$args = array();
 
 	$disqualifiers = array(
@@ -421,9 +413,8 @@ function wp_mem_entry_shared_query_args( array $query_vars ) {
  * @param WP_Post  $candidate Resolved candidate post.
  * @param string   $pagename  Requested normalized page path.
  * @param string[] $statuses  Post statuses in the current lookup tier.
- * @return bool
  */
-function wp_mem_entry_is_unambiguous_pagename_match( WP_Post $candidate, $pagename, array $statuses ) {
+function wp_mem_entry_is_unambiguous_pagename_match( WP_Post $candidate, string $pagename, array $statuses ): bool {
 	if ( ! function_exists( 'get_posts' ) ) {
 		return true;
 	}
@@ -493,9 +484,8 @@ function wp_mem_entry_is_unambiguous_pagename_match( WP_Post $candidate, $pagena
  * exists, and any ambiguous multi-match fails closed.
  *
  * @param array $parsed_query_vars Parsed WordPress request query variables.
- * @return WP_Post|null
  */
-function wp_mem_entry_resolve_shared_pretty_document( array $parsed_query_vars ) {
+function wp_mem_entry_resolve_shared_pretty_document( array $parsed_query_vars ): ?WP_Post {
 	$lookup_args = wp_mem_entry_shared_query_args( $parsed_query_vars );
 	if ( null === $lookup_args || ! class_exists( 'WP_Query' ) ) {
 		return null;
@@ -557,7 +547,7 @@ function wp_mem_entry_resolve_shared_pretty_document( array $parsed_query_vars )
 	return null;
 }
 
-function wp_mem_entry_frontend() {
+function wp_mem_entry_frontend(): void {
 	if ( is_admin() || is_feed() || is_embed() || is_trackback() || is_robots() || is_favicon()
 		|| is_preview() || wp_doing_ajax() || wp_doing_cron() || ( defined( 'REST_REQUEST' ) && REST_REQUEST ) ) {
 		return;
@@ -651,10 +641,8 @@ function wp_mem_entry_template( $template ) {
 
 /**
  * Render the standalone server-side native dashboard escape link when #79 is not active.
- *
- * @return void
  */
-function wp_mem_entry_render_fallback_switch() {
+function wp_mem_entry_render_fallback_switch(): void {
 	echo '<a class="button wp-mem-native-link" href="' . esc_url( wp_mem_entry_native_url() ) . '">'
 		. esc_html__( 'WordPress admin', 'wp-mem' )
 		. '</a>';
@@ -664,7 +652,7 @@ function wp_mem_entry_render_fallback_switch() {
  * Share the host's actual menu SVGs across rows. The menu keeps Dashicon
  * names even when WordPress replaces them at render time (since 7.2).
  */
-function wp_mem_entry_render_admin_icons() {
+function wp_mem_entry_render_admin_icons(): void {
 	if ( ! method_exists( 'WP_Icons_Registry', 'get_admin_icon_name_for_dashicon' ) ) {
 		return;
 	}
@@ -687,10 +675,8 @@ function wp_mem_entry_render_admin_icons() {
  * Render the wp-mem workspace screen markup.
  *
  * Provide a server-rendered way to reach wp-admin even if scripts fail.
- *
- * @return void
  */
-function wp_mem_entry_render_page() {
+function wp_mem_entry_render_page(): void {
 	if ( ! function_exists( 'current_user_can' ) || ! current_user_can( 'read' ) ) {
 		if ( function_exists( 'wp_die' ) ) {
 			wp_die(
@@ -715,7 +701,7 @@ function wp_mem_entry_render_page() {
 }
 
 /** The native editor has its own narrowly scoped bridge in document.php. */
-function wp_mem_entry_enqueue_assets() {
+function wp_mem_entry_enqueue_assets(): void {
 	if ( ! wp_mem_is_workspace_request() ) {
 		return;
 	}
@@ -773,7 +759,7 @@ function wp_mem_entry_enqueue_assets() {
 }
 
 /** Share one palette between the workspace, embedded editor and its block canvas. */
-function wp_mem_entry_enqueue_appearance() {
+function wp_mem_entry_enqueue_appearance(): void {
 	if ( ! wp_mem_is_workspace_request() && ! ( function_exists( 'wp_mem_document_is_embed_request' ) && wp_mem_document_is_embed_request() ) ) {
 		return;
 	}

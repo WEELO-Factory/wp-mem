@@ -30,7 +30,7 @@ if ( ! defined( 'WP_MEM_LEGACY_EMAIL_OPT_IN_OPTION' ) ) {
  *
  * @return string[]
  */
-function wp_mem_notifications_events() {
+function wp_mem_notifications_events(): array {
 	return array( 'mentions', 'replies' );
 }
 
@@ -39,7 +39,7 @@ function wp_mem_notifications_events() {
  *
  * @return string[]
  */
-function wp_mem_notifications_channels() {
+function wp_mem_notifications_channels(): array {
 	return array( 'inbox', 'email' );
 }
 
@@ -48,7 +48,7 @@ function wp_mem_notifications_channels() {
  *
  * @return string[]
  */
-function wp_mem_notifications_update_events() {
+function wp_mem_notifications_update_events(): array {
 	return array( 'mentions', 'replies', 'pageOwner' );
 }
 
@@ -58,7 +58,7 @@ function wp_mem_notifications_update_events() {
  * @param string $kind Dispatcher kind ('mention', 'reply', 'page_author', 'invite', ...).
  * @return string|null 'mentions', 'replies', 'pageOwner', or null when not governed by discussion preferences.
  */
-function wp_mem_notifications_event_for_kind( $kind ) {
+function wp_mem_notifications_event_for_kind( string $kind ): ?string {
 	$kind = sanitize_key( (string) $kind );
 	if ( 'mention' === $kind || 'mentions' === $kind ) {
 		return 'mentions';
@@ -78,7 +78,7 @@ function wp_mem_notifications_event_for_kind( $kind ) {
  *
  * @return array{emailEnabled: bool, replyEmailsEnabled: bool, commentsNotify: bool, notesNotify: bool, emailSuppressed: bool}
  */
-function wp_mem_notifications_site_settings() {
+function wp_mem_notifications_site_settings(): array {
 	$email_enabled = (bool) get_option( 'wp_mem_sharing_email_enabled', true );
 	if ( function_exists( 'apply_filters' ) ) {
 		$email_enabled = (bool) apply_filters( 'wp_mem_sharing_email_enabled', $email_enabled );
@@ -120,9 +120,8 @@ function wp_mem_notifications_site_settings() {
  *
  * @param string                    $scope 'comment' | 'note' | 'invite' | ''.
  * @param array<string, mixed>|null $site  Optional site settings array.
- * @return bool
  */
-function wp_mem_notifications_scope_email_enabled( $scope = '', $site = null ) {
+function wp_mem_notifications_scope_email_enabled( string $scope = '', mixed $site = null ): bool {
 	if ( ! is_array( $site ) ) {
 		$site = wp_mem_notifications_site_settings();
 	}
@@ -148,7 +147,7 @@ function wp_mem_notifications_scope_email_enabled( $scope = '', $site = null ) {
  * @param array<string, mixed>|null $site Optional site settings array.
  * @return array{mentions: array{inbox: bool, email: bool}, replies: array{inbox: bool, email: bool}}
  */
-function wp_mem_notifications_defaults( $site = null ) {
+function wp_mem_notifications_defaults( mixed $site = null ): array {
 	if ( ! is_array( $site ) ) {
 		$site = wp_mem_notifications_site_settings();
 	}
@@ -172,7 +171,7 @@ function wp_mem_notifications_defaults( $site = null ) {
  * @param mixed $value Raw return value from get_user_option().
  * @return bool|null Parsed boolean or null when unset/unrecognized.
  */
-function wp_mem_notifications_parse_legacy_option( $value ) {
+function wp_mem_notifications_parse_legacy_option( mixed $value ): ?bool {
 	if ( false === $value || null === $value ) {
 		return null;
 	}
@@ -203,7 +202,7 @@ function wp_mem_notifications_parse_legacy_option( $value ) {
  * @param int $user_id WordPress user ID.
  * @return array{mentions: array{inbox: bool, email: bool}, replies: array{inbox: bool, email: bool}}
  */
-function wp_mem_notifications_get_preferences( $user_id ) {
+function wp_mem_notifications_get_preferences( int $user_id ): array {
 	$user_id = absint( $user_id );
 	$site    = wp_mem_notifications_site_settings();
 	$prefs   = wp_mem_notifications_defaults( $site );
@@ -269,7 +268,7 @@ function wp_mem_notifications_get_preferences( $user_id ) {
  * @param int $user_id WordPress user ID.
  * @return array{inbox: bool, email: bool}
  */
-function wp_mem_notifications_get_page_owner_preferences( $user_id ) {
+function wp_mem_notifications_get_page_owner_preferences( int $user_id ): array {
 	$user_id = absint( $user_id );
 	$prefs   = array(
 		'inbox' => true,
@@ -327,7 +326,7 @@ function wp_mem_notifications_get_page_owner_preferences( $user_id ) {
  * @param array<string, mixed>|null       $site       Optional site settings array.
  * @return array{inbox: bool, email: bool, commentEmail: bool, noteEmail: bool}
  */
-function wp_mem_notifications_effective_page_owner( $page_owner, $site = null ) {
+function wp_mem_notifications_effective_page_owner( array $page_owner, mixed $site = null ): array {
 	if ( ! is_array( $site ) ) {
 		$site = wp_mem_notifications_site_settings();
 	}
@@ -351,7 +350,7 @@ function wp_mem_notifications_effective_page_owner( $page_owner, $site = null ) 
  * @param array<string, mixed>|null $site  Optional site settings array.
  * @return array{mentions: array{inbox: bool, email: bool}, replies: array{inbox: bool, email: bool}}
  */
-function wp_mem_notifications_effective_preferences( $prefs, $site = null ) {
+function wp_mem_notifications_effective_preferences( array $prefs, mixed $site = null ): array {
 	if ( ! is_array( $site ) ) {
 		$site = wp_mem_notifications_site_settings();
 	}
@@ -378,7 +377,7 @@ function wp_mem_notifications_effective_preferences( $prefs, $site = null ) {
  * @param int $user_id WordPress user ID.
  * @return array<string, mixed>
  */
-function wp_mem_notifications_payload( $user_id ) {
+function wp_mem_notifications_payload( int $user_id ): array {
 	$user_id    = absint( $user_id );
 	$site       = wp_mem_notifications_site_settings();
 	$prefs      = wp_mem_notifications_get_preferences( $user_id );
@@ -407,7 +406,7 @@ function wp_mem_notifications_payload( $user_id ) {
  * @param mixed $input Raw update payload.
  * @return array<string, array<string, bool>>|WP_Error Validated patch or 400 WP_Error.
  */
-function wp_mem_notifications_validate_update( $input ) {
+function wp_mem_notifications_validate_update( mixed $input ): array|WP_Error {
 	if ( ! is_array( $input ) || empty( $input ) || array_is_list( $input ) ) {
 		return new WP_Error(
 			'wp_mem_invalid_notification_preferences',
@@ -486,7 +485,7 @@ function wp_mem_notifications_validate_update( $input ) {
  * @param mixed $input   Raw update payload.
  * @return array<string, mixed>|WP_Error Updated preference payload or WP_Error.
  */
-function wp_mem_notifications_update_preferences( $user_id, $input ) {
+function wp_mem_notifications_update_preferences( int $user_id, mixed $input ): array|WP_Error {
 	$user_id = absint( $user_id );
 	if ( $user_id <= 0 ) {
 		return new WP_Error(
@@ -527,9 +526,8 @@ function wp_mem_notifications_update_preferences( $user_id, $input ) {
  * @param string $kind    'mention' | 'reply' | 'page_author' | 'invite'.
  * @param string $channel 'inbox' | 'email'.
  * @param string $scope   Optional discussion scope ('comment' | 'note' | '').
- * @return bool
  */
-function wp_mem_notifications_allows( $user_id, $kind, $channel, $scope = '' ) {
+function wp_mem_notifications_allows( int $user_id, string $kind, string $channel, string $scope = '' ): bool {
 	$event = wp_mem_notifications_event_for_kind( $kind );
 	if ( null === $event ) {
 		return true;
@@ -592,7 +590,7 @@ function wp_mem_notifications_allows( $user_id, $kind, $channel, $scope = '' ) {
  * @param array<string, mixed> $options    Optional context: ['scope' => 'comment'|'note', 'isPageAuthor' => bool].
  * @return array{inbox: string|null, email: string|null}
  */
-function wp_mem_notifications_resolve_channels( $user_id, $is_mention, $is_reply, $options = array() ) {
+function wp_mem_notifications_resolve_channels( int $user_id, bool $is_mention, bool $is_reply, mixed $options = array() ): array {
 	$scope          = is_array( $options ) ? sanitize_key( (string) ( $options['scope'] ?? '' ) ) : '';
 	$is_page_author = is_array( $options ) && ! empty( $options['isPageAuthor'] );
 
@@ -637,7 +635,7 @@ function wp_mem_notifications_resolve_channels( $user_id, $is_mention, $is_reply
  * @param WP_REST_Request $request REST request.
  * @return true|WP_Error
  */
-function wp_mem_notifications_reject_unexpected_query_params( WP_REST_Request $request ) {
+function wp_mem_notifications_reject_unexpected_query_params( WP_REST_Request $request ): bool|WP_Error {
 	$query = $request->get_query_params();
 	if ( ! is_array( $query ) || empty( $query ) ) {
 		return true;
@@ -659,10 +657,8 @@ function wp_mem_notifications_reject_unexpected_query_params( WP_REST_Request $r
 
 /**
  * REST permission check: signed-in user with read capability (self-only).
- *
- * @return bool|WP_Error
  */
-function wp_mem_notifications_rest_can_read() {
+function wp_mem_notifications_rest_can_read(): bool|WP_Error {
 	if ( ! is_user_logged_in() || ! current_user_can( 'read' ) ) {
 		return new WP_Error(
 			'wp_mem_unauthorized',
@@ -677,9 +673,8 @@ function wp_mem_notifications_rest_can_read() {
  * GET /wp-mem/v1/notifications/preferences
  *
  * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_notifications_rest_get( WP_REST_Request $request ) {
+function wp_mem_notifications_rest_get( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$query_check = wp_mem_notifications_reject_unexpected_query_params( $request );
 	if ( is_wp_error( $query_check ) ) {
 		return $query_check;
@@ -692,9 +687,8 @@ function wp_mem_notifications_rest_get( WP_REST_Request $request ) {
  * POST / PUT / PATCH /wp-mem/v1/notifications/preferences
  *
  * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_notifications_rest_update( WP_REST_Request $request ) {
+function wp_mem_notifications_rest_update( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$query_check = wp_mem_notifications_reject_unexpected_query_params( $request );
 	if ( is_wp_error( $query_check ) ) {
 		return $query_check;
@@ -725,10 +719,8 @@ function wp_mem_notifications_rest_update( WP_REST_Request $request ) {
 
 /**
  * Register self-only notification preference REST routes.
- *
- * @return void
  */
-function wp_mem_notifications_register_routes() {
+function wp_mem_notifications_register_routes(): void {
 	register_rest_route(
 		'wp-mem/v1',
 		'/notifications/preferences',

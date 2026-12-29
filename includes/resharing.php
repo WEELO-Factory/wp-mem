@@ -29,7 +29,7 @@ if ( ! defined( 'WP_MEM_RESHARING_META_KEY' ) ) {
  *
  * @return string[]
  */
-function wp_mem_resharing_modes() {
+function wp_mem_resharing_modes(): array {
 	return array( 'owner_only', 'editors', 'delegates' );
 }
 
@@ -39,7 +39,7 @@ function wp_mem_resharing_modes() {
  * @param mixed $mode Raw mode input.
  * @return string Empty string if invalid.
  */
-function wp_mem_resharing_normalize_mode( $mode ) {
+function wp_mem_resharing_normalize_mode( mixed $mode ): string {
 	$normalized = strtolower( trim( (string) $mode ) );
 	return in_array( $normalized, wp_mem_resharing_modes(), true ) ? $normalized : '';
 }
@@ -50,7 +50,7 @@ function wp_mem_resharing_normalize_mode( $mode ) {
  * @param mixed $level Raw level value.
  * @return string Empty string if invalid.
  */
-function wp_mem_resharing_normalize_level( $level ) {
+function wp_mem_resharing_normalize_level( mixed $level ): string {
 	if ( function_exists( 'wp_mem_sharing_normalize_level' ) ) {
 		return wp_mem_sharing_normalize_level( $level );
 	}
@@ -69,7 +69,7 @@ function wp_mem_resharing_normalize_level( $level ) {
  *
  * @return array<string, mixed>
  */
-function wp_mem_resharing_default_policy() {
+function wp_mem_resharing_default_policy(): array {
 	return array(
 		'mode'       => 'owner_only',
 		'max_level'  => 'view',
@@ -86,7 +86,7 @@ function wp_mem_resharing_default_policy() {
  * @param int $page_id Document post ID.
  * @return array<string, mixed>
  */
-function wp_mem_resharing_get_policy( $page_id ) {
+function wp_mem_resharing_get_policy( int $page_id ): array {
 	$page_id = absint( $page_id );
 	$default = wp_mem_resharing_default_policy();
 	if ( $page_id <= 0 ) {
@@ -145,9 +145,8 @@ function wp_mem_resharing_get_policy( $page_id ) {
  *
  * @param int                  $page_id Document post ID.
  * @param array<string, mixed> $policy  Normalized policy array.
- * @return void
  */
-function wp_mem_resharing_save_policy( $page_id, $policy ) {
+function wp_mem_resharing_save_policy( int $page_id, array $policy ): void {
 	update_post_meta( absint( $page_id ), WP_MEM_RESHARING_META_KEY, $policy );
 }
 
@@ -155,9 +154,8 @@ function wp_mem_resharing_save_policy( $page_id, $policy ) {
  * Resolve a post object from a WP_Post instance or numeric ID.
  *
  * @param WP_Post|int $post_or_id Document post object or ID.
- * @return WP_Post|null
  */
-function wp_mem_resharing_resolve_post( $post_or_id ) {
+function wp_mem_resharing_resolve_post( mixed $post_or_id ): ?WP_Post {
 	$page_id = ( $post_or_id instanceof WP_Post ) ? (int) $post_or_id->ID : absint( $post_or_id );
 	if ( $page_id <= 0 ) {
 		return null;
@@ -183,9 +181,8 @@ function wp_mem_resharing_resolve_post( $post_or_id ) {
  *
  * @param WP_Post|int $post_or_id Document post or ID.
  * @param int         $user_id    User ID (defaults to current user).
- * @return bool
  */
-function wp_mem_resharing_can_manage_policy( $post_or_id, $user_id = 0 ) {
+function wp_mem_resharing_can_manage_policy( WP_Post|int $post_or_id, int $user_id = 0 ): bool {
 	$post = wp_mem_resharing_resolve_post( $post_or_id );
 	if ( ! $post ) {
 		return false;
@@ -222,9 +219,8 @@ function wp_mem_resharing_can_manage_policy( $post_or_id, $user_id = 0 ) {
  *
  * @param WP_Post|int $post_or_id Document post or ID.
  * @param int         $user_id    Candidate collaborator user ID.
- * @return bool
  */
-function wp_mem_resharing_is_eligible_collaborator( $post_or_id, $user_id ) {
+function wp_mem_resharing_is_eligible_collaborator( WP_Post|int $post_or_id, int $user_id ): bool {
 	$post    = wp_mem_resharing_resolve_post( $post_or_id );
 	$user_id = absint( $user_id );
 	if ( ! $post || $user_id <= 0 ) {
@@ -262,7 +258,7 @@ function wp_mem_resharing_is_eligible_collaborator( $post_or_id, $user_id ) {
  * @param int         $user_id    User ID (defaults to current user).
  * @return string '' | 'view' | 'comment' | 'edit'
  */
-function wp_mem_resharing_max_grant_level( $post_or_id, $user_id = 0 ) {
+function wp_mem_resharing_max_grant_level( WP_Post|int $post_or_id, int $user_id = 0 ): string {
 	$post = wp_mem_resharing_resolve_post( $post_or_id );
 	if ( ! $post ) {
 		return '';
@@ -307,9 +303,8 @@ function wp_mem_resharing_max_grant_level( $post_or_id, $user_id = 0 ) {
  *
  * @param WP_Post|int $post_or_id Document post or ID.
  * @param int         $user_id    User ID (defaults to current user).
- * @return bool
  */
-function wp_mem_resharing_can_share( $post_or_id, $user_id = 0 ) {
+function wp_mem_resharing_can_share( WP_Post|int $post_or_id, int $user_id = 0 ): bool {
 	return '' !== wp_mem_resharing_max_grant_level( $post_or_id, $user_id );
 }
 
@@ -321,7 +316,7 @@ function wp_mem_resharing_can_share( $post_or_id, $user_id = 0 ) {
  * @param int         $user_id    User ID (defaults to current user).
  * @return string[]
  */
-function wp_mem_resharing_policy_allowed_levels( $post_or_id, $user_id = 0 ) {
+function wp_mem_resharing_policy_allowed_levels( WP_Post|int $post_or_id, int $user_id = 0 ): array {
 	$max = wp_mem_resharing_max_grant_level( $post_or_id, $user_id );
 	if ( 'edit' === $max ) {
 		return array( 'view', 'comment', 'edit' );
@@ -341,9 +336,8 @@ function wp_mem_resharing_policy_allowed_levels( $post_or_id, $user_id = 0 ) {
  * @param WP_Post|int $post_or_id Document post or ID.
  * @param string      $level      Access level ('view', 'comment', 'edit').
  * @param int         $user_id    User ID (defaults to current user).
- * @return bool
  */
-function wp_mem_resharing_policy_can_grant_level( $post_or_id, $level, $user_id = 0 ) {
+function wp_mem_resharing_policy_can_grant_level( WP_Post|int $post_or_id, string $level, int $user_id = 0 ): bool {
 	$normalized = wp_mem_resharing_normalize_level( $level );
 	if ( '' === $normalized ) {
 		return false;
@@ -360,7 +354,7 @@ function wp_mem_resharing_policy_can_grant_level( $post_or_id, $level, $user_id 
  * @param int         $user_id    User ID (defaults to current user).
  * @return string[]
  */
-function wp_mem_resharing_allowed_grant_levels( $post_or_id, $user_id = 0 ) {
+function wp_mem_resharing_allowed_grant_levels( WP_Post|int $post_or_id, int $user_id = 0 ): array {
 	$levels = wp_mem_resharing_policy_allowed_levels( $post_or_id, $user_id );
 	if ( empty( $levels ) ) {
 		return array();
@@ -400,9 +394,8 @@ function wp_mem_resharing_allowed_grant_levels( $post_or_id, $user_id = 0 ) {
  * @param WP_Post|int $post_or_id Document post or ID.
  * @param string      $level      Requested access level ('view', 'comment', 'edit').
  * @param int         $user_id    User ID (defaults to current user).
- * @return bool
  */
-function wp_mem_resharing_can_grant_level( $post_or_id, $level, $user_id = 0 ) {
+function wp_mem_resharing_can_grant_level( WP_Post|int $post_or_id, string $level, int $user_id = 0 ): bool {
 	$normalized = wp_mem_resharing_normalize_level( $level );
 	if ( '' === $normalized ) {
 		return false;
@@ -425,7 +418,7 @@ function wp_mem_resharing_can_grant_level( $post_or_id, $level, $user_id = 0 ) {
  * @param array<string, mixed> $context    Mutation-specific parameters (level, email, target_user_id, record).
  * @return true|WP_Error
  */
-function wp_mem_resharing_authorize_mutation( $post_or_id, $user_id, $action, array $context = array() ) {
+function wp_mem_resharing_authorize_mutation( WP_Post|int $post_or_id, int $user_id, string $action, array $context = array() ): bool|WP_Error {
 	$post    = wp_mem_resharing_resolve_post( $post_or_id );
 	$user_id = absint( $user_id );
 	if ( ! $post || $user_id <= 0 ) {
@@ -554,7 +547,7 @@ function wp_mem_resharing_authorize_mutation( $post_or_id, $user_id, $action, ar
  * @param array<string, mixed> $record     Raw stored record.
  * @return array<string, mixed>
  */
-function wp_mem_resharing_item_actions( $post_or_id, $user_id, $kind, array $record ) {
+function wp_mem_resharing_item_actions( WP_Post|int $post_or_id, int $user_id, string $kind, array $record ): array {
 	$post    = wp_mem_resharing_resolve_post( $post_or_id );
 	$user_id = absint( $user_id );
 	$kind    = strtolower( trim( (string) $kind ) );
@@ -634,7 +627,7 @@ function wp_mem_resharing_item_actions( $post_or_id, $user_id, $kind, array $rec
  * @param string                           $owner_field Record creator field ('created_by', 'invited_by', 'granted_by').
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_resharing_filter_items_for_actor( $post_or_id, $user_id, array $items, $owner_field ) {
+function wp_mem_resharing_filter_items_for_actor( WP_Post|int $post_or_id, int $user_id, array $items, string $owner_field ): array {
 	$post    = wp_mem_resharing_resolve_post( $post_or_id );
 	$user_id = absint( $user_id );
 	if ( ! $post || $user_id <= 0 || ! wp_mem_sharing_can( $post->ID, 'share', $user_id ) ) {
@@ -648,7 +641,7 @@ function wp_mem_resharing_filter_items_for_actor( $post_or_id, $user_id, array $
 	return array_values(
 		array_filter(
 			$items,
-			static function ( $item ) use ( $owner_field, $user_id ) {
+			static function ( mixed $item ) use ( $owner_field, $user_id ) {
 				return is_array( $item ) && absint( $item[ $owner_field ] ?? 0 ) === $user_id;
 			}
 		)
@@ -662,7 +655,7 @@ function wp_mem_resharing_filter_items_for_actor( $post_or_id, $user_id, array $
  * @param WP_Post|int $post_or_id Document post or ID.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_resharing_eligible_collaborators( $post_or_id ) {
+function wp_mem_resharing_eligible_collaborators( WP_Post|int $post_or_id ): array {
 	$post = wp_mem_resharing_resolve_post( $post_or_id );
 	if ( ! $post ) {
 		return array();
@@ -746,7 +739,7 @@ function wp_mem_resharing_eligible_collaborators( $post_or_id ) {
  * @param array   $policy Normalized policy array.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_resharing_format_delegates( WP_Post $post, array $policy ) {
+function wp_mem_resharing_format_delegates( WP_Post $post, array $policy ): array {
 	$out = array();
 	$now = time();
 	foreach ( (array) ( $policy['delegates'] ?? array() ) as $entry ) {
@@ -784,7 +777,7 @@ function wp_mem_resharing_format_delegates( WP_Post $post, array $policy ) {
  * @param int         $user_id    Viewing user ID (defaults to current user).
  * @return array<string, mixed>
  */
-function wp_mem_resharing_get_summary( $post_or_id, $user_id = 0 ) {
+function wp_mem_resharing_get_summary( WP_Post|int $post_or_id, int $user_id = 0 ): array {
 	$post    = wp_mem_resharing_resolve_post( $post_or_id );
 	$user_id = $user_id > 0 ? absint( $user_id ) : get_current_user_id();
 	if ( ! $post || $user_id <= 0 ) {
@@ -830,7 +823,7 @@ function wp_mem_resharing_get_summary( $post_or_id, $user_id = 0 ) {
  * @param array<string, mixed> $input      Raw policy update input (mode, editorMaxLevel, delegates).
  * @return array<string, mixed>|WP_Error Updated summary or error.
  */
-function wp_mem_resharing_update_policy( $post_or_id, $actor_id, array $input ) {
+function wp_mem_resharing_update_policy( WP_Post|int $post_or_id, int $actor_id, array $input ): array|WP_Error {
 	$post     = wp_mem_resharing_resolve_post( $post_or_id );
 	$actor_id = absint( $actor_id );
 
@@ -959,10 +952,8 @@ function wp_mem_resharing_update_policy( $post_or_id, $actor_id, array $input ) 
 
 /**
  * Register REST routes for inspecting and updating per-document resharing policy.
- *
- * @return void
  */
-function wp_mem_resharing_register_routes() {
+function wp_mem_resharing_register_routes(): void {
 	register_rest_route(
 		'wp-mem/v1',
 		'/sharing/pages/(?P<id>\d+)/resharing-policy',
@@ -988,9 +979,8 @@ if ( function_exists( 'add_action' ) ) {
  * GET /wp-mem/v1/sharing/pages/{id}/resharing-policy
  *
  * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_resharing_rest_get_policy( WP_REST_Request $request ) {
+function wp_mem_resharing_rest_get_policy( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id = absint( $request['id'] );
 	$user_id = get_current_user_id();
 
@@ -1006,9 +996,8 @@ function wp_mem_resharing_rest_get_policy( WP_REST_Request $request ) {
  * POST /wp-mem/v1/sharing/pages/{id}/resharing-policy
  *
  * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_resharing_rest_set_policy( WP_REST_Request $request ) {
+function wp_mem_resharing_rest_set_policy( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id = absint( $request['id'] );
 	$user_id = get_current_user_id();
 

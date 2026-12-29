@@ -43,10 +43,8 @@ if ( ! defined( 'WP_MEM_WIKI_EXPIRY_CRON_HOOK' ) ) {
  * Return the current Unix timestamp for verification expiry evaluation.
  *
  * Filterable via `wp_mem_wiki_expiry_now` for deterministic clock tests.
- *
- * @return int
  */
-function wp_mem_wiki_expiry_now() {
+function wp_mem_wiki_expiry_now(): int {
 	$now = time();
 	if ( function_exists( 'apply_filters' ) ) {
 		$filtered = apply_filters( 'wp_mem_wiki_expiry_now', $now );
@@ -59,10 +57,8 @@ function wp_mem_wiki_expiry_now() {
 
 /**
  * Return the WordPress site's DateTimeZone instance (falls back to UTC).
- *
- * @return DateTimeZone
  */
-function wp_mem_wiki_expiry_timezone() {
+function wp_mem_wiki_expiry_timezone(): DateTimeZone {
 	if ( function_exists( 'wp_timezone' ) ) {
 		$tz = wp_timezone();
 		if ( $tz instanceof DateTimeZone ) {
@@ -74,10 +70,8 @@ function wp_mem_wiki_expiry_timezone() {
 
 /**
  * Return a concise human-readable label for the site's time zone.
- *
- * @return string
  */
-function wp_mem_wiki_expiry_timezone_label() {
+function wp_mem_wiki_expiry_timezone_label(): string {
 	if ( function_exists( 'wp_timezone_string' ) ) {
 		$label = trim( (string) wp_timezone_string() );
 		if ( '' !== $label && '+00:00' !== $label && '-00:00' !== $label ) {
@@ -101,9 +95,8 @@ function wp_mem_wiki_expiry_timezone_label() {
  * @param int $hour   Hour 0..23.
  * @param int $minute Minute 0..59.
  * @param int $second Second 0..59.
- * @return bool
  */
-function wp_mem_wiki_expiry_is_valid_parts( $year, $month, $day, $hour, $minute, $second ) {
+function wp_mem_wiki_expiry_is_valid_parts( int $year, int $month, int $day, int $hour, int $minute, int $second ): bool {
 	if ( $year < 1970 || $year > 9999 ) {
 		return false;
 	}
@@ -121,7 +114,7 @@ function wp_mem_wiki_expiry_is_valid_parts( $year, $month, $day, $hour, $minute,
  * @param mixed $value Raw stored meta value.
  * @return int|null Unix timestamp or null when empty/invalid.
  */
-function wp_mem_wiki_expiry_parse_stored_iso( $value ) {
+function wp_mem_wiki_expiry_parse_stored_iso( mixed $value ): ?int {
 	if ( ! is_string( $value ) ) {
 		return null;
 	}
@@ -149,9 +142,8 @@ function wp_mem_wiki_expiry_parse_stored_iso( $value ) {
  * Sanitize stored expiry post meta to canonical UTC ISO 8601 (`Y-m-d\TH:i:s\Z`) or empty string.
  *
  * @param mixed $value Raw meta value.
- * @return string
  */
-function wp_mem_wiki_expiry_sanitize_meta( $value ) {
+function wp_mem_wiki_expiry_sanitize_meta( mixed $value ): string {
 	$ts = wp_mem_wiki_expiry_parse_stored_iso( $value );
 	return null !== $ts ? gmdate( 'Y-m-d\TH:i:s\Z', $ts ) : '';
 }
@@ -171,7 +163,7 @@ function wp_mem_wiki_expiry_sanitize_meta( $value ) {
  * @param int|null $now Optional controlled Unix timestamp (defaults to wp_mem_wiki_expiry_now()).
  * @return array{iso: string, timestamp: int}|null|WP_Error
  */
-function wp_mem_wiki_expiry_parse_deadline( $raw, $now = null ) {
+function wp_mem_wiki_expiry_parse_deadline( mixed $raw, ?int $now = null ): array|null|WP_Error {
 	if ( null === $raw ) {
 		return null;
 	}
@@ -291,9 +283,8 @@ function wp_mem_wiki_expiry_parse_deadline( $raw, $now = null ) {
  * Format a UTC ISO 8601 deadline in the WordPress site's configured time zone.
  *
  * @param string|null $iso Canonical UTC ISO 8601 timestamp.
- * @return string|null
  */
-function wp_mem_wiki_expiry_format_local( $iso ) {
+function wp_mem_wiki_expiry_format_local( ?string $iso ): ?string {
 	$ts = wp_mem_wiki_expiry_parse_stored_iso( $iso );
 	if ( null === $ts ) {
 		return null;
@@ -325,7 +316,7 @@ function wp_mem_wiki_expiry_format_local( $iso ) {
  * @param string|null $iso Canonical UTC ISO 8601 timestamp.
  * @return string|null `YYYY-MM-DDTHH:MM` or null.
  */
-function wp_mem_wiki_expiry_format_input( $iso ) {
+function wp_mem_wiki_expiry_format_input( ?string $iso ): ?string {
 	$ts = wp_mem_wiki_expiry_parse_stored_iso( $iso );
 	if ( null === $ts ) {
 		return null;
@@ -352,7 +343,7 @@ function wp_mem_wiki_expiry_format_input( $iso ) {
  * @param int|null    $now            Optional controlled Unix timestamp.
  * @return array{effectiveStatus: string|null, expired: bool, statusReason: string|null, expiresAt: string|null, expiresAtLocal: string|null, expiresAtInput: string|null, siteTimezone: string}
  */
-function wp_mem_wiki_expiry_evaluate( $stored_status, $expires_at_iso = '', $now = null ) {
+function wp_mem_wiki_expiry_evaluate( string $stored_status, ?string $expires_at_iso = '', ?int $now = null ): array {
 	$clean_status = in_array( $stored_status, array( 'verified', 'needs_review' ), true ) ? $stored_status : '';
 	$site_tz      = wp_mem_wiki_expiry_timezone_label();
 
@@ -415,7 +406,7 @@ function wp_mem_wiki_expiry_evaluate( $stored_status, $expires_at_iso = '', $now
  * @param int|null $now     Optional controlled Unix timestamp.
  * @return array{effectiveStatus: string|null, expired: bool, statusReason: string|null, expiresAt: string|null, expiresAtLocal: string|null, expiresAtInput: string|null, siteTimezone: string}
  */
-function wp_mem_wiki_expiry_get_page_state( $page_id, $now = null ) {
+function wp_mem_wiki_expiry_get_page_state( int $page_id, ?int $now = null ): array {
 	$page_id = absint( $page_id );
 	$status  = (string) get_post_meta( $page_id, '_wp_mem_wiki_review_status', true );
 	$expires = (string) get_post_meta( $page_id, WP_MEM_WIKI_META_EXPIRES_AT, true );
@@ -429,10 +420,8 @@ function wp_mem_wiki_expiry_get_page_state( $page_id, $now = null ) {
 /**
  * Generate a unique verification cycle token so scheduled jobs and deduplication
  * belong strictly to one explicit verification.
- *
- * @return string
  */
-function wp_mem_wiki_expiry_generate_token() {
+function wp_mem_wiki_expiry_generate_token(): string {
 	if ( function_exists( 'wp_generate_uuid4' ) ) {
 		return 'vr_' . str_replace( '-', '', wp_generate_uuid4() );
 	}
@@ -449,7 +438,7 @@ function wp_mem_wiki_expiry_generate_token() {
  * @param int $page_id Page ID.
  * @return int Number of unscheduled events.
  */
-function wp_mem_wiki_expiry_unschedule_page( $page_id ) {
+function wp_mem_wiki_expiry_unschedule_page( int $page_id ): int {
 	$page_id = absint( $page_id );
 	if ( $page_id <= 0 || ! function_exists( 'wp_unschedule_event' ) ) {
 		return 0;
@@ -500,7 +489,7 @@ function wp_mem_wiki_expiry_unschedule_page( $page_id ) {
  * @param int[] $extra_user_ids Optional additional user IDs to clean up.
  * @return int Number of resolved inbox items.
  */
-function wp_mem_wiki_expiry_resolve_inbox_reminders( $page_id, array $extra_user_ids = array() ) {
+function wp_mem_wiki_expiry_resolve_inbox_reminders( int $page_id, array $extra_user_ids = array() ): int {
 	$page_id = absint( $page_id );
 	if ( $page_id <= 0 || ! function_exists( 'get_user_option' ) || ! function_exists( 'update_user_option' ) ) {
 		return 0;
@@ -560,9 +549,8 @@ function wp_mem_wiki_expiry_resolve_inbox_reminders( $page_id, array $extra_user
  *
  * @param array<string, mixed> $entry   Raw inbox entry.
  * @param int                  $page_id Page ID.
- * @return bool
  */
-function wp_mem_wiki_expiry_is_inbox_reminder_active( array $entry, $page_id ) {
+function wp_mem_wiki_expiry_is_inbox_reminder_active( array $entry, int $page_id ): bool {
 	$page_id = absint( $page_id );
 	if ( $page_id <= 0 ) {
 		return false;
@@ -605,9 +593,8 @@ function wp_mem_wiki_expiry_is_inbox_reminder_active( array $entry, $page_id ) {
  *
  * @param int    $page_id     Page ID.
  * @param string $claim_token Verification cycle token.
- * @return string
  */
-function wp_mem_wiki_expiry_claim_option_name( $page_id, $claim_token ) {
+function wp_mem_wiki_expiry_claim_option_name( int $page_id, string $claim_token ): string {
 	return 'wp_mem_wve_' . absint( $page_id ) . '_' . substr( hash( 'sha256', (string) $claim_token ), 0, 32 );
 }
 
@@ -623,7 +610,7 @@ function wp_mem_wiki_expiry_claim_option_name( $page_id, $claim_token ) {
  * @param int    $now         Current Unix timestamp.
  * @return bool True for the single winning worker, false if already claimed.
  */
-function wp_mem_wiki_expiry_claim_reminder( $page_id, $claim_token, $now ) {
+function wp_mem_wiki_expiry_claim_reminder( int $page_id, string $claim_token, int $now ): bool {
 	global $wpdb;
 
 	$option_name = wp_mem_wiki_expiry_claim_option_name( $page_id, $claim_token );
@@ -657,9 +644,8 @@ function wp_mem_wiki_expiry_claim_reminder( $page_id, $claim_token, $now ) {
  *
  * @param int    $page_id     Page ID.
  * @param string $claim_token Verification cycle token.
- * @return void
  */
-function wp_mem_wiki_expiry_release_claim( $page_id, $claim_token ) {
+function wp_mem_wiki_expiry_release_claim( int $page_id, string $claim_token ): void {
 	global $wpdb;
 
 	$claim_token = trim( (string) $claim_token );
@@ -693,7 +679,7 @@ function wp_mem_wiki_expiry_release_claim( $page_id, $claim_token ) {
  * @param int $page_id Page ID.
  * @return string Empty string if no claimable expiry exists.
  */
-function wp_mem_wiki_expiry_current_claim_token( $page_id ) {
+function wp_mem_wiki_expiry_current_claim_token( int $page_id ): string {
 	$page_id      = absint( $page_id );
 	$stored_token = trim( (string) get_post_meta( $page_id, WP_MEM_WIKI_META_REVIEW_TOKEN, true ) );
 	if ( '' !== $stored_token ) {
@@ -707,9 +693,8 @@ function wp_mem_wiki_expiry_current_claim_token( $page_id ) {
  * Flush in-request post and post-meta object cache so concurrent state re-checks hit fresh storage.
  *
  * @param int $page_id Page ID.
- * @return void
  */
-function wp_mem_wiki_expiry_refresh_post_cache( $page_id ) {
+function wp_mem_wiki_expiry_refresh_post_cache( int $page_id ): void {
 	$page_id = absint( $page_id );
 	if ( $page_id <= 0 || ! function_exists( 'wp_cache_delete' ) ) {
 		return;
@@ -728,9 +713,8 @@ function wp_mem_wiki_expiry_refresh_post_cache( $page_id ) {
  * @param int                                       $page_id         Page ID.
  * @param string                                    $clean_status    'verified' or 'needs_review'.
  * @param array{iso: string, timestamp: int}|null   $parsed_deadline Validated future deadline or null (indefinite).
- * @return void
  */
-function wp_mem_wiki_expiry_apply_review( $page_id, $clean_status, $parsed_deadline = null ) {
+function wp_mem_wiki_expiry_apply_review( int $page_id, string $clean_status, mixed $parsed_deadline = null ): void {
 	$page_id = absint( $page_id );
 	if ( $page_id <= 0 ) {
 		return;
@@ -780,9 +764,8 @@ function wp_mem_wiki_expiry_apply_review( $page_id, $clean_status, $parsed_deadl
  * Clear all verification expiry metadata, scheduled cron events, and reminders for a page.
  *
  * @param int $page_id Page ID.
- * @return void
  */
-function wp_mem_wiki_expiry_clear_page( $page_id ) {
+function wp_mem_wiki_expiry_clear_page( int $page_id ): void {
 	$page_id = absint( $page_id );
 	if ( $page_id <= 0 ) {
 		return;
@@ -812,9 +795,8 @@ function wp_mem_wiki_expiry_clear_page( $page_id ) {
  * Build workspace URL for opening a page in the reader.
  *
  * @param int $page_id Page ID.
- * @return string
  */
-function wp_mem_wiki_expiry_workspace_url( $page_id ) {
+function wp_mem_wiki_expiry_workspace_url( int $page_id ): string {
 	$base = function_exists( 'wp_mem_entry_workspace_url' )
 		? rtrim( (string) wp_mem_entry_workspace_url(), '/' ) . '/'
 		: ( function_exists( 'home_url' ) ? home_url( '/' ) : '/' );
@@ -831,7 +813,7 @@ function wp_mem_wiki_expiry_workspace_url( $page_id ) {
  * @param int    $now        Current Unix timestamp.
  * @return bool True if added, false if skipped (preference opt-out or duplicate).
  */
-function wp_mem_wiki_expiry_add_inbox_reminder( $owner_id, WP_Post $post, $token, $local_due, $now ) {
+function wp_mem_wiki_expiry_add_inbox_reminder( int $owner_id, WP_Post $post, string $token, string $local_due, int $now ): bool {
 	$owner_id = absint( $owner_id );
 	$page_id  = (int) $post->ID;
 	if ( $owner_id <= 0 || $page_id <= 0 || ! function_exists( 'get_user_option' ) || ! function_exists( 'update_user_option' ) ) {
@@ -914,7 +896,7 @@ function wp_mem_wiki_expiry_add_inbox_reminder( $owner_id, WP_Post $post, $token
  * @param string  $local_due Site-timezone formatted expiry deadline.
  * @return bool True if wp_mail() was called and succeeded, false if skipped/suppressed.
  */
-function wp_mem_wiki_expiry_send_email_reminder( WP_User $owner, WP_Post $post, $token, $local_due ) {
+function wp_mem_wiki_expiry_send_email_reminder( WP_User $owner, WP_Post $post, string $token, string $local_due ): bool {
 	$owner_id = (int) $owner->ID;
 	$page_id  = (int) $post->ID;
 	$to       = sanitize_email( (string) $owner->user_email );
@@ -1007,7 +989,7 @@ function wp_mem_wiki_expiry_send_email_reminder( WP_User $owner, WP_Post $post, 
  * @param string $expected_token Verification cycle token passed by WP-Cron (optional for manual sweep).
  * @return array{status: string, pageId: int, ownerId: int, inboxSent: bool, emailSent: bool}
  */
-function wp_mem_wiki_expiry_handle_cron( $page_id, $expected_token = '' ) {
+function wp_mem_wiki_expiry_handle_cron( int $page_id, mixed $expected_token = '' ): array {
 	$page_id        = absint( $page_id );
 	$expected_token = is_string( $expected_token ) ? trim( $expected_token ) : '';
 
@@ -1153,10 +1135,8 @@ function wp_mem_wiki_expiry_handle_cron( $page_id, $expected_token = '' ) {
  * Expiry deadlines are read through `/wp-mem/v1/document/{id}`, `/wp-mem/v1/wiki/index`,
  * `wp-mem/get-document`, and `wp-mem/get-wiki-index`, and mutated exclusively through
  * `WP_Mem_Feature_38_Wiki::set_review_status()` / `wp-mem/review-wiki-page`.
- *
- * @return void
  */
-function wp_mem_wiki_expiry_register_meta() {
+function wp_mem_wiki_expiry_register_meta(): void {
 	if ( ! function_exists( 'register_post_meta' ) ) {
 		return;
 	}
@@ -1213,9 +1193,8 @@ function wp_mem_wiki_expiry_register_meta() {
  * @param int    $object_id  Post ID.
  * @param string $meta_key   Meta key.
  * @param mixed  $meta_value New meta value.
- * @return void
  */
-function wp_mem_wiki_expiry_on_status_meta_change( $meta_id, $object_id, $meta_key, $meta_value ) {
+function wp_mem_wiki_expiry_on_status_meta_change( int $meta_id, int $object_id, string $meta_key, mixed $meta_value ): void {
 	unset( $meta_id );
 	if ( '_wp_mem_wiki_review_status' !== $meta_key ) {
 		return;
@@ -1233,9 +1212,8 @@ function wp_mem_wiki_expiry_on_status_meta_change( $meta_id, $object_id, $meta_k
  * @param int      $object_id  Post ID.
  * @param string   $meta_key   Meta key.
  * @param mixed    $meta_value Deleted meta value.
- * @return void
  */
-function wp_mem_wiki_expiry_on_status_meta_delete( $meta_ids, $object_id, $meta_key, $meta_value ) {
+function wp_mem_wiki_expiry_on_status_meta_delete( array $meta_ids, int $object_id, string $meta_key, mixed $meta_value ): void {
 	unset( $meta_ids, $meta_value );
 	if ( '_wp_mem_wiki_review_status' !== $meta_key ) {
 		return;
@@ -1255,9 +1233,8 @@ function wp_mem_wiki_expiry_on_status_meta_delete( $meta_ids, $object_id, $meta_
  * @param string  $new_status New post status.
  * @param string  $old_status Old post status.
  * @param WP_Post $post       Post object.
- * @return void
  */
-function wp_mem_wiki_expiry_on_status_transition( $new_status, $old_status, $post ) {
+function wp_mem_wiki_expiry_on_status_transition( string $new_status, string $old_status, mixed $post ): void {
 	if ( ! ( $post instanceof WP_Post ) || 'page' !== $post->post_type ) {
 		return;
 	}
@@ -1284,9 +1261,8 @@ function wp_mem_wiki_expiry_on_status_transition( $new_status, $old_status, $pos
  * Clean up scheduled expiry work and inbox reminders before permanent deletion.
  *
  * @param int $post_id Deleted post ID.
- * @return void
  */
-function wp_mem_wiki_expiry_on_delete_post( $post_id ) {
+function wp_mem_wiki_expiry_on_delete_post( int $post_id ): void {
 	$post = get_post( (int) $post_id );
 	if ( $post instanceof WP_Post && 'page' === $post->post_type ) {
 		wp_mem_wiki_expiry_clear_page( (int) $post_id );

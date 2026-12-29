@@ -43,7 +43,7 @@ if ( ! defined( 'WP_MEM_SWITCH_NONCE_ACTION' ) ) {
  * }
  * @return array|null Validated transition payload, or null when rejected.
  */
-function wp_mem_mode_change( array $request ) {
+function wp_mem_mode_change( array $request ): ?array {
 	$method = isset( $request['method'] ) && is_string( $request['method'] )
 		? strtoupper( $request['method'] )
 		: '';
@@ -84,7 +84,7 @@ function wp_mem_mode_change( array $request ) {
  * @param int $user_id WordPress user ID. Defaults to current user.
  * @return string 'workspace' or 'native'.
  */
-function wp_mem_switch_get_mode( $user_id = 0 ) {
+function wp_mem_switch_get_mode( int $user_id = 0 ): string {
 	if ( ! $user_id && function_exists( 'get_current_user_id' ) ) {
 		$user_id = (int) get_current_user_id();
 	}
@@ -107,9 +107,8 @@ function wp_mem_switch_get_mode( $user_id = 0 ) {
  *
  * @param int    $user_id WordPress user ID.
  * @param string $mode    'native' or 'workspace'.
- * @return bool
  */
-function wp_mem_switch_set_mode( $user_id, $mode ) {
+function wp_mem_switch_set_mode( int $user_id, string $mode ): bool {
 	$user_id = (int) $user_id;
 	if ( $user_id <= 0 || ( 'native' !== $mode && 'workspace' !== $mode ) ) {
 		return false;
@@ -126,9 +125,8 @@ function wp_mem_switch_set_mode( $user_id, $mode ) {
  * Derive the safe local WordPress admin URL for a validated destination key.
  *
  * @param string $destination 'dashboard' or 'workspace'.
- * @return string
  */
-function wp_mem_switch_destination_url( $destination ) {
+function wp_mem_switch_destination_url( string $destination ): string {
 	if ( 'dashboard' === $destination ) {
 		return function_exists( 'admin_url' ) ? admin_url( 'index.php' ) : 'index.php';
 	}
@@ -140,10 +138,8 @@ function wp_mem_switch_destination_url( $destination ) {
  * Handle signed POST mode-switch requests via admin-post.php.
  *
  * Hooked exclusively to `admin_post_wp_mem_switch_mode` (authenticated users only).
- *
- * @return void
  */
-function wp_mem_switch_handle_post() {
+function wp_mem_switch_handle_post(): void {
 	if ( ! function_exists( 'current_user_can' ) || ! function_exists( 'wp_verify_nonce' ) ) {
 		return;
 	}
@@ -207,10 +203,8 @@ function wp_mem_switch_handle_post() {
  * Render the signed POST form inside #wp-mem-switch to switch to native WordPress admin.
  *
  * Works without JavaScript and also includes a noscript one-time dashboard bypass link.
- *
- * @return void
  */
-function wp_mem_switch_render_to_native_form() {
+function wp_mem_switch_render_to_native_form(): void {
 	if ( ! function_exists( 'current_user_can' ) || ! current_user_can( 'read' ) ) {
 		return;
 	}
@@ -235,10 +229,8 @@ function wp_mem_switch_render_to_native_form() {
 /**
  * Determine whether the current screen is a native single-site wp-admin screen
  * where the return-to-workspace control should be shown.
- *
- * @return bool
  */
-function wp_mem_switch_is_native_admin_surface() {
+function wp_mem_switch_is_native_admin_surface(): bool {
 	if ( ! function_exists( 'is_admin' ) || ! is_admin() ) {
 		return false;
 	}
@@ -267,9 +259,8 @@ function wp_mem_switch_is_native_admin_surface() {
  *
  * @param string $button_class CSS classes for the submit button.
  * @param string $label        Visible button label.
- * @return string
  */
-function wp_mem_switch_build_to_workspace_form( $button_class, $label ) {
+function wp_mem_switch_build_to_workspace_form( string $button_class, string $label ): string {
 	$action_url = function_exists( 'admin_url' ) ? admin_url( 'admin-post.php' ) : 'admin-post.php';
 	$nonce_html = function_exists( 'wp_nonce_field' )
 		? wp_nonce_field( WP_MEM_SWITCH_NONCE_ACTION, '_wpnonce', false, false )
@@ -289,9 +280,8 @@ function wp_mem_switch_build_to_workspace_form( $button_class, $label ) {
  * Add a no-JS return-to-workspace POST button to the WordPress admin bar in native wp-admin.
  *
  * @param WP_Admin_Bar $wp_admin_bar WordPress admin bar instance.
- * @return void
  */
-function wp_mem_switch_add_admin_bar_node( $wp_admin_bar ) {
+function wp_mem_switch_add_admin_bar_node( mixed $wp_admin_bar ): void {
 	if ( ! wp_mem_switch_is_native_admin_surface() ) {
 		return;
 	}
@@ -318,7 +308,7 @@ function wp_mem_switch_add_admin_bar_node( $wp_admin_bar ) {
  * Keep a default destination for logins without an explicit return URL.
  * Visiting the front page or wp-admin directly always wins.
  */
-function wp_mem_switch_login_redirect( $destination, $requested, $user ) {
+function wp_mem_switch_login_redirect( $destination, $requested, mixed $user ) {
 	if ( '' !== $requested || ( '' !== $destination && admin_url() !== $destination ) ) {
 		return $destination;
 	}
@@ -335,10 +325,8 @@ function wp_mem_switch_login_redirect( $destination, $requested, $user ) {
 
 /**
  * Scope minimal styling for the native admin bar return form on native screens.
- *
- * @return void
  */
-function wp_mem_switch_enqueue_native_styles() {
+function wp_mem_switch_enqueue_native_styles(): void {
 	if ( ! wp_mem_switch_is_native_admin_surface() ) {
 		return;
 	}

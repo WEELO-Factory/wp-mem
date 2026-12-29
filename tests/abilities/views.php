@@ -1476,7 +1476,7 @@ try {
 global $wpdb;
 $conc_cached_views = get_post_meta( $conc_db_id, '_wp_mem_db_views', true );
 $conc_view_claim   = wp_mem_lock_acquire( $conc_view_lock, array( 'ttl' => 60 ) );
-$conc_view_hook    = static function ( $db_id, $collection, $attempt ) use ( $conc_db_id, &$conc_view_claim, $conc_cached_views, $wpdb ) {
+$conc_view_hook    = static function ( $db_id, $collection, $attempt ) use ( $conc_db_id, &$conc_view_claim, $conc_cached_views, $wpdb ): void {
 	if ( (int) $db_id === $conc_db_id && 'views' === $collection && 1 === (int) $attempt && is_array( $conc_view_claim ) ) {
 		$next   = is_array( $conc_cached_views ) ? $conc_cached_views : array();
 		$next[] = array(
@@ -1519,7 +1519,7 @@ mcp_assert(
 
 $conc_cached_presets = get_post_meta( $conc_db_id, '_wp_mem_db_presets', true );
 $conc_preset_claim   = wp_mem_lock_acquire( $conc_preset_lock, array( 'ttl' => 60 ) );
-$conc_preset_hook    = static function ( $db_id, $collection, $attempt ) use ( $conc_db_id, &$conc_preset_claim, $conc_cached_presets, $wpdb ) {
+$conc_preset_hook    = static function ( $db_id, $collection, $attempt ) use ( $conc_db_id, &$conc_preset_claim, $conc_cached_presets, $wpdb ): void {
 	if ( (int) $db_id === $conc_db_id && 'presets' === $collection && 1 === (int) $attempt && is_array( $conc_preset_claim ) ) {
 		$next   = is_array( $conc_cached_presets ) ? $conc_cached_presets : array();
 		$next[] = array(

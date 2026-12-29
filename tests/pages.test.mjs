@@ -2423,7 +2423,7 @@ test('#24 only the saved outer link can retain a private page destination (#491)
             function get_attribute($name) { return $this->tags[$this->index][$name] ?? null; }
             function get_attribute_names_with_prefix($prefix) { return array_keys($this->tags[$this->index]); }
             function remove_attribute($name) { unset($this->tags[$this->index][$name]); }
-            function get_updated_html() { return array_column($this->tags, 'href'); }
+            function get_updated_html() { return json_encode(array_values(array_column($this->tags, 'href'))); }
         }
         require 'includes/features/24.php';
         $target = new WP_Post();
@@ -2433,7 +2433,7 @@ test('#24 only the saved outer link can retain a private page destination (#491)
         ]);
     `], { encoding: 'utf8' });
     const safe = ['index.php?page_id=71', 'https://elsewhere.example/index.php?page_id=7', '/guide/'];
-    assert.deepEqual(JSON.parse(result), [['/?page_id=7', ...safe], safe]);
+    assert.deepEqual(JSON.parse(result).map((value) => JSON.parse(value)), [['/?page_id=7', ...safe], safe]);
 });
 
 test('#24 a bare target slug is masked while custom prose mentioning it stays readable (#491)', () => {
