@@ -1,4 +1,5 @@
 import { routeRegex } from '../admin/shared.mjs';
+import { hasControlChars } from '../shared/url.mjs';
 
 export const HIGH_CONTRAST_TOKENS = Object.freeze({
     text: '#000000',
@@ -120,6 +121,17 @@ const SAFE_WORKSPACE_HASH = routeRegex('safeWorkspaceHash');
 const SAFE_ANCHOR_HASH = routeRegex('safeAnchorHash');
 
 /**
+ * @param {string} value
+ * @returns {boolean}
+ */
+function hasHashBreakoutChars(value) {
+    if (hasControlChars(value) || value.includes(' ')) {
+        return true;
+    }
+    return /[<>"'\\]/.test(value);
+}
+
+/**
  * Validate a workspace route or document anchor hash returned across a contrast toggle POST.
  *
  * Mirrors wp_mem_feature_18_sanitize_return_hash() and the routes emitted by src/admin/boot.mjs.
@@ -128,13 +140,11 @@ const SAFE_ANCHOR_HASH = routeRegex('safeAnchorHash');
  * @returns {string}
  */
 export function sanitizeContrastReturnHash(rawHash = '') {
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: reject ASCII controls in return hashes
-    if (typeof rawHash !== 'string' || /[\u0000-\u001F\u007F]/.test(rawHash)) {
+    if (typeof rawHash !== 'string' || hasControlChars(rawHash)) {
         return '';
     }
     const candidate = rawHash.trim();
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: reject ASCII controls and hash breakout characters
-    if (!candidate || candidate[0] !== '#' || /[\u0000-\u0020\u007F<>"'\\]/.test(candidate)) {
+    if (!candidate || candidate[0] !== '#' || hasHashBreakoutChars(candidate)) {
         return '';
     }
     if (SAFE_WORKSPACE_HASH.test(candidate) || SAFE_ANCHOR_HASH.test(candidate)) {
@@ -171,8 +181,7 @@ export function resolveContrastReturnUrl({
     let base = safeFallback;
     if (typeof referer === 'string' && referer.trim()) {
         const rawReferer = referer.trim();
-        // biome-ignore lint/suspicious/noControlCharactersInRegex: reject ASCII controls in referer URLs
-        if (/[\u0000-\u0020\u007F\\]/.test(rawReferer)) {
+        if (hasControlChars(rawReferer) || rawReferer.includes(' ') || rawReferer.includes('\\')) {
             return safeFallback;
         }
         try {

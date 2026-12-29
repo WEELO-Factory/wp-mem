@@ -919,22 +919,25 @@ function wp_mem_admin_count_administrators( int $site_id ): int {
  * Count authored workspace content on the current site for a user.
  */
 function wp_mem_admin_count_authored_content( int $user_id ): int {
-	global $wpdb;
-	if ( ! isset( $wpdb ) || ! is_object( $wpdb ) ) {
+	if ( $user_id <= 0 || ! class_exists( 'WP_Query' ) ) {
 		return 0;
 	}
-	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- One-shot COUNT across mixed workspace post types; WP_Query would load unused post objects.
-	return (int) $wpdb->get_var(
-		$wpdb->prepare(
-			"SELECT COUNT(ID) FROM {$wpdb->posts} WHERE post_author = %d AND post_type IN (%s, %s, %s, %s, %s) AND post_status <> 'auto-draft'",
-			$user_id,
-			'post',
-			'page',
-			'wp_mem_db',
-			'wp_mem_record',
-			'attachment'
+
+	$query = new WP_Query(
+		array(
+			'author'                 => $user_id,
+			'post_type'              => array( 'post', 'page', 'wp_mem_db', 'wp_mem_record', 'attachment' ),
+			'post_status'            => array( 'publish', 'future', 'draft', 'pending', 'private', 'trash', 'inherit' ),
+			'posts_per_page'         => 1,
+			'fields'                 => 'ids',
+			'no_found_rows'          => false,
+			'update_post_meta_cache' => false,
+			'update_post_term_cache' => false,
+			'ignore_sticky_posts'    => true,
 		)
 	);
+
+	return (int) $query->found_posts;
 }
 
 /**

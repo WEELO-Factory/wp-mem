@@ -883,16 +883,13 @@ function wp_mem_media_is_valid_pdf_file( string $file_path ): bool {
 	if ( '' === $file_path || is_link( $file_path ) || ! is_file( $file_path ) || ! is_readable( $file_path ) ) {
 		return false;
 	}
-	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Opens verified local file to inspect the leading 1024-byte %PDF- header.
 	$fh = @fopen( $file_path, 'rb' );
 	if ( ! is_resource( $fh ) ) {
 		return false;
 	}
 	try {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- Reads first 1024 bytes of local file for %PDF- magic header verification.
 		$head = fread( $fh, 1024 );
 	} finally {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Closes local file handle opened for PDF header verification.
 		fclose( $fh );
 	}
 	return is_string( $head ) && false !== strpos( $head, '%PDF-' );
@@ -1947,23 +1944,41 @@ function wp_mem_media_prepare_delivery( int $attachment_id, array $options = arr
 }
 
 /**
- * Serve protected media bytes on `/?wp_mem_media=<id>` before the front-end workspace query runs.
+ * Register public query vars used by the protected media delivery endpoint.
+ *
+ * @param array<int, string> $vars Public query vars.
+ * @return array<int, string>
  */
-function wp_mem_media_handle_request(): void {
-	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only authenticated media delivery endpoint.
-	if ( ! isset( $_GET[ WP_MEM_MEDIA_QUERY_VAR ] ) ) {
+function wp_mem_media_register_query_vars( array $vars ): array {
+	$vars[] = WP_MEM_MEDIA_QUERY_VAR;
+	$vars[] = 'wp_mem_size';
+	$vars[] = 'wp_mem_download';
+	return $vars;
+}
+
+/**
+ * Serve protected media bytes on `/?wp_mem_media=<id>` before the front-end workspace query runs.
+ *
+ * @param WP|null $wp Current WordPress request, when called from parse_request.
+ */
+function wp_mem_media_handle_request( mixed $wp = null ): void {
+	$query_vars = array();
+	if ( $wp instanceof WP ) {
+		$query_vars = $wp->query_vars;
+	} elseif ( isset( $GLOBALS['wp'] ) && $GLOBALS['wp'] instanceof WP ) {
+		$query_vars = $GLOBALS['wp']->query_vars;
+	}
+
+	if ( ! isset( $query_vars[ WP_MEM_MEDIA_QUERY_VAR ] ) ) {
 		return;
 	}
 	if ( is_admin() || ( defined( 'REST_REQUEST' ) && REST_REQUEST ) ) {
 		return;
 	}
 
-	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only authenticated media delivery query parameter.
-	$att_id   = is_scalar( $_GET[ WP_MEM_MEDIA_QUERY_VAR ] ) ? absint( wp_unslash( $_GET[ WP_MEM_MEDIA_QUERY_VAR ] ) ) : 0;
-	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only authenticated media delivery query parameter.
-	$size     = isset( $_GET['wp_mem_size'] ) && is_string( $_GET['wp_mem_size'] ) ? sanitize_key( wp_unslash( $_GET['wp_mem_size'] ) ) : '';
-	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only authenticated media delivery query parameter.
-	$download = isset( $_GET['wp_mem_download'] ) && '1' === sanitize_key( wp_unslash( $_GET['wp_mem_download'] ) );
+	$att_id   = is_scalar( $query_vars[ WP_MEM_MEDIA_QUERY_VAR ] ) ? absint( $query_vars[ WP_MEM_MEDIA_QUERY_VAR ] ) : 0;
+	$size     = isset( $query_vars['wp_mem_size'] ) && is_string( $query_vars['wp_mem_size'] ) ? sanitize_key( $query_vars['wp_mem_size'] ) : '';
+	$download = isset( $query_vars['wp_mem_download'] ) && '1' === sanitize_key( (string) $query_vars['wp_mem_download'] );
 	$method   = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) ) : 'GET';
 	$range    = isset( $_SERVER['HTTP_RANGE'] ) && is_string( $_SERVER['HTTP_RANGE'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_RANGE'] ) ) : '';
 
@@ -1988,7 +2003,7 @@ function wp_mem_media_handle_request(): void {
 
 	if ( empty( $prepared['ok'] ) ) {
 		if ( 'HEAD' !== $method ) {
-			echo (string) $prepared['errorMessage']; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- text/plain error body.
+			echo esc_html( (string) $prepared['errorMessage'] );
 		}
 		exit;
 	}
@@ -1997,7 +2012,6 @@ function wp_mem_media_handle_request(): void {
 		exit;
 	}
 
-	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Streams verified local private attachment without buffering into PHP memory.
 	$fh = @fopen( (string) $prepared['filePath'], 'rb' );
 	if ( ! is_resource( $fh ) ) {
 		status_header( 500 );
@@ -2012,7 +2026,6 @@ function wp_mem_media_handle_request(): void {
 		$remaining = (int) $prepared['length'];
 		$chunk     = 65536;
 		while ( $remaining > 0 && ! feof( $fh ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- Streams 64 KiB binary attachment chunks for HTTP Range/download delivery.
 			$buf = fread( $fh, min( $chunk, $remaining ) );
 			if ( false === $buf || '' === $buf ) {
 				break;
@@ -2021,7 +2034,6 @@ function wp_mem_media_handle_request(): void {
 			$remaining -= strlen( $buf );
 		}
 	} finally {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Closes local binary attachment stream.
 		fclose( $fh );
 	}
 
@@ -2128,6 +2140,7 @@ if ( function_exists( 'add_filter' ) ) {
 	add_filter( 'wp_handle_upload', 'wp_mem_media_after_handle_upload', 99 );
 	add_filter( '_wp_relative_upload_path', 'wp_mem_media_filter_relative_upload_path', 10, 2 );
 	add_filter( 'get_attached_file', 'wp_mem_media_filter_attached_file', 10, 2 );
+	add_filter( 'query_vars', 'wp_mem_media_register_query_vars' );
 	add_filter( 'wp_get_attachment_url', 'wp_mem_media_filter_attachment_url', 10, 2 );
 	add_filter( 'image_downsize', 'wp_mem_media_filter_image_downsize', 10, 3 );
 	add_filter( 'wp_calculate_image_srcset', 'wp_mem_media_filter_srcset', 10, 5 );

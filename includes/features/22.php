@@ -70,7 +70,7 @@ if ( ! function_exists( 'wp_mem_feature_22_extract_request_path' ) ) {
 	 */
 	function wp_mem_feature_22_extract_request_path( string $request_uri = '', string $home_url = '' ): string {
 		if ( '' === $request_uri && isset( $_SERVER['REQUEST_URI'] ) && is_string( $_SERVER['REQUEST_URI'] ) ) {
-			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Normalized via wp_mem_feature_22_normalize_path(); fallback handles standalone CLI calls without wp_unslash().
+			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Path matching must keep percent-encoded octets; wp_mem_feature_22_normalize_path() decodes and normalizes the URI.
 			$request_uri = function_exists( 'wp_unslash' ) ? wp_unslash( $_SERVER['REQUEST_URI'] ) : $_SERVER['REQUEST_URI'];
 		}
 
@@ -471,27 +471,28 @@ if ( ! function_exists( 'wp_mem_feature_22_should_block_404_guess' ) ) {
 			return true;
 		}
 
-		global $wpdb;
-		if ( ! isset( $wpdb ) ) {
+		if ( ! function_exists( 'get_posts' ) ) {
 			return false;
 		}
 
 		$slug = $rel_path;
 
-		// Block guessing when multiple active pages share the slug or when a non-public/trashed page owns it.
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Slug collision COUNT including trash; get_page_by_path() skips non-public and trashed pages.
-		$count = (int) $wpdb->get_var(
-			$wpdb->prepare(
-				"SELECT COUNT(1) FROM {$wpdb->posts}
-				WHERE post_type = 'page'
-				AND ( post_name = %s OR post_name = %s )
-				AND post_status IN ('publish', 'private', 'draft', 'pending', 'future', 'trash')",
-				$slug,
-				$slug . '__trashed'
+		// Block guessing when any page, including non-public and trashed pages, owns the slug.
+		$matches = get_posts(
+			array(
+				'post_type'              => 'page',
+				'post_status'            => array( 'publish', 'private', 'draft', 'pending', 'future', 'trash' ),
+				'post_name__in'          => array( $slug, $slug . '__trashed' ),
+				'posts_per_page'         => 1,
+				'fields'                 => 'ids',
+				'no_found_rows'          => true,
+				'update_post_meta_cache' => false,
+				'update_post_term_cache' => false,
+				'suppress_filters'       => true,
 			)
 		);
 
-		return $count > 0;
+		return ! empty( $matches );
 	}
 }
 

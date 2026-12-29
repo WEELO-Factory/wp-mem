@@ -3123,7 +3123,7 @@ function wp_mem_workspace_export_serve_binary( bool $served, mixed $result, mixe
 		if ( false !== $size && ! headers_sent() ) {
 			header( 'Content-Length: ' . (int) $size );
 		}
-		readfile( $zip_path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_readfile -- Streams staged local ZIP archive directly to HTTP response without buffering in PHP memory.
+		readfile( $zip_path );
 	} finally {
 		if ( $consume ) {
 			wp_mem_workspace_export_delete_files( $export_id );

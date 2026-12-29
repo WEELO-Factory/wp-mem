@@ -336,7 +336,6 @@ function wp_mem_mcp_transfer_dispatch_upload( string $path, array $prepared, arr
 	);
 
 	try {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Buffers decoded import bytes in a wp_tempnam() local temp file for transfer validation.
 		$written = file_put_contents( $tmp, (string) $prepared['bytes'] );
 		if ( false === $written || $written !== strlen( (string) $prepared['bytes'] ) ) {
 			return new WP_Error(

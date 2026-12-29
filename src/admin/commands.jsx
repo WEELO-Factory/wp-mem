@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from '@wordpress/element';
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from '@wordpress/element';
 import {
     Button,
     Card,
@@ -83,6 +83,30 @@ const freshDraft = () => ({
     clientRequestId: globalThis.crypto?.randomUUID?.() || Date.now() + '-' + Math.random(),
 });
 
+let wpMemSearchCommandApp = null;
+
+function useWpMemSearchCommands(/** @type {{ search?: string }} */ { search }) {
+    const app = wpMemSearchCommandApp;
+    const term = search?.trim();
+    const request = useRequest(app, term && query('/search', { q: term }), 0, 180);
+    return useMemo(
+        () => ({
+            isLoading: !!term && request.pending,
+            commands: (request.data?.results || []).map((result) => ({
+                name: 'wp-mem/' + result.id,
+                label: commandPaletteResultLabel(result),
+                keywords: [term],
+                category: 'view',
+                callback({ close }) {
+                    close();
+                    openSearchResult(app, result);
+                },
+            })),
+        }),
+        [app, term, request.pending, request.data]
+    );
+}
+
 // Let WordPress own the global shortcut, result navigation and suggestions.
 // Only scoped, permission-checked results are added to its palette.
 export function CoreCommands() {
@@ -128,34 +152,10 @@ export function CoreCommands() {
         [app, open, wikiHomes]
     );
     window.wp.commands.useCommands(commands);
-    const searchHook = useCallback(
-        (/** @type {{ search?: string }} */ { search }) => {
-            const term = search?.trim();
-            // biome-ignore lint/correctness/useHookAtTopLevel: @wordpress/commands invokes loader.hook as a React hook inside CommandMenu
-            const request = useRequest(app, term && query('/search', { q: term }), 0, 180);
-            // biome-ignore lint/correctness/useHookAtTopLevel: @wordpress/commands invokes loader.hook as a React hook inside CommandMenu
-            return useMemo(
-                () => ({
-                    isLoading: !!term && request.pending,
-                    commands: (request.data?.results || []).map((result) => ({
-                        name: 'wp-mem/' + result.id,
-                        label: commandPaletteResultLabel(result),
-                        keywords: [term],
-                        category: 'view',
-                        callback({ close }) {
-                            close();
-                            openSearchResult(app, result);
-                        },
-                    })),
-                }),
-                [term, request.pending, request.data]
-            );
-        },
-        [app]
-    );
+    wpMemSearchCommandApp = app;
     window.wp.commands.useCommandLoader({
         name: 'wp-mem/search',
-        hook: searchHook,
+        hook: useWpMemSearchCommands,
     });
     return null;
 }

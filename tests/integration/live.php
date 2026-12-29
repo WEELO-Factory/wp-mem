@@ -33,7 +33,7 @@ function add_option( $key, $value ) {
 	return true;
 }
 function delete_option( $key ): void { unset( $GLOBALS['site_options'][ get_current_blog_id() ][ $key ] ); }
-function rest_ensure_response( $v ) {
+function rest_ensure_response( mixed $v ) {
 	if ( $v instanceof WP_Error || ( class_exists( 'WP_REST_Response' ) && $v instanceof WP_REST_Response ) ) {
 		return $v;
 	}

@@ -415,7 +415,6 @@ function wp_mem_mcp_content_upload_local_media( array $upload, int $parent_id = 
 	}
 
 	try {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Buffers decoded upload bytes in a wp_tempnam() local temp file for media_handle_sideload().
 		$written = file_put_contents( $tmp, $bytes );
 		if ( false === $written || $written !== strlen( $bytes ) ) {
 			return new WP_Error(
@@ -2929,7 +2928,6 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 						array( 'status' => 413 )
 					);
 				}
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads verified private local attachment bytes for inline MCP retrieval.
 				$raw_bytes = file_get_contents( $file );
 				if ( false === $raw_bytes ) {
 					return new WP_Error(

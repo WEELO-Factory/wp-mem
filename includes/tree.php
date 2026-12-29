@@ -280,12 +280,8 @@ function wp_mem_tree_page_has_other_grants( object $post, int $user_id ): bool {
 			}
 		}
 	} else {
-		// Inspect common sharing grant meta keys defensively without assuming a single schema.
-		foreach ( array( '_wp_mem_grants', '_wp_mem_shares', '_wp_mem_sharing_grants' ) as $meta_key ) {
-			$raw = get_post_meta( $post->ID, $meta_key, true );
-			if ( ! is_array( $raw ) || empty( $raw ) ) {
-				continue;
-			}
+		$raw = get_post_meta( $post->ID, '_wp_mem_sharing_grants', true );
+		if ( is_array( $raw ) && ! empty( $raw ) ) {
 			foreach ( $raw as $key => $entry ) {
 				if ( is_array( $entry ) ) {
 					$target_id = 0;
@@ -299,11 +295,11 @@ function wp_mem_tree_page_has_other_grants( object $post, int $user_id ): bool {
 					$level = isset( $entry['level'] ) ? (string) $entry['level'] : ( isset( $entry['role'] ) ? (string) $entry['role'] : 'read' );
 					if ( '' !== $level && 'none' !== $level && $target_id > 0 && $target_id !== (int) $user_id ) {
 						$is_shared = true;
-						break 2;
+						break;
 					}
 				} elseif ( is_string( $entry ) && '' !== $entry && 'none' !== $entry && is_numeric( $key ) && (int) $key !== (int) $user_id ) {
 					$is_shared = true;
-					break 2;
+					break;
 				}
 			}
 		}

@@ -27,7 +27,7 @@ function is_wp_error( mixed $v ) { return $v instanceof WP_Error; }
 function wp_strip_all_tags( $s ) { return strip_tags( $s ); }
 function sanitize_textarea_field( $s ) { return trim( $s ); }
 function sanitize_title( $s ) { return strtolower( $s ); }
-function rest_ensure_response( $v ) {
+function rest_ensure_response( mixed $v ) {
 	if ( $v instanceof WP_Error || $v instanceof WP_REST_Response ) {
 		return $v;
 	}
