@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -14,8 +14,10 @@ const phpcsStandard = join(rootDir, 'phpcs.xml.dist');
 // Documented suppression ceiling. Raise only when a new ignore is justified;
 // lower it in the same change that removes suppressions.
 const PHPCS_IGNORE_BUDGET = 120;
-const BIOME_IGNORE_BUDGET = 2;
+const BIOME_IGNORE_BUDGET = 8;
 const SKIP_DIR_NAMES = new Set(['.git', 'vendor', 'node_modules']);
+const LINTED_JS_TREES = ['src', 'scripts', 'tests'];
+const LINTED_JS_FILE = /\.(mjs|jsx|js|ts|mts)$/;
 
 function runPhpLint(args) {
 	return spawnSync('php', [lintScript, ...args], {
@@ -66,16 +68,186 @@ function countOccurrences(contents, needle) {
 	}
 }
 
-function countSuppressions() {
+const JS_REGEX_PREFIX_KEYWORDS = new Set([
+	'return',
+	'throw',
+	'case',
+	'typeof',
+	'void',
+	'delete',
+	'new',
+	'in',
+	'of',
+	'instanceof',
+	'yield',
+	'await',
+	'else',
+	'do',
+]);
+
+function skipJsString(contents, start) {
+	const quote = contents[start];
+	let index = start + 1;
+	while (index < contents.length) {
+		if (contents[index] === '\\') {
+			index += 2;
+			continue;
+		}
+		if (contents[index] === quote) {
+			return index + 1;
+		}
+		index += 1;
+	}
+	return contents.length;
+}
+
+function previousJsToken(contents, index) {
+	let cursor = index - 1;
+	while (cursor >= 0 && /\s/.test(contents[cursor])) {
+		cursor -= 1;
+	}
+	if (cursor < 0) {
+		return '';
+	}
+	if (/[A-Za-z0-9_$]/.test(contents[cursor])) {
+		let start = cursor;
+		while (start >= 0 && /[A-Za-z0-9_$]/.test(contents[start])) {
+			start -= 1;
+		}
+		return contents.slice(start + 1, cursor + 1);
+	}
+	return contents[cursor];
+}
+
+function isJsRegexStart(contents, index) {
+	const token = previousJsToken(contents, index);
+	if (!token) {
+		return true;
+	}
+	if (JS_REGEX_PREFIX_KEYWORDS.has(token)) {
+		return true;
+	}
+	return token.length === 1 && !/[A-Za-z0-9_$)\]]/.test(token);
+}
+
+function skipJsRegex(contents, start) {
+	let index = start + 1;
+	let inClass = false;
+	while (index < contents.length) {
+		const char = contents[index];
+		if (char === '\\') {
+			index += 2;
+			continue;
+		}
+		if (char === '[') {
+			inClass = true;
+		} else if (char === ']') {
+			inClass = false;
+		} else if (char === '/' && !inClass) {
+			return index + 1;
+		} else if (char === '\n') {
+			return index;
+		}
+		index += 1;
+	}
+	return contents.length;
+}
+
+function scanJs(contents, start = 0, stopAtUnmatchedBrace = false) {
+	let count = 0;
+	let index = start;
+	let braceDepth = 0;
+	while (index < contents.length) {
+		const char = contents[index];
+		if (stopAtUnmatchedBrace && char === '}' && braceDepth === 0) {
+			return { count, index };
+		}
+		if (char === "'" || char === '"') {
+			index = skipJsString(contents, index);
+			continue;
+		}
+		if (char === '`') {
+			const nested = scanJsTemplate(contents, index);
+			count += nested.count;
+			index = nested.index;
+			continue;
+		}
+		if (char === '/' && contents[index + 1] === '/') {
+			const lineEnd = contents.indexOf('\n', index);
+			const line = contents.slice(index, lineEnd === -1 ? contents.length : lineEnd);
+			if (/^\/\/\s*biome-ignore(?:-all|-start|-end)?\b/.test(line)) {
+				count += 1;
+			}
+			index = lineEnd === -1 ? contents.length : lineEnd + 1;
+			continue;
+		}
+		if (char === '/' && contents[index + 1] === '*') {
+			const end = contents.indexOf('*/', index + 2);
+			const comment = contents.slice(index, end === -1 ? contents.length : end + 2);
+			if (/^\/\*\s*biome-ignore(?:-all|-start|-end)?\b/.test(comment)) {
+				count += 1;
+			}
+			index = end === -1 ? contents.length : end + 2;
+			continue;
+		}
+		if (char === '/' && isJsRegexStart(contents, index)) {
+			index = skipJsRegex(contents, index);
+			continue;
+		}
+		if (char === '{') {
+			braceDepth += 1;
+		} else if (char === '}') {
+			braceDepth -= 1;
+		}
+		index += 1;
+	}
+	return { count, index };
+}
+
+function scanJsTemplate(contents, start) {
+	let count = 0;
+	let index = start + 1;
+	while (index < contents.length) {
+		if (contents[index] === '\\') {
+			index += 2;
+			continue;
+		}
+		if (contents[index] === '`') {
+			return { count, index: index + 1 };
+		}
+		if (contents[index] === '$' && contents[index + 1] === '{') {
+			const nested = scanJs(contents, index + 2, true);
+			count += nested.count;
+			index = nested.index + 1;
+			continue;
+		}
+		index += 1;
+	}
+	return { count, index };
+}
+
+function countBiomeIgnoreDirectives(contents) {
+	return scanJs(contents).count;
+}
+
+function countSuppressions(baseDir = rootDir) {
 	let phpcsIgnore = 0;
 	let biomeIgnore = 0;
-	for (const file of walkFiles(rootDir)) {
-		const contents = readFileSync(file, 'utf8');
+	for (const file of walkFiles(baseDir)) {
 		if (file.endsWith('.php')) {
-			phpcsIgnore += countOccurrences(contents, 'phpcs:ignore');
+			phpcsIgnore += countOccurrences(readFileSync(file, 'utf8'), 'phpcs:ignore');
 		}
-		if (file.startsWith(join(rootDir, 'src', 'admin')) && /\.(mjs|jsx|js)$/.test(file)) {
-			biomeIgnore += countOccurrences(contents, 'biome-ignore');
+	}
+	for (const tree of LINTED_JS_TREES) {
+		const treeDir = join(baseDir, tree);
+		if (!existsSync(treeDir)) {
+			continue;
+		}
+		for (const file of walkFiles(treeDir)) {
+			if (!LINTED_JS_FILE.test(file)) {
+				continue;
+			}
+			biomeIgnore += countBiomeIgnoreDirectives(readFileSync(file, 'utf8'));
 		}
 	}
 	return { phpcsIgnore, biomeIgnore };
@@ -90,6 +262,21 @@ function assertSuppressionBudget(kind, count, budget) {
 		count >= budget,
 		`${kind} count ${count} is below budget ${budget}. Tighten the documented budget in tests/php-lint.test.mjs to ${count}.`,
 	);
+}
+
+function withTempLintTree(relativePath, contents, fn) {
+	const dir = mkdtempSync(join(tmpdir(), 'wp-mem-biome-budget-'));
+	try {
+		for (const tree of LINTED_JS_TREES) {
+			mkdirSync(join(dir, tree), { recursive: true });
+		}
+		const file = join(dir, relativePath);
+		mkdirSync(join(file, '..'), { recursive: true });
+		writeFileSync(file, contents, 'utf8');
+		return fn(dir);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 }
 
 test('#465 PHP syntax check passes on valid PHP and fails on a syntax error', () => {
@@ -179,8 +366,65 @@ test('#465 PHPCS security and prepared-SQL rules catch real violations', { skip:
 	});
 });
 
+test('#604 biome-ignore counter matches comment directives and ignores string literals', () => {
+	assert.equal(countBiomeIgnoreDirectives('// biome-ignore lint/suspicious/noControlCharactersInRegex: reason\n'), 1);
+	assert.equal(countBiomeIgnoreDirectives('/* biome-ignore lint/correctness/noEmptyPattern: reason */\n'), 1);
+	assert.equal(countBiomeIgnoreDirectives('const node = <div>{/* biome-ignore lint/correctness/useJsxKeyInIterable: reason */}</div>;\n'), 1);
+	assert.equal(countBiomeIgnoreDirectives("const label = 'biome-ignore';\n"), 0);
+	assert.equal(countBiomeIgnoreDirectives('const label = "see biome-ignore docs";\n'), 0);
+	assert.equal(countBiomeIgnoreDirectives("const sample = '// biome-ignore lint/suspicious/noControlCharactersInRegex: reason';\n"), 0);
+	assert.equal(
+		countBiomeIgnoreDirectives('function f(str) {\n\treturn /[,"\\r\\n]/.test(str);\n}\n// biome-ignore lint/suspicious/noControlCharactersInRegex: reason\n'),
+		1,
+	);
+	assert.equal(
+		countBiomeIgnoreDirectives(
+			'const label = `' + '$' + '{field} ' + '$' + '{uid > 0 ? `User #' + '$' + '{uid}` : ""}' + '`;\n// biome-ignore lint/correctness/noEmptyPattern: reason\n',
+		),
+		1,
+	);
+	assert.equal(
+		countBiomeIgnoreDirectives(
+			'const label = `' + '$' + '{/* biome-ignore lint/correctness/noEmptyPattern: reason */ value}' + '`;\n',
+		),
+		1,
+	);
+	assert.equal(
+		countBiomeIgnoreDirectives(readFileSync(join(rootDir, 'tests', 'php-lint.test.mjs'), 'utf8')),
+		0,
+	);
+});
+
 test('#604 suppression budget ratchets phpcs:ignore and biome-ignore counts', () => {
 	const { phpcsIgnore, biomeIgnore } = countSuppressions();
 	assertSuppressionBudget('phpcs:ignore', phpcsIgnore, PHPCS_IGNORE_BUDGET);
 	assertSuppressionBudget('biome-ignore', biomeIgnore, BIOME_IGNORE_BUDGET);
+});
+
+test('#604 PHPStan analyses scripts and tests as well as plugin PHP', () => {
+	const main = readFileSync(join(rootDir, 'phpstan.neon.dist'), 'utf8');
+	assert.match(main, /^\s*- scripts\s*$/m);
+	assert.match(main, /^\s*- tests\s*$/m);
+	const isolated = readFileSync(join(rootDir, 'phpstan-tests.neon.dist'), 'utf8');
+	assert.match(isolated, /tests\/e2e\/wordpress/);
+	assert.match(isolated, /tests\/integration\/hooks\.php/);
+});
+
+test('#604 a new biome-ignore in src/editing, scripts, or tests fails the budget', () => {
+	const fixtures = [
+		['src/editing/budget-604.mjs', '// biome-ignore lint/suspicious/noControlCharactersInRegex: QA fixture for stripping control characters\nexport const qaControlPattern = /[\\x00-\\x1F]/;\n'],
+		['scripts/budget-604.mjs', '// biome-ignore lint/suspicious/noControlCharactersInRegex: QA fixture for scripts tree\nexport const qaControlPattern = /[\\x00-\\x1F]/;\n'],
+		['tests/budget-604.mjs', '/* biome-ignore lint/suspicious/noControlCharactersInRegex: QA fixture for tests tree */\nexport const qaControlPattern = /[\\x00-\\x1F]/;\n'],
+	];
+
+	for (const [relativePath, contents] of fixtures) {
+		withTempLintTree(relativePath, contents, (dir) => {
+			const { biomeIgnore } = countSuppressions(dir);
+			assert.equal(biomeIgnore, 1, relativePath);
+			assert.throws(
+				() => assertSuppressionBudget('biome-ignore', BIOME_IGNORE_BUDGET + biomeIgnore, BIOME_IGNORE_BUDGET),
+				/exceeds budget/,
+			);
+		});
+	}
 });

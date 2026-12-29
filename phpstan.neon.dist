@@ -5,6 +5,22 @@ includes:
 parameters:
 	level: 5
 	phpVersion: 80100
+	bootstrapFiles:
+		- tests/phpstan/bootstrap.php
 	paths:
 		- wp-mem.php
 		- includes
+		- scripts
+		- tests
+	excludePaths:
+		analyseAndScan:
+			- scripts/**/node_modules (?)
+			- tests/**/node_modules (?)
+			- tests/phpstan (?)
+			# Constant defines here change plugin analysis of DB_PATH and Atomic flags.
+			- tests/e2e/wordpress (?)
+			# Isolated harnesses that redeclare WordPress APIs with test doubles.
+			- tests/integration/hooks.php
+			- tests/integration/live.php
+			- tests/integration/settings.php
+			- tests/integration/transfer.php
