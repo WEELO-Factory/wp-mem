@@ -7,7 +7,6 @@ import { pathToFileURL } from 'node:url';
 import { test, expect, openAccountMenu } from './fixtures.mjs';
 import { PNG_BYTES } from './media.mjs';
 
-// Distinct second valid 1x1 PNG so two same-named uploads can be verified byte-for-byte.
 const PNG_BYTES_ALT = Buffer.from(
 	'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
 	'base64'
@@ -162,10 +161,9 @@ test('#361 owner downloads a complete offline workspace archive with nested page
 	expect(manifest.counts.attachments).toBeGreaterThanOrEqual(2);
 	expect(manifest.counts.missingFiles).toBe(0);
 
-	// Verify nested private child page & private draft match fixtures and use relative local links.
 	const childPage = manifest.pages.find((p) => p.id === childId);
 	const draftPage = manifest.pages.find((p) => p.id === draftId);
-	expect(childPage).toBeTruthy();
+	expect(childPage, 'Verify nested private child page & private draft match fixtures and use relative local links.').toBeTruthy();
 	expect(childPage.parentId).toBe(parentId);
 	expect(childPage.status).toBe('private');
 	expect(childPage.paths.markdown).toContain('Engineering Handbook/');
@@ -186,14 +184,13 @@ test('#361 owner downloads a complete offline workspace archive with nested page
 	expect(matchedTask.resolvedRelations.project[0].id).toBe(projRecId);
 	expect(matchedTask.resolvedRelations.project[0].htmlPath).toBeTruthy();
 
-	// Verify both same-named uploads exist at distinct archive paths with exact original bytes.
 	const att1 = manifest.attachments.find((a) => a.id === upload1.id);
 	const att2 = manifest.attachments.find((a) => a.id === upload2.id);
-	expect(att1).toBeTruthy();
+	expect(att1, 'Verify both same-named uploads exist at distinct archive paths with exact original bytes.').toBeTruthy();
 	expect(att2).toBeTruthy();
 	expect(att1.archivePath).not.toBe(att2.archivePath);
 	expect(entries[att1.archivePath].sha256).toBe(sha256(PNG_BYTES));
-	expect(entries[att2.archivePath].sha256).toBe(sha256(PNG_BYTES_ALT));
+	expect(entries[att2.archivePath].sha256, 'Distinct second valid 1x1 PNG so two same-named uploads can be verified byte-for-byte.').toBe(sha256(PNG_BYTES_ALT));
 });
 
 test('#361 non-owner member cannot see export controls, initiate an export, or retrieve an owner export', async ({
@@ -325,8 +322,6 @@ test('#361 opens exported archive offline in Chromium with canonical private tit
 }) => {
 	await site.open(page);
 
-	// Create colliding public and private pages with the exact same title, a nested private child
-	// with an inline image and link back to parent, plus a private database and record.
 	const publicRunbookId = await site.createPage(
 		'Runbook Guide 361',
 		'<!-- wp:paragraph --><p>Public overview handbook.</p><!-- /wp:paragraph -->',
@@ -362,9 +357,8 @@ test('#361 opens exported archive offline in Chromium with canonical private tit
 		visibility: 'private',
 	});
 
-	// Read authorized REST title to compare directly against unpacked offline HTML & manifest.
 	const liveNestedDoc = await site.api('GET', `/wp-mem/v1/document/${nestedPrivateId}`);
-	expect(liveNestedDoc.title).toBe('Private Ops Plan');
+	expect(liveNestedDoc.title, 'Read authorized REST title to compare directly against unpacked offline HTML & manifest.').toBe('Private Ops Plan');
 
 	// Generate and download portable export through the UI.
 	await (await openAccountMenu(page)).getByRole('menuitem', { name: 'Export workspace', exact: true }).click();
@@ -386,13 +380,12 @@ test('#361 opens exported archive offline in Chromium with canonical private tit
 	const zipBuffer = readFileSync(zipPath);
 	const zipName = download.suggestedFilename();
 
-	// Unpack the archive offline and inspect it directly in Chromium via file:// URLs.
 	const extractDir = mkdtempSync(join(tmpdir(), 'wpmem-361-offline-'));
 	const offlineCtx = await browser.newContext();
 	try {
 		extractZipToDir(zipPath, extractDir);
 		const manifest = JSON.parse(readFileSync(join(extractDir, 'manifest.json'), 'utf8'));
-		expect(manifest.format).toBe('wp-mem-workspace-export');
+		expect(manifest.format, 'Unpack the archive offline and inspect it directly in Chromium via file:// URLs.').toBe('wp-mem-workspace-export');
 		expect(manifest.formatNotice).toContain('wp-mem');
 
 		const pubEntry = manifest.pages.find((p) => p.id === publicRunbookId);
@@ -414,9 +407,8 @@ test('#361 opens exported archive offline in Chromium with canonical private tit
 		await expect(offlinePage.locator('body')).not.toContainText('Private: Private Ops Plan');
 		await expect(offlinePage.locator('body')).not.toContainText('Private: Runbook Guide 361');
 
-		// Click the nested private page link offline and verify heading, metadata, image rendering, and internal navigation.
 		await offlinePage.locator('a', { hasText: 'Private Ops Plan' }).first().click();
-		await expect(offlinePage.locator('article h1')).toHaveText(liveNestedDoc.title);
+		await expect(offlinePage.locator('article h1'), 'Click the nested private page link offline and verify heading, metadata, image rendering, and internal navigation.').toHaveText(liveNestedDoc.title);
 		expect(await offlinePage.locator('meta[name="wp-mem-visibility"]').getAttribute('content')).toBe('private');
 		expect(await offlinePage.locator('meta[name="wp-mem-format"]').getAttribute('content')).toBe(
 			'wp-mem-workspace-export'
@@ -432,11 +424,10 @@ test('#361 opens exported archive offline in Chromium with canonical private tit
 		rmSync(extractDir, { recursive: true, force: true });
 	}
 
-	// Guard: uploading this portable export to the Notion ZIP importer must fail with format guidance and create no pages.
 	const pagesBefore = (await site.api('GET', '/wp-mem/v1/tree')).pages.length;
 	await (await openAccountMenu(page)).getByRole('menuitem', { name: 'Import', exact: true }).click();
 	const importDialog = page.getByRole('dialog', { name: 'Import' });
-	await expect(importDialog).toBeVisible();
+	await expect(importDialog, 'Guard: uploading this portable export to the Notion ZIP importer must fail with format guidance and create no pages.').toBeVisible();
 	const [chooser] = await Promise.all([
 		page.waitForEvent('filechooser'),
 		importDialog.getByRole('button', { name: 'Choose file' }).click(),

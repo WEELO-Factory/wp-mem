@@ -245,7 +245,6 @@ test('#35 resolveDiscussionTarget locates comments, nested replies, resolved not
         missing: false,
     });
 
-    // Non-editor note target is denied without leaking missing status or notes tab.
     assert.deepEqual(
         resolveDiscussionTarget({ ...data, canEdit: false, notes: [] }, { scope: 'note', threadId: 'note_open' }),
         {
@@ -256,6 +255,7 @@ test('#35 resolveDiscussionTarget locates comments, nested replies, resolved not
             targetKey: null,
             missing: false,
         },
+        'Non-editor note target is denied without leaking missing status or notes tab.'
     );
 });
 
@@ -362,10 +362,9 @@ test('#67 read route carries ephemeral route.discussion while preserving databas
         discussion: { scope: 'comment', threadId: '99' },
     });
 
-    // Browser history popstate/reload drops ephemeral route.discussion.
     for (const fn of listeners.get('popstate') || []) fn();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    assert.deepEqual(seen.at(-1), { view: 'read', id: 14 });
+    assert.deepEqual(seen.at(-1), { view: 'read', id: 14 }, 'Browser history popstate/reload drops ephemeral route.discussion.');
     assert.equal('discussion' in seen.at(-1), false);
 
     // Private note target on read route works, while invalid target is ignored.
@@ -1045,7 +1044,6 @@ test('#61 chooseLiveEditingMode prefers native WordPress collaborative editing w
         }),
         'fallback',
     );
-    // Standard WordPress 7.2 installs without active native collaboration use the structured fallback.
     assert.equal(
         chooseLiveEditingMode({
             nativeCollab: { supported: false, active: false },
@@ -1054,6 +1052,7 @@ test('#61 chooseLiveEditingMode prefers native WordPress collaborative editing w
             hasEditAccess: true,
         }),
         'fallback',
+        'Standard WordPress 7.2 installs without active native collaboration use the structured fallback.'
     );
     // Users without edit access never see live editing controls.
     assert.equal(
@@ -1081,7 +1080,6 @@ test('#61 live block labels, formatting help, and reconcileText handle rich edit
     );
     assert.equal(formatLiveBlockHelp({ formatted: false, formats: [] }), undefined);
 
-    // Multi-spot edit around a middle formatted word merges cleanly with a concurrent middle edit.
     assert.equal(
         reconcileText(
             'Launch plan with a bold word.',
@@ -1089,8 +1087,8 @@ test('#61 live block labels, formatting help, and reconcileText handle rich edit
             'Launch plan with a vivid word.',
         ),
         'Q4 Launch plan with a vivid word today.',
+        'Multi-spot edit around a middle formatted word merges cleanly with a concurrent middle edit.'
     );
-    // Overlapping replacements on the same formatted word halt with conflict (null).
     assert.equal(
         reconcileText(
             'Launch plan with a bold word.',
@@ -1098,14 +1096,15 @@ test('#61 live block labels, formatting help, and reconcileText handle rich edit
             'Launch plan with a vivid word.',
         ),
         null,
+        'Overlapping replacements on the same formatted word halt with conflict (null).'
     );
-    // Inline formatting projection preserves tags around multi-spot edits and escapes unsafe text.
     assert.equal(
         applyFormattedTextUpdate(
             'Launch plan with a <strong>bold</strong> word and <a href="https://example.test">link</a>.',
             'Q4 Launch plan with a bolder word and link <script>[tag]</script>.',
         ),
         'Q4 Launch plan with a <strong>bolder</strong> word and <a href="https://example.test">link</a> &lt;script&gt;&#91;tag&#93;&lt;/script&gt;.',
+        'Inline formatting projection preserves tags around multi-spot edits and escapes unsafe text.'
     );
     // Deleting a formatted word drops the empty tag cleanly.
     assert.equal(

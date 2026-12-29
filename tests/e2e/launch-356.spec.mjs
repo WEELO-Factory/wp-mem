@@ -65,19 +65,20 @@ test('#356 administrator reviews a member, changes their role in the UI, and dem
     await site.open(reader, `read/${privateId}`);
     await expect(reader.locator('#wm-content h1')).toHaveText('Confidential Plan');
 
-    // Demote reader back to Subscriber: Editor access is withdrawn while the page grant stays intact.
-    const reloadedCard = page.locator('[data-wm-member-id="3"]');
-    await reloadedCard.getByLabel('Role for reader').selectOption('subscriber');
-    await reloadedCard.getByRole('button', { name: 'Save role' }).click();
-    await expect(page.locator('.wm-notifications')).toContainText('Updated reader to Subscriber');
+    await test.step('Demote reader back to Subscriber: Editor access is withdrawn while the page grant stays intact.', async () => {
+        const reloadedCard = page.locator('[data-wm-member-id="3"]');
+        await reloadedCard.getByLabel('Role for reader').selectOption('subscriber');
+        await reloadedCard.getByRole('button', { name: 'Save role' }).click();
+        await expect(page.locator('.wm-notifications')).toContainText('Updated reader to Subscriber');
 
-    await site.open(reader, 'roles');
-    await expect(reader.locator('[data-wm-section="my-role"]')).toContainText('Member (Subscriber)');
-    await expect(reader.locator('#wm-sidebar [data-wm-action="new"]')).toHaveCount(0);
-    await site.open(reader, `read/${privateId}`);
-    await expect(reader.locator('#wm-content .components-notice.is-error')).toBeVisible();
-    await site.open(reader, `read/${sharedId}`);
-    await expect(reader.locator('#wm-content h1')).toHaveText('Shared Handbook');
+        await site.open(reader, 'roles');
+        await expect(reader.locator('[data-wm-section="my-role"]')).toContainText('Member (Subscriber)');
+        await expect(reader.locator('#wm-sidebar [data-wm-action="new"]')).toHaveCount(0);
+        await site.open(reader, `read/${privateId}`);
+        await expect(reader.locator('#wm-content .components-notice.is-error')).toBeVisible();
+        await site.open(reader, `read/${sharedId}`);
+        await expect(reader.locator('#wm-content h1')).toHaveText('Shared Handbook');
+    });
 });
 
 test('#356 ordinary member sees own capabilities only and direct requests cannot read admin data or change roles', async ({
@@ -130,20 +131,23 @@ test('#356 protects the last workspace owner in the UI and across direct request
     const deleteViaCore = await rawRest(page, 'DELETE', '/wp/v2/users/1', { force: true, reassign: 2 });
     expect(deleteViaCore.status()).toBe(403);
 
-    // Promote editor (user 2) to Administrator -> owner count rises to 2 and last-owner warning clears.
-    const editorCard = page.locator('[data-wm-member-id="2"]');
-    await editorCard.getByLabel('Role for editor').selectOption('administrator');
-    await editorCard.getByRole('button', { name: 'Save role' }).click();
-    await expect(page.locator('[data-wm-section="member-roles"]')).toContainText('Workspace owners on this site: 2');
-    await expect(adminCard).not.toContainText('Last workspace owner');
+    let editorCard;
+    await test.step('Promote editor (user 2) to Administrator -> owner count rises to 2 and last-owner warning clears.', async () => {
+        editorCard = page.locator('[data-wm-member-id="2"]');
+        await editorCard.getByLabel('Role for editor').selectOption('administrator');
+        await editorCard.getByRole('button', { name: 'Save role' }).click();
+        await expect(page.locator('[data-wm-section="member-roles"]')).toContainText('Workspace owners on this site: 2');
+        await expect(adminCard).not.toContainText('Last workspace owner');
 
-    // Demote user 2 back to Editor -> owner count returns to 1 and last-owner guard re-engages.
-    await editorCard.getByLabel('Role for editor').selectOption('editor');
-    await editorCard.getByRole('button', { name: 'Save role' }).click();
-    await page.reload();
-    await expect(page.locator('#wm-sidebar')).toBeVisible();
-    await expect(page.locator('[data-wm-section="member-roles"]')).toContainText('Workspace owners on this site: 1');
-    await expect(page.locator('[data-wm-member-id="1"]')).toContainText('Last workspace owner');
+    });
+    await test.step('Demote user 2 back to Editor -> owner count returns to 1 and last-owner guard re-engages.', async () => {
+        await editorCard.getByLabel('Role for editor').selectOption('editor');
+        await editorCard.getByRole('button', { name: 'Save role' }).click();
+        await page.reload();
+        await expect(page.locator('#wm-sidebar')).toBeVisible();
+        await expect(page.locator('[data-wm-section="member-roles"]')).toContainText('Workspace owners on this site: 1');
+        await expect(page.locator('[data-wm-member-id="1"]')).toContainText('Last workspace owner');
+    });
 });
 
 test('#356 enforces connected user permissions through WordPress Abilities REST discovery and execution', async ({
@@ -180,28 +184,30 @@ test('#356 enforces connected user permissions through WordPress Abilities REST 
     await site.open(page, 'roles');
     await expect(page.locator('[data-wm-member-id="3"]')).toContainText('Page writer');
 
-    // Connected ordinary member can inspect own capabilities but is denied member listing and role changes.
-    const reader = await site.login('reader');
-    const readerCaps = await rawRest(reader, 'GET', abilityRoute('get-role-capabilities'));
-    expect(readerCaps.status()).toBe(200);
-    const readerData = await readerCaps.json();
-    expect(readerData.user.primaryRole).toBe('page_writer');
-    expect(readerData.user.capabilities.createPages).toBe(true);
-    expect(readerData.user.isOwner).toBe(false);
-    expect(readerData.members).toBeUndefined();
+    let reader;
+    await test.step('Connected ordinary member can inspect own capabilities but is denied member listing and role changes.', async () => {
+        reader = await site.login('reader');
+        const readerCaps = await rawRest(reader, 'GET', abilityRoute('get-role-capabilities'));
+        expect(readerCaps.status()).toBe(200);
+        const readerData = await readerCaps.json();
+        expect(readerData.user.primaryRole).toBe('page_writer');
+        expect(readerData.user.capabilities.createPages).toBe(true);
+        expect(readerData.user.isOwner).toBe(false);
+        expect(readerData.members).toBeUndefined();
 
-    const deniedList = await rawRest(reader, 'GET', abilityRoute('list-member-roles'));
-    expect(deniedList.status()).toBe(403);
+        const deniedList = await rawRest(reader, 'GET', abilityRoute('list-member-roles'));
+        expect(deniedList.status()).toBe(403);
 
-    const deniedChange = await rawRest(reader, 'POST', abilityRoute('change-member-role'), {
-        input: { userId: 3, role: 'administrator' },
+        const deniedChange = await rawRest(reader, 'POST', abilityRoute('change-member-role'), {
+            input: { userId: 3, role: 'administrator' },
+        });
+        expect(deniedChange.status()).toBe(403);
+
+        // Confirm role stayed page_writer.
+        const afterList = await site.api('GET', abilityRoute('list-member-roles'));
+        const readerAfter = afterList.members.find((m) => m.id === 3);
+        expect(readerAfter.primaryRole).toBe('page_writer');
     });
-    expect(deniedChange.status()).toBe(403);
-
-    // Confirm role stayed page_writer.
-    const afterList = await site.api('GET', abilityRoute('list-member-roles'));
-    const readerAfter = afterList.members.find((m) => m.id === 3);
-    expect(readerAfter.primaryRole).toBe('page_writer');
 });
 
 test('#356 finds and manages a member beyond 50 accounts with DataViews server paging and labels page-only guests accurately', async ({
@@ -248,74 +254,81 @@ test('#356 finds and manages a member beyond 50 accounts with DataViews server p
         })
     );
 
-    // 1. Open Roles as administrator with >50 accounts; verify server-side pagination and search beyond first 50.
-    await site.open(page, 'roles');
-    const memberSection = page.locator('[data-wm-section="member-roles"]');
-    await expect(memberSection).toBeVisible();
-    await expect(memberSection.locator(`[data-wm-member-id="${seeded.lateId}"]`)).toHaveCount(0);
+    let memberSection;
+    await test.step('Open Roles as administrator with >50 accounts; verify server-side pagination and search beyond first 50.', async () => {
+        await site.open(page, 'roles');
+        memberSection = page.locator('[data-wm-section="member-roles"]');
+        await expect(memberSection).toBeVisible();
+        await expect(memberSection.locator(`[data-wm-member-id="${seeded.lateId}"]`)).toHaveCount(0);
 
-    // DataViews pagination advances to page 2 from the server.
-    const nextPageBtn = memberSection.getByRole('button', { name: /Next page|Next/i });
-    await expect(nextPageBtn).toBeVisible();
-    await nextPageBtn.click();
-    await expect(memberSection.locator('[data-wm-member-id="1"]')).toHaveCount(0);
+        // DataViews pagination advances to page 2 from the server.
+        const nextPageBtn = memberSection.getByRole('button', { name: /Next page|Next/i });
+        await expect(nextPageBtn).toBeVisible();
+        await nextPageBtn.click();
+        await expect(memberSection.locator('[data-wm-member-id="1"]')).toHaveCount(0);
 
-    // Server-side search locates member #54 outside the first 50 and matches REST + Abilities results.
-    const searchInput = memberSection.getByRole('searchbox', { name: /Filter members/i });
-    await searchInput.fill('member50_054');
-    const lateCard = memberSection.locator(`[data-wm-member-id="${seeded.lateId}"]`);
-    await expect(lateCard).toBeVisible();
-    await expect(lateCard).toContainText('Roster Member 054');
-    await expect(lateCard).toContainText('Member · Subscriber');
+    });
+    let lateCard;
+    await test.step('Server-side search locates member #54 outside the first 50 and matches REST + Abilities results.', async () => {
+        const searchInput = memberSection.getByRole('searchbox', { name: /Filter members/i });
+        await searchInput.fill('member50_054');
+        lateCard = memberSection.locator(`[data-wm-member-id="${seeded.lateId}"]`);
+        await expect(lateCard).toBeVisible();
+        await expect(lateCard).toContainText('Roster Member 054');
+        await expect(lateCard).toContainText('Member · Subscriber');
 
-    const restMatch = await site.api('GET', abilityRoute('list-member-roles'), { 'input[search]': 'member50_054' });
-    expect(restMatch.total).toBe(1);
-    expect(restMatch.members[0].id).toBe(seeded.lateId);
+        const restMatch = await site.api('GET', abilityRoute('list-member-roles'), { 'input[search]': 'member50_054' });
+        expect(restMatch.total).toBe(1);
+        expect(restMatch.members[0].id).toBe(seeded.lateId);
 
-    // Promote and demote member #54 through the UI and compare with Abilities REST after each change.
-    await lateCard.getByLabel('Role for Roster Member 054').selectOption('editor');
-    await lateCard.getByRole('button', { name: 'Save role' }).click();
-    await expect(page.locator('.wm-notifications')).toContainText('Updated Roster Member 054 to Editor');
-    await expect(lateCard).toContainText('Member · Editor');
+    });
+    await test.step('Promote and demote member #54 through the UI and compare with Abilities REST after each change.', async () => {
+        await lateCard.getByLabel('Role for Roster Member 054').selectOption('editor');
+        await lateCard.getByRole('button', { name: 'Save role' }).click();
+        await expect(page.locator('.wm-notifications')).toContainText('Updated Roster Member 054 to Editor');
+        await expect(lateCard).toContainText('Member · Editor');
 
-    const afterPromote = await site.api('GET', abilityRoute('list-member-roles'), { 'input[search]': 'member50_054' });
-    expect(afterPromote.members[0].primaryRole).toBe('editor');
+        const afterPromote = await site.api('GET', abilityRoute('list-member-roles'), { 'input[search]': 'member50_054' });
+        expect(afterPromote.members[0].primaryRole).toBe('editor');
 
-    await lateCard.getByLabel('Role for Roster Member 054').selectOption('subscriber');
-    await lateCard.getByRole('button', { name: 'Save role' }).click();
-    await expect(page.locator('.wm-notifications')).toContainText('Updated Roster Member 054 to Subscriber');
-    await expect(lateCard).toContainText('Member · Subscriber');
+        await lateCard.getByLabel('Role for Roster Member 054').selectOption('subscriber');
+        await lateCard.getByRole('button', { name: 'Save role' }).click();
+        await expect(page.locator('.wm-notifications')).toContainText('Updated Roster Member 054 to Subscriber');
+        await expect(lateCard).toContainText('Member · Subscriber');
 
-    const afterDemote = await site.api('GET', abilityRoute('list-member-roles'), { 'input[search]': 'member50_054' });
-    expect(afterDemote.members[0].primaryRole).toBe('subscriber');
+        const afterDemote = await site.api('GET', abilityRoute('list-member-roles'), { 'input[search]': 'member50_054' });
+        expect(afterDemote.members[0].primaryRole).toBe('subscriber');
 
-    // Repeat as non-owner: denied member list & role updates.
-    const lateSession = await site.login('member50_054');
-    await site.open(lateSession, 'roles');
-    await expect(lateSession.locator('[data-wm-section="my-role"]')).toContainText('Member (Subscriber)');
-    await expect(lateSession.locator('[data-wm-section="member-roles"]')).toHaveCount(0);
-    expect((await rawRest(lateSession, 'GET', abilityRoute('list-member-roles'), { 'input[search]': 'member50_054' })).status()).toBe(403);
-    expect((await rawRest(lateSession, 'POST', abilityRoute('change-member-role'), { input: { userId: seeded.lateId, role: 'editor' } })).status()).toBe(403);
+    });
+    await test.step('Repeat as non-owner: denied member list & role updates.', async () => {
+        const lateSession = await site.login('member50_054');
+        await site.open(lateSession, 'roles');
+        await expect(lateSession.locator('[data-wm-section="my-role"]')).toContainText('Member (Subscriber)');
+        await expect(lateSession.locator('[data-wm-section="member-roles"]')).toHaveCount(0);
+        expect((await rawRest(lateSession, 'GET', abilityRoute('list-member-roles'), { 'input[search]': 'member50_054' })).status()).toBe(403);
+        expect((await rawRest(lateSession, 'POST', abilityRoute('change-member-role'), { input: { userId: seeded.lateId, role: 'editor' } })).status()).toBe(403);
 
-    // 2. Compare page-only guest vs ordinary subscriber (both hold core Subscriber role).
-    const guestSession = await site.login('pageguest356');
-    await site.open(guestSession, 'roles');
-    const guestMyRole = guestSession.locator('[data-wm-section="my-role"]');
-    await expect(guestMyRole).toHaveAttribute('data-wm-tier', 'guest');
-    await expect(guestMyRole).toContainText('Guest (Subscriber)');
-    await expect(guestMyRole).toContainText(/Page-only guest/i);
-    await expect(guestSession.locator('[data-wm-section="member-roles"]')).toHaveCount(0);
+    });
+    await test.step('Compare page-only guest vs ordinary subscriber (both hold core Subscriber role).', async () => {
+        const guestSession = await site.login('pageguest356');
+        await site.open(guestSession, 'roles');
+        const guestMyRole = guestSession.locator('[data-wm-section="my-role"]');
+        await expect(guestMyRole).toHaveAttribute('data-wm-tier', 'guest');
+        await expect(guestMyRole).toContainText('Guest (Subscriber)');
+        await expect(guestMyRole).toContainText(/Page-only guest/i);
+        await expect(guestSession.locator('[data-wm-section="member-roles"]')).toHaveCount(0);
 
-    const guestMeRes = await rawRest(guestSession, 'GET', abilityRoute('get-role-capabilities'));
-    expect(guestMeRes.status()).toBe(200);
-    const guestMeData = await guestMeRes.json();
-    expect(guestMeData.user).toMatchObject({ tier: 'guest', tierLabel: 'Guest', isGuest: true, isOwner: false, primaryRole: 'subscriber' });
-    expect((await rawRest(guestSession, 'GET', abilityRoute('list-member-roles'))).status()).toBe(403);
+        const guestMeRes = await rawRest(guestSession, 'GET', abilityRoute('get-role-capabilities'));
+        expect(guestMeRes.status()).toBe(200);
+        const guestMeData = await guestMeRes.json();
+        expect(guestMeData.user).toMatchObject({ tier: 'guest', tierLabel: 'Guest', isGuest: true, isOwner: false, primaryRole: 'subscriber' });
+        expect((await rawRest(guestSession, 'GET', abilityRoute('list-member-roles'))).status()).toBe(403);
 
-    const readerSession = await site.login('reader');
-    await site.open(readerSession, 'roles');
-    const readerMyRole = readerSession.locator('[data-wm-section="my-role"]');
-    await expect(readerMyRole).toHaveAttribute('data-wm-tier', 'member');
-    await expect(readerMyRole).toContainText('Member (Subscriber)');
-    await expect(readerMyRole).not.toContainText(/Page-only guest/i);
+        const readerSession = await site.login('reader');
+        await site.open(readerSession, 'roles');
+        const readerMyRole = readerSession.locator('[data-wm-section="my-role"]');
+        await expect(readerMyRole).toHaveAttribute('data-wm-tier', 'member');
+        await expect(readerMyRole).toContainText('Member (Subscriber)');
+        await expect(readerMyRole).not.toContainText(/Page-only guest/i);
+    });
 });

@@ -133,14 +133,13 @@ $foreign_id = wp_insert_user(
 	)
 );
 mcp_assert( is_int( $foreign_id ) && $foreign_id > 0, 'Created foreign fixture user' );
-// Remove site capability meta to simulate an account that does not belong to this site.
 global $wpdb;
 delete_user_meta( $foreign_id, $wpdb->get_blog_prefix() . 'capabilities' );
 clean_user_cache( $foreign_id );
 
 // Admin lists site members and reviews effective capabilities.
 $listed = mcp_call( 'list-member-roles' );
-mcp_assert( 1 === $listed['ownerCount'], 'Exactly one effective owner exists initially' );
+mcp_assert( 1 === $listed['ownerCount'], 'Remove site capability meta to simulate an account that does not belong to this site. Exactly one effective owner exists initially');
 mcp_assert( true === $listed['canManageRoles'], 'Admin can manage roles' );
 
 $by_id = array();
@@ -154,9 +153,8 @@ mcp_assert( true === $by_id[ $multi_id ]['hasMultipleRoles'], 'Multi-role member
 mcp_assert( true === $by_id[ $multi_id ]['capabilities']['createPosts'] && true === $by_id[ $multi_id ]['capabilities']['createPages'], 'Multi-role member combines capabilities from both roles' );
 mcp_assert( false === $by_id[ $multi_id ]['capabilities']['publishPages'], 'Multi-role member does not gain unlisted publish_pages' );
 
-// Misleading role name ("Workspace Owner") does NOT confer owner status.
 $assigned_fake = mcp_call( 'change-member-role', array( 'userId' => 3, 'role' => 'misleading_owner' ) );
-mcp_assert( false === $assigned_fake['member']['isOwner'] && 'member' === $assigned_fake['member']['tier'], 'Misleading role name stays member tier' );
+mcp_assert( false === $assigned_fake['member']['isOwner'] && 'member' === $assigned_fake['member']['tier'], 'Misleading role name ("Workspace Owner") does NOT confer owner status. Misleading role name stays member tier');
 mcp_assert( 1 === $assigned_fake['ownerCount'], 'Misleading role name does not increase owner count' );
 
 wp_set_current_user( 3 );
@@ -202,10 +200,9 @@ mcp_denied( 'change-member-role', array( 'userId' => 1, 'role' => 'editor' ), 40
 // 5. Self-escalation, privilege escalation, foreign/invalid targets, editable_roles
 // =========================================================================
 
-// Delegated user_manager (has promote_users + list_users, lacks manage_options) cannot escalate self or others.
 wp_set_current_user( $manager_id );
 $manager_list = mcp_call( 'list-member-roles', array( 'search' => 'reader' ) );
-mcp_assert( 1 === count( $manager_list['members'] ) && 3 === $manager_list['members'][0]['id'], 'Delegated user manager can search site members' );
+mcp_assert( 1 === count( $manager_list['members'] ) && 3 === $manager_list['members'][0]['id'], 'Delegated user_manager (has promote_users + list_users, lacks manage_options) cannot escalate self or others. Delegated user manager can search site members');
 mcp_denied( 'change-member-role', array( 'userId' => $manager_id, 'role' => 'administrator' ), 403 );
 mcp_denied( 'change-member-role', array( 'userId' => $manager_id, 'role' => 'editor' ), 403 );
 mcp_denied( 'change-member-role', array( 'userId' => 3, 'role' => 'administrator' ), 403 );
@@ -236,13 +233,11 @@ wp_set_current_user( 1 );
 $shared_page_id   = $make_page( 'Partner Brief', 'Visible to reader via individual page grant.' );
 $unshared_page_id = $make_page( 'Private Roadmap', 'Restricted private page without grant.' );
 
-// Reset reader to subscriber and issue a narrow view-only grant on $shared_page_id.
 mcp_call( 'change-member-role', array( 'userId' => 3, 'role' => 'subscriber' ) );
 mcp_call( 'grant-page-access', array( 'pageId' => $shared_page_id, 'userId' => 3, 'level' => 'view' ) );
 
-// Promote reader to author: site role changes, narrower page grant stays view-only, unshared private page stays denied.
 $to_author = mcp_call( 'change-member-role', array( 'userId' => 3, 'role' => 'author' ) );
-mcp_assert( true === $to_author['changed'] && true === $to_author['pageGrantsPreserved'], 'Role update reports preserved page grants' );
+mcp_assert( true === $to_author['changed'] && true === $to_author['pageGrantsPreserved'], 'Reset reader to subscriber and issue a narrow view-only grant on $shared_page_id. Promote reader to author: site role changes, narrower page grant stays view-only, unshared private page stays denied. Role update reports preserved page grants');
 
 wp_set_current_user( 3 );
 $shared_as_author = mcp_call( 'get-document', array( 'pageId' => $shared_page_id ) );
@@ -260,7 +255,6 @@ mcp_assert( $unshared_page_id === $unshared_as_editor['id'], 'Promoted editor ca
 $created_as_editor = mcp_call( 'create-document', array( 'title' => 'Editor Draft Note' ) );
 mcp_assert( $created_as_editor['id'] > 0, 'Promoted editor can create documents' );
 
-// Demote reader back to subscriber: editor access is withdrawn while individual page grant stays intact.
 wp_set_current_user( 1 );
 mcp_call( 'change-member-role', array( 'userId' => 3, 'role' => 'subscriber' ) );
 
@@ -268,7 +262,7 @@ wp_set_current_user( 3 );
 mcp_denied( 'get-document', array( 'pageId' => $unshared_page_id ), 403 );
 mcp_denied( 'create-document', array( 'title' => 'Should Fail After Demotion' ), 403 );
 $shared_after_demote = mcp_call( 'get-document', array( 'pageId' => $shared_page_id ) );
-mcp_assert( $shared_page_id === $shared_after_demote['id'], 'Individual page grant persists after demotion back to subscriber' );
+mcp_assert( $shared_page_id === $shared_after_demote['id'], 'Demote reader back to subscriber: editor access is withdrawn while individual page grant stays intact. Individual page grant persists after demotion back to subscriber');
 
 // =========================================================================
 // 7. >50 site members: server-side paging & search, plus page-only guest label
@@ -315,7 +309,6 @@ wp_set_current_user( $late_member_id );
 mcp_denied( 'list-member-roles', array( 'search' => 'bulk_member_054' ), 403 );
 mcp_denied( 'change-member-role', array( 'userId' => $late_member_id, 'role' => 'editor' ), 403 );
 
-// Page-only guest (subscriber role + site-scoped guest marker) vs ordinary subscriber (same core role).
 wp_set_current_user( 1 );
 $guest_id = wp_insert_user(
 	array(
@@ -326,7 +319,7 @@ $guest_id = wp_insert_user(
 		'role'         => 'subscriber',
 	)
 );
-mcp_assert( is_int( $guest_id ) && $guest_id > 0, 'Created page-only guest fixture account' );
+mcp_assert( is_int( $guest_id ) && $guest_id > 0, 'Page-only guest (subscriber role + site-scoped guest marker) vs ordinary subscriber (same core role). Created page-only guest fixture account');
 update_user_option( $guest_id, WP_MEM_GUEST_ACCOUNT_OPTION, 1, false );
 
 $guest_in_admin_list = mcp_call( 'list-member-roles', array( 'search' => 'scoped_guest_356' ) );

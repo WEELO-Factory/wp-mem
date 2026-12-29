@@ -58,8 +58,7 @@ test('#357 fresh email recipient completes guest onboarding from captured mail, 
     await guest.getByLabel('Choose a password').fill(guestPass);
     await guest.getByRole('button', { name: 'Create guest account' }).click();
 
-    // Guest lands on the granted page and can perform only the granted comment action.
-    await expect(guest.locator('#wm-sidebar')).toBeVisible();
+    await expect(guest.locator('#wm-sidebar'), 'Guest lands on the granted page and can perform only the granted comment action.').toBeVisible();
     await expect(guest.locator('article h1')).toHaveText('Client Review Brief 357');
     await expect(guest.locator('.wm-doc-body')).toContainText('Shared brief body for external reviewer.');
     await expect(guest.locator('#wm-page-actions').getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
@@ -106,7 +105,6 @@ test('#357 guest is isolated from private parent, child, sibling, search, sideba
         parent: parentId,
     });
 
-    // Attach one PDF to the shared page and one to the private sibling to verify media lookup parity.
     const adminNonce = await getNonce(page);
     const attachPdf = async (targetPageId, filename, title) => {
         const res = await page.request.post('/', {
@@ -155,10 +153,9 @@ test('#357 guest is isolated from private parent, child, sibling, search, sideba
     expect(await inspect.text()).not.toContain(guestEmail);
 
 
-    // Fresh guest completes onboarding and sees strictly the shared page.
     const guest = await site.visitor();
     await guest.goto(inviteUrl);
-    await expect(guest.locator('#wp-mem-guest-form')).toBeVisible();
+    await expect(guest.locator('#wp-mem-guest-form'), 'Fresh guest completes onboarding and sees strictly the shared page.').toBeVisible();
     await guest.getByLabel('Your name').fill('Scoped Reviewer');
     await guest.getByLabel('Choose a password').fill('ScopedGuestPass!2026');
     await guest.getByRole('button', { name: 'Create guest account' }).click();
@@ -171,13 +168,12 @@ test('#357 guest is isolated from private parent, child, sibling, search, sideba
     await expect(guest.locator('#wm-tree')).not.toContainText('Private Child 357');
     await expect(guest.locator('#wm-tree')).not.toContainText('Private Sibling 357');
 
-    // Authorized attachment lookup succeeds for scoped guest; edit context and sibling attachment stay 403.
     const guestNonce = await getNonce(guest);
     const sharedMediaRes = await guest.request.get('/', {
         headers: { 'X-WP-Nonce': guestNonce },
         params: { rest_route: '/wp/v2/media/' + sharedAtt.id },
     });
-    expect(sharedMediaRes.status()).toBe(200);
+    expect(sharedMediaRes.status(), 'Authorized attachment lookup succeeds for scoped guest; edit context and sibling attachment stay 403.').toBe(200);
     expect((await sharedMediaRes.json()).id).toBe(sharedAtt.id);
     const sharedMediaEditRes = await guest.request.get('/', {
         headers: { 'X-WP-Nonce': guestNonce },
@@ -228,21 +224,19 @@ test('#357 existing account signs in without duplicate onboarding and revoked in
     await site.open(page, 'read/' + pageId);
     const shareDialog = await openShareDialog(page);
 
-    // 1. Invite an existing workspace account (reader@example.test).
     await shareDialog.getByLabel('Access', { exact: true }).selectOption('view');
     await shareDialog.getByLabel('Email address').fill('reader@example.test');
     await shareDialog.getByRole('button', { name: 'Invite', exact: true }).click();
-    await expect(shareDialog).toContainText('reader@example.test · pending');
+    await expect(shareDialog, 'Invite an existing workspace account (reader@example.test).').toContainText('reader@example.test · pending');
 
     const existingMail = site
         .mail()
         .find((m) => m.to === 'reader@example.test' && String(m.message).includes('wp_mem_invite='));
     const existingInviteUrl = extractInviteUrl(existingMail);
 
-    // Logged-out visitor following an existing user's invite is sent to standard sign-in (no guest signup form).
     const readerBrowser = await site.visitor();
     await readerBrowser.goto(existingInviteUrl);
-    await expect(readerBrowser.locator('#loginform')).toBeVisible();
+    await expect(readerBrowser.locator('#loginform'), 'Logged-out visitor following an existing user\'s invite is sent to standard sign-in (no guest signup form).').toBeVisible();
     await expect(readerBrowser.locator('#wp-mem-guest-form')).toHaveCount(0);
     await expect(readerBrowser.locator('.message')).toContainText(/already exists/i);
 
@@ -253,11 +247,10 @@ test('#357 existing account signs in without duplicate onboarding and revoked in
     await expect(readerBrowser.locator('article h1')).toHaveText('Existing & Revoked Test 357');
     await expect(readerBrowser.locator('.wm-doc-body')).toContainText('Controlled page body 357.');
 
-    // 2. Invite a fresh address, then revoke the pending invitation before onboarding.
     const revokedEmail = 'revoked-guest-357@example.test';
     await shareDialog.getByLabel('Email address').fill(revokedEmail);
     await shareDialog.getByRole('button', { name: 'Invite', exact: true }).click();
-    await expect(shareDialog).toContainText(revokedEmail + ' · pending');
+    await expect(shareDialog, 'Invite a fresh address, then revoke the pending invitation before onboarding.').toContainText(revokedEmail + ' · pending');
 
     const revokedMail = site
         .mail()
@@ -279,7 +272,6 @@ test('#357 database invitations and share links open the database route for new 
     page,
     site,
 }) => {
-    // Seed target private database with 1 workspace row and 1 private row, plus unshared private controls.
     const { database: db } = await site.post('/wp-mem/v1/databases', {
         title: 'Client Tracker 357',
         visibility: 'private',
@@ -305,9 +297,8 @@ test('#357 database invitations and share links open the database route for new 
     const freshGuestEmail = 'db-guest-357@example.test';
     const freshGuestPass = 'DbGuestPass!2026';
 
-    // Owner opens Share database dialog, confirms database options, invites fresh guest & existing member, and creates share link.
     await site.open(page, 'database/' + db.id);
-    await expect(page.getByRole('heading', { name: 'Client Tracker 357', level: 1 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Client Tracker 357', level: 1 }), 'Owner opens Share database dialog, confirms database options, invites fresh guest & existing member, and creates share link.').toBeVisible();
     const shareDialog = await openShareDialog(page, 'Share database');
     await expect(shareDialog).toContainText('scoped to this database');
     await expect(shareDialog.getByLabel('Access', { exact: true }).locator('option[value="comment"]')).toHaveCount(0);
@@ -371,13 +362,12 @@ test('#357 database invitations and share links open the database route for new 
     await guest.locator('#wm-content').getByRole('button', { name: 'Guest Draft Row 357', exact: true }).click();
     await expect(guest.locator('article h1')).toHaveText('Guest Draft Row 357');
 
-    // Scoped database guest cannot see unshared databases, pages, site member directory, or user admin.
     const guestNonce = await getNonce(guest);
     const guestDbRes = await guest.request.get('/', {
         headers: { 'X-WP-Nonce': guestNonce },
         params: { rest_route: `/wp-mem/v1/databases/${db.id}` },
     });
-    expect(guestDbRes.ok()).toBe(true);
+    expect(guestDbRes.ok(), 'Scoped database guest cannot see unshared databases, pages, site member directory, or user admin.').toBe(true);
     const guestDbData = await guestDbRes.json();
     expect(guestDbData.people.map((p) => p.name)).toEqual(['Dana DB Guest']);
 
@@ -402,10 +392,9 @@ test('#357 database invitations and share links open the database route for new 
     expect(replayRes.status()).toBe(403);
     await expect(replayVisitor.locator('#wp-mem-guest-form')).toHaveCount(0);
 
-    // Existing member follows database invite -> standard sign-in (no guest signup) -> opens #/database/{id}.
     const readerBrowser = await site.visitor();
     await readerBrowser.goto(readerInviteUrl);
-    await expect(readerBrowser.locator('#loginform')).toBeVisible();
+    await expect(readerBrowser.locator('#loginform'), 'Existing member follows database invite -> standard sign-in (no guest signup) -> opens #/database/{id}.').toBeVisible();
     await expect(readerBrowser.locator('#wp-mem-guest-form')).toHaveCount(0);
     await fillFreshLogin(readerBrowser, 'reader');
     await readerBrowser.locator('#wp-submit').click();
@@ -417,13 +406,12 @@ test('#357 database invitations and share links open the database route for new 
     await expect(readerBrowser.locator('#wm-content')).not.toContainText('Secret Row 357');
     await expect(readerBrowser.getByRole('button', { name: 'New record' })).toHaveCount(0);
 
-    // Revoke reader's invite grant, then verify the database share link ALSO redeems and opens #/database/{id}.
     await shareDialog.getByRole('button', { name: 'Close' }).click();
     await site.open(page, 'database/' + db.id);
     const shareDialog2 = await openShareDialog(page, 'Share database');
     const readerGrantRow = shareDialog2.locator('span', { hasText: 'reader · view' }).locator('..');
     await readerGrantRow.getByRole('button', { name: 'Revoke' }).click();
-    await expect(shareDialog2).not.toContainText('reader · view');
+    await expect(shareDialog2, 'Revoke reader\'s invite grant, then verify the database share link ALSO redeems and opens #/database/{id}.').not.toContainText('reader · view');
 
     await site.open(readerBrowser, 'home');
     await readerBrowser.goto(dbLinkUrl);

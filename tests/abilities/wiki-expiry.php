@@ -124,7 +124,6 @@ $wiki_root_id = wp_insert_post(
 mcp_assert( ! is_wp_error( $wiki_root_id ), '#38 (#499) created wiki root.' );
 mcp_call( 'set-wiki-root', array( 'rootPageId' => $wiki_root_id ) );
 
-// Alice drafts a page; admin (another user) publishes it — Alice stays credited post_author.
 wp_set_current_user( $alice_id );
 $runbook_id = wp_insert_post(
 	array(
@@ -145,7 +144,7 @@ wp_update_post(
 		'wp_mem_public' => true,
 	)
 );
-mcp_assert( (int) get_post( $runbook_id )->post_author === $alice_id, '#38 (#499) publishing by another user preserves Alice as post_author.' );
+mcp_assert( (int) get_post( $runbook_id )->post_author === $alice_id, 'Alice drafts a page; admin (another user) publishes it — Alice stays credited post_author. #38 (#499) publishing by another user preserves Alice as post_author.');
 
 // Also create an indefinite verified page.
 $indefinite_id = wp_insert_post(
@@ -171,7 +170,6 @@ $indef_res = mcp_call(
 );
 mcp_assert( 'verified' === $indef_res['page']['reviewStatus'] && null === $indef_res['page']['reviewExpiresAt'], '#38 (#499) omitted expiresAt creates indefinite verification.' );
 
-// 2. Verify runbook with a site-local future deadline (2026-07-02 12:00 America/New_York = 2026-07-02T16:00:00Z).
 $verified_res = mcp_call(
 	'review-wiki-page',
 	array(
@@ -182,7 +180,7 @@ $verified_res = mcp_call(
 		'expiresAt' => '2026-07-02T12:00',
 	)
 );
-mcp_assert( 'verified' === $verified_res['page']['reviewStatus'], '#38 (#499) verified before expiry.' );
+mcp_assert( 'verified' === $verified_res['page']['reviewStatus'], 'Verify runbook with a site-local future deadline (2026-07-02 12:00 America/New_York = 2026-07-02T16:00:00Z). #38 (#499) verified before expiry.');
 mcp_assert( '2026-07-02T16:00:00Z' === $verified_res['page']['reviewExpiresAt'], '#38 (#499) site-local deadline stored as canonical UTC ISO 8601. Got: ' . wp_json_encode( $verified_res['page'] ) );
 mcp_assert( str_contains( (string) $verified_res['page']['reviewExpiresAtLocal'], 'America/New_York' ), '#38 (#499) deadline formatted in site time zone.' );
 mcp_assert( false === $verified_res['page']['reviewExpired'], '#38 (#499) reviewExpired is false before deadline.' );
@@ -191,7 +189,6 @@ $doc_before = mcp_call( 'get-document', array( 'pageId' => $runbook_id ) );
 mcp_assert( 'verified' === ( $doc_before['wiki']['reviewStatus'] ?? null ), '#38 (#499) get-document shows verified before expiry.' );
 mcp_assert( '2026-07-02T16:00:00Z' === ( $doc_before['wiki']['reviewExpiresAt'] ?? null ), '#38 (#499) get-document exposes reviewExpiresAt.' );
 
-// 3. Reject invalid, past, needs_review-with-expiry, and unauthorized writes without disturbing verification.
 mcp_denied( 'review-wiki-page', array( 'pageId' => $runbook_id, 'status' => 'verified', 'expiresAt' => '2026-02-30' ), 400 );
 mcp_denied( 'review-wiki-page', array( 'pageId' => $runbook_id, 'status' => 'verified', 'expiresAt' => '2027-03-14T02:30' ), 400 );
 mcp_denied( 'review-wiki-page', array( 'pageId' => $runbook_id, 'status' => 'verified', 'expiresAt' => '2026-07-01T13:59:59Z' ), 400 );
@@ -207,15 +204,13 @@ mcp_assert(
 	'verified' === $doc_undisturbed['wiki']['reviewStatus']
 		&& '2026-07-02T16:00:00Z' === $doc_undisturbed['wiki']['reviewExpiresAt']
 		&& 'Checked Q3 rotation' === $doc_undisturbed['wiki']['reviewNote'],
-	'#38 (#499) rejected writes leave existing verification completely undisturbed.'
-);
+	'Reject invalid, past, needs_review-with-expiry, and unauthorized writes without disturbing verification. #38 (#499) rejected writes leave existing verification completely undisturbed.');
 
-// 4. Advance clock to exact expiry (without running cron) — effective status flips immediately.
 $token_v1  = (string) get_post_meta( $runbook_id, WP_MEM_WIKI_META_REVIEW_TOKEN, true );
 $clock_now = strtotime( '2026-07-02T16:00:00Z' );
 
 $doc_due = mcp_call( 'get-document', array( 'pageId' => $runbook_id ) );
-mcp_assert( 'needs_review' === $doc_due['wiki']['reviewStatus'], '#38 (#499) get-document immediately shows needs_review at expiry even before cron runs.' );
+mcp_assert( 'needs_review' === $doc_due['wiki']['reviewStatus'], 'Advance clock to exact expiry (without running cron) — effective status flips immediately. #38 (#499) get-document immediately shows needs_review at expiry even before cron runs.');
 mcp_assert( true === $doc_due['wiki']['reviewExpired'] && 'expired' === $doc_due['wiki']['reviewStatusReason'], '#38 (#499) get-document marks reviewExpired=true.' );
 mcp_assert( 'Checked Q3 rotation' === $doc_due['wiki']['reviewNote'] && 1 === $doc_due['wiki']['reviewedBy'], '#38 (#499) last human review stays visible after expiry.' );
 
@@ -235,21 +230,19 @@ mcp_assert(
 	'#38 (#499) All pages filters by effective status and preserves the deadline, owner and reviewer.'
 );
 
-// 5. Reassign authorship to Dave before delivery, run late cron + duplicate run.
 wp_update_post( array( 'ID' => $runbook_id, 'post_author' => $dave_id ) );
 $clock_now   = strtotime( '2026-07-02T18:30:00Z' ); // 2.5h late
 $mail_before = count( $read_mail() );
 $ran_count   = $run_due_expiry_cron( $clock_now );
-mcp_assert( $ran_count >= 1, '#38 (#499) scheduled expiry cron event ran.' );
+mcp_assert( $ran_count >= 1, 'Reassign authorship to Dave before delivery, run late cron + duplicate run. #38 (#499) scheduled expiry cron event ran.');
 
 // Repeated execution must not send duplicates.
 $dup_res = wp_mem_wiki_expiry_handle_cron( $runbook_id, $token_v1 );
 mcp_assert( 'duplicate' === $dup_res['status'], '#38 (#499) repeated cron run is deduplicated.' );
 
-// Dave receives exactly 1 Inbox item and 1 captured email; Alice (previous owner) receives neither.
 wp_set_current_user( $dave_id );
 $dave_inbox = mcp_call( 'get-inbox' );
-mcp_assert( 1 === count( $dave_inbox['items'] ) && 1 === $dave_inbox['unread'], '#38 (#499) reassigned owner Dave receives 1 unread Inbox reminder.' );
+mcp_assert( 1 === count( $dave_inbox['items'] ) && 1 === $dave_inbox['unread'], 'Dave receives exactly 1 Inbox item and 1 captured email; Alice (previous owner) receives neither. #38 (#499) reassigned owner Dave receives 1 unread Inbox reminder.');
 mcp_assert( $runbook_id === (int) $dave_inbox['items'][0]['pageId'] && str_contains( $dave_inbox['items'][0]['message'], 'America/New_York' ), '#38 (#499) Inbox reminder links to page with site-timezone deadline.' );
 
 wp_set_current_user( $alice_id );
@@ -263,7 +256,6 @@ mcp_assert( 1 === count( $dave_mails ), '#38 (#499) reassigned owner Dave receiv
 mcp_assert( 0 === count( $alice_mail ), '#38 (#499) previous owner Alice receives 0 emails.' );
 mcp_assert( str_contains( (string) ( $dave_mails[0]['message'] ?? '' ), '#/read/' . $runbook_id ), '#38 (#499) reminder email links to workspace reader.' );
 
-// 6. Re-verify replaces deadline and resolves Dave's outstanding Inbox reminder.
 wp_set_current_user( 1 );
 $renewed = mcp_call(
 	'review-wiki-page',
@@ -274,7 +266,7 @@ $renewed = mcp_call(
 		'expiresAt' => '2026-08-01T12:00:00Z',
 	)
 );
-mcp_assert( 'verified' === $renewed['page']['reviewStatus'] && '2026-08-01T12:00:00Z' === $renewed['page']['reviewExpiresAt'], '#38 (#499) re-verifying replaces deadline.' );
+mcp_assert( 'verified' === $renewed['page']['reviewStatus'] && '2026-08-01T12:00:00Z' === $renewed['page']['reviewExpiresAt'], 'Re-verify replaces deadline and resolves Dave\'s outstanding Inbox reminder. #38 (#499) re-verifying replaces deadline.');
 $obsolete_old_token = wp_mem_wiki_expiry_handle_cron( $runbook_id, $token_v1 );
 mcp_assert( 'obsolete_token' === $obsolete_old_token['status'], '#38 (#499) old verification token is ignored after re-verification.' );
 
@@ -282,7 +274,6 @@ wp_set_current_user( $dave_id );
 $dave_inbox_after = mcp_call( 'get-inbox' );
 mcp_assert( 0 === count( $dave_inbox_after['items'] ) && 0 === $dave_inbox_after['unread'], '#38 (#499) re-verifying resolves Dave’s outstanding Inbox reminder.' );
 
-// 7. Respect #351 pageOwner opt-outs and private-page email redaction.
 mcp_call( 'set-notification-preferences', array( 'pageOwner' => array( 'inbox' => true, 'email' => false ) ) );
 wp_set_current_user( 1 );
 $optout_page_id = wp_insert_post(
@@ -302,13 +293,12 @@ $clock_now   = strtotime( '2026-07-03T12:00:00Z' );
 $mail_before = count( $read_mail() );
 $run_due_expiry_cron( $clock_now );
 $optout_mails = array_values( array_filter( array_slice( $read_mail(), $mail_before ), static fn( $m ) => 'dave499@example.test' === ( $m['to'] ?? '' ) ) );
-mcp_assert( 0 === count( $optout_mails ), '#38 (#499) pageOwner email opt-out suppresses expiry reminder email.' );
+mcp_assert( 0 === count( $optout_mails ), 'Respect #351 pageOwner opt-outs and private-page email redaction. #38 (#499) pageOwner email opt-out suppresses expiry reminder email.');
 
 wp_set_current_user( $dave_id );
 $dave_optout_inbox = mcp_call( 'get-inbox' );
 mcp_assert( 1 === count( $dave_optout_inbox['items'] ) && $optout_page_id === (int) $dave_optout_inbox['items'][0]['pageId'], '#38 (#499) Inbox channel still delivers when only email is opted out.' );
 
-// Private page email must not reveal title; revoking read access prevents delivery.
 wp_set_current_user( 1 );
 $private_page_id = wp_insert_post(
 	array(
@@ -326,14 +316,13 @@ $clock_now   = strtotime( '2026-07-04T12:00:00Z' );
 $mail_before = count( $read_mail() );
 $run_due_expiry_cron( $clock_now );
 $priv_mails = array_values( array_filter( array_slice( $read_mail(), $mail_before ), static fn( $m ) => 'alice499@example.test' === ( $m['to'] ?? '' ) ) );
-mcp_assert( 1 === count( $priv_mails ), '#38 (#499) private page owner with access receives reminder email.' );
+mcp_assert( 1 === count( $priv_mails ), 'Private page email must not reveal title; revoking read access prevents delivery. #38 (#499) private page owner with access receives reminder email.');
 mcp_assert(
 	! str_contains( (string) ( $priv_mails[0]['subject'] ?? '' ), 'Confidential Salary Plan 499' )
 		&& ! str_contains( (string) ( $priv_mails[0]['message'] ?? '' ), 'Confidential Salary Plan 499' ),
 	'#38 (#499) private page expiry email does not disclose restricted title.'
 );
 
-// Revoked access: remove read capability from a draft page's author -> denied at delivery time.
 $revoked_uid = wp_insert_user(
 	array(
 		'user_login'   => 'revoked499',
@@ -359,13 +348,12 @@ $revoked_tok = (string) get_post_meta( $draft_revoked_id, WP_MEM_WIKI_META_REVIE
 $clock_now   = strtotime( '2026-07-05T12:00:00Z' );
 $mail_before = count( $read_mail() );
 $revoked_res = wp_mem_wiki_expiry_handle_cron( $draft_revoked_id, $revoked_tok );
-mcp_assert( 'access_denied' === $revoked_res['status'], '#38 (#499) inaccessible draft owner is denied reminder delivery.' );
+mcp_assert( 'access_denied' === $revoked_res['status'], 'Revoked access: remove read capability from a draft page\'s author -> denied at delivery time. #38 (#499) inaccessible draft owner is denied reminder delivery.');
 mcp_assert( 0 === count( array_slice( $read_mail(), $mail_before ) ), '#38 (#499) denied owner receives 0 emails.' );
 wp_set_current_user( $revoked_uid );
 $revoked_inbox = mcp_call( 'get-inbox' );
 mcp_assert( 0 === count( $revoked_inbox['items'] ), '#38 (#499) denied owner receives 0 Inbox items.' );
 
-// 8. Obsolete work ignored after trash and manual status change.
 wp_set_current_user( 1 );
 $trash_page_id = wp_insert_post(
 	array(
@@ -383,9 +371,8 @@ mcp_call( 'review-wiki-page', array( 'pageId' => $trash_page_id, 'status' => 've
 $trash_tok = (string) get_post_meta( $trash_page_id, WP_MEM_WIKI_META_REVIEW_TOKEN, true );
 mcp_call( 'trash-page', array( 'pageId' => $trash_page_id ) );
 $clock_now = strtotime( '2026-07-06T12:00:00Z' );
-mcp_assert( 'obsolete_post' === wp_mem_wiki_expiry_handle_cron( $trash_page_id, $trash_tok )['status'], '#38 (#499) trashed page ignores obsolete expiry job.' );
+mcp_assert( 'obsolete_post' === wp_mem_wiki_expiry_handle_cron( $trash_page_id, $trash_tok )['status'], 'Obsolete work ignored after trash and manual status change. #38 (#499) trashed page ignores obsolete expiry job.');
 
-// 9. Real WordPress regression: overlapping cron jobs interleaved via core's add_post_meta
 // action (and pre-claim clock hook) produce strictly ONE DB-backed winner, ONE Inbox item,
 // and ONE captured email, and an obsolete job cannot interfere with a renewed verification.
 wp_set_current_user( 1 );
@@ -416,7 +403,6 @@ mcp_call(
 $race_token_v1 = (string) get_post_meta( $race_page, WP_MEM_WIKI_META_REVIEW_TOKEN, true );
 $clock_now     = strtotime( '2026-07-11T10:00:00Z' );
 
-// Interleave #1: trigger overlapping execution inside core's `add_post_meta` action before the first postmeta INSERT.
 $mail_before_race    = count( $read_mail() );
 $interleaved_called  = false;
 $interleaved_result  = null;
@@ -430,7 +416,7 @@ add_action( 'add_post_meta', $add_meta_interleave, 10, 2 );
 $race_first_result = wp_mem_wiki_expiry_handle_cron( $race_page, $race_token_v1 );
 remove_action( 'add_post_meta', $add_meta_interleave, 10 );
 
-mcp_assert( true === $interleaved_called, '#38 (#499) add_post_meta interleaving hook fired before postmeta insert.' );
+mcp_assert( true === $interleaved_called, 'Real WordPress regression: overlapping cron jobs interleaved via core\'s add_post_meta. Interleave #1: trigger overlapping execution inside core\\\'s `add_post_meta` action before the first postmeta INSERT. #38 (#499) add_post_meta interleaving hook fired before postmeta insert.');
 mcp_assert( 'delivered' === $race_first_result['status'], '#38 (#499) first concurrent worker wins DB claim and delivers.' );
 mcp_assert( 'duplicate' === ( $interleaved_result['status'] ?? '' ), '#38 (#499) overlapping worker interleaved on add_post_meta is rejected as duplicate.' );
 
@@ -442,7 +428,6 @@ $alice_race_inbox = mcp_call( 'get-inbox' );
 $alice_race_items = array_values( array_filter( $alice_race_inbox['items'], static fn( $item ) => (int) ( $item['pageId'] ?? 0 ) === $race_page ) );
 mcp_assert( 1 === count( $alice_race_items ), '#38 (#499) overlapping cron jobs create strictly 1 Inbox reminder.' );
 
-// Interleave #2: simulate two jobs both passing pre-claim checks concurrently via wp_mem_wiki_expiry_now.
 wp_set_current_user( 1 );
 delete_user_option( $alice_id, 'wp_mem_inbox' );
 $race_page_2 = wp_insert_post(
@@ -485,8 +470,7 @@ remove_filter( 'wp_mem_wiki_expiry_now', $pre_claim_hook, 20 );
 mcp_assert(
 	( 'delivered' === ( $pre_claim_inner['status'] ?? '' ) && 'duplicate' === $pre_claim_outer['status'] )
 		|| ( 'delivered' === $pre_claim_outer['status'] && 'duplicate' === ( $pre_claim_inner['status'] ?? '' ) ),
-	'#38 (#499) pre-claim overlapping executions elect strictly one DB-backed winner.'
-);
+	'Interleave #2: simulate two jobs both passing pre-claim checks concurrently via wp_mem_wiki_expiry_now. #38 (#499) pre-claim overlapping executions elect strictly one DB-backed winner.');
 $race2_mails = array_values( array_filter( array_slice( $read_mail(), $mail_before_race2 ), static fn( $m ) => 'alice499@example.test' === ( $m['to'] ?? '' ) ) );
 mcp_assert( 1 === count( $race2_mails ), '#38 (#499) pre-claim overlapping jobs send strictly 1 captured email.' );
 wp_set_current_user( $alice_id );
@@ -494,7 +478,6 @@ $alice_race2_inbox = mcp_call( 'get-inbox' );
 $alice_race2_items = array_values( array_filter( $alice_race2_inbox['items'], static fn( $item ) => (int) ( $item['pageId'] ?? 0 ) === $race_page_2 ) );
 mcp_assert( 1 === count( $alice_race2_items ), '#38 (#499) pre-claim overlapping jobs create strictly 1 Inbox reminder.' );
 
-// Interleave #3: obsolete job racing right as a page is renewed must not deliver or interfere with the renewed verification.
 wp_set_current_user( 1 );
 delete_user_option( $alice_id, 'wp_mem_inbox' );
 $renew_race_page = wp_insert_post(
@@ -535,7 +518,7 @@ add_filter( 'wp_mem_wiki_expiry_now', $midflight_hook, 20 );
 $obsolete_midflight = wp_mem_wiki_expiry_handle_cron( $renew_race_page, $old_tok );
 remove_filter( 'wp_mem_wiki_expiry_now', $midflight_hook, 20 );
 
-mcp_assert( 'obsolete_token' === $obsolete_midflight['status'], '#38 (#499) midflight renewal turns racing obsolete job into obsolete_token.' );
+mcp_assert( 'obsolete_token' === $obsolete_midflight['status'], 'Interleave #3: obsolete job racing right as a page is renewed must not deliver or interfere with the renewed verification. #38 (#499) midflight renewal turns racing obsolete job into obsolete_token.');
 mcp_assert( '' !== $renew_tok_v2 && $renew_tok_v2 !== $old_tok, '#38 (#499) renewal rotated verification token.' );
 mcp_assert( '' === (string) get_post_meta( $renew_race_page, WP_MEM_WIKI_META_REMINDER_SENT_TOKEN, true ), '#38 (#499) obsolete job did not write sent-token meta for renewed verification.' );
 mcp_assert( 0 === count( array_slice( $read_mail(), $mail_before_renew ) ), '#38 (#499) obsolete job racing with renewal sends 0 emails.' );
@@ -547,7 +530,6 @@ mcp_assert( 'delivered' === $v2_run['status'], '#38 (#499) renewed verification 
 $v2_mails = array_values( array_filter( array_slice( $read_mail(), $mail_before_renew ), static fn( $m ) => 'alice499@example.test' === ( $m['to'] ?? '' ) ) );
 mcp_assert( 1 === count( $v2_mails ), '#38 (#499) renewed verification delivers strictly 1 captured email.' );
 
-// 10. Real WordPress REST regression: core POST /wp/v2/pages/<id> cannot bypass validation/scheduling
 // by writing `_wp_mem_wiki_review_expires_at` directly; valid review, deadline, token, and cron stay intact.
 wp_set_current_user( 1 );
 $clock_now    = strtotime( '2026-07-21T10:00:00Z' );
@@ -575,15 +557,14 @@ $guard_verified = mcp_call(
 );
 $guard_token    = (string) get_post_meta( $bypass_page, WP_MEM_WIKI_META_REVIEW_TOKEN, true );
 $guard_cron_ts  = wp_next_scheduled( WP_MEM_WIKI_EXPIRY_CRON_HOOK, array( $bypass_page, $guard_token ) );
-mcp_assert( strtotime( '2026-07-30T14:00:00Z' ) === $guard_cron_ts, '#38 (#499) valid review scheduled WP-Cron at deadline.' );
+mcp_assert( strtotime( '2026-07-30T14:00:00Z' ) === $guard_cron_ts, 'Real WordPress REST regression: core POST /wp/v2/pages/<id> cannot bypass validation/scheduling. #38 (#499) valid review scheduled WP-Cron at deadline.');
 mcp_assert( false === current_user_can( 'edit_post_meta', $bypass_page, WP_MEM_WIKI_META_EXPIRES_AT ), '#38 (#499) direct edit_post_meta capability is denied for expiry meta.' );
 
-// GET /wp/v2/pages/<id>?context=edit must not expose expiry meta.
 $core_get = new WP_REST_Request( 'GET', '/wp/v2/pages/' . $bypass_page );
 $core_get->set_param( 'context', 'edit' );
 $core_get_res  = rest_do_request( $core_get );
 $core_get_data = $core_get_res->get_data();
-mcp_assert( ! array_key_exists( WP_MEM_WIKI_META_EXPIRES_AT, (array) ( $core_get_data['meta'] ?? array() ) ), '#38 (#499) core REST edit context does not expose expiry meta.' );
+mcp_assert( ! array_key_exists( WP_MEM_WIKI_META_EXPIRES_AT, (array) ( $core_get_data['meta'] ?? array() ) ), 'GET /wp/v2/pages/<id>?context=edit must not expose expiry meta. #38 (#499) core REST edit context does not expose expiry meta.');
 
 // Attempt direct core REST writes with invalid, empty, past, and unscheduled future expiry values.
 foreach ( array( 'not-a-date', '', '2020-01-01T00:00:00Z', '2026-09-15T12:00:00Z' ) as $attempt_value ) {
@@ -623,7 +604,6 @@ mcp_assert(
 	'#38 a real edit supersedes the verified deadline and cancels its reminder'
 );
 
-// 11. Real WordPress metabox regression (PRRT_kwDOVe5uTs7JIu_T):
 // Saving note or expiry alone on an expired page must preserve human review history and
 // active owner reminder and surface actionable feedback; explicit renewal and manual review
 // work both when already expired and when the deadline passes while the metabox is open.
@@ -692,8 +672,7 @@ mcp_assert(
 		&& 'Alice original review' === $mb_verified['reviewNote']
 		&& '2026-08-02T14:00:25Z' === $mb_verified['reviewExpiresAt']
 		&& strtotime( '2026-08-02T14:00:25Z' ) === wp_next_scheduled( WP_MEM_WIKI_EXPIRY_CRON_HOOK, array( $metabox_page, $mb_orig_token ) ),
-	'#38 (#499) editing a note in the final minute keeps the precise agent deadline and scheduled reminder.'
-);
+	'Real WordPress metabox regression (PRRT_kwDOVe5uTs7JIu_T):. #38 (#499) editing a note in the final minute keeps the precise agent deadline and scheduled reminder.');
 
 // Expire and deliver reminder to Alice.
 $clock_now = strtotime( '2026-08-02T15:00:00Z' );
@@ -704,14 +683,12 @@ mcp_assert(
 	'#38 (#499) Alice has an active expired reminder before metabox edits.'
 );
 
-// Another editor (Dave) opens the expired metabox: select defaults to 'expired' placeholder.
 wp_set_current_user( $dave_id );
 $mb_html_expired = $render_metabox_html( $metabox_page );
 mcp_assert(
 	str_contains( $mb_html_expired, 'value="expired"' )
 		&& str_contains( $mb_html_expired, 'name="wp_mem_wiki_initial_status" value="expired"' ),
-	'#38 (#499) expired metabox renders explicit expired placeholder instead of preselecting manual needs_review.'
-);
+	'Another editor (Dave) opens the expired metabox: select defaults to \'expired\' placeholder. #38 (#499) expired metabox renders explicit expired placeholder instead of preselecting manual needs_review.');
 
 $submit_metabox(
 	$metabox_page,
@@ -729,7 +706,6 @@ mcp_assert(
 	'#38 (#499) changing a section without submitting review fields preserves the expired verification.'
 );
 
-// Saving ONLY a note edit while status stays on 'expired' preserves Alice's review and reminder and records feedback.
 $submit_metabox(
 	$metabox_page,
 	array(
@@ -746,15 +722,13 @@ mcp_assert(
 		&& $mb_orig_reviewed_at === (string) get_post_meta( $metabox_page, WP_Mem_Feature_38_Wiki::META_REVIEWED_AT, true )
 		&& 'Alice original review' === (string) get_post_meta( $metabox_page, WP_Mem_Feature_38_Wiki::META_REVIEW_NOTE, true )
 		&& $mb_orig_token === (string) get_post_meta( $metabox_page, WP_MEM_WIKI_META_REVIEW_TOKEN, true ),
-	'#38 (#499) note-only metabox save on expired page preserves original reviewer, timestamp, note, and token.'
-);
+	'Saving ONLY a note edit while status stays on \'expired\' preserves Alice\'s review and reminder and records feedback. #38 (#499) note-only metabox save on expired page preserves original reviewer, timestamp, note, and token.');
 $mb_feedback_note = $render_metabox_html( $metabox_page );
 mcp_assert(
 	str_contains( $mb_feedback_note, 'This verification has expired.' ),
 	'#38 (#499) note-only metabox save on expired page surfaces actionable feedback.'
 );
 
-// Saving ONLY a new expiry while status stays on 'expired' also preserves Alice's review and reminder.
 $submit_metabox(
 	$metabox_page,
 	array(
@@ -768,8 +742,7 @@ $submit_metabox(
 );
 mcp_assert(
 	$mb_orig_token === (string) get_post_meta( $metabox_page, WP_MEM_WIKI_META_REVIEW_TOKEN, true ),
-	'#38 (#499) expiry-only metabox save on expired page preserves expired verification until status is chosen.'
-);
+	'Saving ONLY a new expiry while status stays on \'expired\' also preserves Alice\'s review and reminder. #38 (#499) expiry-only metabox save on expired page preserves expired verification until status is chosen.');
 mcp_assert(
 	str_contains( $render_metabox_html( $metabox_page ), 'This verification has expired.' ),
 	'#38 (#499) expiry-only metabox save on expired page surfaces actionable feedback.'
@@ -781,7 +754,6 @@ mcp_assert(
 	'#38 (#499) Alice’s expired Inbox reminder stays active after rejected partial metabox saves.'
 );
 
-// Explicit renewal from expired metabox (status = 'verified' + new future expiry) succeeds and resolves reminder.
 wp_set_current_user( $dave_id );
 $submit_metabox(
 	$metabox_page,
@@ -799,15 +771,13 @@ mcp_assert(
 	'verified' === ( $renewed_doc['wiki']['reviewStatus'] ?? null )
 		&& $dave_id === (int) ( $renewed_doc['wiki']['reviewedBy'] ?? 0 )
 		&& '2026-08-10T14:00:00Z' === ( $renewed_doc['wiki']['reviewExpiresAt'] ?? null ),
-	'#38 (#499) explicit metabox renewal sets verified status, reviewer, and new future deadline.'
-);
+	'Explicit renewal from expired metabox (status = \'verified\' + new future expiry) succeeds and resolves reminder. #38 (#499) explicit metabox renewal sets verified status, reviewer, and new future deadline.');
 wp_set_current_user( $alice_id );
 mcp_assert(
 	0 === count( array_filter( mcp_call( 'get-inbox' )['items'], static fn( $i ) => (int) ( $i['pageId'] ?? 0 ) === $metabox_page ) ),
 	'#38 (#499) explicit metabox renewal resolves Alice’s expired reminder.'
 );
 
-// Deadline passes while metabox is open (initial_status = 'verified', initial_expiry = '2026-08-10T10:00'):
 // 1) Editing note alone fails with future-deadline error without disturbing expired review;
 // 2) Explicitly switching to 'needs_review' (leaving prefilled expiry intact) succeeds cleanly!
 wp_set_current_user( $dave_id );
@@ -826,8 +796,7 @@ $submit_metabox(
 );
 mcp_assert(
 	str_contains( $render_metabox_html( $metabox_page ), 'must be in the future' ),
-	'#38 (#499) deadline passing while metabox is open rejects stale verified save and surfaces feedback.'
-);
+	'Deadline passes while metabox is open (initial_status = \'verified\', initial_expiry = \'2026-08-10T10:00\'):. #38 (#499) deadline passing while metabox is open rejects stale verified save and surfaces feedback.');
 $submit_metabox(
 	$metabox_page,
 	array(

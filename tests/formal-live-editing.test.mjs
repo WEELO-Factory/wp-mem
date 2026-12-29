@@ -105,14 +105,11 @@ test('#472 formal model verifies fixed live collaborative editing protocol with 
 test('#472 formal model characterizes bounded _wp_mem_live_acks eviction boundary on dropped replies', () => {
     const scenarios = buildScenarios();
 
-    // When intervening commits fit inside the ack window, retry is idempotent and safe.
     const withinWindow = runModelCheck(scenarios.ackWindowEvictionBoundary(2), FIXED_PROTOCOL);
-    assert.equal(withinWindow.ok, true);
+    assert.equal(withinWindow.ok, true, 'When intervening commits fit inside the ack window, retry is idempotent and safe.');
 
-    // When intervening commits exceed the ack window while a reply is lost, the model
-    // reproduces the bounded-window eviction counterexample.
     const evicted = runModelCheck(scenarios.ackWindowEvictionBoundary(1), FIXED_PROTOCOL);
-    assert.equal(evicted.ok, false);
+    assert.equal(evicted.ok, false, 'When intervening commits exceed the ack window while a reply is lost, the model reproduces the bounded-window eviction counterexample.');
     assert.equal(evicted.violation?.invariant, 'NoTextDuplicationOrCorruption');
 });
 
@@ -182,7 +179,6 @@ test('#472 openLiveSession buffers response received while composing mid-request
         assert.equal(postCount, 1);
         assert.equal(typeof holdPostResolve, 'function');
 
-        // User begins IME composition and types '!' while POST #1 is still in flight.
         session.compose(true);
         session.edit('b1', 'Team Plan!');
         const rendersBeforeResolve = renderCalls;
@@ -191,21 +187,17 @@ test('#472 openLiveSession buffers response received while composing mid-request
         holdPostResolve();
         await syncPromise;
 
-        // Active IME textarea must NOT be disrupted while composing is true.
-        assert.equal(renderCalls, rendersBeforeResolve);
+        assert.equal(renderCalls, rendersBeforeResolve, 'Active IME textarea must NOT be disrupted while composing is true. User begins IME composition and types \'!\' while POST #1 is still in flight.');
 
-        // Another editor commits on b2, evicting op1 from the 1-entry ack window.
         serverBlocks = serverBlocks.map((b) => (b.id === 'b2' ? { ...b, text: 'Notes updated' } : b));
         version = 'v-other';
         acks.push('u2:other-op');
         while (acks.length > ACK_WINDOW) acks.shift();
 
-        // IME composition ends: buffered response flushes immediately without resending op1.
         session.compose(false);
         assert.equal(latest.blocks.find((b) => b.id === 'b1').text, 'Team Plan!');
         assert.equal(latest.status, 'Saving…');
 
-        // Next sync reconciles with b2 update and then commits 'Team Plan!' without duplicating 'Team '.
         await env.ticks.shift()();
         await env.ticks.shift()();
         assert.equal(serverBlocks.find((b) => b.id === 'b1').text, 'Team Plan!');
@@ -272,15 +264,13 @@ test('#472 openLiveSession reflects remote revert when server content hash retur
         assert.equal(content, 'Edited');
         assert.equal(session.dirty(), true);
 
-        // Client 2 intentionally reverts 'Edited' -> 'Draft' (hash returns to hash:Draft === snapshot.version!).
         content = 'Draft';
 
         // Client 1 retries its pending op and gets { version: 'hash:Draft', blocks: ['Draft'], accepted: true }.
         await env.ticks.shift()();
-        assert.equal(latest.blocks[0].text, 'Draft');
+        assert.equal(latest.blocks[0].text, 'Draft', 'Client 2 intentionally reverts \'Edited\' -> \'Draft\' (hash returns to hash:Draft === snapshot.version!).');
         assert.equal(session.dirty(), false);
 
-        // One more tick must NOT clobber Client 2's revert back to 'Edited'.
         await env.ticks.shift()();
         assert.equal(content, 'Draft');
         assert.equal(latest.blocks[0].text, 'Draft');

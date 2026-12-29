@@ -195,17 +195,18 @@ test('#23.1 duplicates a nested page from Pages list preserving blocks, parent, 
     await site.open(page, 'read/' + copyId);
     await expect(page.locator('.wm-doc-body img[alt=Brief]')).toHaveJSProperty('complete', true);
     expect(await page.locator('.wm-doc-body img[alt=Brief]').evaluate((el) => el.naturalWidth)).toBeGreaterThan(0);
-    // Block IDs must be freshly generated so duplicated blocks don't collide with the source.
-    const copyBlockIds = [...copyData.content.raw.matchAll(/"wpMemBlockId":"([^"]+)"/g)].map((m) => m[1]);
-    expect(copyBlockIds.length).toBeGreaterThanOrEqual(3);
-    for (const id of copyBlockIds) {
-        expect(sourceBlockIds).not.toContain(id);
-    }
+    await test.step('Block IDs must be freshly generated so duplicated blocks don\'t collide with the source.', async () => {
+        const copyBlockIds = [...copyData.content.raw.matchAll(/"wpMemBlockId":"([^"]+)"/g)].map((m) => m[1]);
+        expect(copyBlockIds.length).toBeGreaterThanOrEqual(3);
+        for (const id of copyBlockIds) {
+            expect(sourceBlockIds).not.toContain(id);
+        }
 
-    // Original page stays published and unchanged.
-    const sourceAfter = await site.api('GET', `/wp/v2/pages/${sourceId}?context=edit`);
-    expect(sourceAfter.status).toBe('publish');
-    expect(sourceAfter.title.raw).toBe('Q3 Brief');
+        // Original page stays published and unchanged.
+        const sourceAfter = await site.api('GET', `/wp/v2/pages/${sourceId}?context=edit`);
+        expect(sourceAfter.status).toBe('publish');
+        expect(sourceAfter.title.raw).toBe('Q3 Brief');
+    });
 });
 test('#27.2 preserves manual HTML anchors and keeps block deep links stable after reordering blocks', async ({
     page,
@@ -230,42 +231,48 @@ test('#27.2 preserves manual HTML anchors and keeps block deep links stable afte
     const headingUrl = await page.evaluate(() => navigator.clipboard.readText());
     expect(new URL(headingUrl).hash).toBe('#pricing-faq');
 
-    // Paragraph without manual anchor gets a persistent #block-b-... deep link.
-    const discountPara = canvas.locator('p', { hasText: 'Annual plans include a 20 percent discount.' });
-    await openBlockOptionsMenu(page, discountPara);
-    await page.getByRole('menuitem', { name: 'Copy link', exact: true }).click();
-    const paraUrl = await page.evaluate(() => navigator.clipboard.readText());
-    const paraAnchor = new URL(paraUrl).hash.slice(1);
-    expect(paraAnchor).toMatch(/^block-b-[a-z0-9]+$/i);
+    let discountPara;
+    let paraUrl;
+    let paraAnchor;
+    let reader;
+    await test.step('Paragraph without manual anchor gets a persistent #block-b-... deep link.', async () => {
+        discountPara = canvas.locator('p', { hasText: 'Annual plans include a 20 percent discount.' });
+        await openBlockOptionsMenu(page, discountPara);
+        await page.getByRole('menuitem', { name: 'Copy link', exact: true }).click();
+        paraUrl = await page.evaluate(() => navigator.clipboard.readText());
+        paraAnchor = new URL(paraUrl).hash.slice(1);
+        expect(paraAnchor).toMatch(/^block-b-[a-z0-9]+$/i);
 
-    const reader = await site.login('reader');
-    await reader.goto(paraUrl);
-    await expect(reader.locator('#' + paraAnchor)).toHaveText('Annual plans include a 20 percent discount.');
-    await expect.soft(reader.locator('#' + paraAnchor)).toBeInViewport({ timeout: 2600 });
-    console.log(
-        'arrival',
-        new URL(reader.url()).hash.startsWith('#/read/'),
-        await reader.locator('#' + paraAnchor).evaluate((e) => Math.round(e.getBoundingClientRect().top)),
-    );
-    await reader.goto('about:blank');
-    await page.bringToFront();
-    // Insert a new block before the discount paragraph and save to shift block positions.
-    await openBlockOptionsMenu(page, discountPara);
-    await page.getByRole('menuitem', { name: 'Add before' }).click();
-    const insertedPara = canvas.locator('[data-type="core/paragraph"]').nth(48);
-    await insertedPara.fill('Updated pricing takes effect in April.');
-    await expect(insertedPara).toHaveText('Updated pricing takes effect in April.');
-    await saveEditor(page);
+        reader = await site.login('reader');
+        await reader.goto(paraUrl);
+        await expect(reader.locator('#' + paraAnchor)).toHaveText('Annual plans include a 20 percent discount.');
+        await expect.soft(reader.locator('#' + paraAnchor)).toBeInViewport({ timeout: 2600 });
+        console.log(
+            'arrival',
+            new URL(reader.url()).hash.startsWith('#/read/'),
+            await reader.locator('#' + paraAnchor).evaluate((e) => Math.round(e.getBoundingClientRect().top)),
+        );
+        await reader.goto('about:blank');
+        await page.bringToFront();
+    });
+    await test.step('Insert a new block before the discount paragraph and save to shift block positions.', async () => {
+        await openBlockOptionsMenu(page, discountPara);
+        await page.getByRole('menuitem', { name: 'Add before' }).click();
+        const insertedPara = canvas.locator('[data-type="core/paragraph"]').nth(48);
+        await insertedPara.fill('Updated pricing takes effect in April.');
+        await expect(insertedPara).toHaveText('Updated pricing takes effect in April.');
+        await saveEditor(page);
 
-    await reader.goto(paraUrl);
-    await expect(reader.locator('#' + paraAnchor)).toHaveText('Annual plans include a 20 percent discount.');
-    await expect.soft(reader.locator('#' + paraAnchor)).toBeInViewport({ timeout: 2600 });
-    console.log(
-        'arrival',
-        new URL(reader.url()).hash.startsWith('#/read/'),
-        await reader.locator('#' + paraAnchor).evaluate((e) => Math.round(e.getBoundingClientRect().top)),
-    );
-    await expect(reader.locator('#wm-content')).toContainText('Updated pricing takes effect in April.');
+        await reader.goto(paraUrl);
+        await expect(reader.locator('#' + paraAnchor)).toHaveText('Annual plans include a 20 percent discount.');
+        await expect.soft(reader.locator('#' + paraAnchor)).toBeInViewport({ timeout: 2600 });
+        console.log(
+            'arrival',
+            new URL(reader.url()).hash.startsWith('#/read/'),
+            await reader.locator('#' + paraAnchor).evaluate((e) => Math.round(e.getBoundingClientRect().top)),
+        );
+        await expect(reader.locator('#wm-content')).toContainText('Updated pricing takes effect in April.');
+    });
 });
 
 test('#29.1 #33.1 expand, collapse and capture while editing without dropping unsaved text', async ({

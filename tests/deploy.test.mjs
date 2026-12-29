@@ -130,7 +130,6 @@ test('#469 .deployignore excludes sources and test tooling while keeping compile
 });
 
 test('#469 runtime PHP files in includes/ and wp-mem.php never reference src/ paths', () => {
-    // Verify the detector catches every filesystem/include primitive referencing src/ and ignores comments.
     const synthetic = [
         '<?php',
         '// Mirrors src/admin/commands.mjs in a comment.',
@@ -146,7 +145,7 @@ test('#469 runtime PHP files in includes/ and wp-mem.php never reference src/ pa
     assert.deepEqual(
         syntheticHits.map((hit) => hit.line),
         [4, 5, 6, 7, 8, 9],
-        'detector must flag is_file/file_exists/require/include references to src/ and ignore comments',
+        'Verify the detector catches every filesystem/include primitive referencing src/ and ignores comments. detector must flag is_file/file_exists/require/include references to src/ and ignore comments'
     );
 
     const runtimeFiles = [join(root, 'wp-mem.php'), ...collectPhpFiles(join(root, 'includes')).sort()];

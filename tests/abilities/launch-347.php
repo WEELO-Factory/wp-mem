@@ -24,11 +24,10 @@ defined( 'ABSPATH' ) || exit;
 		}
 	};
 
-	// 1. Authorized read for admin (1): self-only profile + default fallback + Profile handoff.
 	wp_set_current_user( 1 );
 	$admin_before = get_userdata( 1 );
 	$admin_acct   = mcp_call( 'get-account' );
-	mcp_assert( 'admin' === $admin_acct['username'], 'Admin username mismatch' );
+	mcp_assert( 'admin' === $admin_acct['username'], 'Authorized read for admin (1): self-only profile + default fallback + Profile handoff. Admin username mismatch');
 	mcp_assert( 'admin@example.test' === $admin_acct['email'], 'Admin email mismatch' );
 	mcp_assert( '' === $admin_acct['pendingEmail'], 'Admin should have no pending email initially' );
 	mcp_assert( 'default' === $admin_acct['openingPreference'], 'Admin should start on site default' );
@@ -53,7 +52,6 @@ defined( 'ABSPATH' ) || exit;
 		)
 	);
 
-	// 2. Pending email confirmation metadata and password reset keys must never leak hashes or tokens.
 	$secret_email_hash = 'secret_confirm_hash_347_never_expose';
 	$secret_reset_key  = '1700000000:secret_reset_token_347_never_expose';
 	update_user_meta(
@@ -73,7 +71,7 @@ defined( 'ABSPATH' ) || exit;
 	clean_user_cache( 1 );
 
 	$with_pending = mcp_call( 'get-account' );
-	mcp_assert( 'admin@example.test' === $with_pending['email'], 'Confirmed email must stay unchanged while pending' );
+	mcp_assert( 'admin@example.test' === $with_pending['email'], 'Pending email confirmation metadata and password reset keys must never leak hashes or tokens. Confirmed email must stay unchanged while pending');
 	mcp_assert( 'pending-admin@example.test' === $with_pending['pendingEmail'], 'Pending email address should be visible to the account owner' );
 	$assert_no_secrets( $with_pending, array( $secret_email_hash, $secret_reset_key ) );
 
@@ -81,9 +79,8 @@ defined( 'ABSPATH' ) || exit;
 	$wpdb->update( $wpdb->users, array( 'user_activation_key' => '' ), array( 'ID' => 1 ) );
 	clean_user_cache( 1 );
 
-	// 3. Authorized update for admin: trim display name (preserving apostrophe) and set native opening preference.
 	$admin_dark = mcp_call( 'update-account', array( 'appearance' => 'dark' ) );
-	mcp_assert( 'dark' === $admin_dark['appearance'], 'Admin appearance did not save as dark' );
+	mcp_assert( 'dark' === $admin_dark['appearance'], 'Authorized update for admin: trim display name (preserving apostrophe) and set native opening preference. Admin appearance did not save as dark');
 	mcp_assert( 'dark' === mcp_call( 'get-account' )['appearance'], 'get-account did not return the saved dark appearance' );
 	mcp_assert( 'dark' === wp_mem_account_get_appearance( 1 ), 'Early template helper did not read saved dark appearance' );
 	mcp_assert( 'default' === $admin_dark['openingPreference'], 'Updating appearance must not reset openingPreference' );
@@ -116,12 +113,11 @@ defined( 'ABSPATH' ) || exit;
 		'Standalone login redirect did not honor native preference'
 	);
 
-	// Direct REST GET/POST /wp-mem/v1/account supports appearance transitions and preserves other fields.
 	$admin_light_req = new WP_REST_Request( 'POST', '/wp-mem/v1/account' );
 	$admin_light_req->set_header( 'Content-Type', 'application/json' );
 	$admin_light_req->set_body( wp_json_encode( array( 'appearance' => 'light' ) ) );
 	$admin_light_res = rest_do_request( $admin_light_req );
-	mcp_assert( 200 === $admin_light_res->get_status(), 'Direct REST POST /account appearance=light failed' );
+	mcp_assert( 200 === $admin_light_res->get_status(), 'Direct REST GET/POST /wp-mem/v1/account supports appearance transitions and preserves other fields. Direct REST POST /account appearance=light failed');
 	mcp_assert( 'light' === $admin_light_res->get_data()['appearance'], 'Direct REST POST /account did not save light appearance' );
 	mcp_assert( "María O'Connor" === $admin_light_res->get_data()['displayName'], 'Direct REST appearance update modified displayName' );
 	mcp_assert( 'native' === $admin_light_res->get_data()['openingPreference'], 'Direct REST appearance update modified openingPreference' );
@@ -132,14 +128,13 @@ defined( 'ABSPATH' ) || exit;
 	mcp_assert( 'system' === mcp_call( 'get-account' )['appearance'], 'get-account did not return the restored system appearance' );
 	mcp_assert( 'system' === wp_mem_account_get_appearance( 1 ), 'Helper did not reflect system appearance' );
 
-	// 4. Subscriber (reader = 3) has least-privilege self-only access and stays isolated from admin (1),
 	// editor (2), global user options, other site prefixes, and corrupt stored values.
 	update_user_option( 3, WP_MEM_APPEARANCE_OPTION, 'dark', true );
 	update_user_meta( 3, 'wp_99_' . WP_MEM_APPEARANCE_OPTION, 'dark' );
 	wp_set_current_user( 3 );
 	$reader_before = get_userdata( 3 );
 	$reader_acct   = mcp_call( 'get-account' );
-	mcp_assert( 'reader' === $reader_acct['username'], 'Subscriber read wrong username' );
+	mcp_assert( 'reader' === $reader_acct['username'], 'Subscriber (reader = 3) has least-privilege self-only access and stays isolated from admin (1),. Subscriber read wrong username');
 	mcp_assert( 'reader@example.test' === $reader_acct['email'], 'Subscriber read wrong email' );
 	mcp_assert( 'default' === $reader_acct['openingPreference'], 'Subscriber must stay isolated from admin preference' );
 	mcp_assert( 'workspace' === $reader_acct['effectiveMode'], 'Subscriber should inherit site default workspace' );
@@ -181,17 +176,15 @@ defined( 'ABSPATH' ) || exit;
 		'Standalone login redirect for reader did not resolve to workspace'
 	);
 
-	// Admin and editor remain untouched by subscriber's update.
-	mcp_assert( "María O'Connor" === get_userdata( 1 )->display_name, 'Subscriber update affected admin display name' );
+	mcp_assert( "María O'Connor" === get_userdata( 1 )->display_name, 'Admin and editor remain untouched by subscriber\'s update. Subscriber update affected admin display name');
 	mcp_assert( 'native' === wp_mem_switch_get_mode( 1 ), 'Subscriber update affected admin opening preference' );
 	mcp_assert( 'system' === wp_mem_account_get_appearance( 1 ), 'Subscriber update affected admin appearance' );
 	mcp_assert( 'editor' === get_userdata( 2 )->display_name, 'Subscriber update affected editor display name' );
 	mcp_assert( 'system' === wp_mem_account_get_appearance( 2 ), 'Subscriber update affected editor appearance' );
 
-	// 5. Resetting to site default follows changes to wp_mem_default_admin_mode cleanly.
 	update_option( WP_MEM_DEFAULT_MODE_OPTION, 'native' );
 	$still_workspace = mcp_call( 'get-account' );
-	mcp_assert( 'workspace' === $still_workspace['effectiveMode'], 'Explicit workspace preference must outlive site default change' );
+	mcp_assert( 'workspace' === $still_workspace['effectiveMode'], 'Resetting to site default follows changes to wp_mem_default_admin_mode cleanly. Explicit workspace preference must outlive site default change');
 	mcp_assert( 'native' === $still_workspace['siteDefaultMode'], 'Site default mode should reflect native' );
 
 	$reset_reader = mcp_call( 'update-account', array( 'openingPreference' => 'default' ) );
@@ -205,11 +198,10 @@ defined( 'ABSPATH' ) || exit;
 	$back_workspace = mcp_call( 'get-account' );
 	mcp_assert( 'workspace' === $back_workspace['effectiveMode'], 'Default preference should follow restored workspace site default' );
 
-	// 6. Denied updates via BOTH Abilities REST and MCP: invalid names, invalid preferences,
 	// caller-supplied userId, role escalation, sensitive fields, and atomic rollback.
 	$rest_account_selector = new WP_REST_Request( 'GET', '/wp-mem/v1/account' );
 	$rest_account_selector->set_query_params( array( 'userId' => 1 ) );
-	mcp_assert( 400 === rest_do_request( $rest_account_selector )->get_status(), 'Direct REST GET /account must reject userId selector' );
+	mcp_assert( 400 === rest_do_request( $rest_account_selector )->get_status(), 'Denied updates via BOTH Abilities REST and MCP: invalid names, invalid preferences,. Direct REST GET /account must reject userId selector');
 	mcp_denied( 'get-account', array( 'userId' => 1 ), 400 );
 
 	$reader_pass_hash = (string) get_userdata( 3 )->user_pass;
@@ -240,14 +232,12 @@ defined( 'ABSPATH' ) || exit;
 		mcp_denied( 'update-account', $bad_input, 400 );
 	}
 
-	// Direct REST POST /wp-mem/v1/account rejects query-string user overrides and invalid appearance before writes.
 	$rest_cross_user_appearance = new WP_REST_Request( 'POST', '/wp-mem/v1/account' );
 	$rest_cross_user_appearance->set_query_params( array( 'userId' => 1 ) );
 	$rest_cross_user_appearance->set_header( 'Content-Type', 'application/json' );
 	$rest_cross_user_appearance->set_body( wp_json_encode( array( 'appearance' => 'light' ) ) );
-	mcp_assert( 400 === rest_do_request( $rest_cross_user_appearance )->get_status(), 'Direct REST POST /account must reject query userId override' );
+	mcp_assert( 400 === rest_do_request( $rest_cross_user_appearance )->get_status(), 'Direct REST POST /wp-mem/v1/account rejects query-string user overrides and invalid appearance before writes. Direct REST POST /account must reject query userId override');
 
-	// Persistence failures on appearance writes are reported as 500 errors without corrupting stored state.
 	$fail_appearance_write = static function ( $check, int $object_id, string $meta_key ) use ( $reader_site_appearance_key ) {
 		if ( 3 === $object_id && $reader_site_appearance_key === $meta_key ) {
 			return false;
@@ -257,7 +247,7 @@ defined( 'ABSPATH' ) || exit;
 	add_filter( 'update_user_metadata', $fail_appearance_write, 10, 3 );
 	try {
 		$failed_ability = mcp_response( 'update-account', array( 'appearance' => 'light' ) );
-		mcp_assert( 500 === $failed_ability->get_status(), 'Persistence failure must return HTTP 500 via Abilities REST' );
+		mcp_assert( 500 === $failed_ability->get_status(), 'Persistence failures on appearance writes are reported as 500 errors without corrupting stored state. Persistence failure must return HTTP 500 via Abilities REST');
 		mcp_assert( 'wp_mem_account_appearance_update_failed' === ( $failed_ability->get_data()['code'] ?? '' ), 'Expected appearance persistence error code' );
 
 		$failed_rest_req = new WP_REST_Request( 'POST', '/wp-mem/v1/account' );
@@ -269,9 +259,8 @@ defined( 'ABSPATH' ) || exit;
 		remove_filter( 'update_user_metadata', $fail_appearance_write, 10 );
 	}
 
-	// Confirm every denied or failed call left reader (3) and admin (1) intact.
 	$reader_after = get_userdata( 3 );
-	mcp_assert( 'Reader One' === $reader_after->display_name, 'Invalid update modified reader display name' );
+	mcp_assert( 'Reader One' === $reader_after->display_name, 'Confirm every denied or failed call left reader (3) and admin (1) intact. Invalid update modified reader display name');
 	mcp_assert( 'reader@example.test' === $reader_after->user_email, 'Invalid update modified reader email' );
 	mcp_assert( $reader_pass_hash === (string) $reader_after->user_pass, 'Invalid update modified reader password' );
 	mcp_assert( array( 'subscriber' ) === array_values( (array) $reader_after->roles ), 'Invalid update modified reader roles' );
@@ -279,7 +268,6 @@ defined( 'ABSPATH' ) || exit;
 	mcp_assert( "María O'Connor" === get_userdata( 1 )->display_name, 'Cross-user attempt modified admin display name' );
 	mcp_assert( 'system' === wp_mem_account_get_appearance( 1 ), 'Cross-user attempt modified admin appearance' );
 
-	// 7. Signed-in account without `read` capability is denied on both Abilities REST and MCP transport.
 	wp_set_current_user( 1 );
 	add_role( 'wp_mem_no_read_347', 'No Access 347', array() );
 	$blocked_id = wp_insert_user(
@@ -290,7 +278,7 @@ defined( 'ABSPATH' ) || exit;
 			'role'       => 'wp_mem_no_read_347',
 		)
 	);
-	mcp_assert( ! is_wp_error( $blocked_id ) && $blocked_id > 0, 'Blocked fixture user creation failed' );
+	mcp_assert( ! is_wp_error( $blocked_id ) && $blocked_id > 0, 'Signed-in account without `read` capability is denied on both Abilities REST and MCP transport. Blocked fixture user creation failed');
 
 	wp_set_current_user( (int) $blocked_id );
 	mcp_assert( 403 === mcp_response( 'get-account', array() )->get_status(), 'Non-reading user must be denied get-account via REST' );
@@ -320,7 +308,6 @@ defined( 'ABSPATH' ) || exit;
 	mcp_assert( 'blocked_347' === get_userdata( (int) $blocked_id )->display_name, 'Denied user update mutated account' );
 	mcp_assert( 'system' === wp_mem_account_get_appearance( (int) $blocked_id ), 'Denied user update mutated appearance' );
 
-	// 8. A reader whose self edit_user capability is withheld is denied via both REST and MCP.
 	wp_set_current_user( 3 );
 	$deny_self_edit = static function ( array $caps, string $cap ): array {
 		if ( 'edit_user' === $cap ) {
@@ -335,7 +322,7 @@ defined( 'ABSPATH' ) || exit;
 	} finally {
 		remove_filter( 'map_meta_cap', $deny_self_edit, 10 );
 	}
-	mcp_assert( 'Reader One' === get_userdata( 3 )->display_name, 'Denied self-edit update mutated account' );
+	mcp_assert( 'Reader One' === get_userdata( 3 )->display_name, 'A reader whose self edit_user capability is withheld is denied via both REST and MCP. Denied self-edit update mutated account');
 	mcp_assert( 'dark' === wp_mem_account_get_appearance( 3 ), 'Denied self-edit update mutated appearance' );
 
 	// 9. Anonymous caller is denied on both read and update.

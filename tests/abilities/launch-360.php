@@ -10,9 +10,8 @@ defined( 'ABSPATH' ) || exit;
 
 $tiny_png = base64_decode( 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK3cAAAAASUVORK5CYII=' );
 
-// Verify ability annotations & transport safety (base64 payloads never use GET).
 $validate_ability = wp_get_ability( 'wp-mem/validate-workspace-backup' );
-mcp_assert( null !== $validate_ability, 'validate-workspace-backup must be registered.' );
+mcp_assert( null !== $validate_ability, 'Verify ability annotations & transport safety (base64 payloads never use GET). validate-workspace-backup must be registered.');
 $val_ann = $validate_ability->get_meta_item( 'annotations' );
 mcp_assert( false === ( $val_ann['readonly'] ?? true ), 'validate-workspace-backup must use POST.' );
 mcp_assert( false === ( $val_ann['destructive'] ?? true ), 'validate-workspace-backup must be non-destructive.' );
@@ -95,7 +94,6 @@ $tasks_db    = mcp_call(
 	)
 );
 $task_db_id = (int) $tasks_db['database']['id'];
-// Preserve custom first-column label and a database grant for existing user reader, while keeping a second private DB ungranted.
 update_post_meta( $task_db_id, '_wp_mem_title_column', 'Runbook Item' );
 update_post_meta( $task_db_id, '_custom_db_tag_360', 'dr-tier-1' );
 mcp_call( 'grant-page-access', array( 'pageId' => $task_db_id, 'userId' => (int) $reader_user->ID, 'level' => 'view' ) );
@@ -118,7 +116,6 @@ $task_rec = mcp_call(
 );
 update_post_meta( (int) $task_rec['record']['id'], '_custom_rec_meta_360', 'checksum-ready' );
 
-// Embed internal workspace page + database links AND an external link on parent_id so cross-site remapping & external preservation are verified.
 $source_origin = home_url( '/' );
 $parent_post   = get_post( $parent_id );
 wp_update_post(
@@ -136,7 +133,7 @@ update_option( 'wp_mem_default_admin_mode', 'native' );
 
 // 2. Inspect backup status and create a versioned private snapshot.
 $status = mcp_call( 'get-backup-status' );
-mcp_assert( 1 === (int) $status['schemaVersion'], 'Expected schemaVersion 1.' );
+mcp_assert( 1 === (int) $status['schemaVersion'], 'Preserve custom first-column label and a database grant for existing user reader, while keeping a second private DB ungranted. Embed internal workspace page + database links AND an external link on parent_id so cross-site remapping & external preservation are verified. Expected schemaVersion 1.');
 mcp_assert( true === $status['storageProtected'], 'Private backup storage must live outside webroot.' );
 mcp_assert( $status['currentCounts']['pages'] >= 3 && $status['currentCounts']['databases'] >= 2, 'Status must reflect populated workspace.' );
 
@@ -204,7 +201,6 @@ try {
 }
 mcp_denied( 'validate-workspace-backup', array( 'archiveBase64' => $bad_ver_b64 ), 400 );
 
-// Reject portable workspace export (#361) with explicit format mismatch guidance BEFORE writes.
 $portable_export = mcp_call(
 	'export-workspace',
 	array(
@@ -221,8 +217,7 @@ $portable_err = mcp_denied(
 mcp_assert(
 	'wp_mem_unsupported_snapshot_format' === ( $portable_err['code'] ?? '' )
 	&& str_contains( (string) ( $portable_err['message'] ?? '' ), 'wp-mem-workspace-export' ),
-	'Portable export rejected by Backup & restore must explain the format mismatch.'
-);
+	'Reject portable workspace export (#361) with explicit format mismatch guidance BEFORE writes. Portable export rejected by Backup & restore must explain the format mismatch.');
 mcp_call( 'delete-workspace-export', array( 'exportId' => (string) $portable_export['exportId'] ) );
 
 // Restore without valid confirmation token must be rejected before writes.
@@ -310,14 +305,13 @@ $tampered_562_b64 = $rewrite_snapshot_b64(
 	}
 );
 
-// 4. Simulate catastrophic workspace loss on this disposable install.
 foreach ( array( $child_id, $shared_id, $internal['id'], $parent_id, (int) $task_rec['record']['id'], (int) $proj_rec['record']['id'], $task_db_id, $proj_db_id, $restricted_db_id ) as $del_id ) {
 	wp_delete_post( $del_id, true );
 }
 wp_delete_attachment( $att_id, true );
 wp_delete_attachment( $priv_att_id, true );
 update_option( 'wp_mem_default_admin_mode', 'workspace' );
-mcp_assert( null === get_post( $parent_id ) && null === get_post( $task_db_id ), 'Simulated loss must remove original posts.' );
+mcp_assert( null === get_post( $parent_id ) && null === get_post( $task_db_id ), 'Simulate catastrophic workspace loss on this disposable install. Simulated loss must remove original posts.');
 
 // #562: Validate and restore the tampered isPrivate=false snapshot and confirm the private-page file NEVER lands in public uploads.
 $preview_562 = mcp_call(
@@ -397,7 +391,6 @@ foreach ( array_values( $restored_562['idMap']['attachments'] ?? array() ) as $c
 }
 update_option( 'wp_mem_default_admin_mode', 'workspace' );
 
-// 5. Validate, confirm and restore from the base64 archive (simulating clean-target operator restore).
 $preview = mcp_call(
 	'validate-workspace-backup',
 	array(
@@ -405,7 +398,7 @@ $preview = mcp_call(
 		'duplicateHandling' => 'skip',
 	)
 );
-mcp_assert( true === $preview['valid'] && ! empty( $preview['confirmationToken'] ), 'Validation must return confirmationToken.' );
+mcp_assert( true === $preview['valid'] && ! empty( $preview['confirmationToken'] ), 'Validate, confirm and restore from the base64 archive (simulating clean-target operator restore). Validation must return confirmationToken.');
 mcp_assert( (int) ( $preview['omittedState']['excludedShareLinks'] ?? 0 ) >= 1, 'Preview must report omitted share link tokens.' );
 mcp_assert( null === get_post( $parent_id ), 'Validation must not write any posts.' );
 
@@ -448,8 +441,7 @@ mcp_assert( (int) get_post( $new_child_id )->post_parent === $new_parent_id, 'Re
 mcp_assert( file_get_contents( get_attached_file( $new_att_id ) ) === $tiny_png, 'Restored attachment bytes on disk must match original PNG.' );
 mcp_assert( 'native' === get_option( 'wp_mem_default_admin_mode' ), 'Restored default admin mode setting must match snapshot.' );
 
-// Verify database metadata (_wp_mem_title_column + custom meta), record metadata and remapped internal vs external links.
-mcp_assert( 'Runbook Item' === get_post_meta( $new_task_db_id, '_wp_mem_title_column', true ), 'Custom first-column label must survive restore.' );
+mcp_assert( 'Runbook Item' === get_post_meta( $new_task_db_id, '_wp_mem_title_column', true ), 'Verify database metadata (_wp_mem_title_column + custom meta), record metadata and remapped internal vs external links. Custom first-column label must survive restore.');
 mcp_assert( 'dr-tier-1' === get_post_meta( $new_task_db_id, '_custom_db_tag_360', true ), 'Database safe metadata must survive restore.' );
 mcp_assert( 'checksum-ready' === get_post_meta( $new_task_rec, '_custom_rec_meta_360', true ), 'Record safe metadata must survive restore.' );
 $csv_after = mcp_call( 'export-database', array( 'databaseId' => $new_task_db_id ) );
@@ -465,8 +457,7 @@ $view_res = mcp_call( 'query-view', array( 'databaseId' => $new_task_db_id ) );
 mcp_assert( 1 === count( $view_res['records'] ), 'Restored task database must return its record.' );
 mcp_assert( array( $new_proj_rec ) === $view_res['records'][0]['fields']['initiative'], 'Record relation must point to remapped project record.' );
 
-// Verify safe retry with duplicateHandling='skip' does not duplicate items.
-mcp_assert( $new_parent_id === (int) get_post_meta( $new_child_id, '_wp_mem_wiki_section_home', true ), '#38 (#498) the original section points to the restored handbook' );
+mcp_assert( $new_parent_id === (int) get_post_meta( $new_child_id, '_wp_mem_wiki_section_home', true ), 'Verify safe retry with duplicateHandling=\'skip\' does not duplicate items. #38 (#498) the original section points to the restored handbook');
 mcp_call( 'set-wiki-page-section', array( 'pageId' => $new_child_id, 'section' => '' ) );
 mcp_call( 'set-wiki-page-section', array( 'pageId' => $new_shared_id, 'section' => 'decisions' ) );
 $preview_retry = mcp_call(
@@ -523,12 +514,11 @@ mcp_call( 'restore-workspace-backup', $update_input + array( 'confirm' => true, 
 mcp_assert( ! metadata_exists( 'post', $new_shared_id, '_wp_mem_wiki_section_home' ) && 'guide' === get_post_meta( $new_shared_id, '_wp_mem_wiki_category', true ), '#38 (#498) update restores a legacy category without inheriting a stale origin' );
 mcp_assert( $new_parent_id === (int) get_post_meta( $new_child_id, '_wp_mem_wiki_section_home', true ), '#38 (#498) update remaps the archived section origin' );
 
-// 6. Verify access rules after restore: restricted reader remains denied on private page and ungranted private DB,
 //    while retaining restored grants on both the shared page and the shared private database.
 wp_set_current_user( (int) $reader_user->ID );
 mcp_denied( 'get-document', array( 'pageId' => $new_child_id ), 403 );
 $member_guide = mcp_call( 'get-document', array( 'pageId' => $restored['idMap']['pages'][ $internal['id'] ] ) );
-mcp_assert( 'internal' === $member_guide['visibility'] && ! $member_guide['isPublic'], 'Restored Internal pages remain available only to members.' );
+mcp_assert( 'internal' === $member_guide['visibility'] && ! $member_guide['isPublic'], 'Verify access rules after restore: restricted reader remains denied on private page and ungranted private DB,. Restored Internal pages remain available only to members.');
 $reader_shared = mcp_call( 'get-document', array( 'pageId' => $new_shared_id ) );
 mcp_assert( 'Shared Playbook 360' === $reader_shared['title'], 'Reader must keep restored view grant on shared page.' );
 $reader_disc = mcp_call( 'get-discussions', array( 'pageId' => $new_shared_id ) );
@@ -539,7 +529,6 @@ mcp_assert( 'Runbook Tasks 360' === ( $reader_db['database']['title'] ?? '' ), '
 mcp_assert( 1 === count( (array) ( $reader_db['records'] ?? array() ) ), 'Reader must read accessible record in restored granted database.' );
 mcp_denied( 'get-database', array( 'databaseId' => $new_restricted_db_id ), 403 );
 
-// 7. Verify non-administrators (editor and reader) are denied on ALL 5 backup abilities through REST and MCP.
 foreach ( array( (int) $editor_user->ID, (int) $reader_user->ID ) as $non_admin_id ) {
 	wp_set_current_user( $non_admin_id );
 	mcp_denied( 'get-backup-status', array(), 403 );
@@ -560,7 +549,7 @@ foreach ( array( (int) $editor_user->ID, (int) $reader_user->ID ) as $non_admin_
 // 8. Delete the privately stored snapshot as admin and verify cleanup.
 wp_set_current_user( 1 );
 $deleted = mcp_call( 'delete-workspace-backup', array( 'snapshotId' => $created['snapshotId'] ) );
-mcp_assert( true === $deleted['deleted'] && true === $deleted['fileRemoved'], 'Deleting stored snapshot must remove its private file.' );
+mcp_assert( true === $deleted['deleted'] && true === $deleted['fileRemoved'], 'Verify non-administrators (editor and reader) are denied on ALL 5 backup abilities through REST and MCP. Deleting stored snapshot must remove its private file.');
 mcp_denied( 'validate-workspace-backup', array( 'snapshotId' => $created['snapshotId'] ), 404 );
 
 mcp_feature( 360 );

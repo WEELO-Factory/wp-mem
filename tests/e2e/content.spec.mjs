@@ -233,9 +233,8 @@ test('#13 displays saved indented XML and literal HTML entities without mangling
     const whiteSpace = await readerCode.evaluate((el) => getComputedStyle(el).whiteSpace);
     expect(['pre', 'pre-wrap', 'break-spaces']).toContain(whiteSpace);
 
-    // Verify on public frontend as well and confirm no raw <config> DOM node was created.
     const frontPage = await visitPublicPage(site, id);
-    await expect(frontPage.locator('pre.wp-block-code code')).toHaveJSProperty('textContent', expectedText);
+    await expect(frontPage.locator('pre.wp-block-code code'), 'Verify on public frontend as well and confirm no raw <config> DOM node was created.').toHaveJSProperty('textContent', expectedText);
     await expect(frontPage.locator('config')).toHaveCount(0);
 });
 
@@ -261,10 +260,9 @@ test('#13 copies multiline and long-line code from the workspace reader via poin
     await expect(readerCode).toBeVisible();
     await expect(readerCode).toHaveJSProperty('textContent', expectedText);
 
-    // Pointer copy succeeds and matches both stored block and authorized REST/MCP ability read.
     const copyBtn = codeBlock.getByRole('button', { name: 'Copy', exact: true });
     await copyBtn.click();
-    await expect(codeBlock.getByRole('button', { name: 'Copied', exact: true })).toBeVisible();
+    await expect(codeBlock.getByRole('button', { name: 'Copied', exact: true }), 'Pointer copy succeeds and matches both stored block and authorized REST/MCP ability read.').toBeVisible();
     await expect(codeBlock.getByRole('status')).toContainText(/copied/i);
     const copiedByPointer = await page.evaluate(() => navigator.clipboard.readText());
     expect(copiedByPointer).toBe(expectedText);
@@ -274,9 +272,8 @@ test('#13 copies multiline and long-line code from the workspace reader via poin
     });
     expect(abilityBlocks.blocks[0].text).toBe(expectedText);
 
-    // Toggling Wrap lines changes presentation without mutating literal text or copied whitespace.
     const wrapBtn = codeBlock.getByRole('button', { name: 'Wrap lines', exact: true });
-    await expect(wrapBtn).toHaveAttribute('aria-pressed', 'true');
+    await expect(wrapBtn, 'Toggling Wrap lines changes presentation without mutating literal text or copied whitespace.').toHaveAttribute('aria-pressed', 'true');
     await wrapBtn.click();
     await expect(wrapBtn).toHaveAttribute('aria-pressed', 'false');
     await expect(readerCode).toHaveCSS('white-space', 'pre');
@@ -284,15 +281,13 @@ test('#13 copies multiline and long-line code from the workspace reader via poin
     await expect(wrapBtn).toHaveAttribute('aria-pressed', 'true');
     await expect(readerCode).toHaveCSS('white-space', 'break-spaces');
 
-    // Keyboard activation copies exact literal text including the unwrapped long line.
     const activeCopyBtn = codeBlock.getByRole('button', { name: /^(Copy|Copied)$/ });
     await activeCopyBtn.focus();
     await page.keyboard.press('Enter');
-    await expect(codeBlock.getByRole('status')).toContainText(/copied/i);
+    await expect(codeBlock.getByRole('status'), 'Keyboard activation copies exact literal text including the unwrapped long line.').toContainText(/copied/i);
     const copiedByKeyboard = await page.evaluate(() => navigator.clipboard.readText());
     expect(copiedByKeyboard).toBe(expectedText);
 
-    // Denied clipboard access shows failure feedback and selects the code element as fallback.
     await page.evaluate(() => {
         Object.defineProperty(navigator, 'clipboard', {
             configurable: true,
@@ -302,7 +297,7 @@ test('#13 copies multiline and long-line code from the workspace reader via poin
         });
     });
     await activeCopyBtn.click();
-    await expect(codeBlock.getByRole('status')).toContainText(/could not copy automatically/i);
+    await expect(codeBlock.getByRole('status'), 'Denied clipboard access shows failure feedback and selects the code element as fallback.').toContainText(/could not copy automatically/i);
     const fallbackSelected = await page.evaluate(() => window.getSelection()?.toString() || '');
     expect(fallbackSelected).toBe(expectedText);
 });
@@ -429,10 +424,9 @@ test('#14 renders visible Table grid borders and padding in the workspace reader
         '<!-- /wp:table -->';
     const id = await site.createPage('Visible Grid Table', tableMarkup);
 
-    // Workspace reader loads core Table styles with visible cell borders and padding.
     await site.open(page, `read/${id}`);
     const readerTable = page.locator('.wm-doc-body figure.wp-block-table table');
-    await expect(readerTable).toBeVisible();
+    await expect(readerTable, 'Workspace reader loads core Table styles with visible cell borders and padding.').toBeVisible();
     await expect(readerTable.locator('thead th')).toHaveText(['Plan', 'Storage', 'Price']);
     await expect(readerTable.locator('tfoot td')).toHaveText(['Summary', '2 tiers', '$12']);
 
@@ -464,7 +458,6 @@ test('#14 renders visible Table grid borders and padding in the workspace reader
     expect(metrics.tdPaddingTop).toBeGreaterThanOrEqual(5);
     expect(metrics.tdPaddingLeft).toBeGreaterThanOrEqual(5);
 
-    // Editor keyboard traversal: Tab steps across all cells in header -> body -> footer order.
     const canvas = await site.editor(page, id);
     const expectedOrder = [
         'Plan', 'Storage', 'Price',
@@ -480,7 +473,7 @@ test('#14 renders visible Table grid borders and padding in the workspace reader
         });
 
     await canvas.locator('figure.wp-block-table thead th').first().click();
-    expect(await readFocusedCell()).toBe(expectedOrder[0]);
+    expect(await readFocusedCell(), 'Editor keyboard traversal: Tab steps across all cells in header -> body -> footer order.').toBe(expectedOrder[0]);
 
     for (let i = 1; i < expectedOrder.length; i += 1) {
         await page.keyboard.press('Tab');
@@ -491,9 +484,8 @@ test('#14 renders visible Table grid borders and padding in the workspace reader
     await page.keyboard.press('Shift+Tab');
     expect(await readFocusedCell()).toBe('2 tiers');
 
-    // Tab from the last cell exits the table cleanly (no keyboard trap).
     await page.keyboard.press('Tab');
-    expect(await readFocusedCell()).toBe('$12');
+    expect(await readFocusedCell(), 'Tab from the last cell exits the table cleanly (no keyboard trap).').toBe('$12');
     await page.keyboard.press('Tab');
     expect(await readFocusedCell()).toBeNull();
 
@@ -571,10 +563,9 @@ test('#15 attaches an existing Media Library file without duplicating the librar
     await expect(canvas.locator('.wp-block-file .wp-block-file__button')).toBeVisible();
     await saveEditor(page);
 
-    // Confirm download link renders on public frontend and library count did not increase.
     const frontPage = await visitPublicPage(site, id);
     const frontDownload = frontPage.locator('.wp-block-file a.wp-block-file__button');
-    await expect(frontDownload).toBeVisible();
+    await expect(frontDownload, 'Confirm download link renders on public frontend and library count did not increase.').toBeVisible();
     expect(await frontDownload.getAttribute('href')).toContain(media.source_url);
 
     const afterItems = await site.api('GET', '/wp/v2/media?per_page=100');
@@ -672,10 +663,9 @@ test('#15 protects private page attachment bytes across separate sessions, shari
     expect(ownerDl.filename).toBe('private-brief.pdf');
     expect(ownerDl.bytes.equals(PDF_BYTES)).toBe(true);
 
-    // Signed-out visitor is denied raw bytes (401) and media REST metadata, with no-store caching and no metadata leak.
     const visitor = await site.visitor();
     const anonBytesRes = await visitor.request.get(protectedHref);
-    expect(anonBytesRes.status()).toBe(401);
+    expect(anonBytesRes.status(), 'Signed-out visitor is denied raw bytes (401) and media REST metadata, with no-store caching and no metadata leak.').toBe(401);
     expect(anonBytesRes.headers()['cache-control'] || '').toContain('no-store');
     const anonBody = await anonBytesRes.text();
     expect(anonBody).not.toContain('%PDF-');
@@ -752,21 +742,18 @@ test('#15 protects private page attachment bytes across separate sessions, shari
 });
 
 test('#15 preserves public reuse and unrelated uploads while enforcing visibility transitions', async ({ page, site }) => {
-    // 1. Unrelated unattached Media Library upload stays untouched in standard public uploads.
     const unrelated = await seedMedia(page, site, {
         name: 'public-brochure.pdf',
         mimeType: 'application/pdf',
         buffer: PDF_BYTES,
     });
-    expect(unrelated.source_url).toContain('/wp-content/uploads/');
+    expect(unrelated.source_url, 'Unrelated unattached Media Library upload stays untouched in standard public uploads.').toContain('/wp-content/uploads/');
 
     const visitor = await site.visitor();
     const unrelatedVisitorRes = await visitor.request.get(unrelated.source_url);
     expect(unrelatedVisitorRes.status()).toBe(200);
     expect((await unrelatedVisitorRes.body()).equals(PDF_BYTES)).toBe(true);
 
-    // 2. Public page upload starts in public uploads, migrates out of webroot when page becomes private,
-    // and enforces live visibility when toggled back to explicitly public and private again.
     const pageId = await site.createPage('Visibility Transition Doc', '', { status: 'publish' });
     const attached = await site.post(abilityRoute('attach-file'), {
         input: {
@@ -779,7 +766,7 @@ test('#15 preserves public reuse and unrelated uploads while enforcing visibilit
             },
         },
     });
-    expect(attached.storage).toBe('public');
+    expect(attached.storage, 'Public page upload starts in public uploads, migrates out of webroot when page becomes private, and enforces live visibility when toggled back to explicitly public and private again.').toBe('public');
     expect(attached.isPrivate).toBe(false);
     const oldPublicUrl = attached.attachment.url;
     expect(oldPublicUrl).toContain('/wp-content/uploads/');
@@ -799,9 +786,8 @@ test('#15 preserves public reuse and unrelated uploads while enforcing visibilit
     const original = new URL(largeImage.media_details.original_image, largeImage.source_url).href;
     expect((await visitor.request.get(original)).status()).toBe(200);
 
-    // Flip page Public -> Private: old public uploads file is removed (404) and protected endpoint denies visitor (401).
     await site.post(`/wp/v2/pages/${pageId}`, { status: 'private' });
-    expect((await visitor.request.get(oldPublicUrl)).status()).toBe(404);
+    expect((await visitor.request.get(oldPublicUrl)).status(), 'Flip page Public -> Private: old public uploads file is removed (404) and protected endpoint denies visitor (401).').toBe(404);
     expect((await visitor.request.get(largeImage.source_url)).status()).toBe(404);
     expect((await visitor.request.get(original)).status()).toBe(404);
 
@@ -829,12 +815,10 @@ test('#15 preserves public reuse and unrelated uploads while enforcing visibilit
     await site.post(`/wp/v2/pages/${pageId}`, { status: 'private' });
     expect((await visitor.request.get(protectedUrl)).status()).toBe(401);
 
-    // 3. Reusing the unrelated public Media Library item on the private page preserves its public bytes
-    // and clearly reports public storage so it is never confused with protected private bytes.
     const reused = await site.post(abilityRoute('attach-file'), {
         input: { pageId, attachmentId: unrelated.id, label: 'Reused Public Brochure' },
     });
-    expect(reused.createdMedia).toBe(false);
+    expect(reused.createdMedia, 'Reusing the unrelated public Media Library item on the private page preserves its public bytes and clearly reports public storage so it is never confused with protected private bytes.').toBe(false);
     expect(reused.storage).toBe('public');
     expect(reused.isPrivate).toBe(false);
     expect(reused.publiclyRetrievable).toBe(true);
@@ -883,10 +867,9 @@ test('#16 displays inline Image, Gallery, and Video blocks in context across rea
 
     const id = await site.createPage('Inline Media Showcase', content);
 
-    // Check wp-mem workspace reader preserves order, loads images, and renders video controls.
     await site.open(page, `read/${id}`);
     const body = page.locator('.wm-doc-body');
-    await expect(body.getByText('Media overview')).toBeVisible();
+    await expect(body.getByText('Media overview'), 'Check wp-mem workspace reader preserves order, loads images, and renders video controls.').toBeVisible();
     await expect(body.getByText('Media summary')).toBeVisible();
 
     const mainImg = body.locator('img[alt="System diagram"]');
@@ -951,7 +934,6 @@ test('#16 renders a safe PDF preview in both native frontend and workspace reade
     const id = await site.createPage('Inline PDF Spec');
     const canvas = await site.editor(page, id);
 
-    // 1. Insert a PDF via Gutenberg File block with default inline preview enabled.
     await insertBlockViaInserter(page, 'file', 'File');
     const fileBlock = canvas.locator('.wp-block-file');
     const uploadResponse = page.waitForResponse(
@@ -967,11 +949,10 @@ test('#16 renders a safe PDF preview in both native frontend and workspace reade
     });
     const uploadedSpec = await (await uploadResponse).json();
 
-    await expect(fileBlock.locator('.wp-block-file__button')).toBeVisible();
+    await expect(fileBlock.locator('.wp-block-file__button'), 'Insert a PDF via Gutenberg File block with default inline preview enabled.').toBeVisible();
     await expect(page.getByLabel('Show inline embed')).toBeChecked();
     await saveEditor(page);
 
-    // 2. Also attach a PDF with preview explicitly disabled and a plain text file (unsupported for PDF preview).
     const disabledPdf = await site.post(abilityRoute('attach-file'), {
         input: {
             pageId: id,
@@ -996,10 +977,9 @@ test('#16 renders a safe PDF preview in both native frontend and workspace reade
         },
     });
 
-    // 3. Compare native WordPress frontend and workspace reader: BOTH show exactly 1 PDF preview + all 3 download buttons.
     const frontPage = await visitPublicPage(site, id);
     const frontPdfObject = frontPage.locator('.wp-block-file object.wp-block-file__embed[type="application/pdf"]');
-    await expect(frontPdfObject).toHaveCount(1);
+    await expect(frontPdfObject, 'Compare native WordPress frontend and workspace reader: BOTH show exactly 1 PDF preview + all 3 download buttons.').toHaveCount(1);
     await expect(frontPdfObject).toBeVisible();
     const frontPdfData = await frontPdfObject.getAttribute('data');
     expect(frontPdfData).toMatch(/\.pdf$/i);
@@ -1019,11 +999,10 @@ test('#16 renders a safe PDF preview in both native frontend and workspace reade
     expect(specRes.ok()).toBe(true);
     expect((await specRes.body()).equals(PDF_BYTES)).toBe(true);
 
-    // 4. Verify REST/MCP list-page-media matches what the same reader account can open.
     const mediaRes = await sessionRest(reader, readerNonce, 'GET', abilityRoute('list-page-media'), {
         'input[pageId]': id,
     });
-    expect(mediaRes.ok()).toBe(true);
+    expect(mediaRes.ok(), 'Verify REST/MCP list-page-media matches what the same reader account can open.').toBe(true);
     const mediaList = (await mediaRes.json()).media;
     expect(mediaList).toHaveLength(3);
     expect(mediaList.find((m) => m.attachmentId === uploadedSpec.id)).toMatchObject({
@@ -1125,9 +1104,8 @@ test('#16 authorizes private PDF previews in workspace reader while stripping ar
     const readerNonce = await sessionNonce(reader);
     await site.open(reader, `read/${hubId}`);
 
-    // Only the 1 validated authorized private PDF mounts an <object>; arbitrary embeds, forged slots, and sibling PDF are stripped.
     const objects = reader.locator('.wm-doc-body object');
-    await expect(objects).toHaveCount(1);
+    await expect(objects, 'Only the 1 validated authorized private PDF mounts an <object>; arbitrary embeds, forged slots, and sibling PDF are stripped.').toHaveCount(1);
     await expect(objects.first()).toBeVisible();
     await expect(objects.first()).toHaveAttribute('type', 'application/pdf');
     const previewUrl = await objects.first().getAttribute('data');
@@ -1146,11 +1124,10 @@ test('#16 authorizes private PDF previews in workspace reader while stripping ar
     expect(visitorPdfRes.status()).toBe(401);
     expect(await visitorPdfRes.text()).not.toContain('%PDF-');
 
-    // REST/MCP list-page-media agrees 1-to-1 with what reader can preview.
     const mediaRes = await sessionRest(reader, readerNonce, 'GET', abilityRoute('list-page-media'), {
         'input[pageId]': hubId,
     });
-    expect(mediaRes.ok()).toBe(true);
+    expect(mediaRes.ok(), 'REST/MCP list-page-media agrees 1-to-1 with what reader can preview.').toBe(true);
     const items = (await mediaRes.json()).media;
     expect(items.filter((m) => m.display === 'inline-pdf').map((m) => m.attachmentId)).toEqual([allowedPdf.attachment.id]);
     expect(items.some((m) => m.attachmentId === siblingPdf.attachment.id)).toBe(false);
@@ -1245,9 +1222,8 @@ test('#17 navigates Gutenberg regions and workspace controls via keyboard and di
     await page.keyboard.press('Escape');
     await expect(inserter).toBeHidden();
 
-    // Also verify workspace keyboard navigation: Ctrl/Meta+\ toggles sidebar and Escape closes Search dialog.
     await site.open(page, `read/${id}`);
-    await expect(page.locator('#wm-sidebar')).toBeVisible();
+    await expect(page.locator('#wm-sidebar'), 'Also verify workspace keyboard navigation: Ctrl/Meta+\\ toggles sidebar and Escape closes Search dialog.').toBeVisible();
     await page.keyboard.press('ControlOrMeta+\\');
     await expect(page.locator('#wm-sidebar')).toBeHidden();
     await page.keyboard.press('ControlOrMeta+\\');
@@ -1285,18 +1261,16 @@ test('#17 toggles the workspace sidebar via Ctrl or Cmd backslash from inside th
     await expect(firstPara).toBeVisible();
     await firstPara.click();
 
-    // Toggle workspace sidebar from inside the embedded editor canvas without modifying content.
     await page.keyboard.press('ControlOrMeta+\\');
-    await expect(page.locator('#wm-sidebar')).toBeHidden();
+    await expect(page.locator('#wm-sidebar'), 'Toggle workspace sidebar from inside the embedded editor canvas without modifying content.').toBeHidden();
     await page.keyboard.press('ControlOrMeta+\\');
     await expect(page.locator('#wm-sidebar')).toBeVisible();
     await expect(firstPara).toHaveText('Launch checklist');
 
-    // Gutenberg shortcuts (Link + Escape, Undo, Save) remain intact inside the embedded editor.
     await page.keyboard.press('ControlOrMeta+a');
     await page.keyboard.press('ControlOrMeta+k');
     const linkControl = embedFrame.locator('.block-editor-link-control');
-    await expect(linkControl).toBeVisible();
+    await expect(linkControl, 'Gutenberg shortcuts (Link + Escape, Undo, Save) remain intact inside the embedded editor.').toBeVisible();
     // Core Popover focuses LinkControl asynchronously via useFocusOnMount();
     // wait for focus before Escape so Escape dismisses the popover rather than canvas edit mode.
     await expect(linkControl.getByRole('combobox', { name: 'Search or type URL' })).toBeFocused();
@@ -1314,11 +1288,10 @@ test('#17 toggles the workspace sidebar via Ctrl or Cmd backslash from inside th
     }
     await expect(firstPara).toHaveText('Launch checklist');
 
-    // Save shortcut still works cleanly and authorized agent read confirms document is unchanged.
     const afterBlocks = await site.api('GET', '/wp-abilities/v1/abilities/wp-mem/get-document-blocks/run', {
         'input[pageId]': id,
     });
-    expect(afterBlocks.blocks.map((b) => b.text)).toEqual(beforeBlocks.blocks.map((b) => b.text));
+    expect(afterBlocks.blocks.map((b) => b.text), 'Save shortcut still works cleanly and authorized agent read confirms document is unchanged.').toEqual(beforeBlocks.blocks.map((b) => b.text));
 
     // Workspace Help documents both embedded sidebar toggle and Table navigation exit.
     await page.locator('#wm-sidebar').getByRole('button', { name: 'Help', exact: true }).click();
@@ -1392,10 +1365,9 @@ test('#18 toggles high-contrast mode across workspace reading and embedded editi
     expect(readingStyles.linkColor).toBe('rgb(0, 0, 204)');
     expect(readingStyles.linkDecoration).toContain('underline');
 
-    // Switch to embedded editor view and verify high-contrast applies to both embed shell and editor canvas iframe.
     await page.getByRole('button', { name: 'Edit', exact: true }).click();
     const embedFrame = page.frameLocator('iframe.wm-editor');
-    await expect(embedFrame.locator('body')).toHaveClass(/wp-mem-high-contrast/);
+    await expect(embedFrame.locator('body'), 'Switch to embedded editor view and verify high-contrast applies to both embed shell and editor canvas iframe.').toHaveClass(/wp-mem-high-contrast/);
     const editorCanvas = embedFrame.frameLocator('iframe[name="editor-canvas"]');
     const canvasLink = editorCanvas.locator('.editor-styles-wrapper a').first();
     await expect(canvasLink).toBeVisible();
@@ -1413,9 +1385,8 @@ test('#18 toggles high-contrast mode across workspace reading and embedded editi
     expect(editorStyles.linkColor).toBe('rgb(0, 0, 204)');
     expect(editorStyles.linkDecoration).toContain('underline');
 
-    // Disable high-contrast mode and verify saved page content was never modified.
     await toggleContrast(page);
-    await expect(page.locator('#wm-sidebar')).toBeVisible();
+    await expect(page.locator('#wm-sidebar'), 'Disable high-contrast mode and verify saved page content was never modified.').toBeVisible();
     await checkContrastSetting(page, false);
     await expect(page.locator('body')).not.toHaveClass(/wp-mem-high-contrast/);
 
@@ -1433,18 +1404,16 @@ test('#18 responds to system prefers-contrast and forced-colors media preference
     await expect(page.locator('.wp-mem-reading-content a')).toBeVisible();
     await checkContrastSetting(page, false);
 
-    // Emulate system prefers-contrast: more without turning on the explicit toggle.
     await page.emulateMedia({ contrast: 'more' });
     const readingBox = page.locator('.wp-mem-reading-content');
     const readingLink = readingBox.locator('a');
-    await expect(readingBox).toHaveCSS('color', 'rgb(0, 0, 0)');
+    await expect(readingBox, 'Emulate system prefers-contrast: more without turning on the explicit toggle.').toHaveCSS('color', 'rgb(0, 0, 0)');
     await expect(readingBox).toHaveCSS('background-color', 'rgb(255, 255, 255)');
     await expect(readingLink).toHaveCSS('color', 'rgb(0, 0, 204)');
     await expect(readingLink).toHaveCSS('text-decoration-line', /underline/);
 
-    // Emulate system forced-colors: active and verify structural link underline and visible toggle.
     await page.emulateMedia({ contrast: 'no-preference', forcedColors: 'active' });
-    await expect(readingLink).toHaveCSS('text-decoration-line', /underline/);
+    await expect(readingLink, 'Emulate system forced-colors: active and verify structural link underline and visible toggle.').toHaveCSS('text-decoration-line', /underline/);
     await checkContrastSetting(page, false);
 });
 
@@ -1458,11 +1427,10 @@ test('#18 stores high-contrast preference per user without affecting other accou
     await toggleContrast(page);
     await checkContrastSetting(page, true);
 
-    // Editor signs in separately and should still see standard mode by default.
     const editorPage = await site.login('editor');
     await site.open(editorPage, `read/${id}`);
     await checkContrastSetting(editorPage, false);
-    await expect(editorPage.locator('body')).not.toHaveClass(/wp-mem-high-contrast/);
+    await expect(editorPage.locator('body'), 'Editor signs in separately and should still see standard mode by default.').not.toHaveClass(/wp-mem-high-contrast/);
 });
 
 test('#18 preserves readable high-contrast colors on multi-selected nested blocks, links, toolbar and dialogs under explicit and forced colors', async ({ page, site }) => {
@@ -1573,12 +1541,11 @@ test('#18 preserves readable high-contrast colors on multi-selected nested block
     expect(measureRatio(multiColors.quotePara.fg, multiColors.quotePara.bg)).toBeGreaterThanOrEqual(7);
     expect(multiColors.afterOpacity).toBe(0);
 
-    // Emulate forced colors and confirm link underline and multi-selected contrast remain distinct.
     await page.emulateMedia({ forcedColors: 'active' });
     const forcedLinkDecoration = await editorCanvas
         .locator('p.wp-block.is-multi-selected a')
         .evaluate((el) => getComputedStyle(el).textDecorationLine);
-    expect(forcedLinkDecoration).toContain('underline');
+    expect(forcedLinkDecoration, 'Emulate forced colors and confirm link underline and multi-selected contrast remain distinct.').toContain('underline');
 });
 
 test('#18 keeps the active reader, embedded editor, document anchor and calendar month open when toggling high contrast', async ({ page, site }) => {
@@ -1589,9 +1556,8 @@ test('#18 keeps the active reader, embedded editor, document anchor and calendar
     const id = await site.createPage('Contrast Route Persistence', rawContent);
     const beforePage = await site.api('GET', `/wp/v2/pages/${id}?context=edit`);
 
-    // Toggle High contrast ON from reader -> stays on #/read/<id> instead of returning to Home.
     await site.open(page, `read/${id}`);
-    await expect(page.locator('#wm-content h1')).toHaveText('Contrast Route Persistence');
+    await expect(page.locator('#wm-content h1'), 'Toggle High contrast ON from reader -> stays on #/read/<id> instead of returning to Home.').toHaveText('Contrast Route Persistence');
 
     await toggleContrast(page);
     await expect(page.locator('#wm-sidebar')).toBeVisible();
@@ -1599,9 +1565,8 @@ test('#18 keeps the active reader, embedded editor, document anchor and calendar
     await expect(page.locator('#wm-content h1')).toHaveText('Contrast Route Persistence');
     await expect(page.locator('body')).toHaveClass(/wp-mem-high-contrast/);
 
-    // Switch to embedded editor (#/edit/<id>) and toggle High contrast OFF -> stays on #/edit/<id>.
     await page.getByRole('button', { name: 'Edit', exact: true }).click();
-    await expect(page).toHaveURL(new RegExp(`#/edit/${id}$`));
+    await expect(page, 'Switch to embedded editor (#/edit/<id>) and toggle High contrast OFF -> stays on #/edit/<id>.').toHaveURL(new RegExp(`#/edit/${id}$`));
     const embedFrame = page.frameLocator('iframe.wm-editor');
     await expect(embedFrame.frameLocator('iframe[name="editor-canvas"]').getByText('Route persistence document.')).toBeVisible();
 
@@ -1613,9 +1578,8 @@ test('#18 keeps the active reader, embedded editor, document anchor and calendar
         page.frameLocator('iframe.wm-editor').frameLocator('iframe[name="editor-canvas"]').getByText('Route persistence document.')
     ).toBeVisible();
 
-    // Document anchor on permalink survives high-contrast toggles both ways.
     await page.goto(`/?page_id=${id}#section-anchor`);
-    await expect(page.locator('#wm-sidebar')).toBeVisible();
+    await expect(page.locator('#wm-sidebar'), 'Document anchor on permalink survives high-contrast toggles both ways.').toBeVisible();
     await expect(page.locator('#section-anchor')).toBeVisible();
     await toggleContrast(page);
     await expect(page).toHaveURL(new RegExp(`page_id=${id}#section-anchor$`));
@@ -1627,7 +1591,6 @@ test('#18 keeps the active reader, embedded editor, document anchor and calendar
     const afterPage = await site.api('GET', `/wp/v2/pages/${id}?context=edit`);
     expect(afterPage.content.raw).toBe(beforePage.content.raw);
 
-    // #413: Toggle high contrast on and off via keyboard from a noncurrent saved calendar month.
     await page.clock.setFixedTime(new Date('2026-12-05T12:00:00Z'));
     const { database: db } = await site.post('/wp-mem/v1/databases', {
         title: 'Release Calendar',
@@ -1644,9 +1607,8 @@ test('#18 keeps the active reader, embedded editor, document anchor and calendar
         fields: { status: 'In progress', due_date: '2026-12-15' },
     });
 
-    // Compare stored per-account preference via Abilities REST before toggling, confirm second account isolation and unauthorized denial.
     const adminBefore = await site.api('GET', abilityRoute('get-contrast'));
-    expect(adminBefore.enabled).toBe(false);
+    expect(adminBefore.enabled, 'Compare stored per-account preference via Abilities REST before toggling, confirm second account isolation and unauthorized denial.').toBe(false);
     expect(adminBefore.mode).toBe('standard');
 
     const editorPage = await site.login('editor');
@@ -1699,9 +1661,8 @@ test('#18 keeps the active reader, embedded editor, document anchor and calendar
     await expect(jan10).toContainText('January kickoff');
     await expect(calendar).not.toContainText('December sync');
 
-    // Stored preference reflects high-contrast for admin while leaving editor unaffected.
     const adminOn = await site.api('GET', abilityRoute('get-contrast'));
-    expect(adminOn.enabled).toBe(true);
+    expect(adminOn.enabled, 'Stored preference reflects high-contrast for admin while leaving editor unaffected.').toBe(true);
     expect(adminOn.mode).toBe('high-contrast');
     const editorDuringRes = await sessionRest(editorPage, editorNonce, 'GET', abilityRoute('get-contrast'));
     expect(editorDuringRes.ok()).toBe(true);
@@ -1717,7 +1678,6 @@ test('#18 keeps the active reader, embedded editor, document anchor and calendar
     await expect(janHeading).toBeVisible();
     await expect(jan10).toContainText('January kickoff');
 
-    // Keyboard focus remains usable with a visible high-contrast focus indicator after reload.
     await page.keyboard.press('Tab');
     const focusInfo = await page.evaluate(() => {
         const el = document.activeElement;
@@ -1728,7 +1688,7 @@ test('#18 keeps the active reader, embedded editor, document anchor and calendar
             outlineWidth: style ? parseFloat(style.outlineWidth) || 0 : 0,
         };
     });
-    expect(['BUTTON', 'A', 'INPUT', 'SELECT']).toContain(focusInfo.tag);
+    expect(['BUTTON', 'A', 'INPUT', 'SELECT'], 'Keyboard focus remains usable with a visible high-contrast focus indicator after reload.').toContain(focusInfo.tag);
     expect(focusInfo.inWorkspace).toBe(true);
     expect(focusInfo.outlineWidth).toBeGreaterThanOrEqual(3);
 
@@ -1751,9 +1711,8 @@ test('#18 keeps the active reader, embedded editor, document anchor and calendar
     expect(editorAfterRes.ok()).toBe(true);
     expect((await editorAfterRes.json()).enabled).toBe(false);
 
-    // Confirm Abilities REST set-contrast shares the same per-account preference without affecting editor or route.
     const apiOn = await site.post(abilityRoute('set-contrast'), { input: { enabled: true } });
-    expect(apiOn.enabled).toBe(true);
+    expect(apiOn.enabled, 'Confirm Abilities REST set-contrast shares the same per-account preference without affecting editor or route.').toBe(true);
     await page.reload();
     await expect(page).toHaveURL(expectedCalendarUrl);
     await checkContrastSetting(page, true);
@@ -1908,9 +1867,8 @@ test('#19 updating an unsynced pattern affects future pages without changing pag
     await expect(laterCanvas.getByText('Revised Brief')).toBeVisible();
     await saveEditor(page);
 
-    // Early Brief stays untouched while Later Brief has the revised template heading.
     await site.open(page, `read/${earlyPageId}`);
-    await expect(page.locator('.wm-doc-body')).toContainText('Original Brief');
+    await expect(page.locator('.wm-doc-body'), 'Early Brief stays untouched while Later Brief has the revised template heading.').toContainText('Original Brief');
     await expect(page.locator('.wm-doc-body')).not.toContainText('Revised Brief');
 
     await site.open(page, `read/${laterPageId}`);
@@ -1954,20 +1912,18 @@ test('#19 creates and reuses an independent pattern containing a PDF File block 
     expect(createdTemplate.synced).toBe(false);
     expect(createdTemplate.content).toContain('wp-block-file__embed');
 
-    // Apply the template twice via Abilities REST and verify fresh distinct block IDs.
     const instA = await site.post('/wp-abilities/v1/abilities/wp-mem/apply-page-template/run', {
         input: { templateId: createdTemplate.id, title: 'PDF Instance A' },
     });
     const instB = await site.post('/wp-abilities/v1/abilities/wp-mem/apply-page-template/run', {
         input: { templateId: createdTemplate.id, title: 'PDF Instance B' },
     });
-    expect(instA.pageId).not.toBe(instB.pageId);
+    expect(instA.pageId, 'Apply the template twice via Abilities REST and verify fresh distinct block IDs.').not.toBe(instB.pageId);
     expect(instA.blockIds.length).toBeGreaterThan(0);
     expect(instA.blockIds.filter((bid) => instB.blockIds.includes(bid))).toEqual([]);
 
-    // Open Instance A in Gutenberg, confirm zero block recovery warnings, edit its paragraph, and save.
     const canvasA = await site.editor(page, instA.pageId);
-    await expect(canvasA.getByText('Placeholder brief summary.')).toBeVisible();
+    await expect(canvasA.getByText('Placeholder brief summary.'), 'Open Instance A in Gutenberg, confirm zero block recovery warnings, edit its paragraph, and save.').toBeVisible();
     await expect(canvasA.locator('.block-editor-warning')).toHaveCount(0);
     const validBlocks = await page.evaluate(() =>
         wp.data.select('core/block-editor').getBlocks().every((block) => block.isValid)
@@ -1979,9 +1935,8 @@ test('#19 creates and reuses an independent pattern containing a PDF File block 
     await page.keyboard.insertText('Customized brief for instance A.');
     await saveEditor(page);
 
-    // Instance A reflects its edit while Instance B keeps the original placeholder and both retain PDF links.
     await site.open(page, `read/${instA.pageId}`);
-    await expect(page.locator('.wm-doc-body')).toContainText('Customized brief for instance A.');
+    await expect(page.locator('.wm-doc-body'), 'Instance A reflects its edit while Instance B keeps the original placeholder and both retain PDF links.').toContainText('Customized brief for instance A.');
     await expect(page.locator('.wm-doc-body .wp-block-file a.wp-block-file__button')).toBeVisible();
 
     await site.open(page, `read/${instB.pageId}`);

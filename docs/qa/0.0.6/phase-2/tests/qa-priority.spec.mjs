@@ -244,39 +244,40 @@ test('#58.1 #58.3 500 rows sorted, filtered and paged with exact IDs', async ({ 
         );
         expect(actual).toEqual(wanted);
     }
-    // Measure the visible update separately from isolated request timings.
-    await site.open(page, 'database/' + id);
-    const tableUI = page.locator('.dataviews-view-table');
-    const titles = tableUI.getByRole('button', { name: /^Task \d{4}$/ });
-    await expect(titles).toHaveCount(25);
-    await btn(page, 'Advanced filters').click();
-    const filters = page.getByRole('dialog', { name: 'Advanced filters' });
-    await btn(filters, 'Add filter').click();
-    await filters.getByLabel('Property', { exact: true }).selectOption({ label: 'Region' });
-    await filters.getByLabel('Condition', { exact: true }).selectOption('eq');
-    await filters.getByLabel('Region', { exact: true }).fill('east');
-    const everyTitle = [];
-    const latencies = [];
-    for (let n = 0; n < 10; n++) {
-        const response = page.waitForResponse(
-            (r) => r.request().method() === 'GET' &&
-                decodeURIComponent(r.url()).includes('/wp-mem/v1/databases/' + id) &&
-                decodeURIComponent(r.url()).includes('east'),
-            { timeout: 10000 },
-        );
-        const time = Date.now();
-        if (n === 0) await btn(filters, 'Apply').click();
-        else await btn(page, 'Next page').click();
-        const body = await (await response).json();
-        expect(body.pagination.total).toBe(250);
-        expect(body.records).toHaveLength(25);
-        const wanted = body.records.map((r) => r.title);
-        await expect(titles).toHaveText(wanted);
-        await expect(titles.first()).toBeEnabled();
-        latencies.push(Date.now() - time);
-        everyTitle.push(...(await titles.allTextContents()));
-    }
-    const east = items.filter((_, n) => n % 2 === 1).map((r) => r.post_title);
-    expect(everyTitle.sort()).toEqual(east.sort());
-    console.log('VISIBLE_FILTER', JSON.stringify({ rows: everyTitle.length, latencies }));
+    await test.step('Measure the visible update separately from isolated request timings.', async () => {
+        await site.open(page, 'database/' + id);
+        const tableUI = page.locator('.dataviews-view-table');
+        const titles = tableUI.getByRole('button', { name: /^Task \d{4}$/ });
+        await expect(titles).toHaveCount(25);
+        await btn(page, 'Advanced filters').click();
+        const filters = page.getByRole('dialog', { name: 'Advanced filters' });
+        await btn(filters, 'Add filter').click();
+        await filters.getByLabel('Property', { exact: true }).selectOption({ label: 'Region' });
+        await filters.getByLabel('Condition', { exact: true }).selectOption('eq');
+        await filters.getByLabel('Region', { exact: true }).fill('east');
+        const everyTitle = [];
+        const latencies = [];
+        for (let n = 0; n < 10; n++) {
+            const response = page.waitForResponse(
+                (r) => r.request().method() === 'GET' &&
+                    decodeURIComponent(r.url()).includes('/wp-mem/v1/databases/' + id) &&
+                    decodeURIComponent(r.url()).includes('east'),
+                { timeout: 10000 },
+            );
+            const time = Date.now();
+            if (n === 0) await btn(filters, 'Apply').click();
+            else await btn(page, 'Next page').click();
+            const body = await (await response).json();
+            expect(body.pagination.total).toBe(250);
+            expect(body.records).toHaveLength(25);
+            const wanted = body.records.map((r) => r.title);
+            await expect(titles).toHaveText(wanted);
+            await expect(titles.first()).toBeEnabled();
+            latencies.push(Date.now() - time);
+            everyTitle.push(...(await titles.allTextContents()));
+        }
+        const east = items.filter((_, n) => n % 2 === 1).map((r) => r.post_title);
+        expect(everyTitle.sort()).toEqual(east.sort());
+        console.log('VISIBLE_FILTER', JSON.stringify({ rows: everyTitle.length, latencies }));
+    });
 });

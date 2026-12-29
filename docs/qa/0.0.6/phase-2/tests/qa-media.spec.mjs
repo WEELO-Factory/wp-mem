@@ -62,9 +62,7 @@ async function insertBlockViaInserter(page, query, optionName) {
     await inserter.getByRole('option', { name: optionName, exact: true }).first().click();
 }
 
-// ---------------------------------------------------------------------------
 // #12 – Select several blocks together
-// ---------------------------------------------------------------------------
 
 async function openBlockOptions(page) {
     const toolbar = page.locator('.block-editor-block-toolbar');
@@ -134,63 +132,66 @@ test('#15.2 #16.1 displays inline Image, Gallery, and Video blocks in context ac
 
     const id = await site.createPage('Inline Media Showcase', content);
 
-    // Check wp-mem workspace reader preserves order, loads images, and renders video controls.
-    await site.open(page, `read/${id}`);
-    const reader = await site.login('reader');
-    await site.open(reader, 'read/' + id);
-    const links = reader.locator('.wm-doc-body .wp-block-file__button');
-    await expect(links).toHaveCount(2);
-    for (const [i, name] of ['report.pdf', 'handout.pdf'].entries()) {
-        const link = links.nth(i);
-        const url = await link.getAttribute('href');
-        expect(new URL(url).pathname.split('/').pop()).toBe(name);
-        const response = await reader.request.get(url);
-        expect(response.ok()).toBe(true);
-        expect((await response.body()).equals(PDF_BYTES)).toBe(true);
-    }
-    const body = reader.locator('.wm-doc-body');
-    await expect(body.getByText('Media overview')).toBeVisible();
-    await expect(body.getByText('Media summary')).toBeVisible();
+    let reader;
+    let body;
+    await test.step('Check wp-mem workspace reader preserves order, loads images, and renders video controls.', async () => {
+        await site.open(page, `read/${id}`);
+        reader = await site.login('reader');
+        await site.open(reader, 'read/' + id);
+        const links = reader.locator('.wm-doc-body .wp-block-file__button');
+        await expect(links).toHaveCount(2);
+        for (const [i, name] of ['report.pdf', 'handout.pdf'].entries()) {
+            const link = links.nth(i);
+            const url = await link.getAttribute('href');
+            expect(new URL(url).pathname.split('/').pop()).toBe(name);
+            const response = await reader.request.get(url);
+            expect(response.ok()).toBe(true);
+            expect((await response.body()).equals(PDF_BYTES)).toBe(true);
+        }
+        body = reader.locator('.wm-doc-body');
+        await expect(body.getByText('Media overview')).toBeVisible();
+        await expect(body.getByText('Media summary')).toBeVisible();
 
-    const mainImg = body.locator('img[alt="System diagram"]');
-    await expect(mainImg).toBeVisible();
-    await expect.poll(() => mainImg.evaluate((el) => el.complete && el.naturalWidth > 0)).toBe(true);
+        const mainImg = body.locator('img[alt="System diagram"]');
+        await expect(mainImg).toBeVisible();
+        await expect.poll(() => mainImg.evaluate((el) => el.complete && el.naturalWidth > 0)).toBe(true);
 
-    const galleryImgs = body.locator('.wp-block-gallery img');
-    await expect(galleryImgs).toHaveCount(2);
-    await expect(galleryImgs.nth(0)).toHaveAttribute('alt', 'Step one');
-    await expect(galleryImgs.nth(1)).toHaveAttribute('alt', 'Step two');
+        const galleryImgs = body.locator('.wp-block-gallery img');
+        await expect(galleryImgs).toHaveCount(2);
+        await expect(galleryImgs.nth(0)).toHaveAttribute('alt', 'Step one');
+        await expect(galleryImgs.nth(1)).toHaveAttribute('alt', 'Step two');
 
-    await expect(body.locator('audio[controls]')).toHaveJSProperty('duration', 0.2);
-    const videoEl = body.locator('video[controls]');
-    await expect(videoEl).toBeVisible();
-    await expect(videoEl).toHaveAttribute('src', video.source_url);
-    await expect(videoEl).toHaveJSProperty('videoWidth', 32);
+        await expect(body.locator('audio[controls]')).toHaveJSProperty('duration', 0.2);
+        const videoEl = body.locator('video[controls]');
+        await expect(videoEl).toBeVisible();
+        await expect(videoEl).toHaveAttribute('src', video.source_url);
+        await expect(videoEl).toHaveJSProperty('videoWidth', 32);
 
-    // Confirm relative document order in DOM: overview < mainImg < gallery < video < summary.
-    const ordered = await body.evaluate((root) => {
-        const nodes = [
-            root.querySelector('p'),
-            root.querySelector('img[alt="System diagram"]'),
-            root.querySelector('.wp-block-gallery'),
-            root.querySelector('.wp-block-file'),
-            root.querySelector('audio[controls]'),
-            root.querySelector('video[controls]'),
-            root.querySelectorAll('p')[1],
-        ];
-        return nodes.every(
-            (n, i) =>
-                Boolean(n) &&
-                (i === 0 || Boolean(nodes[i - 1].compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING)),
-        );
+        // Confirm relative document order in DOM: overview < mainImg < gallery < video < summary.
+        const ordered = await body.evaluate((root) => {
+            const nodes = [
+                root.querySelector('p'),
+                root.querySelector('img[alt="System diagram"]'),
+                root.querySelector('.wp-block-gallery'),
+                root.querySelector('.wp-block-file'),
+                root.querySelector('audio[controls]'),
+                root.querySelector('video[controls]'),
+                root.querySelectorAll('p')[1],
+            ];
+            return nodes.every(
+                (n, i) =>
+                    Boolean(n) &&
+                    (i === 0 || Boolean(nodes[i - 1].compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING)),
+            );
+        });
+        expect(ordered).toBe(true);
+
+        // Check public frontend renders all media blocks as well.
+        const frontPage = await visitPublicPage(site, id);
+        await expect(frontPage.locator('img[alt="System diagram"]')).toBeVisible();
+        await expect(frontPage.locator('.wp-block-gallery img')).toHaveCount(2);
+        await expect(frontPage.locator('video[controls]')).toBeVisible();
     });
-    expect(ordered).toBe(true);
-
-    // Check public frontend renders all media blocks as well.
-    const frontPage = await visitPublicPage(site, id);
-    await expect(frontPage.locator('img[alt="System diagram"]')).toBeVisible();
-    await expect(frontPage.locator('.wp-block-gallery img')).toHaveCount(2);
-    await expect(frontPage.locator('video[controls]')).toBeVisible();
 });
 test('#11.1 reorders blocks by dragging in List View and preserves nested toggle content', async ({
     page,
@@ -225,30 +226,32 @@ test('#11.1 reorders blocks by dragging in List View and preserves nested toggle
     const closingBox = await closingRow.boundingBox();
     expect(closingBox).not.toBeNull();
 
-    // Drag the List block below the Image in List View.
-    await listRow.dragTo(closingRow, {
-        targetPosition: { x: Math.round(closingBox.width / 2), y: Math.max(1, Math.round(closingBox.height - 2)) },
+    let body;
+    await test.step('Drag the List block below the Image in List View.', async () => {
+        await listRow.dragTo(closingRow, {
+            targetPosition: { x: Math.round(closingBox.width / 2), y: Math.max(1, Math.round(closingBox.height - 2)) },
+        });
+
+        await expect
+            .poll(async () =>
+                canvas
+                    .locator('.is-root-container > [data-block]')
+                    .evaluateAll((els) => els.map((el) => el.getAttribute('data-type'))),
+            )
+            .toEqual(['core/heading', 'core/details', 'core/image', 'core/list']);
+
+        await saveEditor(page);
+
+        await site.open(page, `read/${id}`);
+        body = page.locator('.wm-doc-body');
+        await expect(body.locator('> *').first()).toBeVisible();
+        const order = await body.locator('> *').evaluateAll((els) => els.map((el) => el.tagName.toLowerCase()));
+        expect(order).toEqual(['h2', 'details', 'figure', 'ul']);
+        await expect(body.locator('details summary')).toHaveText('Notes');
+        await body.locator('details summary').click();
+        await expect(body.locator('details')).toContainText('Nested detail.');
+        await expect(body.locator('ul li')).toHaveText(['Q1 target', 'Q2 target']);
     });
-
-    await expect
-        .poll(async () =>
-            canvas
-                .locator('.is-root-container > [data-block]')
-                .evaluateAll((els) => els.map((el) => el.getAttribute('data-type'))),
-        )
-        .toEqual(['core/heading', 'core/details', 'core/image', 'core/list']);
-
-    await saveEditor(page);
-
-    await site.open(page, `read/${id}`);
-    const body = page.locator('.wm-doc-body');
-    await expect(body.locator('> *').first()).toBeVisible();
-    const order = await body.locator('> *').evaluateAll((els) => els.map((el) => el.tagName.toLowerCase()));
-    expect(order).toEqual(['h2', 'details', 'figure', 'ul']);
-    await expect(body.locator('details summary')).toHaveText('Notes');
-    await body.locator('details summary').click();
-    await expect(body.locator('details')).toContainText('Nested detail.');
-    await expect(body.locator('ul li')).toHaveText(['Q1 target', 'Q2 target']);
 });
 test('#19.2 saves an unsynced pattern in Gutenberg and creates independent pages from it', async ({
     page,
@@ -264,70 +267,75 @@ test('#19.2 saves an unsynced pattern in Gutenberg and creates independent pages
     const sprint14Id = await site.createPage('Sprint 14 Agenda');
     const sprint15Id = await site.createPage('Sprint 15 Agenda');
 
-    // Save the Group block as an unsynced pattern named "Weekly Meeting Agenda".
-    const sourceCanvas = await site.editor(page, sourceId);
-    await expect(sourceCanvas.getByText('Add discussion topics here.')).toBeVisible();
+    await test.step('Save the Group block as an unsynced pattern named "Weekly Meeting Agenda".', async () => {
+        const sourceCanvas = await site.editor(page, sourceId);
+        await expect(sourceCanvas.getByText('Add discussion topics here.')).toBeVisible();
 
-    const tree = await openListView(page);
-    await tree.locator('a.block-editor-list-view-block-select-button').first().click();
+        const tree = await openListView(page);
+        await tree.locator('a.block-editor-list-view-block-select-button').first().click();
 
-    await page.locator('.block-editor-block-toolbar').getByRole('button', { name: 'Options' }).click();
-    await page.getByRole('menuitem', { name: 'Create pattern' }).click();
+        await page.locator('.block-editor-block-toolbar').getByRole('button', { name: 'Options' }).click();
+        await page.getByRole('menuitem', { name: 'Create pattern' }).click();
 
-    const modal = page.getByRole('dialog');
-    await expect(modal).toBeVisible();
-    await modal.getByLabel('Name').fill('Weekly Meeting Agenda');
+        const modal = page.getByRole('dialog');
+        await expect(modal).toBeVisible();
+        await modal.getByLabel('Name').fill('Weekly Meeting Agenda');
 
-    const syncedToggle = modal.getByLabel('Synced');
-    if (await syncedToggle.isChecked()) {
-        await syncedToggle.uncheck();
-    }
-    const patternSave = page.waitForResponse(
-        (res) =>
-            decodeURIComponent(res.url()).includes('/wp/v2/blocks') &&
-            res.request().method() === 'POST' &&
-            res.ok(),
-    );
-    await modal.getByRole('button', { name: 'Add' }).click();
-    await patternSave;
-    await expect(modal).toBeHidden();
+        const syncedToggle = modal.getByLabel('Synced');
+        if (await syncedToggle.isChecked()) {
+            await syncedToggle.uncheck();
+        }
+        const patternSave = page.waitForResponse(
+            (res) =>
+                decodeURIComponent(res.url()).includes('/wp/v2/blocks') &&
+                res.request().method() === 'POST' &&
+                res.ok(),
+        );
+        await modal.getByRole('button', { name: 'Add' }).click();
+        await patternSave;
+        await expect(modal).toBeHidden();
 
-    // Insert "Weekly Meeting Agenda" into Sprint 14 Agenda and customize its paragraph.
-    const canvas14 = await site.editor(page, sprint14Id);
-    const inserter14 = await openBlockInserter(page);
-    await inserter14.getByRole('searchbox', { name: 'Search' }).fill('Weekly Meeting Agenda');
-    await inserter14.getByRole('option', { name: 'Weekly Meeting Agenda' }).first().click();
+    });
+    await test.step('Insert "Weekly Meeting Agenda" into Sprint 14 Agenda and customize its paragraph.', async () => {
+        const canvas14 = await site.editor(page, sprint14Id);
+        const inserter14 = await openBlockInserter(page);
+        await inserter14.getByRole('searchbox', { name: 'Search' }).fill('Weekly Meeting Agenda');
+        await inserter14.getByRole('option', { name: 'Weekly Meeting Agenda' }).first().click();
 
-    const topic14 = canvas14.locator('p', { hasText: 'Add discussion topics here.' });
-    await expect(topic14).toBeVisible();
-    await topic14.click();
-    await page.keyboard.press('ControlOrMeta+a');
-    await page.keyboard.insertText('Review Q4 launch readiness.');
-    await saveEditor(page);
+        const topic14 = canvas14.locator('p', { hasText: 'Add discussion topics here.' });
+        await expect(topic14).toBeVisible();
+        await topic14.click();
+        await page.keyboard.press('ControlOrMeta+a');
+        await page.keyboard.insertText('Review Q4 launch readiness.');
+        await saveEditor(page);
 
-    // Insert the same unsynced pattern into Sprint 15 Agenda without modifying it.
-    const canvas15 = await site.editor(page, sprint15Id);
-    const inserter15 = await openBlockInserter(page);
-    await inserter15.getByRole('searchbox', { name: 'Search' }).fill('Weekly Meeting Agenda');
-    await inserter15.getByRole('option', { name: 'Weekly Meeting Agenda' }).first().click();
-    await expect(canvas15.getByText('Add discussion topics here.')).toBeVisible();
-    await saveEditor(page);
+    });
+    await test.step('Insert the same unsynced pattern into Sprint 15 Agenda without modifying it.', async () => {
+        const canvas15 = await site.editor(page, sprint15Id);
+        const inserter15 = await openBlockInserter(page);
+        await inserter15.getByRole('searchbox', { name: 'Search' }).fill('Weekly Meeting Agenda');
+        await inserter15.getByRole('option', { name: 'Weekly Meeting Agenda' }).first().click();
+        await expect(canvas15.getByText('Add discussion topics here.')).toBeVisible();
+        await saveEditor(page);
 
-    // Verify both pages are completely independent in wp-mem workspace reader.
-    await site.open(page, `read/${sprint14Id}`);
-    await expect(page.locator('.wm-doc-body')).toContainText('Review Q4 launch readiness.');
-    await expect(page.locator('.wm-doc-body')).not.toContainText('Add discussion topics here.');
+    });
+    let last;
+    await test.step('Verify both pages are completely independent in wp-mem workspace reader.', async () => {
+        await site.open(page, `read/${sprint14Id}`);
+        await expect(page.locator('.wm-doc-body')).toContainText('Review Q4 launch readiness.');
+        await expect(page.locator('.wm-doc-body')).not.toContainText('Add discussion topics here.');
 
-    await site.open(page, `read/${sprint15Id}`);
-    await expect(page.locator('.wm-doc-body')).toContainText('Add discussion topics here.');
-    await expect(page.locator('.wm-doc-body')).not.toContainText('Review Q4 launch readiness.');
-    const last = await site.createPage('Agenda for sprint 16');
-    const fresh = await site.editor(page, last);
-    const ins = await openBlockInserter(page);
-    await ins.getByRole('searchbox', { name: 'Search' }).fill('Weekly Meeting Agenda');
-    await ins.getByRole('option', { name: 'Weekly Meeting Agenda' }).first().click();
-    await expect(fresh.getByText('Add discussion topics here.')).toBeVisible();
-    await expect(fresh.getByText('Review Q4 launch readiness.')).toHaveCount(0);
+        await site.open(page, `read/${sprint15Id}`);
+        await expect(page.locator('.wm-doc-body')).toContainText('Add discussion topics here.');
+        await expect(page.locator('.wm-doc-body')).not.toContainText('Review Q4 launch readiness.');
+        last = await site.createPage('Agenda for sprint 16');
+        const fresh = await site.editor(page, last);
+        const ins = await openBlockInserter(page);
+        await ins.getByRole('searchbox', { name: 'Search' }).fill('Weekly Meeting Agenda');
+        await ins.getByRole('option', { name: 'Weekly Meeting Agenda' }).first().click();
+        await expect(fresh.getByText('Add discussion topics here.')).toBeVisible();
+        await expect(fresh.getByText('Review Q4 launch readiness.')).toHaveCount(0);
+    });
 });
 
 for (const kind of ['paragraph', 'list', 'image'])

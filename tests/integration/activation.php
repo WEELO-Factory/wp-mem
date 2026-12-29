@@ -76,13 +76,11 @@ if ( 'activate' === $phase ) {
 	wp_mem_activation_check( 'publish' === get_post_status( $home ), 'Explicit public choice lost on reactivation.' );
 	wp_mem_activation_check( 'private' === get_post_status( $new ) && 'private' === get_post_status( $set ), 'Reactivation exposed new content.' );
 
-	// Simulate a site upgraded in place without the activation hook.
 	delete_option( 'wp_mem_privacy_version' );
 	$wpdb->update( $wpdb->posts, array( 'post_status' => 'publish' ), array( 'ID' => $old ) );
 	clean_post_cache( $old );
-	wp_mem_activation_check( 'publish' === get_post_status( $old ), 'Missing upgrade fixture.' );
+	wp_mem_activation_check( 'publish' === get_post_status( $old ), 'Simulate a site upgraded in place without the activation hook. Missing upgrade fixture.');
 
-	// A refused write must stop the request and leave the migration retryable.
 	$block = static function ( $sql ) use ( $wpdb ) {
 		return str_starts_with( $sql, "UPDATE $wpdb->posts SET post_status = 'private'" ) ? '' : $sql;
 	};
@@ -102,7 +100,7 @@ if ( 'activate' === $phase ) {
 		remove_filter( 'query', $block );
 		remove_filter( 'wp_die_handler', $abort );
 	}
-	wp_mem_activation_check( 503 === $status && ! get_option( 'wp_mem_privacy_version' ), 'Failed migration did not block public reads.' );
+	wp_mem_activation_check( 503 === $status && ! get_option( 'wp_mem_privacy_version' ), 'A refused write must stop the request and leave the migration retryable. Failed migration did not block public reads.');
 } elseif ( 'upgrade' === $phase ) {
 	list( $home, $old ) = get_option( 'wp_mem_activation_test' );
 	wp_mem_activation_check( 'private' === get_post_status( $old ) && 'publish' === get_post_status( $home ), 'Silent upgrade did not migrate before the first read.' );
@@ -137,9 +135,8 @@ if ( 'activate' === $phase ) {
 	wp_mem_switch_set_mode( 1, 'native' );
 	wp_mem_activation_check( 'native' === wp_mem_switch_get_mode( 1 ), 'Second site override did not take effect.' );
 
-	// #494 A network administrator can be credited on a site without a local role.
 	$author = wpmu_create_user( 'networkcredit', wp_generate_password(), 'networkcredit@example.test' );
-	wp_mem_activation_check( $author && grant_super_admin( $author ) && ! is_user_member_of_blog( $author ), 'Expected a network-only super admin.' );
+	wp_mem_activation_check( $author && grant_super_admin( $author ) && ! is_user_member_of_blog( $author ), '#494 A network administrator can be credited on a site without a local role. Expected a network-only super admin.');
 	$network_page_id = wp_mem_activation_fixture( 'page', 'private', array( 'post_author' => $author ) );
 	$doc             = wp_mem_document_build_payload( get_post( $network_page_id ) );
 	wp_mem_activation_check( $author === $doc['ownerId'], 'Reader lost the credited network administrator.' );

@@ -322,14 +322,14 @@ test('#361 UI summary helper never marks an archive complete when missing files 
 		exportId: 'exp_' + '2'.repeat(32),
 		filename: 'workspace-export-site-20261219-incomplete.zip',
 		sizeBytes: 2048,
-		complete: true, // Even if a caller passed inconsistent complete=true, missingFiles forces incomplete!
+		complete: true,
 		status: 'complete',
 		counts: { pages: 1, posts: 0, databases: 0, records: 0, attachments: 0 },
 		missingFiles: [{ attachmentId: 9, filename: 'lost.png', reason: 'Missing file' }],
 		warnings: [{ code: 'missing_attachment_file', message: 'Missing lost.png' }],
 		limits: { reached: [], truncated: false },
 	});
-	assert.equal(missing.complete, false);
+	assert.equal(missing.complete, false, 'Even if a caller passed inconsistent complete=true, missingFiles forces incomplete!');
 	assert.equal(missing.status, 'incomplete');
 
 	const limited = summarizeExportResult({

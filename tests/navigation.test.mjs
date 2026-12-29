@@ -1939,21 +1939,18 @@ test('#38 per-handbook custom sections validate names, isolate handbooks, preser
     assert.equal(wiki.manageWikiSections({ actorId: 'alice', rootPageId: 'support-home', action: 'add', label: 'All', pages: basePages }).error, 'reserved_section_name');
     assert.equal(wiki.manageWikiSections({ actorId: 'alice', rootPageId: 'support-home', action: 'add', label: 'guides', pages: basePages }).error, 'duplicate_section_name');
 
-    // Add FAQs to Support Handbook and rename Guides -> Escalations on Support Handbook only.
     const added = wiki.manageWikiSections({ actorId: 'alice', rootPageId: 'support-home', action: 'add', label: 'FAQs', pages: basePages });
-    assert.equal(added.ok, true);
+    assert.equal(added.ok, true, 'Add FAQs to Support Handbook and rename Guides -> Escalations on Support Handbook only.');
     assert.equal(added.section.key, 'faqs');
 
     const renamed = wiki.manageWikiSections({ actorId: 'alice', rootPageId: 'support-home', action: 'rename', sectionKey: 'guides', label: 'Escalations', pages: added.pages });
     assert.equal(renamed.ok, true);
     assert.deepStrictEqual(renamed.section, { key: 'guides', label: 'Escalations' });
 
-    // Engineering Handbook stays on default Guides / Policies / Decisions unchanged.
     const engIndex = wiki.buildWikiIndex({ viewerId: 'alice', rootPageId: 'eng-home', pages: renamed.pages });
-    assert.deepStrictEqual(Object.keys(engIndex.sections), ['guides', 'policies', 'decisions', 'uncategorized']);
+    assert.deepStrictEqual(Object.keys(engIndex.sections), ['guides', 'policies', 'decisions', 'uncategorized'], 'Engineering Handbook stays on default Guides / Policies / Decisions unchanged.');
     assert.equal(engIndex.sectionDefinitions[0].label, 'Guides');
 
-    // Assign FAQs to Password FAQ without changing review metadata; reject reader and cross-handbook section.
     assert.equal(wiki.setWikiPageSection({ actorId: 'clara', pageId: 'support-faq', section: 'faqs', pages: renamed.pages }).error, 'forbidden');
     assert.equal(wiki.setWikiPageSection({ actorId: 'alice', pageId: 'eng-guide', section: 'faqs', pages: renamed.pages }).error, 'invalid_section');
 
@@ -1967,22 +1964,19 @@ test('#38 per-handbook custom sections validate names, isolate handbooks, preser
 
     const pagesWithAssigned = renamed.pages.map((p) => (p.id === 'support-faq' ? assigned.page : p));
 
-    // Moving Password FAQ (section: faqs) to Engineering Handbook clears the unrelated section while keeping review state.
     const movedFaq = wiki.moveWikiPage({ pageId: 'support-faq', newParentId: 'eng-home', pages: pagesWithAssigned });
-    assert.equal(movedFaq.ok, true);
+    assert.equal(movedFaq.ok, true, 'Moving Password FAQ (section: faqs) to Engineering Handbook clears the unrelated section while keeping review state.');
     assert.equal(movedFaq.page.wikiCategory, null);
     assert.equal(movedFaq.page.reviewStatus, 'verified');
     assert.equal(movedFaq.page.reviewedBy, 'ben');
 
-    // Moving Deploy Guide (guides='Guides') from Engineering to Support (guides='Escalations') clears it instead of silently filing under Escalations!
     const movedGuide = wiki.moveWikiPage({ pageId: 'eng-guide', newParentId: 'support-home', pages: pagesWithAssigned });
-    assert.equal(movedGuide.ok, true);
+    assert.equal(movedGuide.ok, true, 'Moving Deploy Guide (guides=\'Guides\') from Engineering to Support (guides=\'Escalations\') clears it instead of silently filing under Escalations!');
     assert.equal(movedGuide.page.wikiCategory, null);
     assert.equal(movedGuide.page.reviewStatus, 'verified');
 
-    // Removing FAQs from Support Handbook leaves Password FAQ uncategorized and discoverable while preserving review metadata and leaving Engineering unchanged.
     const removed = wiki.manageWikiSections({ actorId: 'alice', rootPageId: 'support-home', action: 'remove', sectionKey: 'faqs', pages: pagesWithAssigned });
-    assert.equal(removed.ok, true);
+    assert.equal(removed.ok, true, 'Removing FAQs from Support Handbook leaves Password FAQ uncategorized and discoverable while preserving review metadata and leaving Engineering unchanged.');
     assert.equal(removed.affectedCount, 1);
     const faqAfterRemove = removed.pages.find((p) => p.id === 'support-faq');
     assert.equal(faqAfterRemove.wikiCategory, null);

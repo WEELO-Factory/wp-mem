@@ -59,9 +59,7 @@ $read_mail = static function (): array {
 
 $block = static fn( string $text ): string => "<!-- wp:paragraph --><p>{$text}</p><!-- /wp:paragraph -->";
 
-// -------------------------------------------------------------------------
 // 1. Setup private hierarchy, sibling, attachments, databases and records.
-// -------------------------------------------------------------------------
 
 wp_set_current_user( 1 );
 mcp_assert( ! get_option( 'users_can_register' ), 'Open WordPress registration must remain disabled by default' );
@@ -104,9 +102,7 @@ $private_record = mcp_call( 'create-record', array( 'databaseId' => $private_db[
 $workspace_db     = mcp_call( 'create-database', array( 'title' => 'Workspace Tracker 357', 'visibility' => 'workspace' ) )['database'];
 $workspace_record = mcp_call( 'create-record', array( 'databaseId' => $workspace_db['id'], 'title' => 'Workspace Record 357', 'visibility' => 'workspace', 'content' => 'WorkspaceRecord357' ) )['record'];
 
-// -------------------------------------------------------------------------
 // 2. Invite a fresh email recipient via Abilities REST / MCP & verify mail.
-// -------------------------------------------------------------------------
 
 $guest_email      = 'outside-reviewer@example.test';
 $mail_count_start = count( $read_mail() );
@@ -134,7 +130,6 @@ mcp_assert( $guest_email === $invite_mail['to'], 'Captured mail addressed to fre
 mcp_assert( false !== strpos( $invite_mail['message'], 'wp_mem_invite=' . $invite_token ), 'Captured mail carries invite token URL' );
 mcp_assert( false === strpos( $invite_mail['message'], 'External Review Brief 357' ), 'Captured mail redacts private page title' );
 
-// Owner inspects invitation via inspect-page-invite without exposing raw secrets.
 $inspected_pending = mcp_call(
 	'inspect-page-invite',
 	array(
@@ -142,7 +137,7 @@ $inspected_pending = mcp_call(
 		'inviteId' => $invite_id,
 	)
 );
-mcp_assert( 'pending' === $inspected_pending['invite']['status'], 'Inspect reports pending status' );
+mcp_assert( 'pending' === $inspected_pending['invite']['status'], 'Owner inspects invitation via inspect-page-invite without exposing raw secrets. Inspect reports pending status');
 mcp_assert( 'new_guest' === $inspected_pending['invite']['accountScope'], 'Inspect reports new_guest onboarding scope' );
 mcp_assert( false === $inspected_pending['invite']['isGuestAccount'], 'Pending invite has no guest user yet' );
 mcp_assert( false === $inspected_pending['invite']['hasActiveGrant'], 'Pending invite has no active grant yet' );
@@ -155,7 +150,6 @@ wp_set_current_user( 3 );
 mcp_denied( 'inspect-page-invite', array( 'pageId' => $shared_id, 'inviteId' => $invite_id ), 403 );
 mcp_denied( 'redeem-share-token', array( 'type' => 'invite', 'token' => $invite_token ), 403 );
 
-// A collaborator with distribution rights cannot inspect someone else's invitation.
 wp_set_current_user( 1 );
 if ( wp_has_ability( 'wp-mem/set-resharing-policy' ) ) {
 	mcp_call( 'set-resharing-policy', array( 'pageId' => $shared_id, 'mode' => 'editors', 'editorMaxLevel' => 'view' ) );
@@ -167,13 +161,11 @@ mcp_denied( 'inspect-page-invite', array( 'pageId' => $shared_id, 'inviteId' => 
 wp_set_current_user( 2 );
 mcp_denied( 'redeem-share-token', array( 'type' => 'invite', 'token' => $invite_token ), 403 );
 
-// -------------------------------------------------------------------------
 // 3. Test onboarding validation failures and account creation failure path.
-// -------------------------------------------------------------------------
 
 wp_set_current_user( 0 );
 $short_pw = wp_mem_guest_complete_onboarding( $invite_token, $shared_id, 'Outside Reviewer', 'short' );
-mcp_assert( is_wp_error( $short_pw ) && 'wp_mem_invalid_password' === $short_pw->get_error_code(), 'Short password fails onboarding validation' );
+mcp_assert( is_wp_error( $short_pw ) && 'wp_mem_invalid_password' === $short_pw->get_error_code(), 'A collaborator with distribution rights cannot inspect someone else\'s invitation. Short password fails onboarding validation');
 mcp_assert( false === get_user_by( 'email', $guest_email ), 'Failed password leaves no user created' );
 
 // Wrong page ID with valid token fails closed.
@@ -188,9 +180,7 @@ remove_filter( 'pre_user_login', $fail_insert, 99 );
 mcp_assert( is_wp_error( $insert_err ) && 'wp_mem_guest_create_failed' === $insert_err->get_error_code(), 'Account creation error surfaces cleanly' );
 mcp_assert( false === get_user_by( 'email', $guest_email ), 'Failed account creation leaves no dangling user' );
 
-// -------------------------------------------------------------------------
 // 4. Complete guest onboarding and verify least-privilege isolation.
-// -------------------------------------------------------------------------
 
 $onboarded = wp_mem_guest_complete_onboarding( $invite_token, $shared_id, 'Outside Reviewer', 'GuestPass357!' );
 mcp_assert( is_array( $onboarded ) && ! empty( $onboarded['created'] ), 'Fresh guest onboarding succeeded' );
@@ -292,9 +282,7 @@ foreach ( array( 'SecretParentToken357', 'SecretChildToken357', 'SecretSiblingTo
 mcp_assert( 403 === rest_do_request( new WP_REST_Request( 'GET', '/wp/v2/users' ) )->get_status(), 'Guest cannot enumerate workspace users' );
 mcp_assert( 200 === rest_do_request( new WP_REST_Request( 'GET', '/wp/v2/users/me' ) )->get_status(), 'Guest can still read own /wp/v2/users/me profile' );
 
-// -------------------------------------------------------------------------
 // 5. Revoking the guest's grant invalidates access and blocks invite replay.
-// -------------------------------------------------------------------------
 
 wp_set_current_user( 1 );
 $revoked_grant = mcp_call( 'revoke-page-grant', array( 'pageId' => $shared_id, 'grantId' => $guest_grant_id ) );
@@ -310,9 +298,7 @@ mcp_assert( 403 === rest_do_request( new WP_REST_Request( 'GET', '/wp/v2/media/'
 mcp_denied( 'redeem-share-token', array( 'type' => 'invite', 'token' => $invite_token ), 403 );
 mcp_assert( empty( mcp_call( 'list-shared-pages' )['pages'] ), 'Revoked page removed from guest shared index' );
 
-// -------------------------------------------------------------------------
 // 6. Existing identity reuse preserves roles without elevation or guest lock.
-// -------------------------------------------------------------------------
 
 wp_set_current_user( 1 );
 $existing_invite = mcp_call(
@@ -334,11 +320,10 @@ wp_set_current_user( 0 );
 $dup_attempt = wp_mem_guest_complete_onboarding( $existing_token, $sibling_id, 'Spoof Reader', 'SpoofPass357!' );
 mcp_assert( is_wp_error( $dup_attempt ) && 'wp_mem_guest_account_exists' === $dup_attempt->get_error_code(), 'Existing email cannot create duplicate guest account' );
 
-// Existing subscriber redeems safely: gets page-scoped edit without role elevation or guest-only lockout.
 wp_set_current_user( 3 );
 $reader_before_roles = array_values( wp_get_current_user()->roles );
 $redeemed_reader     = mcp_call( 'redeem-share-token', array( 'type' => 'invite', 'token' => $existing_token ) );
-mcp_assert( true === $redeemed_reader['redeemed'] && true === $redeemed_reader['access']['edit'], 'Existing reader redeemed page-scoped edit grant' );
+mcp_assert( true === $redeemed_reader['redeemed'] && true === $redeemed_reader['access']['edit'], 'Existing subscriber redeems safely: gets page-scoped edit without role elevation or guest-only lockout. Existing reader redeemed page-scoped edit grant');
 mcp_assert( false === $redeemed_reader['access']['share'], 'Existing reader did not gain share authority' );
 mcp_assert( $reader_before_roles === array_values( wp_get_current_user()->roles ) && ! current_user_can( 'edit_pages' ), 'Existing member role preserved without site-wide elevation' );
 mcp_assert( ! wp_mem_guest_is_scoped_guest( 3 ), 'Existing workspace member is not converted into a scoped guest' );
@@ -348,9 +333,7 @@ wp_set_current_user( 1 );
 $inspect_member = mcp_call( 'inspect-page-invite', array( 'pageId' => $sibling_id, 'inviteId' => $existing_invite_id ) );
 mcp_assert( 'member' === $inspect_member['invite']['accountScope'] && false === $inspect_member['invite']['isGuestAccount'], 'Accepted existing member reported as member' );
 
-// -------------------------------------------------------------------------
 // 7. Revoked and expired pending invitations fail closed.
-// -------------------------------------------------------------------------
 
 $rev_invite = mcp_call( 'create-page-invite', array( 'pageId' => $shared_id, 'email' => 'revoked-357@example.test', 'level' => 'view' ) );
 $rev_id     = $rev_invite['invite']['id'];
@@ -385,10 +368,8 @@ wp_set_current_user( 0 );
 $exp_attempt = wp_mem_guest_complete_onboarding( $exp_token, $shared_id, 'Expired Guest', 'ExpiredPass357!' );
 mcp_assert( is_wp_error( $exp_attempt ) && 'wp_mem_invite_expired' === $exp_attempt->get_error_code(), 'Expired invitation fails guest onboarding' );
 
-// -------------------------------------------------------------------------
 // 8. Database invitations: shared scoped object resolver for new guests and
 //    existing accounts, strict isolation, wrong recipient, replay & revocation.
-// -------------------------------------------------------------------------
 
 wp_set_current_user( 1 );
 $private_db_ws_rec = mcp_call(
@@ -434,10 +415,9 @@ mcp_denied( 'redeem-share-token', array( 'type' => 'invite', 'token' => $db_invi
 wp_set_current_user( 3 );
 mcp_denied( 'redeem-share-token', array( 'type' => 'invite', 'token' => $db_invite_token ), 403 );
 
-// Fresh database guest completes onboarding -> least-privilege guest scoped ONLY to $private_db.
 wp_set_current_user( 0 );
 $db_onboarded = wp_mem_guest_complete_onboarding( $db_invite_token, $private_db['id'], 'DB Reviewer', 'DbGuestPass357!' );
-mcp_assert( is_array( $db_onboarded ) && ! empty( $db_onboarded['created'] ) && 'wp_mem_db' === $db_onboarded['postType'], 'Fresh database guest onboarding succeeded with wp_mem_db postType' );
+mcp_assert( is_array( $db_onboarded ) && ! empty( $db_onboarded['created'] ) && 'wp_mem_db' === $db_onboarded['postType'], 'Fresh database guest completes onboarding -> least-privilege guest scoped ONLY to $private_db. Fresh database guest onboarding succeeded with wp_mem_db postType');
 $db_guest_id = (int) $db_onboarded['userId'];
 mcp_assert( wp_mem_guest_is_scoped_guest( $db_guest_id ), 'Onboarded database guest carries distinct guest marker' );
 
@@ -479,7 +459,6 @@ mcp_denied( 'get-database', array( 'databaseId' => $private_db['id'] ), 403 );
 mcp_denied( 'get-record', array( 'databaseId' => $private_db['id'], 'recordId' => $guest_draft['id'] ), 403 );
 mcp_denied( 'redeem-share-token', array( 'type' => 'invite', 'token' => $db_invite_token ), 403 );
 
-// Existing workspace member (reader, user 3) invited to private database redeems safely without becoming a guest.
 wp_set_current_user( 1 );
 $member_db_inv   = mcp_call( 'create-page-invite', array( 'pageId' => $private_db['id'], 'email' => 'reader@example.test', 'level' => 'view' ) );
 $member_db_id    = (string) $member_db_inv['invite']['id'];
@@ -487,7 +466,7 @@ $member_db_token = $extract_token( $member_db_inv['url'], 'wp_mem_invite' );
 
 wp_set_current_user( 0 );
 $member_dup = wp_mem_guest_complete_onboarding( $member_db_token, $private_db['id'], 'Dup Reader', 'DupPass357!' );
-mcp_assert( is_wp_error( $member_dup ) && 'wp_mem_guest_account_exists' === $member_dup->get_error_code(), 'Existing email cannot create duplicate account on database invite' );
+mcp_assert( is_wp_error( $member_dup ) && 'wp_mem_guest_account_exists' === $member_dup->get_error_code(), 'Existing workspace member (reader, user 3) invited to private database redeems safely without becoming a guest. Existing email cannot create duplicate account on database invite');
 
 wp_set_current_user( 3 );
 $member_db_redeem = mcp_call( 'redeem-share-token', array( 'type' => 'invite', 'token' => $member_db_token ) );
@@ -502,7 +481,6 @@ wp_set_current_user( 1 );
 $member_db_insp = mcp_call( 'inspect-page-invite', array( 'pageId' => $private_db['id'], 'inviteId' => $member_db_id ) );
 mcp_assert( 'member' === $member_db_insp['invite']['accountScope'] && false === $member_db_insp['invite']['isGuestAccount'], 'Database invite accepted by existing account reports member scope' );
 
-// Links and invitations must return the same route information to the workspace.
 $db_link = mcp_call( 'create-share-link', array( 'pageId' => $private_db['id'], 'level' => 'view' ) );
 wp_set_current_user( 3 );
 $via_link = mcp_call(
@@ -513,7 +491,7 @@ $via_link = mcp_call(
 		'token'  => $extract_token( $db_link['url'], 'wp_mem_share' ),
 	)
 );
-mcp_assert( 'wp_mem_db' === ( $via_link['postType'] ?? '' ), 'A database link should open the same database route as an invitation.' );
+mcp_assert( 'wp_mem_db' === ( $via_link['postType'] ?? '' ), 'Links and invitations must return the same route information to the workspace. A database link should open the same database route as an invitation.');
 wp_set_current_user( 1 );
 mcp_call( 'revoke-share-link', array( 'pageId' => $private_db['id'], 'linkId' => $db_link['link']['id'] ) );
 
@@ -526,10 +504,8 @@ wp_set_current_user( 0 );
 $trash_db_attempt = wp_mem_guest_complete_onboarding( $trash_db_tok, $trash_db['id'], 'Trash Guest', 'TrashPass357!' );
 mcp_assert( is_wp_error( $trash_db_attempt ) && 'wp_mem_invite_invalid' === $trash_db_attempt->get_error_code(), 'Trashed database invitation fails closed' );
 
-// -------------------------------------------------------------------------
 // 9. #547: Extra capabilities on a guest-marked account must not drop
 //    scoped-guest isolation or open ungranted Internal pages.
-// -------------------------------------------------------------------------
 
 wp_set_current_user( 1 );
 $internal_547_id = $make_page(
@@ -618,10 +594,8 @@ mcp_assert( ! wp_mem_guest_is_scoped_guest( $promo_guest_id ), '#547 explicit ro
 wp_set_current_user( $promo_guest_id );
 mcp_assert( 'Internal Staff Handbook 547' === mcp_call( 'get-document', array( 'pageId' => $internal_547_id ) )['title'], '#547 promoted editor can read Internal page' );
 
-// -------------------------------------------------------------------------
 // 10. #554: Scoped guests cannot enumerate site users through mention APIs
 //     or MCP suggest-mentions (view-only, database, comment, edit, Internal).
-// -------------------------------------------------------------------------
 
 // 10a. View-only guest on granted page ($shared_id) and granted database ($private_db) is denied all mention discovery.
 wp_set_current_user( 1 );

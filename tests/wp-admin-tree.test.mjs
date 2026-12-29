@@ -53,8 +53,7 @@ test('#32 Home Pages and Recently visited identify empty drafts without dropping
     assert.equal(emptyDraftLabel({ title, status: 'private', isEmptyDraft: true }), '');
     assert.equal(emptyDraftLabel({ title, postType: 'wp_mem_record', status: 'draft', isEmptyDraft: true }), '');
 
-    // Sidebar Personal/Shared stays title-only; Sidebar Recent keeps only sharing status for narrow width.
-    assert.deepEqual(pageRowParts(emptyUnshared), { title, suffix: '' });
+    assert.deepEqual(pageRowParts(emptyUnshared), { title, suffix: '' }, 'Sidebar Personal/Shared stays title-only; Sidebar Recent keeps only sharing status for narrow width.');
     assert.deepEqual(pageRowParts(emptyUnshared, { recent: true }), { title, suffix: ' · Not shared' });
 
     // Home Pages shows Empty draft only on empty drafts.
@@ -63,10 +62,9 @@ test('#32 Home Pages and Recently visited identify empty drafts without dropping
     assert.deepEqual(pageRowParts(populatedDraft, { emptyDraft: true }), { title, suffix: '' });
     assert.deepEqual(pageRowParts({ title, status: 'publish', isEmptyDraft: false }, { emptyDraft: true }), { title, suffix: '' });
 
-    // Home Recently visited and recentPageLabel combine Empty draft with sharing status while preserving full title.
     assert.deepEqual(pageRowParts(emptyUnshared, { recent: true, emptyDraft: true }), {
         title, suffix: ' · Empty draft · Not shared',
-    });
+    }, 'Home Recently visited and recentPageLabel combine Empty draft with sharing status while preserving full title.');
     assert.deepEqual(pageRowParts(emptyShared, { recent: true, emptyDraft: true }), {
         title, suffix: ' · Empty draft · Shared',
     });
@@ -176,8 +174,7 @@ test('#32 server tree pages and recents reuse #446 emptiness logic across empty,
     assert.deepEqual(result.authorRecents, {
         1: true, 2: true, 3: false, 4: false, 5: false, 6: false, 7: false, 8: false, 9: true, 10: false, 11: false,
     });
-    // Viewer 3 cannot see restricted attachment 99, so draft 6 evaluates as empty without leaking the attachment.
-    assert.equal(result.readerPages[6], true);
+    assert.equal(result.readerPages[6], true, 'Viewer 3 cannot see restricted attachment 99, so draft 6 evaluates as empty without leaking the attachment.');
     assert.equal(result.readerRecents[6], true);
 });
 
@@ -273,16 +270,14 @@ test('#29 collapsing an auto-expanded parent hides its active child without savi
         { id: 2, title: 'API Guide', parent: 1 },
     ];
 
-    // Direct navigation auto-expands parent 1 even when saved expanded is empty.
     const autoExpanded = sidebarRows({ pages, current: 2, expanded: [] });
     assert.deepEqual(autoExpanded, [
         { id: 1, depth: 0, active: false, expanded: true },
         { id: 2, depth: 1, active: true, expanded: false },
-    ]);
+    ], 'Direct navigation auto-expands parent 1 even when saved expanded is empty.');
 
-    // User clicks Collapse on auto-expanded parent 1 -> must NOT save [1] and must collapse immediately.
     const afterCollapse = toggleBranchState({ expanded: [], collapsed: [], pageId: 1, isOpen: true });
-    assert.deepEqual(afterCollapse, { expanded: [], collapsed: [1], open: false });
+    assert.deepEqual(afterCollapse, { expanded: [], collapsed: [1], open: false }, 'User clicks Collapse on auto-expanded parent 1 -> must NOT save [1] and must collapse immediately.');
 
     const collapsedRows = sidebarRows({
         pages,
@@ -399,18 +394,17 @@ test('#30 effective sharing counts active links, drops expired/revoked links and
         revoked_at: 0,
     };
 
-    // Active unredeemed link moves page to Shared immediately.
-    assert.equal(hasEffectiveSharing({ grants: [], links: [activeLink], ownerId: 1, pageId: 42, now }), true);
+    assert.equal(hasEffectiveSharing({ grants: [], links: [activeLink], ownerId: 1, pageId: 42, now }), true, 'Active unredeemed link moves page to Shared immediately.');
     assert.equal(classifySidebarSection({ page: draft, viewerId: 1, grants: [], links: [activeLink], now }), 'shared');
 
     // Expired or revoked link alone keeps page Personal.
     assert.equal(classifySidebarSection({ page: draft, viewerId: 1, grants: [], links: [expiredLink], now }), 'personal');
     assert.equal(classifySidebarSection({ page: draft, viewerId: 1, grants: [], links: [revokedLink], now }), 'personal');
 
-    // Redeemed link (grant + active link) is Shared; revoking recipient grant while link remains live stays Shared.
     assert.equal(
         classifySidebarSection({ page: draft, viewerId: 1, grants: [redeemedGrant], links: [activeLink], now }),
-        'shared'
+        'shared',
+        'Redeemed link (grant + active link) is Shared; revoking recipient grant while link remains live stays Shared.'
     );
     assert.equal(
         classifySidebarSection({
@@ -423,7 +417,6 @@ test('#30 effective sharing counts active links, drops expired/revoked links and
         'shared'
     );
 
-    // Revoking link and its link-sourced grant returns to Personal when no independent grant exists.
     assert.equal(
         classifySidebarSection({
             page: draft,
@@ -432,10 +425,10 @@ test('#30 effective sharing counts active links, drops expired/revoked links and
             links: [{ ...activeLink, revoked_at: now }],
             now,
         }),
-        'personal'
+        'personal',
+        'Revoking link and its link-sourced grant returns to Personal when no independent grant exists.'
     );
 
-    // Independent direct grant keeps page Shared even after link revocation/expiry.
     assert.equal(
         classifySidebarSection({
             page: draft,
@@ -444,7 +437,8 @@ test('#30 effective sharing counts active links, drops expired/revoked links and
             links: [{ ...activeLink, revoked_at: now }, expiredLink],
             now,
         }),
-        'shared'
+        'shared',
+        'Independent direct grant keeps page Shared even after link revocation/expiry.'
     );
 
     // Verify the exact same transitions in the real PHP wp_mem_sharing_has_active_distribution() helper.
@@ -616,7 +610,6 @@ test('#414 (#31) database records resolve in Favorites outside the page tree and
     assert.equal(serialized.includes('Revoked DB Record Title'), false);
     assert.equal(serialized.includes('Trashed Record Title'), false);
 
-    // Client helpers resolve favorite rows directly from pinItems independent of the page tree.
     const rows = favoriteRows({
         pinItems: [
             { id: 10, postType: 'page', title: 'Team Handbook' },
@@ -628,7 +621,7 @@ test('#414 (#31) database records resolve in Favorites outside the page tree and
     assert.deepEqual(rows, [
         { id: 10, postType: 'page', title: 'Team Handbook', active: false },
         { id: 201, postType: 'wp_mem_record', title: 'Queue Row <A & B>', active: true },
-    ]);
+    ], 'Client helpers resolve favorite rows directly from pinItems independent of the page tree.');
     assert.deepEqual(setPinState([10], 201, true, [10, 201, 11]), [10, 201]);
     assert.deepEqual(setPinState([10, 201], 201, false, [10, 201, 11]), [10]);
 });
@@ -831,9 +824,8 @@ test('#29 a delayed wiki refresh applies visibility changes and preserves newer 
         pins: [], pinItems: [], expanded: [], recents: [], wikiHomes: [{ id: 9 }],
     };
     assert.deepEqual(reconcileTreeRefresh(snapshot, snapshot, response), response);
-    // Saving a favorite must not prevent removals from the rest of the response.
     const pin = { pins: [9], pinItems: [{ id: 9 }] };
-    assert.deepEqual(reconcileTreeRefresh(snapshot, { ...snapshot, ...pin }, response), { ...response, ...pin });
+    assert.deepEqual(reconcileTreeRefresh(snapshot, { ...snapshot, ...pin }, response), { ...response, ...pin }, 'Saving a favorite must not prevent removals from the rest of the response.');
     const saved = { ...pin, expanded: [9], recents: [{ id: 9 }], wikiHomes: [] };
     assert.deepEqual(reconcileTreeRefresh(snapshot, { ...snapshot, ...saved }, response), { ...response, ...saved });
     assert.deepEqual(response.wikiHomes, [{ id: 9 }]);
@@ -863,9 +855,8 @@ test('#29 sidebar writes survive both completion orders of an ordinary pages-cha
         assert.deepEqual(result.data, { ...data, ...fields });
         assert.equal(result.revision, 2);
     }
-    // A subsequent read that started after the writes must still be able to remove them.
     const current = reduceSidebarTree(during, read);
-    assert.deepEqual(reduceSidebarTree(current, { ...read, revision: 3, snapshot: current.data }).data, data);
+    assert.deepEqual(reduceSidebarTree(current, { ...read, revision: 3, snapshot: current.data }).data, data, 'A subsequent read that started after the writes must still be able to remove them.');
 });
 
 test('#29 early visits wait for the full initial tree and expire with the next read (#496)', () => {
@@ -879,8 +870,7 @@ test('#29 early visits wait for the full initial tree and expire with the next r
     assert.deepEqual(loaded.data, { ...data, ...fields });
     const temporary = { type: 'failed', revision: 2, epoch: 0, error: { data: { status: 503 } } };
     assert.equal(reduceSidebarTree(loaded, temporary).data, loaded.data);
-    // A replacement request started after the visit is authoritative.
-    assert.deepEqual(reduceSidebarTree(pending, { ...read, snapshot: pending.pendingFields }).data, data);
+    assert.deepEqual(reduceSidebarTree(pending, { ...read, snapshot: pending.pendingFields }).data, data, 'A replacement request started after the visit is authoritative.');
 });
 
 test('#32 a first-load visit never puts a revoked title back after a full read (#496)', () => {
@@ -993,7 +983,6 @@ test('#29 #38 visibleWikiShortcuts and wikiCommandItems omit empty wikis, suppor
     assert.deepEqual(visibleWikiShortcuts({ wikiHomes: [], pins: [] }), []);
     assert.deepEqual(wikiCommandItems([]), []);
 
-    // Single legacy root opens Team Wiki (#/wiki).
     const legacy = [{ id: 10, title: 'Engineering Wiki', kind: 'legacy', route: { view: 'wiki', id: 0 } }];
     assert.deepEqual(visibleWikiShortcuts({ wikiHomes: legacy, pins: [], active: 'wiki' }), [
         {
@@ -1006,12 +995,11 @@ test('#29 #38 visibleWikiShortcuts and wikiCommandItems omit empty wikis, suppor
             route: { view: 'wiki', id: 0 },
             active: true,
         },
-    ]);
+    ], 'Single legacy root opens Team Wiki (#/wiki).');
     assert.deepEqual(wikiCommandItems(legacy), [
         { name: 'wp-mem/wiki', label: 'wp-mem · Team Wiki', view: 'wiki', id: 0 },
     ]);
 
-    // Multiple explicit homes open their actual pages and deduplicate against Favorites pins.
     const twoHomes = [
         { id: 10, title: 'Engineering Handbook', kind: 'home', route: { view: 'read', id: 10 } },
         { id: 20, title: 'Design Handbook', kind: 'home', route: { view: 'read', id: 20 } },
@@ -1040,7 +1028,8 @@ test('#29 #38 visibleWikiShortcuts and wikiCommandItems omit empty wikis, suppor
                 active: true,
                 route: { view: 'read', id: 20 },
             },
-        ]
+        ],
+        'Multiple explicit homes open their actual pages and deduplicate against Favorites pins.'
     );
 
     // Pinning Engineering Handbook removes the duplicate top-level shortcut while keeping Design Handbook.
@@ -1048,16 +1037,13 @@ test('#29 #38 visibleWikiShortcuts and wikiCommandItems omit empty wikis, suppor
         visibleWikiShortcuts({ wikiHomes: twoHomes, pins: [10], current: 10 }).map((item) => item.id),
         [20]
     );
-    // Pinning both homes leaves Favorites as the sole shortcut without duplicating either home.
-    assert.deepEqual(visibleWikiShortcuts({ wikiHomes: twoHomes, pins: [10, 20] }), []);
+    assert.deepEqual(visibleWikiShortcuts({ wikiHomes: twoHomes, pins: [10, 20] }), [], 'Pinning both homes leaves Favorites as the sole shortcut without duplicating either home.');
 
-    // Command palette keeps both unique readable homes even when pinned in Favorites.
     assert.deepEqual(wikiCommandItems(twoHomes), [
         { name: 'wp-mem/wiki-home-10', label: 'wp-mem · Engineering Handbook', view: 'read', id: 10 },
         { name: 'wp-mem/wiki-home-20', label: 'wp-mem · Design Handbook', view: 'read', id: 20 },
-    ]);
+    ], 'Command palette keeps both unique readable homes even when pinned in Favorites.');
 
-    // Empty Team Wiki route guides old bookmarks directly to readable explicit homes or safe workspace actions.
     const opened = [];
     const navigated = [];
     const withExplicitHomes = wikiEmptyNotice(
@@ -1067,7 +1053,8 @@ test('#29 #38 visibleWikiShortcuts and wikiCommandItems omit empty wikis, suppor
     );
     assert.deepEqual(
         withExplicitHomes.actions.map((a) => a.label),
-        ['Open Engineering Handbook', 'Open Design Handbook', 'Search workspace']
+        ['Open Engineering Handbook', 'Open Design Handbook', 'Search workspace'],
+        'Empty Team Wiki route guides old bookmarks directly to readable explicit homes or safe workspace actions.'
     );
     withExplicitHomes.actions[0].onClick();
     assert.deepEqual(navigated, [['read', 10]]);
@@ -1194,23 +1181,22 @@ test('#29 #38 shortcuts follow live wiki discovery, visibility, section rules an
         )
     );
 
-    // Blank home (30), restricted private home (40), and legacy root with 0 categorized pages (50) are excluded;
-    // authored home (10) and blank home with readable descendant (20) are included without duplicates.
     assert.deepEqual(
         viaSharedInterface.withoutLegacyEntries.map((h) => ({ id: h.id, title: h.title, kind: h.kind, route: h.route })),
         [
             { id: 10, title: 'Engineering Handbook', kind: 'home', route: { view: 'read', id: 10 } },
             { id: 20, title: 'Product Handbook', kind: 'home', route: { view: 'read', id: 20 } },
-        ]
+        ],
+        'Blank home (30), restricted private home (40), and legacy root with 0 categorized pages (50) are excluded; authored home (10) and blank home with readable descendant (20) are included without duplicates.'
     );
-    // Once legacy root has readable categorized entries, it appears alongside explicit homes as a legacy destination.
     assert.deepEqual(
         viaSharedInterface.withLegacyEntries.map((h) => ({ id: h.id, kind: h.kind, route: h.route })),
         [
             { id: 50, kind: 'legacy', route: { view: 'wiki', id: 0 } },
             { id: 10, kind: 'home', route: { view: 'read', id: 10 } },
             { id: 20, kind: 'home', route: { view: 'read', id: 20 } },
-        ]
+        ],
+        'Once legacy root has readable categorized entries, it appears alongside explicit homes as a legacy destination.'
     );
 
     assert.deepEqual(viaSharedInterface.renamed, ['Legacy Root', 'Engineering v2', 'Product Handbook']);

@@ -10,9 +10,7 @@ defined( 'ABSPATH' ) || exit;
 
 wp_set_current_user( 1 );
 
-// -------------------------------------------------------------------------
 // 1. Seed disposable fixture roles, users, workspace items, and exclusions
-// -------------------------------------------------------------------------
 
 add_role(
 	'workspace_member_359',
@@ -86,7 +84,6 @@ $author_only_id = wp_insert_user(
 );
 mcp_assert( is_int( $author_only_id ) && $author_only_id > 0, 'Created ineligible author fixture user' );
 
-// Seed departing member's page tree, public post, database, record, associated media, and exclusions.
 wp_set_current_user( $departing_id );
 
 $parent_page_id = wp_insert_post(
@@ -102,7 +99,7 @@ $parent_page_id = wp_insert_post(
 	),
 	true
 );
-mcp_assert( is_int( $parent_page_id ) && $parent_page_id > 0, 'Created departing private parent page' );
+mcp_assert( is_int( $parent_page_id ) && $parent_page_id > 0, 'Seed departing member\'s page tree, public post, database, record, associated media, and exclusions. Created departing private parent page');
 
 $child_page_id = wp_insert_post(
 	wp_slash(
@@ -120,7 +117,6 @@ $child_page_id = wp_insert_post(
 );
 mcp_assert( is_int( $child_page_id ) && $child_page_id > 0, 'Created departing private child page' );
 
-// Grant Subscriber (ID 3) view access on the parent page to verify grants survive transfer.
 $grant_res = mcp_call(
 	'grant-page-access',
 	array(
@@ -129,7 +125,7 @@ $grant_res = mcp_call(
 		'level'  => 'view',
 	)
 );
-mcp_assert( ! empty( $grant_res['grants'] ), 'Seeded legitimate sharing grant on parent page' );
+mcp_assert( ! empty( $grant_res['grants'] ), 'Grant Subscriber (ID 3) view access on the parent page to verify grants survive transfer. Seeded legitimate sharing grant on parent page');
 
 $public_post_id = wp_insert_post(
 	wp_slash(
@@ -230,9 +226,7 @@ wp_set_current_user( $successor_id );
 mcp_assert( ! current_user_can( 'edit_post', $parent_page_id ), 'Successor cannot edit departing private page before transfer' );
 mcp_assert( ! current_user_can( 'edit_post', $db_id ), 'Successor cannot edit departing private database before transfer' );
 
-// -------------------------------------------------------------------------
 // 2. Denied access for anonymous, Subscriber, and non-owner Editor
-// -------------------------------------------------------------------------
 
 wp_set_current_user( 0 );
 mcp_denied( 'list-ownership-transfer-members', array(), 401 );
@@ -264,9 +258,7 @@ foreach ( array( 3, 2, $successor_id ) as $non_owner_id ) {
 	);
 }
 
-// -------------------------------------------------------------------------
 // 3. Authorized discovery, validation rejections, and read-only preview
-// -------------------------------------------------------------------------
 
 wp_set_current_user( 1 );
 
@@ -327,9 +319,7 @@ mcp_denied(
 );
 mcp_assert( (int) get_post_field( 'post_author', $parent_page_id ) === $departing_id, 'Unconfirmed transfer left posts unchanged' );
 
-// -------------------------------------------------------------------------
 // 4. Changed preview detection (409 Conflict)
-// -------------------------------------------------------------------------
 
 $late_draft_id = wp_insert_post(
 	wp_slash(
@@ -367,9 +357,7 @@ $updated_preview = mcp_call(
 mcp_assert( 7 === (int) $updated_preview['total'], 'Updated preview includes late draft' );
 mcp_assert( $updated_preview['previewToken'] !== $preview['previewToken'], 'Updated preview issued new token' );
 
-// -------------------------------------------------------------------------
 // 5. Partial write failure reporting and safe idempotent retry
-// -------------------------------------------------------------------------
 
 $fail_child_once = static function ( $allowed, $post ) use ( $child_page_id ) {
 	if ( is_object( $post ) && (int) $post->ID === $child_page_id ) {
@@ -426,7 +414,6 @@ mcp_assert(
 	'Completed transfer reported exact remaining non-workspace blockers'
 );
 
-// Repeat preview after transfer has nothing left to move and reports identical blockers.
 $repeat_preview = mcp_call(
 	'preview-ownership-transfer',
 	array(
@@ -434,13 +421,12 @@ $repeat_preview = mcp_call(
 		'toUserId'   => $successor_id,
 	)
 );
-mcp_assert( 0 === (int) $repeat_preview['total'] && false === $repeat_preview['canConfirm'], 'Repeat preview has nothing left to move' );
+mcp_assert( 0 === (int) $repeat_preview['total'] && false === $repeat_preview['canConfirm'], 'Repeat preview after transfer has nothing left to move and reports identical blockers. Repeat preview has nothing left to move');
 mcp_assert( $repeat_preview['removalBlockers'] === $retried['removalBlockers'], 'Repeat preview and completed transfer agree on exact removal blockers' );
 
-// #352 remove-workspace-member surfaces the exact same blockers (409) instead of claiming workspace content remains.
 $remove_blocked_res  = mcp_response( 'remove-workspace-member', array( 'userId' => $departing_id ) );
 $remove_blocked_data = $remove_blocked_res->get_data();
-mcp_assert( 409 === $remove_blocked_res->get_status(), 'remove-workspace-member must still block while unassociated media/unrelated CPT remain' );
+mcp_assert( 409 === $remove_blocked_res->get_status(), '#352 remove-workspace-member surfaces the exact same blockers (409) instead of claiming workspace content remains. remove-workspace-member must still block while unassociated media/unrelated CPT remain');
 mcp_assert(
 	isset( $remove_blocked_data['data']['blockers'] )
 		&& $remove_blocked_data['data']['blockers'] === $retried['removalBlockers'],
@@ -454,10 +440,8 @@ wp_set_current_user( 2 );
 mcp_denied( 'remove-workspace-member', array( 'userId' => $departing_id ), 403 );
 wp_set_current_user( 1 );
 
-// -------------------------------------------------------------------------
 // 6. Verify preserved state, unaffected content, successor management,
 //    and core member removal compatibility
-// -------------------------------------------------------------------------
 
 foreach ( array( $parent_page_id, $child_page_id, $public_post_id, $late_draft_id, $db_id, $record_id, $attached_media_id ) as $moved_id ) {
 	mcp_assert( (int) get_post_field( 'post_author', $moved_id ) === $successor_id, "Post #$moved_id assigned to successor" );
@@ -488,10 +472,9 @@ mcp_assert( current_user_can( 'edit_post', $record_id ), 'Successor can edit tra
 mcp_assert( current_user_can( 'edit_post', $attached_media_id ), 'Successor can edit transferred associated attachment' );
 mcp_assert( wp_mem_sharing_can( $parent_page_id, 'share', $successor_id ), 'Successor can manage sharing on transferred page' );
 
-// Remove departing member via core wp_delete_user() WITH core reassignment for the remaining unassociated upload & unrelated CPT.
 wp_set_current_user( 1 );
 require_once ABSPATH . 'wp-admin/includes/user.php';
-mcp_assert( true === wp_delete_user( $departing_id, $successor_id ), 'Removed departing fixture user via core wp_delete_user() with reassignment' );
+mcp_assert( true === wp_delete_user( $departing_id, $successor_id ), 'Remove departing member via core wp_delete_user() WITH core reassignment for the remaining unassociated upload & unrelated CPT. Removed departing fixture user via core wp_delete_user() with reassignment');
 mcp_assert( false === get_userdata( $departing_id ), 'Departing fixture user removed' );
 
 wp_set_current_user( $successor_id );
@@ -501,7 +484,6 @@ foreach ( array( $parent_page_id, $child_page_id, $db_id, $record_id, $attached_
 }
 mcp_assert( get_post( $other_page_id ) instanceof WP_Post && (int) get_post_field( 'post_author', $other_page_id ) === $other_author_id, 'Other author page survived core user deletion' );
 
-// Verify a departing member with ONLY workspace items (no unassociated uploads) can be removed directly via #352 after transfer.
 wp_set_current_user( 1 );
 $clean_departing_id = wp_insert_user(
 	array(
@@ -512,7 +494,7 @@ $clean_departing_id = wp_insert_user(
 		'role'         => 'editor',
 	)
 );
-mcp_assert( is_int( $clean_departing_id ) && $clean_departing_id > 0, 'Created clean departing user' );
+mcp_assert( is_int( $clean_departing_id ) && $clean_departing_id > 0, 'Verify a departing member with ONLY workspace items (no unassociated uploads) can be removed directly via #352 after transfer. Created clean departing user');
 $clean_page_id = wp_insert_post(
 	wp_slash(
 		array(

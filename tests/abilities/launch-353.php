@@ -40,9 +40,7 @@ $pdf_base64 = base64_encode(
 
 $block = static fn( string $text ): string => "<!-- wp:paragraph --><p>{$text}</p><!-- /wp:paragraph -->";
 
-// -------------------------------------------------------------------------
 // 1. Discovery through Abilities REST and (when active) MCP Adapter
-// -------------------------------------------------------------------------
 wp_set_current_user( 1 );
 $rest_names = array();
 $cat_page   = 1;
@@ -69,16 +67,13 @@ if ( function_exists( 'mcp_adapter_tool' ) ) {
 	mcp_assert( isset( $info['output_schema']['properties']['level'] ), 'MCP ability info exposes effective level schema' );
 }
 
-// -------------------------------------------------------------------------
 // 2. Fixture objects: private page, private sibling, files, private DB & views
-// -------------------------------------------------------------------------
 $main_page    = $make_page( 'Perm353 Roadmap Brief', $block( 'Alpha353 visible roadmap body.' ), 'private' );
 $sibling_page = $make_page( 'Perm353 Secret Sibling', $block( 'Beta353 confidential sibling body.' ), 'private' );
 $locked_page  = $make_page( 'Perm353 Locked Spec', $block( 'Gamma353 password locked body.' ), 'publish', array( 'post_password' => 'vault-353' ) );
 mcp_assert( 'vault-353' === get_post( $locked_page )->post_password, 'Password-protected fixture page must retain post_password' );
 $trashed_page = $make_page( 'Perm353 Trashed Spec', $block( 'Delta353 trashed body.' ), 'private' );
 
-// Attach one file to main_page and one to sibling_page; also embed sibling's file block inside main_page to verify filtering.
 $main_file = mcp_call(
 	'attach-file',
 	array(
@@ -108,7 +103,6 @@ $sibling_file = mcp_call(
 $sibling_att_id  = (int) $sibling_file['attachment']['id'];
 $sibling_att_url = (string) $sibling_file['attachment']['url'];
 
-// Inject a core/file block pointing at sibling_att_id into main_page to verify every read/media/search/export surface strips it.
 $main_post = get_post( $main_page );
 $injected_file_block = sprintf(
 	"\n\n<!-- wp:file {\"id\":%d,\"href\":\"%s\"} -->\n<div class=\"wp-block-file\"><a href=\"%s\">Secret353EmbeddedFile</a></div>\n<!-- /wp:file -->",
@@ -134,7 +128,7 @@ $db_created = mcp_call(
 	)
 );
 $db_id = (int) $db_created['database']['id'];
-mcp_assert( 'private' === $db_created['database']['postStatus'], 'Fixture database must be private' );
+mcp_assert( 'private' === $db_created['database']['postStatus'], 'Attach one file to main_page and one to sibling_page; also embed sibling\'s file block inside main_page to verify filtering. Inject a core/file block pointing at sibling_att_id into main_page to verify every read/media/search/export surface strips it. Fixture database must be private');
 
 $ws_record = mcp_call(
 	'create-record',
@@ -187,9 +181,7 @@ mcp_assert( true === $owner_db_state['access']['manage'], 'Owner has manage on d
 mcp_denied( 'grant-page-access', array( 'pageId' => $main_page, 'userId' => 3, 'level' => 'manage' ), 400 );
 mcp_denied( 'grant-page-access', array( 'pageId' => $main_page, 'userId' => 3, 'level' => 'share' ), 400 );
 
-// -------------------------------------------------------------------------
 // 3. Denied baseline for logged-out user and ungranted subscriber (user 3)
-// -------------------------------------------------------------------------
 wp_set_current_user( 0 );
 mcp_denied( 'get-page-sharing', array( 'pageId' => $main_page ), 401 );
 mcp_denied( 'get-document', array( 'pageId' => $main_page ), 401 );
@@ -209,7 +201,6 @@ mcp_denied( 'get-record', array( 'databaseId' => $db_id, 'recordId' => $ws_recor
 $media_denied = rest_do_request( new WP_REST_Request( 'GET', '/wp/v2/media/' . $main_att_id ) );
 mcp_assert( 403 === $media_denied->get_status(), 'Direct REST media access to unshared private page file must fail 403' );
 
-// Even a direct grant on a record must NOT bypass a restricted parent database!
 wp_set_current_user( 1 );
 wp_mem_sharing_save_grants(
 	$ws_record_id,
@@ -232,14 +223,12 @@ wp_set_current_user( 3 );
 mcp_denied( 'get-document', array( 'pageId' => $ws_record_id ), 403 );
 mcp_denied( 'get-record', array( 'databaseId' => $db_id, 'recordId' => $ws_record_id ), 403 );
 $search_before = mcp_call( 'search-workspace', array( 'q' => 'Perm353' ) );
-mcp_assert( 0 === $search_before['total'] && empty( $search_before['results'] ), 'Ungranted reader sees zero Perm353 search results or totals' );
+mcp_assert( 0 === $search_before['total'] && empty( $search_before['results'] ), 'Even a direct grant on a record must NOT bypass a restricted parent database!. Ungranted reader sees zero Perm353 search results or totals');
 wp_set_current_user( 1 );
 wp_mem_sharing_save_grants( $ws_record_id, array() );
 
-// -------------------------------------------------------------------------
 // 4. Viewer (read) grant on private page: read, files, search, export allowed;
 //    comment, edit, manage, sibling & sibling file denied!
-// -------------------------------------------------------------------------
 $granted_page = mcp_call(
 	'grant-page-access',
 	array(
@@ -270,10 +259,9 @@ $media_view = mcp_call( 'list-page-media', array( 'pageId' => $main_page ) );
 mcp_assert( 1 === (int) $media_view['count'] && 1 === count( $media_view['media'] ), 'list-page-media filters inaccessible sibling file before count' );
 mcp_assert( $main_att_id === (int) $media_view['media'][0]['attachmentId'], 'list-page-media returns only accessible attachment' );
 
-// Reconciled WordPress REST media lookup succeeds for authorized reader on parent private page,
 // while context=edit and write attempts stay denied (no global role elevation).
 $main_media_ok = rest_do_request( new WP_REST_Request( 'GET', '/wp/v2/media/' . $main_att_id ) );
-mcp_assert( 200 === $main_media_ok->get_status() && $main_att_id === (int) ( $main_media_ok->get_data()['id'] ?? 0 ), 'Authorized page reader can read associated attachment via /wp/v2/media/{id}' );
+mcp_assert( 200 === $main_media_ok->get_status() && $main_att_id === (int) ( $main_media_ok->get_data()['id'] ?? 0 ), 'Reconciled WordPress REST media lookup succeeds for authorized reader on parent private page,. Authorized page reader can read associated attachment via /wp/v2/media/{id}');
 $main_media_edit_ctx = new WP_REST_Request( 'GET', '/wp/v2/media/' . $main_att_id );
 $main_media_edit_ctx->set_param( 'context', 'edit' );
 mcp_assert( 403 === rest_do_request( $main_media_edit_ctx )->get_status(), 'Page reader cannot inspect media with edit context' );
@@ -302,9 +290,7 @@ mcp_denied( 'get-document', array( 'pageId' => $sibling_page ), 403 );
 $sibling_media_denied = rest_do_request( new WP_REST_Request( 'GET', '/wp/v2/media/' . $sibling_att_id ) );
 mcp_assert( 403 === $sibling_media_denied->get_status(), 'Direct REST media request for sibling private attachment denied 403' );
 
-// -------------------------------------------------------------------------
 // 5. Upgrade to Commenter: can discuss, still cannot edit or manage
-// -------------------------------------------------------------------------
 wp_set_current_user( 1 );
 mcp_call(
 	'update-page-grant',
@@ -327,9 +313,7 @@ mcp_denied( 'update-document', array( 'pageId' => $main_page, 'content' => $bloc
 mcp_denied( 'add-note', array( 'pageId' => $main_page, 'content' => 'Commenter private note attempt' ), 403 );
 mcp_denied( 'grant-page-access', array( 'pageId' => $main_page, 'userId' => 2, 'level' => 'view' ), 403 );
 
-// -------------------------------------------------------------------------
 // 6. Upgrade to Editor: can edit content & notes, NEVER manage access
-// -------------------------------------------------------------------------
 wp_set_current_user( 1 );
 mcp_call(
 	'update-page-grant',
@@ -358,7 +342,6 @@ mcp_assert( false !== strpos( $updated_doc['html'], 'Alpha353 edited by granted 
 $note_res = mcp_call( 'add-note', array( 'pageId' => $main_page, 'content' => 'Editorial353 note from granted editor.' ) );
 mcp_assert( ! empty( $note_res['noteId'] ), 'Granted editor can add editorial note' );
 
-// Editor STILL cannot attach sibling's inaccessible file or manage access!
 mcp_denied( 'attach-file', array( 'pageId' => $main_page, 'attachmentId' => $sibling_att_id ), 403 );
 mcp_denied( 'grant-page-access', array( 'pageId' => $main_page, 'userId' => 2, 'level' => 'view' ), 403 );
 mcp_denied( 'update-page-grant', array( 'pageId' => $main_page, 'grantId' => $page_grant_id, 'level' => 'view' ), 403 );
@@ -366,7 +349,6 @@ mcp_denied( 'revoke-page-grant', array( 'pageId' => $main_page, 'grantId' => $pa
 mcp_denied( 'create-share-link', array( 'pageId' => $main_page, 'level' => 'view' ), 403 );
 mcp_denied( 'create-page-invite', array( 'pageId' => $main_page, 'email' => 'guest353@example.test', 'level' => 'view' ), 403 );
 
-// Downgrade editor -> view: immediate loss of edit & comment!
 wp_set_current_user( 1 );
 mcp_call(
 	'update-page-grant',
@@ -379,14 +361,12 @@ mcp_call(
 
 wp_set_current_user( 3 );
 $downgraded_state = mcp_call( 'get-page-sharing', array( 'pageId' => $main_page ) );
-mcp_assert( 'read' === $downgraded_state['level'], 'Downgraded grant immediately returns to read' );
+mcp_assert( 'read' === $downgraded_state['level'], 'Editor STILL cannot attach sibling\'s inaccessible file or manage access!. Downgrade editor -> view: immediate loss of edit & comment!. Downgraded grant immediately returns to read');
 mcp_denied( 'update-document', array( 'pageId' => $main_page, 'content' => $block( 'Post-downgrade edit' ) ), 403 );
 mcp_denied( 'add-comment', array( 'pageId' => $main_page, 'content' => 'Post-downgrade comment' ), 403 );
 mcp_denied( 'add-note', array( 'pageId' => $main_page, 'content' => 'Post-downgrade note' ), 403 );
 
-// -------------------------------------------------------------------------
 // 7. Database views, records, search, and export permissions + downgrade/revoke
-// -------------------------------------------------------------------------
 wp_set_current_user( 1 );
 $db_grant_res = mcp_call(
 	'grant-page-access',
@@ -419,9 +399,8 @@ mcp_denied( 'create-view', array( 'databaseId' => $db_id, 'name' => 'Viewer Shar
 mcp_denied( 'update-record', array( 'databaseId' => $db_id, 'recordId' => $ws_record_id, 'revision' => $ws_record_rev, 'title' => 'Blocked Edit' ), 403 );
 mcp_denied( 'grant-page-access', array( 'pageId' => $db_id, 'userId' => 2, 'level' => 'view' ), 403 );
 
-// Database CSV export includes only readable records and rejects admin's private view.
 $csv_export = mcp_call( 'export-database', array( 'databaseId' => $db_id ) );
-mcp_assert( 1 === (int) $csv_export['rowCount'], 'Database CSV export rowCount excludes hidden private records' );
+mcp_assert( 1 === (int) $csv_export['rowCount'], 'Database CSV export includes only readable records and rejects admin\'s private view. Database CSV export rowCount excludes hidden private records');
 mcp_assert( false !== strpos( $csv_export['content'], 'Perm353 Shared Task' ), 'Database CSV export contains readable workspace record' );
 mcp_assert( false === strpos( $csv_export['content'], 'Perm353 Hidden Record' ), 'Database CSV export never leaks hidden private record' );
 mcp_denied( 'export-database', array( 'databaseId' => $db_id, 'viewId' => $admin_priv_view_id ), 403 );
@@ -430,7 +409,6 @@ mcp_denied( 'export-database', array( 'databaseId' => $db_id, 'viewId' => $admin
 $db_search = mcp_call( 'search-workspace', array( 'q' => 'Perm353', 'type' => 'record' ) );
 mcp_assert( 1 === (int) $db_search['total'] && $ws_record_id === (int) $db_search['results'][0]['pageId'], 'Record search filters before counts and excludes private record' );
 
-// Upgrade reader to edit on database -> can edit workspace record, create/reopen/edit own draft record,
 // and still cannot read private record, other users' drafts, or manage DB access.
 wp_set_current_user( 1 );
 $admin_draft_record = wp_insert_post(
@@ -445,7 +423,7 @@ $admin_draft_record = wp_insert_post(
 	),
 	true
 );
-mcp_assert( is_int( $admin_draft_record ) && $admin_draft_record > 0, 'Created admin draft record control' );
+mcp_assert( is_int( $admin_draft_record ) && $admin_draft_record > 0, 'Upgrade reader to edit on database -> can edit workspace record, create/reopen/edit own draft record,. Created admin draft record control');
 update_post_meta( $admin_draft_record, '_wp_mem_db', $db_id );
 update_post_meta( $admin_draft_record, '_wp_mem_fields', wp_slash( array( 'status' => 'To do', 'notes' => 'AdminDraftSecret353' ) ) );
 
@@ -469,7 +447,6 @@ $outsider_id = wp_insert_user(
 );
 mcp_assert( is_int( $other_collab_id ) && $other_collab_id > 0 && is_int( $outsider_id ) && $outsider_id > 0, 'Created collaborator and outsider control accounts' );
 
-// Attach a file to the workspace record to test record-parented media lookups as well.
 $rec_file = mcp_call(
 	'attach-file',
 	array(
@@ -511,7 +488,7 @@ foreach ( $collab2_grant['grants'] as $g ) {
 
 wp_set_current_user( 3 );
 $db_edit_state = mcp_call( 'get-page-sharing', array( 'pageId' => $db_id ) );
-mcp_assert( 'edit' === $db_edit_state['level'] && false === $db_edit_state['access']['manage'], 'Database edit grant never grants manage' );
+mcp_assert( 'edit' === $db_edit_state['level'] && false === $db_edit_state['access']['manage'], 'Attach a file to the workspace record to test record-parented media lookups as well. Database edit grant never grants manage');
 $edited_rec = mcp_call(
 	'update-record',
 	array(
@@ -525,7 +502,6 @@ $ws_record_rev = (int) $edited_rec['record']['revision'];
 mcp_assert( 'In progress' === $edited_rec['record']['fields']['status'], 'Database editor can update readable workspace record' );
 mcp_assert( 200 === rest_do_request( new WP_REST_Request( 'GET', '/wp/v2/media/' . $rec_att_id ) )->get_status(), 'Database collaborator can read attachment on readable workspace record via /wp/v2/media/{id}' );
 
-// Limited collaborator without publish_pages adds a record -> saved as draft, stays visible, reopenable & editable.
 $collab_draft = mcp_call(
 	'create-record',
 	array(
@@ -538,7 +514,7 @@ $collab_draft = mcp_call(
 );
 $collab_draft_id  = (int) $collab_draft['record']['id'];
 $collab_draft_rev = (int) $collab_draft['record']['revision'];
-mcp_assert( 'draft' === $collab_draft['record']['postStatus'] && true === $collab_draft['record']['canEdit'], 'Limited collaborator draft record is saved as editable draft without global role elevation' );
+mcp_assert( 'draft' === $collab_draft['record']['postStatus'] && true === $collab_draft['record']['canEdit'], 'Limited collaborator without publish_pages adds a record -> saved as draft, stays visible, reopenable & editable. Limited collaborator draft record is saved as editable draft without global role elevation');
 
 $view_with_draft = mcp_call( 'query-view', array( 'databaseId' => $db_id ) );
 mcp_assert( 2 === (int) $view_with_draft['pagination']['total'] && in_array( $collab_draft_id, array_column( $view_with_draft['records'], 'id' ), true ), 'Creator draft stays visible in database view' );
@@ -589,10 +565,9 @@ mcp_denied( 'get-record', array( 'databaseId' => $db_id, 'recordId' => $priv_rec
 mcp_denied( 'get-record', array( 'databaseId' => $db_id, 'recordId' => $admin_draft_record ), 403 );
 mcp_denied( 'grant-page-access', array( 'pageId' => $db_id, 'userId' => 2, 'level' => 'view' ), 403 );
 
-// Second collaborator with edit on the same DB sees workspace record ONLY, never creator's draft or admin's restricted records.
 wp_set_current_user( $other_collab_id );
 $collab2_view = mcp_call( 'query-view', array( 'databaseId' => $db_id ) );
-mcp_assert( 1 === (int) $collab2_view['pagination']['total'] && array( $ws_record_id ) === array_column( $collab2_view['records'], 'id' ), 'Other DB collaborator cannot see creator draft or admin restricted records' );
+mcp_assert( 1 === (int) $collab2_view['pagination']['total'] && array( $ws_record_id ) === array_column( $collab2_view['records'], 'id' ), 'Second collaborator with edit on the same DB sees workspace record ONLY, never creator\'s draft or admin\'s restricted records. Other DB collaborator cannot see creator draft or admin restricted records');
 mcp_denied( 'get-record', array( 'databaseId' => $db_id, 'recordId' => $collab_draft_id ), 403 );
 mcp_denied( 'get-document', array( 'pageId' => $collab_draft_id ), 403 );
 mcp_denied( 'update-record', array( 'databaseId' => $db_id, 'recordId' => $collab_draft_id, 'revision' => $collab_draft_rev, 'title' => 'Hijack' ), 403 );
@@ -612,7 +587,6 @@ mcp_assert( ! in_array( $main_att_id, $outsider_media_ids, true ) && ! in_array(
 $outsider_search = mcp_call( 'search-workspace', array( 'q' => 'Perm353' ) );
 mcp_assert( 0 === (int) $outsider_search['total'], 'Outsider search returns zero Perm353 hits' );
 
-// Downgrade database access back to view -> edit AND unpublished draft access immediately denied.
 wp_set_current_user( 1 );
 mcp_call(
 	'update-page-grant',
@@ -631,9 +605,8 @@ mcp_denied( 'get-record', array( 'databaseId' => $db_id, 'recordId' => $collab_d
 mcp_denied( 'get-document', array( 'pageId' => $collab_draft_id ), 403 );
 mcp_denied( 'update-record', array( 'databaseId' => $db_id, 'recordId' => $collab_draft_id, 'revision' => $collab_draft_rev, 'title' => 'Post-downgrade edit' ), 403 );
 $view_after_downgrade = mcp_call( 'query-view', array( 'databaseId' => $db_id ) );
-mcp_assert( 1 === (int) $view_after_downgrade['pagination']['total'] && array( $ws_record_id ) === array_column( $view_after_downgrade['records'], 'id' ), 'Downgrade to view removes unpublished draft from view' );
+mcp_assert( 1 === (int) $view_after_downgrade['pagination']['total'] && array( $ws_record_id ) === array_column( $view_after_downgrade['records'], 'id' ), 'Downgrade database access back to view -> edit AND unpublished draft access immediately denied. Downgrade to view removes unpublished draft from view');
 
-// Revoke both database and page grants -> full loss of access across content, files, views, search, and export.
 wp_set_current_user( 1 );
 mcp_call( 'revoke-page-grant', array( 'pageId' => $db_id, 'grantId' => $db_grant_id ) );
 mcp_call( 'revoke-page-grant', array( 'pageId' => $main_page, 'grantId' => $page_grant_id ) );
@@ -643,7 +616,7 @@ mcp_denied( 'get-page-sharing', array( 'pageId' => $main_page ), 403 );
 mcp_denied( 'get-document', array( 'pageId' => $main_page ), 403 );
 mcp_denied( 'list-page-media', array( 'pageId' => $main_page ), 403 );
 mcp_denied( 'export-page', array( 'pageId' => $main_page, 'format' => 'markdown' ), 403 );
-mcp_assert( 403 === rest_do_request( new WP_REST_Request( 'GET', '/wp/v2/media/' . $main_att_id ) )->get_status(), 'Revoked page reader loses /wp/v2/media/{id} access immediately' );
+mcp_assert( 403 === rest_do_request( new WP_REST_Request( 'GET', '/wp/v2/media/' . $main_att_id ) )->get_status(), 'Revoke both database and page grants -> full loss of access across content, files, views, search, and export. Revoked page reader loses /wp/v2/media/{id} access immediately');
 mcp_assert( 403 === rest_do_request( new WP_REST_Request( 'GET', '/wp/v2/media/' . $rec_att_id ) )->get_status(), 'Revoked database reader loses record attachment /wp/v2/media/{id} access immediately' );
 mcp_denied( 'get-database', array( 'databaseId' => $db_id ), 403 );
 mcp_denied( 'query-view', array( 'databaseId' => $db_id ), 403 );
@@ -653,9 +626,7 @@ mcp_denied( 'get-record', array( 'databaseId' => $db_id, 'recordId' => $collab_d
 $search_after = mcp_call( 'search-workspace', array( 'q' => 'Perm353' ) );
 mcp_assert( 0 === (int) $search_after['total'] && empty( $search_after['results'] ), 'Revocation removes all private pages and records from search' );
 
-// -------------------------------------------------------------------------
 // 8. Password protection, trash, and grant expiry fail closed
-// -------------------------------------------------------------------------
 wp_set_current_user( 1 );
 mcp_call( 'grant-page-access', array( 'pageId' => $locked_page, 'userId' => 3, 'level' => 'edit' ) );
 mcp_call( 'grant-page-access', array( 'pageId' => $trashed_page, 'userId' => 3, 'level' => 'edit' ) );

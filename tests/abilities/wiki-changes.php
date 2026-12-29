@@ -55,7 +55,6 @@ $setting = mcp_call( 'update-workspace-settings', array( 'verificationChangeThre
 mcp_assert( 5 === $setting['verificationChangeThreshold'] && 5 === mcp_call( 'get-workspace-settings' )['verificationChangeThreshold'], '#38 administrator can persist the threshold' );
 $base = str_repeat( 'a', 100 );
 wp_update_post( array( 'ID' => $id, 'post_content' => $base ) );
-// A competing save between writing the verified status and the final read
 // must use the same threshold and preserve the original deadline.
 $deadline = gmdate( 'Y-m-d\TH:i:s\Z', time() + DAY_IN_SECONDS );
 $at_limit = static function ( $meta_id, $object_id, $key, $value ) use ( $id, $base ) {
@@ -67,11 +66,10 @@ add_action( 'updated_post_meta', $at_limit, 20, 4 );
 mcp_call( 'review-wiki-page', $ref + array( 'status' => 'verified', 'note' => 'Checked', 'expiresAt' => $deadline ) );
 remove_action( 'updated_post_meta', $at_limit, 20 );
 $cycle = get_post_meta( $id, WP_MEM_WIKI_META_REVIEW_TOKEN, true );
-mcp_assert( $base . '12345' === get_post( $id )->post_content, '#38 the competing save ran during verification' );
+mcp_assert( $base . '12345' === get_post( $id )->post_content, 'A competing save between writing the verified status and the final read. #38 the competing save ran during verification');
 mcp_assert( 'verified' === $wiki()['reviewStatus'] && $deadline === $wiki()['reviewExpiresAt'], '#38 a concurrent edit at the threshold retains verification and its expiry' );
 mcp_assert( strtotime( $deadline ) === wp_next_scheduled( WP_MEM_WIKI_EXPIRY_CRON_HOOK, array( $id, $cycle ) ), '#38 the reminder remains scheduled' );
 mcp_assert( null === $wiki()['reviewStatusReason'], '#38 explicit review clears the change reason' );
-// Updating a note while the selector still says Verified is not a new verification.
 $previous_form = $_POST;
 $_POST = array(
 	'wp_mem_wiki_meta_box_nonce' => wp_create_nonce( 'wp_mem_wiki_meta_box' ),
@@ -81,7 +79,7 @@ $_POST = array(
 	'wp_mem_wiki_review_note'    => 'Edited note',
 );
 WP_Mem_Feature_38_Wiki::save_meta_box( $id, get_post( $id ) );
-mcp_assert( 'Edited note' === $wiki()['reviewNote'], '#38 a note edit is saved on the verified page' );
+mcp_assert( 'Edited note' === $wiki()['reviewNote'], 'Updating a note while the selector still says Verified is not a new verification. #38 a note edit is saved on the verified page');
 wp_update_post( array( 'ID' => $id, 'post_content' => $base . '123456' ) );
 mcp_assert( 'needs_review' === $wiki()['reviewStatus'], '#38 edits accumulate against the human review' );
 $_POST['wp_mem_wiki_review_note'] = 'Stale note';
@@ -98,7 +96,6 @@ $verify();
 mcp_call( 'update-document', $ref + array( 'title' => 'A replacement title' ) );
 mcp_assert( 'needs_review' === $wiki()['reviewStatus'], '#38 title changes from an agent invalidate review' );
 
-// The same change must reach the filtered list and its counts.
 $root = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'private', 'post_title' => 'Operations' ) );
 mcp_call( 'set-wiki-home', array( 'pageId' => $root, 'enabled' => true ) );
 wp_update_post( array( 'ID' => $id, 'post_parent' => $root ) );
@@ -108,10 +105,8 @@ mcp_assert(
 	array( $id ) === array_column( $inventory['items'], 'id' )
 	&& 'content_changed' === $inventory['items'][0]['reviewStatusReason']
 	&& 1 === $inventory['countsByStatus']['needs_review'],
-	'#38 index rows, reasons and totals include the changed page'
-);
+	'The same change must reach the filtered list and its counts. #38 index rows, reasons and totals include the changed page');
 
-// Simulate a competing write just after the review begins to commit.
 $overlap = static function ( $meta_id, $object_id, $key, $value ) use ( $id ) {
 	if ( $id === $object_id && '_wp_mem_wiki_review_status' === $key && 'verified' === $value ) {
 		wp_update_post( array( 'ID' => $id, 'post_title' => 'Concurrent edit' ) );
@@ -124,8 +119,7 @@ $fresh = $wiki();
 mcp_assert(
 	'needs_review' === $fresh['reviewStatus'] && 'content_changed' === $fresh['reviewStatusReason']
 	&& ! get_post_meta( $id, WP_MEM_WIKI_META_REVIEW_TOKEN, true ),
-	'#38 a concurrent edit cannot inherit verification or leave a stale renewal'
-);
+	'Simulate a competing write just after the review begins to commit. #38 a concurrent edit cannot inherit verification or leave a stale renewal');
 $verify();
 mcp_assert( empty( mcp_call( 'get-wiki-index', $query )['items'] ), '#38 a new review removes the row from the filtered list' );
 
@@ -162,7 +156,6 @@ $changed = $renew_during_edit( $deadline, $base . '123456789012' );
 mcp_assert( 'needs_review' === $changed['reviewStatus'] && 'content_changed' === $changed['reviewStatusReason'], '#38 a large edit interrupts renewal' );
 mcp_assert( ! get_post_meta( $id, WP_MEM_WIKI_META_EXPIRES_AT, true ) && ! get_post_meta( $id, WP_MEM_WIKI_META_REVIEW_TOKEN, true ), '#38 an interrupted renewal clears its deadline and reminder' );
 
-// A manual decision must survive a save during cleanup of the previous deadline.
 mcp_call( 'review-wiki-page', $ref + array( 'status' => 'verified', 'expiresAt' => $deadline ) );
 $cycle = get_post_meta( $id, WP_MEM_WIKI_META_REVIEW_TOKEN, true );
 $edit_during_cleanup = static function ( $meta_ids, $object_id, $key ) use ( $id ) {
@@ -176,7 +169,7 @@ try {
 } finally {
 	remove_action( 'deleted_post_meta', $edit_during_cleanup, 20 );
 }
-mcp_assert( 'Edited during review' === get_post( $id )->post_content, '#38 the edit ran during deadline cleanup' );
+mcp_assert( 'Edited during review' === get_post( $id )->post_content, 'A manual decision must survive a save during cleanup of the previous deadline. #38 the edit ran during deadline cleanup');
 mcp_assert( ! wp_next_scheduled( WP_MEM_WIKI_EXPIRY_CRON_HOOK, array( $id, $cycle ) ), '#38 manual review retires the scheduled reminder' );
 $inventory = mcp_call( 'get-wiki-index', $query );
 mcp_assert( array( $id ) === array_column( $inventory['items'], 'id' ), '#38 manual decision remains in the Needs review inventory' );

@@ -25,10 +25,8 @@ $views_update_record = static function ( int $db_id, int $record_id, array $payl
 	return $res['record'];
 };
 
-// =============================================================================
 // #43 — Place a database inside a document
 // #44 — Show a linked view of an existing database
-// =============================================================================
 
 wp_set_current_user( 1 );
 
@@ -99,7 +97,6 @@ $after_remove_query = mcp_call( 'query-view', array( 'databaseId' => $embed_db['
 $still_r1 = array_values( array_filter( $after_remove_query['records'], static fn( $r ) => $r['id'] === $embed_r1['id'] ) );
 mcp_assert( 2 === count( $after_remove_query['records'] ) && 'Review' === $still_r1[0]['fields']['status'], 'Removing embed must keep source records and edits intact.' );
 
-// #43 QA regression: embedded perPage and layout settings match across block render, REST and MCP for editors and readers.
 $paged_embed_db = $views_create_db( array( 'title' => 'Paged Embed Tasks' ) );
 for ( $i = 1; $i <= 7; ++$i ) {
 	$views_create_record(
@@ -141,7 +138,7 @@ wp_mem_sharing_save_grants(
 );
 $embed_five  = mcp_call( 'embed-database', array( 'pageId' => $settings_page, 'databaseId' => $paged_embed_db['id'], 'perPage' => 5 ) );
 $embed_board = mcp_call( 'embed-database', array( 'pageId' => $settings_page, 'databaseId' => $paged_embed_db['id'], 'layout' => 'board', 'perPage' => 5 ) );
-mcp_assert( 5 === $embed_five['embed']['perPage'] && 'table' === $embed_five['embed']['effectiveLayout'], 'Embed 1 did not retain perPage=5 and table layout.' );
+mcp_assert( 5 === $embed_five['embed']['perPage'] && 'table' === $embed_five['embed']['effectiveLayout'], '#43 QA regression: embedded perPage and layout settings match across block render, REST and MCP for editors and readers. Embed 1 did not retain perPage=5 and table layout.');
 mcp_assert( 5 === $embed_board['embed']['perPage'] && 'board' === $embed_board['embed']['effectiveLayout'], 'Embed 2 did not retain board layout and perPage=5.' );
 
 $admin_embeds = mcp_call( 'list-embedded-databases', array( 'pageId' => $settings_page ) )['embeds'];
@@ -167,7 +164,6 @@ mcp_assert( ! in_array( 'Confidential Task 08', array_column( $reader_embeds[0][
 wp_set_current_user( 1 );
 mcp_feature( 43 );
 
-// Permissions on #43: read-only subscriber denied embed & remove; sharing edit grant allowed without edit_pages.
 wp_set_current_user( 3 );
 mcp_denied( 'embed-database', array( 'pageId' => $doc_id, 'databaseId' => $embed_db['id'] ), 403 );
 mcp_denied( 'remove-embedded-database', array( 'pageId' => $doc_id, 'embedIndex' => 0 ), 403 );
@@ -201,7 +197,7 @@ $guest_embed = mcp_call(
 		'databaseId' => $embed_db['id'],
 	)
 );
-mcp_assert( $embed_db['id'] === $guest_embed['embed']['databaseId'], 'Explicit edit-grant collaborator must be able to embed readable database.' );
+mcp_assert( $embed_db['id'] === $guest_embed['embed']['databaseId'], 'Permissions on #43: read-only subscriber denied embed & remove; sharing edit grant allowed without edit_pages. Explicit edit-grant collaborator must be able to embed readable database.');
 $guest_remove = mcp_call(
 	'remove-embedded-database',
 	array(
@@ -225,7 +221,6 @@ mcp_assert( '' === $redacted_embeds['embeds'][0]['databaseTitle'] && 0 === $reda
 mcp_assert( empty( $redacted_embeds['embeds'][0]['records'] ), 'Private database records leaked.' );
 mcp_denied( 'embed-database', array( 'pageId' => $granted_page_id, 'databaseId' => $private_db['id'] ), 403 );
 
-// #44 — Embed two distinct saved views of the same database & deny private views of another user.
 wp_set_current_user( 1 );
 $active_view = mcp_call(
 	'create-view',
@@ -261,7 +256,7 @@ mcp_call( 'embed-database', array( 'pageId' => $doc_id, 'databaseId' => $embed_d
 mcp_call( 'embed-database', array( 'pageId' => $doc_id, 'databaseId' => $embed_db['id'], 'viewId' => $done_view['id'] ) );
 
 $two_embeds = mcp_call( 'list-embedded-databases', array( 'pageId' => $doc_id ) );
-mcp_assert( 2 === count( $two_embeds['embeds'] ), 'Expected two linked view embeds.' );
+mcp_assert( 2 === count( $two_embeds['embeds'] ), '#44 — Embed two distinct saved views of the same database & deny private views of another user. Expected two linked view embeds.');
 mcp_assert( $active_view['id'] === $two_embeds['embeds'][0]['viewId'] && 'table' === $two_embeds['embeds'][0]['effectiveLayout'], 'First embed lost saved table view identity.' );
 mcp_assert( $done_view['id'] === $two_embeds['embeds'][1]['viewId'] && 'list' === $two_embeds['embeds'][1]['effectiveLayout'], 'Second embed lost saved list view identity.' );
 mcp_assert( array( $embed_r1['id'] ) === array_column( $two_embeds['embeds'][0]['records'], 'id' ), 'Active view embed returned wrong rows.' );
@@ -289,7 +284,6 @@ mcp_assert( 'view_unavailable' === $editor_embeds['embeds'][2]['reason'], 'Expec
 mcp_assert( '' === $editor_embeds['embeds'][2]['viewName'] && '' === $editor_embeds['embeds'][2]['viewId'], 'Private view identity leaked.' );
 mcp_assert( empty( $editor_embeds['embeds'][2]['records'] ), 'Private view records leaked.' );
 
-// #44 QA regression: deleting a referenced saved view reports unavailable across REST, block render and MCP without dropping filters.
 wp_set_current_user( 1 );
 $ephemeral_view = mcp_call(
 	'create-view',
@@ -327,7 +321,7 @@ mcp_call( 'delete-view', array( 'databaseId' => $embed_db['id'], 'viewId' => $ep
 
 // REST GET and MCP list-embedded-databases/query-view agree on missing view without leaking unfiltered rows.
 $rest_deleted = wp_mem_mcp_request( 'GET', '/databases/' . $embed_db['id'], array( 'viewId' => $ephemeral_view['id'] ) );
-mcp_assert( is_wp_error( $rest_deleted ) && 'wp_mem_view_not_found' === $rest_deleted->get_error_code() && 404 === (int) ( $rest_deleted->get_error_data()['status'] ?? 0 ), 'REST must return 404 for deleted viewId instead of unfiltered fallback.' );
+mcp_assert( is_wp_error( $rest_deleted ) && 'wp_mem_view_not_found' === $rest_deleted->get_error_code() && 404 === (int) ( $rest_deleted->get_error_data()['status'] ?? 0 ), '#44 QA regression: deleting a referenced saved view reports unavailable across REST, block render and MCP without dropping filters. REST must return 404 for deleted viewId instead of unfiltered fallback.');
 mcp_denied( 'query-view', array( 'databaseId' => $embed_db['id'], 'viewId' => $ephemeral_view['id'] ), 404 );
 
 $mcp_deleted_embed = mcp_call( 'list-embedded-databases', array( 'pageId' => $del_page ) )['embeds'][0];
@@ -389,11 +383,9 @@ $reloaded_embeds = mcp_call( 'list-embedded-databases', array( 'pageId' => $del_
 mcp_assert( true === $reloaded_embeds[0]['accessible'] && $done_view['id'] === $reloaded_embeds[0]['viewId'] && str_contains( get_post( $del_page )->post_content, 'Keep surrounding copy.' ), 'Replacement embed must persist and preserve surrounding text.' );
 mcp_feature( 44 );
 
-// =============================================================================
 // #45 — Editable table projection
 // #46 — Compact list projection
 // #47 — Kanban board grouped by status
-// =============================================================================
 
 wp_set_current_user( 1 );
 $proj_db = $views_create_db( array( 'title' => 'Product Delivery' ) );
@@ -438,7 +430,6 @@ wp_set_current_user( 3 );
 $reader_table = mcp_call( 'query-view', array( 'databaseId' => $proj_db['id'], 'viewId' => 'view_table' ) );
 mcp_assert( false === $reader_table['canEdit'] && false === $reader_table['records'][0]['canEdit'], 'Subscriber should see read-only table.' );
 
-// #45 QA regression: explicit numeric null clears priority via REST and MCP while omission preserves it, and stale revisions return 409.
 wp_set_current_user( 1 );
 $cleared_num = mcp_call(
 	'update-record',
@@ -449,7 +440,7 @@ $cleared_num = mcp_call(
 		'fields'     => array( 'priority' => null ),
 	)
 )['record'];
-mcp_assert( null === $cleared_num['fields']['priority'] && 'Review' === $cleared_num['fields']['status'], 'MCP explicit numeric null must clear priority while preserving omitted status.' );
+mcp_assert( null === $cleared_num['fields']['priority'] && 'Review' === $cleared_num['fields']['status'], '#45 QA regression: explicit numeric null clears priority via REST and MCP while omission preserves it, and stale revisions return 409. MCP explicit numeric null must clear priority while preserving omitted status.');
 $after_clear_query = mcp_call( 'query-view', array( 'databaseId' => $proj_db['id'], 'viewId' => 'view_table' ) );
 $cleared_row = array_values( array_filter( $after_clear_query['records'], static fn( $r ) => $r['id'] === $pr1['id'] ) )[0];
 mcp_assert( null === $cleared_row['fields']['priority'], 'Table query must read back null priority after clear.' );
@@ -487,10 +478,9 @@ mcp_denied(
 wp_set_current_user( 1 );
 mcp_feature( 45 );
 
-// #46 Compact list respects configured summary fields, links, search and ad-hoc list layout.
 wp_set_current_user( 1 );
 $list_view = mcp_call( 'query-view', array( 'databaseId' => $proj_db['id'], 'viewId' => 'view_list' ) );
-mcp_assert( 'list' === $list_view['projection']['layout'], 'Expected list projection layout.' );
+mcp_assert( 'list' === $list_view['projection']['layout'], '#46 Compact list respects configured summary fields, links, search and ad-hoc list layout. Expected list projection layout.');
 mcp_assert( array( 'status', 'due_date', 'owner' ) === $list_view['visibleFields'], 'Compact list must respect saved summary fields.' );
 mcp_assert( ! in_array( 'notes', $list_view['visibleFields'], true ), 'Hidden notes field should not be in list visibleFields.' );
 mcp_assert( str_contains( $list_view['records'][0]['link'], '#/read/' ), 'List records must include workspace page destinations.' );
@@ -502,9 +492,8 @@ $adhoc_list = mcp_call( 'query-view', array( 'databaseId' => $proj_db['id'], 'la
 mcp_assert( 'list' === $adhoc_list['activeView']['effectiveLayout'] && 'list' === $adhoc_list['projection']['layout'], 'Ad-hoc list layout override failed.' );
 mcp_feature( 46 );
 
-// #47 Kanban board groups records into status lanes plus Unassigned and enforces privacy on lane counts.
 $board = mcp_call( 'query-view', array( 'databaseId' => $proj_db['id'], 'viewId' => 'view_board' ) );
-mcp_assert( 'board' === $board['projection']['layout'] && 'status' === $board['projection']['statusField'], 'Expected board layout with statusField.' );
+mcp_assert( 'board' === $board['projection']['layout'] && 'status' === $board['projection']['statusField'], '#47 Kanban board groups records into status lanes plus Unassigned and enforces privacy on lane counts. Expected board layout with statusField.');
 $lanes_by_key = array();
 foreach ( $board['projection']['lanes'] as $lane ) {
 	$lanes_by_key[ $lane['key'] ] = $lane;
@@ -526,7 +515,6 @@ $reader_lanes = array_column( $reader_board['projection']['lanes'], null, 'key' 
 mcp_assert( 0 === $reader_lanes['Done']['total'] && 2 === $reader_board['pagination']['total'], 'Private record leaked into subscriber board lane total.' );
 mcp_denied( 'query-view', array( 'databaseId' => $proj_db['id'], 'layout' => 'board', 'statusField' => 'notes' ), 422 );
 
-// #47 QA regression: optional status clears cleanly to Unassigned in both directions; required status rejects clearing across REST & MCP.
 wp_set_current_user( 1 );
 $pr2_latest = mcp_call( 'get-record', array( 'databaseId' => $proj_db['id'], 'recordId' => $pr2['id'] ) )['record'];
 $pr2_unassigned = mcp_call(
@@ -538,7 +526,7 @@ $pr2_unassigned = mcp_call(
 		'fields'     => array( 'status' => '' ),
 	)
 )['record'];
-mcp_assert( '' === $pr2_unassigned['fields']['status'], 'Clearing optional status to empty string failed.' );
+mcp_assert( '' === $pr2_unassigned['fields']['status'], '#47 QA regression: optional status clears cleanly to Unassigned in both directions; required status rejects clearing across REST & MCP. Clearing optional status to empty string failed.');
 $board_unassigned = mcp_call( 'query-view', array( 'databaseId' => $proj_db['id'], 'viewId' => 'view_board' ) );
 $board_u_lanes = array_column( $board_unassigned['projection']['lanes'], null, 'key' );
 mcp_assert( in_array( $pr2['id'], $board_u_lanes['']['recordIds'], true ), 'Cleared card must appear in Unassigned board lane.' );
@@ -555,7 +543,6 @@ $pr2_reassigned = mcp_call(
 )['record'];
 mcp_assert( 'Done' === $pr2_reassigned['fields']['status'], 'Moving card from Unassigned back to Done failed.' );
 
-// Required status field denies clearing via both MCP and REST while subscriber is denied with 403.
 $req_board_db = $views_create_db(
 	array(
 		'title'  => 'Required Status Board',
@@ -575,7 +562,7 @@ $req_denied_mcp = mcp_denied(
 	),
 	422
 );
-mcp_assert( ! empty( $req_denied_mcp['data']['errors']['status'] ), 'Required status clear via MCP must return status validation error.' );
+mcp_assert( ! empty( $req_denied_mcp['data']['errors']['status'] ), 'Required status field denies clearing via both MCP and REST while subscriber is denied with 403. Required status clear via MCP must return status validation error.');
 $req_denied_rest = wp_mem_mcp_request(
 	'PATCH',
 	'/databases/' . $req_board_db['id'] . '/records/' . $req_rec['id'],
@@ -596,9 +583,7 @@ mcp_denied(
 wp_set_current_user( 1 );
 mcp_feature( 47 );
 
-// =============================================================================
 // #48 — Plot dated records on a calendar
-// =============================================================================
 
 wp_set_current_user( 1 );
 $cal_db = $views_create_db(
@@ -642,7 +627,6 @@ mcp_assert( array( $cal_jan['id'] ) === ( $jan_days['2027-01-10'] ?? array() ) &
 mcp_denied( 'query-view', array( 'databaseId' => $cal_db['id'], 'viewId' => 'view_calendar', 'month' => '2026-13' ), 422 );
 mcp_denied( 'query-view', array( 'databaseId' => $cal_db['id'], 'viewId' => 'view_calendar', 'dateField' => 'status' ), 422 );
 
-// #48 QA regression: REST and MCP agree on calendar month queries, impossible dates, and allowed/deleted/private view IDs.
 $cal_priv_view = mcp_call(
 	'create-view',
 	array(
@@ -654,7 +638,7 @@ $cal_priv_view = mcp_call(
 	)
 )['view'];
 $cal_rest_jan = wp_mem_mcp_request( 'GET', '/databases/' . $cal_db['id'], array( 'viewId' => $cal_priv_view['id'], 'month' => '2027-01' ) );
-mcp_assert( ! is_wp_error( $cal_rest_jan ) && 2 === count( $cal_rest_jan['records'] ), 'Owner REST calendar query for 2027-01 failed.' );
+mcp_assert( ! is_wp_error( $cal_rest_jan ) && 2 === count( $cal_rest_jan['records'] ), '#48 QA regression: REST and MCP agree on calendar month queries, impossible dates, and allowed/deleted/private view IDs. Owner REST calendar query for 2027-01 failed.');
 $cal_rest_bad_month = wp_mem_mcp_request( 'GET', '/databases/' . $cal_db['id'], array( 'viewId' => 'view_calendar', 'month' => '2027-13' ) );
 mcp_assert( is_wp_error( $cal_rest_bad_month ) && 422 === (int) ( $cal_rest_bad_month->get_error_data()['status'] ?? 0 ), 'REST must reject invalid calendar month 2027-13.' );
 $cal_jan_rec = mcp_call( 'get-record', array( 'databaseId' => $cal_db['id'], 'recordId' => $cal_jan['id'] ) )['record'];
@@ -679,10 +663,8 @@ mcp_assert( is_wp_error( $cal_deleted_rest ) && 404 === (int) ( $cal_deleted_res
 mcp_denied( 'query-view', array( 'databaseId' => $cal_db['id'], 'viewId' => $cal_priv_view['id'], 'month' => '2027-01' ), 404 );
 mcp_feature( 48 );
 
-// =============================================================================
 // #49 — Save view layouts, sorting and grouping
 // #52 — Choose the fields shown in each view
-// =============================================================================
 
 wp_set_current_user( 1 );
 $views_db = $views_create_db( array( 'title' => 'Sprint Tasks' ) );
@@ -717,7 +699,6 @@ $groups_by_key = array_column( $grouped_query['projection']['groups'], null, 'ke
 mcp_assert( 3 === count( $groups_by_key ), 'Expected 3 status groups.' );
 mcp_assert( array( $v_r2['id'], $v_r1['id'] ) === $groups_by_key['In progress']['recordIds'], 'Sort order inside In progress group failed.' );
 
-// Second view with distinct visibleFields; updating first view leaves second view untouched (#52).
 $compact_res = mcp_call(
 	'create-view',
 	array(
@@ -741,13 +722,12 @@ mcp_call(
 );
 $all_listed = mcp_call( 'list-views', array( 'databaseId' => $views_db['id'] ) );
 $listed_by_id = array_column( $all_listed['views'], null, 'id' );
-mcp_assert( $grouped_id === $all_listed['defaultViewId'], 'setAsDefault did not update defaultViewId.' );
+mcp_assert( $grouped_id === $all_listed['defaultViewId'], 'Second view with distinct visibleFields; updating first view leaves second view untouched (#52). setAsDefault did not update defaultViewId.');
 mcp_assert( array( 'status', 'priority' ) === $listed_by_id[ $grouped_id ]['visibleFields'], 'Updated visibleFields did not persist.' );
 mcp_assert( array( 'priority', 'due_date' ) === $listed_by_id[ $compact_id ]['visibleFields'], 'Updating one view unexpectedly modified another view.' );
 mcp_denied( 'update-view', array( 'databaseId' => $views_db['id'], 'viewId' => $compact_id, 'visibleFields' => array( 'nonexistent_col' ) ), 422 );
 mcp_feature( 52 );
 
-// Private view isolation & per-user ownership (#49).
 $admin_priv = mcp_call(
 	'create-view',
 	array(
@@ -761,12 +741,11 @@ mcp_denied( 'update-view', array( 'databaseId' => $views_db['id'], 'viewId' => $
 
 wp_set_current_user( 2 );
 $editor_views = mcp_call( 'list-views', array( 'databaseId' => $views_db['id'] ) );
-mcp_assert( ! in_array( $admin_priv['id'], array_column( $editor_views['views'], 'id' ), true ), 'Admin private view leaked to editor list-views.' );
+mcp_assert( ! in_array( $admin_priv['id'], array_column( $editor_views['views'], 'id' ), true ), 'Private view isolation & per-user ownership (#49). Admin private view leaked to editor list-views.');
 mcp_denied( 'query-view', array( 'databaseId' => $views_db['id'], 'viewId' => $admin_priv['id'] ), 403 );
 mcp_denied( 'update-view', array( 'databaseId' => $views_db['id'], 'viewId' => $admin_priv['id'], 'name' => 'Hijack' ), 403 );
 mcp_denied( 'delete-view', array( 'databaseId' => $views_db['id'], 'viewId' => $admin_priv['id'] ), 403 );
 
-// Subscriber can create/update/delete own private view, cannot create/modify/delete shared views.
 wp_set_current_user( 3 );
 mcp_denied( 'create-view', array( 'databaseId' => $views_db['id'], 'name' => 'Blocked Shared', 'visibility' => 'shared' ), 403 );
 mcp_denied( 'update-view', array( 'databaseId' => $views_db['id'], 'viewId' => $compact_id, 'name' => 'Blocked Edit' ), 403 );
@@ -783,7 +762,7 @@ $sub_priv = mcp_call(
 )['view'];
 mcp_denied( 'update-view', array( 'databaseId' => $views_db['id'], 'viewId' => $sub_priv['id'], 'visibility' => 'shared' ), 403 );
 $sub_updated = mcp_call( 'update-view', array( 'databaseId' => $views_db['id'], 'viewId' => $sub_priv['id'], 'name' => 'My Updated List' ) )['view'];
-mcp_assert( 'My Updated List' === $sub_updated['name'], 'Subscriber could not update own private view.' );
+mcp_assert( 'My Updated List' === $sub_updated['name'], 'Subscriber can create/update/delete own private view, cannot create/modify/delete shared views. Subscriber could not update own private view.');
 $sub_deleted = mcp_call( 'delete-view', array( 'databaseId' => $views_db['id'], 'viewId' => $sub_priv['id'] ) );
 mcp_assert( true === $sub_deleted['deleted'] && $sub_priv['id'] === $sub_deleted['deletedViewId'], 'Subscriber could not delete own private view.' );
 
@@ -797,7 +776,6 @@ mcp_denied( 'query-view', array( 'databaseId' => $views_db['id'], 'viewId' => '.
 $after_del_records = mcp_call( 'query-view', array( 'databaseId' => $views_db['id'] ) );
 mcp_assert( 4 === count( $after_del_records['records'] ), 'Deleting views must not delete database records.' );
 
-// #49 regression: owner group labels use core display names, multi-sort preserves secondary rules, and non-owners cannot privatize shared views.
 $multi_view = mcp_call(
 	'create-view',
 	array(
@@ -816,7 +794,7 @@ $multi_q = mcp_call( 'query-view', array( 'databaseId' => $views_db['id'], 'view
 $owner_groups = array_column( $multi_q['projection']['groups'], 'label', 'key' );
 $admin_name   = get_userdata( 1 )->display_name;
 $editor_name  = get_userdata( 2 )->display_name;
-mcp_assert( ( $owner_groups['1'] ?? '' ) === $admin_name, 'Owner group label must use core display name for admin.' );
+mcp_assert( ( $owner_groups['1'] ?? '' ) === $admin_name, '#49 regression: owner group labels use core display names, multi-sort preserves secondary rules, and non-owners cannot privatize shared views. Owner group label must use core display name for admin.');
 mcp_assert( ( $owner_groups['2'] ?? '' ) === $editor_name, 'Owner group label must use core display name for editor.' );
 mcp_assert( 'Unassigned' === ( $owner_groups[''] ?? '' ), 'Missing owner must group under Unassigned.' );
 mcp_assert(
@@ -857,10 +835,8 @@ for ( $i = 0; $i < count( $remaining_shared ) - 1; ++$i ) {
 mcp_denied( 'delete-view', array( 'databaseId' => $views_db['id'], 'viewId' => end( $remaining_shared )['id'] ), 422 );
 mcp_feature( 49 );
 
-// =============================================================================
 // #50 — Filter operators for database fields
 // #51 — Apply common filters in one click (quick filter presets)
-// =============================================================================
 
 wp_set_current_user( 1 );
 $filter_schema = wp_mem_databases_default_schema();
@@ -907,7 +883,6 @@ mcp_assert( in_array( 'not_in', $meta_views['operatorsByType']['status'], true )
 $bool_true = mcp_call( 'query-view', array( 'databaseId' => $filter_db['id'], 'filters' => array( array( 'field' => 'approved', 'op' => 'eq', 'value' => true ) ) ) );
 mcp_assert( 2 === count( $bool_true['records'] ), 'Boolean eq true filter failed.' );
 
-// #50 regression: saved false boolean filter normalizes to real boolean false and matches exact IDs across reopen/query.
 $bool_false_view = mcp_call(
 	'create-view',
 	array(
@@ -919,7 +894,7 @@ $bool_false_view = mcp_call(
 		),
 	)
 )['view'];
-mcp_assert( false === $bool_false_view['filters'][0]['value'], 'Saved false boolean filter must persist as strict boolean false.' );
+mcp_assert( false === $bool_false_view['filters'][0]['value'], '#50 regression: saved false boolean filter normalizes to real boolean false and matches exact IDs across reopen/query. Saved false boolean filter must persist as strict boolean false.');
 $listed_bool = array_column( mcp_call( 'list-views', array( 'databaseId' => $filter_db['id'] ) )['views'], null, 'id' );
 mcp_assert( false === $listed_bool[ $bool_false_view['id'] ]['filters'][0]['value'], 'Reopened false boolean filter must stay boolean false.' );
 $bool_false_q = mcp_call( 'query-view', array( 'databaseId' => $filter_db['id'], 'viewId' => $bool_false_view['id'] ) );
@@ -929,7 +904,6 @@ $expected_false_ids = array( $f1['id'], $f4['id'], $f5['id'] );
 sort( $expected_false_ids );
 mcp_assert( $expected_false_ids === $bool_false_ids, 'Saved false boolean + multi-status view returned wrong IDs.' );
 
-// #50 regression: relation filter respects accessible vs denied private target records.
 $rel_target_db = $views_create_db( array( 'title' => 'Filter Targets' ) );
 $rel_pub       = $views_create_record( $rel_target_db['id'], array( 'title' => 'Public Target', 'visibility' => 'workspace' ) );
 $rel_priv      = $views_create_record( $rel_target_db['id'], array( 'title' => 'Private Target', 'visibility' => 'private' ) );
@@ -946,7 +920,7 @@ $rs1 = $views_create_record( $rel_src_db['id'], array( 'title' => 'Task Pub', 'f
 $rs2 = $views_create_record( $rel_src_db['id'], array( 'title' => 'Task Priv', 'fields' => array( 'project' => array( $rel_priv['id'] ) ) ) );
 $rel_admin_pub  = mcp_call( 'query-view', array( 'databaseId' => $rel_src_db['id'], 'filters' => array( array( 'field' => 'project', 'op' => 'contains', 'value' => (string) $rel_pub['id'] ) ) ) );
 $rel_admin_priv = mcp_call( 'query-view', array( 'databaseId' => $rel_src_db['id'], 'filters' => array( array( 'field' => 'project', 'op' => 'contains', 'value' => (string) $rel_priv['id'] ) ) ) );
-mcp_assert( array( $rs1['id'] ) === array_column( $rel_admin_pub['records'], 'id' ), 'Admin relation filter on public target failed.' );
+mcp_assert( array( $rs1['id'] ) === array_column( $rel_admin_pub['records'], 'id' ), '#50 regression: relation filter respects accessible vs denied private target records. Admin relation filter on public target failed.');
 mcp_assert( array( $rs2['id'] ) === array_column( $rel_admin_priv['records'], 'id' ), 'Admin relation filter on private target failed.' );
 wp_set_current_user( 3 );
 $rel_reader_pub  = mcp_call( 'query-view', array( 'databaseId' => $rel_src_db['id'], 'filters' => array( array( 'field' => 'project', 'op' => 'contains', 'value' => (string) $rel_pub['id'] ) ) ) );
@@ -1032,9 +1006,8 @@ mcp_denied( 'query-view', array( 'databaseId' => $filter_db['id'], 'filters' => 
 mcp_denied( 'query-view', array( 'databaseId' => $filter_db['id'], 'filters' => array( array( 'field' => 'owner', 'op' => 'eq', 'value' => 'abc' ) ) ), 422 );
 mcp_feature( 50 );
 
-// #51 Quick filter presets: viewer-relative built-in My open items + custom preset lifecycle.
 $presets_list = mcp_call( 'list-presets', array( 'databaseId' => $filter_db['id'] ) );
-mcp_assert( true === $presets_list['canManage'], 'Admin should be able to manage presets.' );
+mcp_assert( true === $presets_list['canManage'], '#51 Quick filter presets: viewer-relative built-in My open items + custom preset lifecycle. Admin should be able to manage presets.');
 mcp_assert( in_array( 'preset_my_open', array_column( $presets_list['presets'], 'id' ), true ), 'Built-in preset_my_open missing.' );
 
 $admin_open = mcp_call( 'query-view', array( 'databaseId' => $filter_db['id'], 'presetId' => 'preset_my_open' ) );
@@ -1071,7 +1044,6 @@ $urgent_preset = mcp_call(
 $urgent_query = mcp_call( 'query-view', array( 'databaseId' => $filter_db['id'], 'presetId' => $urgent_preset['id'] ) );
 mcp_assert( 2 === count( $urgent_query['records'] ), 'Custom Urgent items preset returned wrong count.' );
 
-// #51 regression: update-preset renames/modifies shared preset without touching views, enforces ownership, and isolates private presets.
 $updated_urgent = mcp_call(
 	'update-preset',
 	array(
@@ -1084,7 +1056,7 @@ $updated_urgent = mcp_call(
 		),
 	)
 )['preset'];
-mcp_assert( 'Urgent Review Only' === $updated_urgent['name'], 'update-preset did not rename preset.' );
+mcp_assert( 'Urgent Review Only' === $updated_urgent['name'], '#51 regression: update-preset renames/modifies shared preset without touching views, enforces ownership, and isolates private presets. update-preset did not rename preset.');
 $updated_urgent_q = mcp_call( 'query-view', array( 'databaseId' => $filter_db['id'], 'presetId' => $urgent_preset['id'] ) );
 mcp_assert( array( $f3['id'] ) === array_column( $updated_urgent_q['records'], 'id' ), 'Updated preset returned wrong records.' );
 mcp_denied( 'update-preset', array( 'databaseId' => $filter_db['id'], 'presetId' => $urgent_preset['id'] ), 422 );
@@ -1094,7 +1066,6 @@ mcp_denied( 'update-preset', array( 'databaseId' => $filter_db['id'], 'presetId'
 wp_set_current_user( 2 );
 mcp_denied( 'update-preset', array( 'databaseId' => $filter_db['id'], 'presetId' => $urgent_preset['id'], 'visibility' => 'private' ), 403 );
 
-// Subscriber can create, query, update and delete own private preset, cannot share it or touch shared presets.
 wp_set_current_user( 3 );
 mcp_denied( 'update-preset', array( 'databaseId' => $filter_db['id'], 'presetId' => $urgent_preset['id'], 'name' => 'Blocked Rename' ), 403 );
 $sub_preset = mcp_call(
@@ -1106,7 +1077,7 @@ $sub_preset = mcp_call(
 		'filters'    => array( array( 'field' => 'status', 'op' => 'in', 'value' => array( 'To do' ) ) ),
 	)
 )['preset'];
-mcp_assert( 'private' === $sub_preset['visibility'] && 3 === $sub_preset['ownerId'], 'Private preset ownership mismatch.' );
+mcp_assert( 'private' === $sub_preset['visibility'] && 3 === $sub_preset['ownerId'], 'Subscriber can create, query, update and delete own private preset, cannot share it or touch shared presets. Private preset ownership mismatch.');
 $sub_preset_q = mcp_call( 'query-view', array( 'databaseId' => $filter_db['id'], 'presetId' => $sub_preset['id'] ) );
 mcp_assert( 2 === $sub_preset_q['pagination']['total'], 'Reader private preset returned wrong matches.' );
 mcp_denied( 'update-preset', array( 'databaseId' => $filter_db['id'], 'presetId' => $sub_preset['id'], 'visibility' => 'shared' ), 403 );
@@ -1120,10 +1091,9 @@ $sub_preset_upd = mcp_call(
 )['preset'];
 mcp_assert( 'Reader Private Updated' === $sub_preset_upd['name'], 'Subscriber could not update own private preset.' );
 
-// Admin cannot see, query, modify, or delete subscriber's private preset; deleting admin's shared preset preserves subscriber's private preset.
 wp_set_current_user( 1 );
 $admin_presets_check = mcp_call( 'list-presets', array( 'databaseId' => $filter_db['id'] ) );
-mcp_assert( ! in_array( $sub_preset['id'], array_column( $admin_presets_check['presets'], 'id' ), true ), 'Private preset leaked to admin list-presets.' );
+mcp_assert( ! in_array( $sub_preset['id'], array_column( $admin_presets_check['presets'], 'id' ), true ), 'Admin cannot see, query, modify, or delete subscriber\'s private preset; deleting admin\'s shared preset preserves subscriber\'s private preset. Private preset leaked to admin list-presets.');
 mcp_denied( 'query-view', array( 'databaseId' => $filter_db['id'], 'presetId' => $sub_preset['id'] ), 403 );
 mcp_denied( 'update-preset', array( 'databaseId' => $filter_db['id'], 'presetId' => $sub_preset['id'], 'name' => 'Hijack' ), 403 );
 mcp_denied( 'delete-preset', array( 'databaseId' => $filter_db['id'], 'presetId' => $sub_preset['id'] ), 403 );
@@ -1151,9 +1121,7 @@ mcp_assert( true === $sub_del['deleted'], 'Subscriber could not delete own priva
 wp_set_current_user( 1 );
 mcp_feature( 51 );
 
-// =============================================================================
 // #53 — Find a record within one database
-// =============================================================================
 
 wp_set_current_user( 1 );
 $eng_db = $views_create_db( array( 'title' => 'Engineering' ) );
@@ -1204,7 +1172,6 @@ $s_combo = mcp_call(
 mcp_assert( empty( $s_combo['records'] ), 'Combined search and filter should exclude non-matching status.' );
 mcp_denied( 'query-view', array( 'databaseId' => $eng_db['id'], 'search' => str_repeat( 'a', 201 ) ) );
 
-// #53 regression: database search matches visible relation target titles and person display names, tracks renames, and never leaks private targets into totals.
 $search_proj_db = $views_create_db( array( 'title' => 'Harbor Projects' ) );
 $proj_sailing   = $views_create_record( $search_proj_db['id'], array( 'title' => 'Sailing', 'visibility' => 'workspace' ) );
 $proj_vault     = $views_create_record( $search_proj_db['id'], array( 'title' => 'VaultMarina', 'visibility' => 'private' ) );
@@ -1226,7 +1193,7 @@ $named_uid = wp_insert_user(
 		'role'         => 'editor',
 	)
 );
-mcp_assert( is_int( $named_uid ) && $named_uid > 0, 'Could not create fixture user.' );
+mcp_assert( is_int( $named_uid ) && $named_uid > 0, '#53 regression: database search matches visible relation target titles and person display names, tracks renames, and never leaks private targets into totals. Could not create fixture user.');
 $st_aster = $views_create_record( $search_work_db['id'], array( 'title' => 'Aster', 'fields' => array( 'owner' => $named_uid, 'project' => array( $proj_sailing['id'] ) ) ) );
 $st_bay   = $views_create_record( $search_work_db['id'], array( 'title' => 'Bay', 'fields' => array( 'owner' => 1, 'project' => array( $proj_sailing['id'], $proj_vault['id'] ) ) ) );
 $st_pier  = $views_create_record( $search_work_db['id'], array( 'title' => 'Pier', 'fields' => array( 'owner' => null, 'project' => array() ) ) );
@@ -1241,12 +1208,11 @@ mcp_assert( $expected_sailing === $s_rel_ids && 2 === $s_rel['pagination']['tota
 $s_person = mcp_call( 'query-view', array( 'databaseId' => $search_work_db['id'], 'search' => 'Nadia Vesper' ) );
 mcp_assert( array( $st_aster['id'] ) === array_column( $s_person['records'], 'id' ) && 1 === $s_person['pagination']['total'], 'Person display name search failed.' );
 
-// Install and populate the derived index, then verify indexed and metadata fallback agree on visible label searches.
 wp_mem_index_install();
 for ( $batch = 0; $batch < 5 && ! wp_mem_index_ready( $search_work_db['id'] ); ++$batch ) {
 	wp_mem_index_batch();
 }
-mcp_assert( wp_mem_index_ready( $search_work_db['id'] ), 'Index table did not become ready for relation/person search check.' );
+mcp_assert( wp_mem_index_ready( $search_work_db['id'] ), 'Install and populate the derived index, then verify indexed and metadata fallback agree on visible label searches. Index table did not become ready for relation/person search check.');
 $search_schema = wp_mem_databases_get_schema( $search_work_db['id'] );
 $search_window = array( 'field' => '', 'layout' => 'table' );
 $idx_rel = wp_mem_index_matches( $search_work_db['id'], $search_schema, array(), array(), 'Sailing', $search_window );
@@ -1274,9 +1240,7 @@ mcp_assert( 2 === $s_harbor_reader['pagination']['total'], 'Subscriber could not
 wp_set_current_user( 1 );
 mcp_feature( 53 );
 
-// =============================================================================
 // #58 — Optimize loading for large database views & independent board lane paging
-// =============================================================================
 
 wp_set_current_user( 1 );
 $big_db = $views_create_db( array( 'title' => 'Large Backlog' ) );
@@ -1354,10 +1318,8 @@ mcp_denied( 'query-view', array( 'databaseId' => $big_db['id'], 'filters' => arr
 mcp_denied( 'query-view', array( 'databaseId' => $big_db['id'], 'sort' => array_fill( 0, 13, array( 'field' => 'title', 'direction' => 'asc' ) ) ) );
 mcp_feature( 58 );
 
-// =============================================================================
 // Additional edge cases: empty DB, statusField/groupBy overrides, position,
 // password-protected/private pages, trashed DB, and unauthenticated denials
-// =============================================================================
 
 wp_set_current_user( 1 );
 

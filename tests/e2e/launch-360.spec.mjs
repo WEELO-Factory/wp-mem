@@ -39,7 +39,6 @@ test('#360 backs up a populated workspace, simulates loss on the disposable inst
     page,
     site,
 }) => {
-    // 1. Populate workspace with nested pages, private & shared access, databases with relations, and media bytes.
     const { id: parentId } = await callAbility(site, 'create-document', {
         title: 'Recovery Root 360',
         status: 'publish',
@@ -82,10 +81,9 @@ test('#360 backs up a populated workspace, simulates loss on the disposable inst
         caption: 'Private vault diagram',
     });
 
-    // Grant reader view access ONLY to Shared Checklist 360 (Confidential Runbook 360 remains restricted).
     const users = await site.api('GET', '/wp/v2/users?context=edit');
     const readerUser = users.find((u) => u.username === 'reader');
-    expect(readerUser, 'Fixture reader user').toBeTruthy();
+    expect(readerUser, 'Populate workspace with nested pages, private and shared access, databases with relations, and media bytes. Fixture reader user').toBeTruthy();
     await callAbility(site, 'grant-page-access', {
         pageId: sharedChildId,
         userId: readerUser.id,
@@ -116,19 +114,17 @@ test('#360 backs up a populated workspace, simulates loss on the disposable inst
         fields: { points: 5, project: [projRec.id] },
     });
 
-    // 2. Create and download a recoverable snapshot through the operator UI.
     await site.open(page);
     let dialog = await openBackupDialog(page);
     await dialog.getByLabel('Snapshot label (optional)').fill('Before simulated outage');
     const downloaded = await captureBinaryDownload(page, () =>
         dialog.getByRole('button', { name: 'Create & download snapshot' }).click()
     );
-    expect(downloaded.filename).toMatch(/^wp-mem-snapshot-.*\.zip$/);
+    expect(downloaded.filename, 'Create and download a recoverable snapshot through the operator UI.').toMatch(/^wp-mem-snapshot-.*\.zip$/);
     expect(downloaded.buffer.subarray(0, 2).toString('utf8')).toBe('PK');
     await expect(dialog.getByText(/Stored privately outside the public webroot/i)).toBeVisible();
     await dialog.getByRole('button', { name: 'Close' }).click();
 
-    // 3. Simulate catastrophic workspace loss on this disposable install.
     for (const id of [privateChildId, sharedChildId, parentId]) {
         await site.api('DELETE', `/wp/v2/pages/${id}?force=true`);
     }
@@ -154,17 +150,16 @@ test('#360 backs up a populated workspace, simulates loss on the disposable inst
 
     // Confirm data is actually gone before restoring.
     await site.open(page);
-    await expect(page.locator('#wm-sidebar')).not.toContainText('Recovery Root 360');
+    await expect(page.locator('#wm-sidebar'), 'Simulate catastrophic workspace loss on this disposable install.').not.toContainText('Recovery Root 360');
     await expect(page.locator('#wm-sidebar')).not.toContainText('Recovery Tasks 360');
 
-    // 4. Validate, explicitly confirm, and restore from the snapshot in the UI.
     dialog = await openBackupDialog(page);
     await chooseSnapshotFile(page, dialog, {
         name: downloaded.filename,
         mimeType: 'application/zip',
         buffer: restoreBuffer,
     });
-    await expect(dialog.getByText(/Integrity verified/i)).toBeVisible();
+    await expect(dialog.getByText(/Integrity verified/i), 'Validate, explicitly confirm, and restore from the snapshot in the UI.').toBeVisible();
     await expect(dialog.getByText(/No data has been written yet/i)).toBeVisible();
     await expect(dialog.getByText(/protected private media storage/i)).toBeVisible();
 
@@ -180,9 +175,8 @@ test('#360 backs up a populated workspace, simulates loss on the disposable inst
     await expect(dialog.getByText(/Media verified: 2\/2/i)).toBeVisible();
     await dialog.getByRole('button', { name: 'Close' }).click();
 
-    // 5. Reopen restored pages, verify hierarchy & compare downloaded media bytes bit-for-bit.
     await site.open(page);
-    await expect(page.locator('#wm-sidebar')).toContainText('Recovery Root 360');
+    await expect(page.locator('#wm-sidebar'), 'Reopen restored pages, verify hierarchy & compare downloaded media bytes bit-for-bit.').toContainText('Recovery Root 360');
     await page.locator('#wm-sidebar button', { hasText: 'Recovery Root 360' }).first().click();
     await expect(page.locator('#wm-content > article > h1')).toHaveText('Recovery Root 360');
 
@@ -200,12 +194,11 @@ test('#360 backs up a populated workspace, simulates loss on the disposable inst
     await expect(page.locator('#wm-content')).toContainText('Check media checksums');
     await expect(page.locator('#wm-content')).toContainText('Core Restore Initiative');
 
-    // 6. Verify restricted user remains denied on Confidential Runbook 360 but can open Shared Checklist 360.
     const treeData = await site.api('GET', '/wp-mem/v1/tree');
     const restoredRoot = treeData.pages.find((p) => p.title === 'Recovery Root 360');
     const restoredPrivate = treeData.pages.find((p) => p.title === 'Confidential Runbook 360');
     const restoredShared = treeData.pages.find((p) => p.title === 'Shared Checklist 360');
-    expect(restoredRoot && restoredPrivate && restoredShared).toBeTruthy();
+    expect(restoredRoot && restoredPrivate && restoredShared, 'Verify restricted user remains denied on Confidential Runbook 360 but can open Shared Checklist 360.').toBeTruthy();
     expect(restoredPrivate.parent).toBe(restoredRoot.id);
     expect(restoredShared.parent).toBe(restoredRoot.id);
 
@@ -338,13 +331,12 @@ test('#360 enforces explicit confirmation before restore and skips duplicates sa
         dialog.getByRole('button', { name: 'Create & download snapshot' }).click()
     );
 
-    // Upload the snapshot and verify confirmation controls gate the Restore button.
     await chooseSnapshotFile(page, dialog, {
         name: downloaded.filename,
         mimeType: 'application/zip',
         buffer: downloaded.buffer,
     });
-    await expect(dialog.getByText(/Integrity verified/i)).toBeVisible();
+    await expect(dialog.getByText(/Integrity verified/i), 'Upload the snapshot and verify confirmation controls gate the Restore button.').toBeVisible();
 
     const restoreBtn = dialog.getByRole('button', { name: 'Restore workspace' });
     await expect(restoreBtn).toBeDisabled();
@@ -366,13 +358,12 @@ test('#360 enforces explicit confirmation before restore and skips duplicates sa
         (p) => p.title === 'Retry Safety Page 360'
     ).length;
 
-    // Re-validate the exact same archive with default duplicateHandling='skip' and retry.
     await chooseSnapshotFile(page, dialog, {
         name: downloaded.filename,
         mimeType: 'application/zip',
         buffer: downloaded.buffer,
     });
-    await expect(dialog.getByText(/to skip/i)).toBeVisible();
+    await expect(dialog.getByText(/to skip/i), 'Re-validate the exact same archive with default duplicateHandling=\'skip\' and retry.').toBeVisible();
     await dialog.getByRole('checkbox', { name: /I reviewed the impact preview/i }).check();
     await dialog.getByLabel(new RegExp(`Type ${phrase}`)).fill(phrase);
     await dialog.getByRole('button', { name: 'Restore workspace' }).click();
@@ -466,8 +457,6 @@ test('#360 restores onto a second fresh site with remapped internal links, prese
     server,
     site,
 }) => {
-    // 1. Seed Site A with a private linked page, a CSV-imported database with custom first-column label
-    //    and a database grant for reader, an ungranted private database, and a hub page with internal + external links.
     const users = await site.api('GET', '/wp/v2/users?context=edit');
     const readerUser = users.find((u) => u.username === 'reader');
     expect(readerUser, 'Fixture reader user').toBeTruthy();
@@ -522,7 +511,6 @@ test('#360 restores onto a second fresh site with remapped internal links, prese
     );
     expect(hubId).toBeGreaterThan(0);
 
-    // Create both a recoverable snapshot (#360) and a portable export (#361) on Site A.
     await site.open(page);
     const dialogA = await openBackupDialog(page);
     const snapshot = await captureBinaryDownload(page, () =>
@@ -538,9 +526,8 @@ test('#360 restores onto a second fresh site with remapped internal links, prese
     const portableBuffer = Buffer.from(portableExport.archiveBase64, 'base64');
     await site.api('DELETE', `/wp-mem/v1/workspace-export/${portableExport.exportId}`);
 
-    // 2. Boot a second, completely fresh disposable WordPress install on a different origin/port.
     const siteB = await startSecondFreshSite();
-    expect(siteB.url).not.toBe(server.url);
+    expect(siteB.url, 'Boot a second, completely fresh disposable WordPress install on a different origin/port.').not.toBe(server.url);
     const contexts = [];
     try {
         const adminCtxB = await loginToSite(browser, siteB.url, 'admin');
@@ -565,7 +552,6 @@ test('#360 restores onto a second fresh site with remapped internal links, prese
         await pageB.goto('/wp-admin/admin.php?page=wp-mem#/home');
         await expect(pageB.locator('#wm-sidebar')).toBeVisible();
 
-        // 3. Reject a portable export (#361) with a clear format-mismatch error before any writes.
         const dialogB = await openBackupDialog(pageB);
         await chooseSnapshotFile(pageB, dialogB, {
             name: portableExport.filename,
@@ -573,7 +559,7 @@ test('#360 restores onto a second fresh site with remapped internal links, prese
             buffer: portableBuffer,
         });
         const formatErr = dialogB.locator('.components-notice.is-error');
-        await expect(formatErr).toBeVisible();
+        await expect(formatErr, 'Reject a portable export (#361) with a clear format-mismatch error before any writes.').toBeVisible();
         await expect(formatErr).toContainText(/wp-mem-workspace-export/i);
         await expect(dialogB.getByRole('button', { name: 'Restore workspace' })).toHaveCount(0);
 
@@ -596,10 +582,8 @@ test('#360 restores onto a second fresh site with remapped internal links, prese
         await expect(dialogB.getByText(/Restore completed:/i)).toBeVisible();
         await dialogB.getByRole('button', { name: 'Close' }).click();
 
-        // 5. Inspect restored hub page on Site B: assert origin+ID remapping, external link preservation,
-        //    and real Chromium navigation to both the restored page and restored database.
         await pageB.reload();
-        await expect(pageB.locator('#wm-sidebar')).toContainText('Cross-Site Hub 360');
+        await expect(pageB.locator('#wm-sidebar'), 'Inspect restored hub page on Site B: assert origin+ID remapping, external link preservation, and real Chromium navigation to both the restored page and restored database.').toContainText('Cross-Site Hub 360');
         await pageB.locator('#wm-sidebar button', { hasText: 'Cross-Site Hub 360' }).first().click();
         await expect(pageB.locator('#wm-content > article > h1')).toHaveText('Cross-Site Hub 360');
 
@@ -622,9 +606,8 @@ test('#360 restores onto a second fresh site with remapped internal links, prese
         await expect(pageB.locator('#wm-content > article > h1')).toHaveText('Linked Runbook 360');
         expect(pageB.url().startsWith(siteB.url)).toBe(true);
 
-        // Return to hub and click the remapped database link; verify column header, data, and custom first-column label.
         await pageB.locator('#wm-sidebar button', { hasText: 'Cross-Site Hub 360' }).first().click();
-        await expect(pageB.locator('#wm-content > article > h1')).toHaveText('Cross-Site Hub 360');
+        await expect(pageB.locator('#wm-content > article > h1'), 'Return to hub and click the remapped database link; verify column header, data, and custom first-column label.').toHaveText('Cross-Site Hub 360');
         await pageB.locator('.wm-doc-body a', { hasText: 'Open Components DB' }).click();
         await expect(pageB.locator('#wm-content')).toContainText('Components 360');
         await expect(pageB.locator('#wm-content')).toContainText('Priority');
@@ -635,7 +618,6 @@ test('#360 restores onto a second fresh site with remapped internal links, prese
         const csvExport = await apiB('GET', `/wp-mem/v1/transfer/export/database/${restoredDbId}`);
         expect(csvExport.content).toMatch(/^Component,Priority\r?\n/);
 
-        // 6. Verify database & page access reconstruction as reader on Site B (allowed vs denied).
         const dbsOnB = await apiB('GET', '/wp-mem/v1/databases');
         const restoredRestrictedDb = (dbsOnB.databases || []).find((d) => d.title === 'Restricted Vault 360');
         expect(restoredRestrictedDb, 'Restored ungranted private database on Site B').toBeTruthy();

@@ -268,8 +268,7 @@ test('#357 page-scoped guest policy isolates nested pages, files, databases, rec
     assert.equal(check({ resourceId: 43, parentId: 42 }), false);
     assert.equal(check({ resourceId: 44 }), false);
 
-    // Attachments are allowed only for read when attached to the explicitly granted page.
-    assert.equal(check({ resourceType: 'attachment', resourceId: 90, parentId: 42, requestedAction: 'read' }), true);
+    assert.equal(check({ resourceType: 'attachment', resourceId: 90, parentId: 42, requestedAction: 'read' }), true, 'Attachments are allowed only for read when attached to the explicitly granted page.');
     assert.equal(check({ resourceType: 'attachment', resourceId: 90, parentId: 42, requestedAction: 'edit' }), false);
     assert.equal(check({ resourceType: 'attachment', resourceId: 91, parentId: 44, requestedAction: 'read' }), false);
     assert.equal(check({ resourceType: 'attachment', resourceId: 92, parentId: 0, requestedAction: 'read' }), false);
@@ -326,7 +325,6 @@ test('#357 shared scoped object resolver supports pages and databases and reject
     assert.equal(callPhp('wp_mem_guest_level_description', 'view', 'wp_mem_db'), 'View one shared database');
     assert.equal(callPhp('wp_mem_guest_level_description', 'edit', 'wp_mem_db'), 'Edit one shared database');
 
-    // Database invitation evaluation allows view/edit and rejects comment or unsupported target type.
     const dbInvite = { ...baseInvite, page_id: 77, level: 'edit' };
     const dbOnboard = callPhp('wp_mem_guest_evaluate_invite', {
         invite: dbInvite,
@@ -339,7 +337,7 @@ test('#357 shared scoped object resolver supports pages and databases and reject
         currentUserEmail: '',
         hasActiveGrant: false,
     });
-    assert.equal(dbOnboard.allowed, true);
+    assert.equal(dbOnboard.allowed, true, 'Database invitation evaluation allows view/edit and rejects comment or unsupported target type.');
     assert.equal(dbOnboard.action, 'onboard_new_guest');
     assert.equal(dbOnboard.level, 'edit');
 
@@ -371,7 +369,6 @@ test('#357 shared scoped object resolver supports pages and databases and reject
     assert.equal(unsupportedTypeRejected.allowed, false);
     assert.equal(unsupportedTypeRejected.code, 'wp_mem_invite_invalid');
 
-    // Database-scoped guest resource policy allows granted DB + workspace/own-draft records, denies unshared/private.
     const dbCheck = (overrides) =>
         callPhp('wp_mem_guest_resource_allowed', {
             isScopedGuest: true,
@@ -383,7 +380,7 @@ test('#357 shared scoped object resolver supports pages and databases and reject
             ...overrides,
         });
 
-    assert.equal(dbCheck({ requestedAction: 'read' }), true);
+    assert.equal(dbCheck({ requestedAction: 'read' }), true, 'Database-scoped guest resource policy allows granted DB + workspace/own-draft records, denies unshared/private.');
     assert.equal(dbCheck({ requestedAction: 'edit' }), true);
     assert.equal(dbCheck({ requestedAction: 'comment' }), false);
     assert.equal(dbCheck({ requestedAction: 'share' }), false);
