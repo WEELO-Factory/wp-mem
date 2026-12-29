@@ -204,7 +204,7 @@ html[data-wp-mem-scheme="dark"] {
 
     /* Reading and writing share these block defaults. Leave explicit author styles intact. */
     & :is(kbd, code):not(.has-background) { background-color: color-mix(in srgb, currentColor 8%, transparent); }
-    & :is(.wm-revisions, .editor-styles-wrapper .wp-block-quote, .wp-block-code, .wp-block-table thead):not(.has-background) {
+    & :is(.wm-revisions, .editor-styles-wrapper .wp-block-quote, .wp-block-code, .wp-block-table thead, .wm-doc-body table:not(.dataviews-view-table) thead):not(.has-background) {
         background-color: var(--wm-surface);
     }
     & .editor-styles-wrapper .wp-block-code:not(.has-text-color, .has-background) { color: var(--wm-text); }
@@ -219,9 +219,9 @@ html[data-wp-mem-scheme="dark"] {
         & a:not(.has-text-color, .wp-element-button) { color: inherit; text-decoration: underline; }
     }
     & .editor-styles-wrapper .wp-block-quote:not(.has-text-color)::before { color: var(--wm-muted); }
-    & :is(.wp-block-quote, .wp-block-code, .wp-block-table td, .wp-block-table th):not(.has-border-color) { border-color: #464b59; }
-    & .wp-block-table :is(td, th) { color: inherit; }
-    & .wp-block-table :is(thead, tfoot) { border-color: var(--wm-stroke); }
+    & :is(.wp-block-quote, .wp-block-code, .wp-block-table td, .wp-block-table th, .wm-doc-body table:not(.dataviews-view-table) td, .wm-doc-body table:not(.dataviews-view-table) th):not(.has-border-color) { border-color: #464b59; }
+    & :is(.wp-block-table, .wm-doc-body table:not(.dataviews-view-table)) :is(td, th) { color: inherit; }
+    & :is(.wp-block-table, .wm-doc-body table:not(.dataviews-view-table)) :is(thead, tfoot) { border-color: var(--wm-stroke); }
     & .wp-block-table.is-style-stripes:not(.has-background) tbody tr:nth-child(odd) { background-color: var(--wm-surface); }
     & .wm-doc-body mark:not(.has-background, .has-text-color) { background-color: #674915; color: white; }
     & .wp-mem-callout:not(.has-background) {
