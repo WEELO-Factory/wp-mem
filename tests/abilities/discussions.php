@@ -369,7 +369,7 @@ mcp_assert( ! comments_open( $kses_page_579 ) && $page_579_content_before === (s
 
 // Author role (without unfiltered_html) owning a post toggles discussion settings cleanly.
 wp_set_current_user( 1 );
-$author_579 = (int) wp_insert_user(
+$author_579 = wp_insert_user(
 	array(
 		'user_login' => 'author_disc_579',
 		'user_email' => 'author-disc-579@example.test',
@@ -377,7 +377,7 @@ $author_579 = (int) wp_insert_user(
 		'role'       => 'author',
 	)
 );
-mcp_assert( $author_579 > 0 && ! user_can( $author_579, 'unfiltered_html' ), '#579 created author user without unfiltered_html.' );
+mcp_assert( ! is_wp_error( $author_579 ) && $author_579 > 0 && ! user_can( $author_579, 'unfiltered_html' ), '#579 created author user without unfiltered_html.' );
 $author_post_579 = wp_insert_post(
 	wp_slash(
 		array(

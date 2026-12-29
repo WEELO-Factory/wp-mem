@@ -1,0 +1,19 @@
+parameters:
+	ignoreErrors:
+		-
+			message: '#^Found usage of constant WP_HOME\. Use home_url\(\) or get_home_url\(\) instead\.$#'
+			identifier: phpstanWP.wpConstant.fetch
+			count: 1
+			path: tests/e2e/wordpress/config.php
+
+		-
+			message: '#^Result of && is always false\.$#'
+			identifier: booleanAnd.alwaysFalse
+			count: 3
+			path: tests/integration/live.php
+
+		-
+			message: '#^Strict comparison using \=\=\= between 1 and 0 will always evaluate to false\.$#'
+			identifier: identical.alwaysFalse
+			count: 3
+			path: tests/integration/live.php

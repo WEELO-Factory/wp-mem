@@ -23,7 +23,10 @@
 		"lint:syntax": "@php scripts/php-lint.php --syntax",
 		"lint:ignores": "@php scripts/php-lint.php --ignores",
 		"lint:phpcs": "phpcs",
-		"lint:phpstan": "phpstan analyse --memory-limit=1G",
+		"lint:phpstan": [
+			"phpstan analyse --memory-limit=1G",
+			"phpstan analyse -c phpstan-tests.neon.dist --memory-limit=1G"
+		],
 		"lint": [
 			"@lint:syntax",
 			"@lint:ignores",
