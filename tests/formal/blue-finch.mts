@@ -205,7 +205,7 @@ export type BudgetModelState = {
     pauses: number[];
     // Ghost ledger of admitted reservations to verify no reservation is ever lost.
     admittedIds: number[];
-    // Ghost tracking for external provider overage (`actual > reserved` in `budget.ts:116-120`).
+    // Ghost tracking for external provider overage (`actual > reserved` in `reserve()` settlement).
     hadOverage: boolean;
     overageSettledDay: number | null;
     overagePilotId: number | null;
@@ -242,7 +242,7 @@ function computeBudgetStatus(state: BudgetModelState, dailyCap: number) {
     }
     const available = ceiling - pilotSpent - pilotHeld;
     const exactRemaining = Math.max(0, Math.min(available, dailyCap - daySpent - dayHeld));
-    // Exact IEEE-754 USD float conversions from `budget.ts:72-80`:
+    // Exact IEEE-754 USD float conversions from `status()`:
     const remainingUsd = exactRemaining / 1e6;
     const pilotLimitUsd = ceiling / 1e6;
     const pilotSpentUsd = pilotSpent / 1e6;
@@ -316,7 +316,7 @@ export function checkBudgetLedgerModel(options: BudgetModelOptions = {}): CheckR
         const out: Step<BudgetModelState>[] = [];
         const st = computeBudgetStatus(s, dailyCap);
 
-        // 1. reserve(amount) — mirrors `budget.ts:85-109` including float round-trip at lines 96 & 99.
+        // 1. reserve(amount) — mirrors `reserve()` including the `status()` float round-trip.
         if (s.costs.length < maxCosts) {
             for (const amount of amounts) {
                 const roundedRemaining = Math.round(st.remainingUsd * 1e6);
@@ -354,7 +354,7 @@ export function checkBudgetLedgerModel(options: BudgetModelOptions = {}): CheckR
             }
         }
 
-        // 2. settle(id, actual) / reject(id, status) — mirrors `budget.ts:111-128`.
+        // 2. settle(id, actual) / reject(id, status) — mirrors `reserve()` settlement.
         for (let i = 0; i < s.costs.length; i++) {
             const row = s.costs[i];
             if (!row.handleLive) continue;
@@ -612,7 +612,7 @@ export type ShiftState =
 
 export type WorkerPhase =
     | 'running' // active worker, no write check in progress
-    | 'checked_before_write' // passed `check()` in `beforeWrite`, about to run `UPDATE attempted=1` (models non-atomic pre-fix `scheduler.ts:104-105`)
+    | 'checked_before_write' // passed `check()` in `beforeWrite`, about to run `UPDATE attempted=1` (models non-atomic pre-fix `perform()`)
     | 'done'; // worker finished or crashed
 
 export type ShiftRecord = {
@@ -643,7 +643,7 @@ export type SchedulerModelOptions = {
     maxTime?: number;
     leaseDuration?: number;
     // `false` reproduces the pre-fix TOCTOU between `check()` and `UPDATE shifts SET attempted=1`
-    // in `scheduler.ts:103-106` under concurrent lease reclaim; `true` models the atomic conditional UPDATE.
+    // in `perform()` under concurrent lease reclaim; `true` models the atomic conditional UPDATE.
     atomicBeforeWrite?: boolean;
     companyDelivery?: boolean;
     retryPendingDelivery?: boolean; // Deliberately unsafe variant for the negative test.
@@ -682,7 +682,7 @@ export function checkLeaseSchedulerModel(options: SchedulerModelOptions = {}): C
     function transitions(s: SchedulerModelState): Step<SchedulerModelState>[] {
         const out: Step<SchedulerModelState>[] = [];
 
-        // 1. claim(actor) — mirrors `scheduler.ts:70-88` (`BEGIN IMMEDIATE`, count<2, actor not in active/uncertain/login).
+        // 1. claim(actor) — mirrors `claim()` (`BEGIN IMMEDIATE`, count<2, actor not in active/uncertain/login).
         // Lossless actor-symmetry reduction: all actors obey identical lease rules, so a fresh actor
         // only needs to be claimed in canonical order (smallest unused actor index).
         const activeCount = s.shifts.filter(r => r.state === 'active').length;
@@ -829,7 +829,7 @@ export function checkLeaseSchedulerModel(options: SchedulerModelOptions = {}): C
             }
         }
 
-        // 3. tick() — reclaims every active shift whose `lease <= now` (`scheduler.ts:126-128`).
+        // 3. tick() — reclaims every active shift whose `lease <= now`.
         if (s.shifts.some(r => r.state === 'active' && r.lease !== null && r.lease <= s.now)) {
             out.push({
                 action: `tickReclaim(t=${s.now})`,
@@ -842,7 +842,7 @@ export function checkLeaseSchedulerModel(options: SchedulerModelOptions = {}): C
             });
         }
 
-        // 4. Operator `release(id)` for any held (`uncertain` | `login`) shift (`scheduler.ts:179-187`).
+        // 4. Operator `release(id)` for any held (`uncertain` | `login`) shift.
         for (let i = 0; i < s.shifts.length; i++) {
             const sh = s.shifts[i];
             if (sh.state === 'uncertain' || sh.state === 'login') {
@@ -1026,7 +1026,7 @@ export type FilingModelOptions = {
     // Mode 'multi': two findings with distinct symptom keys (`k1`, `k2`) whose titles differ only in
     // punctuation (same `normalize(title)`), testing normalized deduplication across crashes/delays.
     mode?: 'single' | 'multi';
-    // `false` reproduces pre-fix `runtime.ts:58` (`COLLATE NOCASE` instead of `normalize(title)`) +
+    // `false` reproduces pre-fix `record()` (`COLLATE NOCASE` instead of `normalize(title)`) +
     // `file()` not checking sibling `'creating'` jobs; `true` models the normalized dedupe fix.
     dedupeNormalizedJobs?: boolean;
     // `true` checks whether human triage occurring in the crash window between `tracker.add()`
@@ -1874,12 +1874,12 @@ export function checkCoupledBlueFinchModel(): CheckResult<CoupledState> {
 }
 
 // ============================================================================
-// 5. Microdollar / IEEE-754 USD Float Round-Trip Check (`budget.ts:96,99`)
+// 5. Microdollar / IEEE-754 USD Float Round-Trip Check (`status()`)
 // ============================================================================
 
 export function verifyFloatRoundTripBounds() {
     // Verify `Math.round((k / 1e6) * 1e6) === k` for every integer microdollar in [0, 5_000_000]
-    // (the full range of `state.remaining` in `budget.ts:79,96`).
+    // (the full range of `state.remaining` in `status()`).
     let checkedRemaining = 0;
     for (let k = 0; k <= 5_000_000; k++) {
         checkedRemaining++;

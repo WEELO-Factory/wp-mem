@@ -249,9 +249,9 @@ function canonicalKey(state) {
 
 /**
  * Protocol modes:
- * - composingMode: 'return-early' (original sharing-live.mjs:194) | 'defer' (fixed)
- * - lockMode:      'non-atomic'   (original sharing-live.php:1439) | 'atomic-cas' (fixed)
- * - abaMode:       'version-only' (original sharing-live.mjs:138) | 'accepted-or-version' (fixed)
+ * - composingMode: 'return-early' (original `sync()` discarded the POST while composing) | 'defer' (fixed)
+ * - lockMode:      'non-atomic'   (original live-edit POST handler lock acquire) | 'atomic-cas' (fixed)
+ * - abaMode:       'version-only' (original `reflect()` skipped on a matching version) | 'accepted-or-version' (fixed)
  */
 export const ORIGINAL_PROTOCOL = Object.freeze({
     composingMode: 'return-early',
@@ -562,7 +562,7 @@ function generateTransitions(state, scenario, protocol) {
             continue;
         }
 
-        // Fine-grained server execution modeling includes/sharing-live.php:1437-1491
+        // Fine-grained server execution modeling the live-edit POST handler
         if (h.phase === 'arrived') {
             if (protocol.lockMode === 'non-atomic') {
                 // Step 1: if ((int) get_option($lock, $now) < $now - 60)
@@ -838,7 +838,7 @@ function generateTransitions(state, scenario, protocol) {
 
         if (nc.composing) {
             if (protocol.composingMode === 'return-early') {
-                // Exact behavior of original src/admin/sharing-live.mjs:194:
+                // Exact behavior of original `sync()` while composing:
                 // if (!open || composing) return;
                 if (sent && response.data.accepted) {
                     nc.droppedAckOnCompose = true;
@@ -1138,7 +1138,7 @@ export function runModelCheck(scenario, protocol, { maxStates = 50000, stopOnFir
 export function buildScenarios() {
     return {
         /**
-         * Scenario 1: Composing becomes true while POST is in flight (sharing-live.mjs:194).
+         * Scenario 1: Composing becomes true while POST is in flight (`sync()`).
          * Client 0 edits b1 ('Plan' -> 'Team Plan'), starts IME composition mid-request,
          * and appends '!' during/after composition. Client 1 edits b2 so _wp_mem_live_acks
          * can roll over (ackWindow = 1).
@@ -1206,7 +1206,7 @@ export function buildScenarios() {
 
         /**
          * Scenario 1b: Same as Scenario 1, but suppressing the immediate dropped-ack check
-         * to prove that the early return at sharing-live.mjs:194 leads all the way to
+         * to prove that the early return in `sync()` leads all the way to
          * concrete user-visible text duplication ("Team Team Plan!") under ack-window rollover.
          */
         composingMidRequestEndToEndCorruption: {
@@ -1264,7 +1264,7 @@ export function buildScenarios() {
 
         /**
          * Scenario 2a: 60s non-atomic lock expiry TOCTOU with pre-existing stale lock
-         * (get_option -> delete_option -> add_option at includes/sharing-live.php:1439-1444).
+         * (non-atomic get_option -> delete_option -> add_option in the live-edit POST handler).
          */
         lockExpiryStaleToctou: {
             name: 'lock-expiry-stale-toctou',
@@ -1375,7 +1375,7 @@ export function buildScenarios() {
         },
 
         /**
-         * Scenario 3: Content-hash ABA hazard (sharing-live.mjs:138).
+         * Scenario 3: Content-hash ABA hazard (`reflect()`).
          * Client 0 changes 'Draft' -> 'Edited', reply drops on the wire.
          * Client 1 syncs 'Edited' and reverts it back to 'Draft' (sha256 returns to v0!).
          * Client 0 retries its already-committed op and gets { version: v0, blocks: 'Draft', accepted: true }.

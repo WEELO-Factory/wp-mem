@@ -29,6 +29,8 @@ const TYPECHECK_TAG =
 const SECURITY_REASONING =
     /\b(?:security|insecure|vulnerabilit(?:y|ies)|privacy|private title|private data|data[- ]loss|nonce|csrf|xss|unauthorized|unauthorised|credential|secret)\b/i;
 
+const LINE_CITATION_FIX = 'refer to the function, class or test by name';
+
 /** @type {Promise<{ api: { createSourceFile: Function, close: Function }, getChildren: Function, getLeadingCommentRanges: Function, getTrailingCommentRanges: Function }> | undefined} */
 let typescriptTools;
 
@@ -244,6 +246,36 @@ export function biomeSuppressionHasReason(text) {
 
 /**
  * @param {string} text
+ * @param {number} index
+ * @returns {boolean}
+ */
+function citationIsUrlPort(text, index) {
+    return /:\/\/[^\s]*$/.test(text.slice(0, index));
+}
+
+/**
+ * True when a comment cites a source line instead of a named symbol.
+ *
+ * @param {string} text
+ * @returns {boolean}
+ */
+export function commentCitesLineNumber(text) {
+    const body = commentBody(text);
+    if (/\blines?\s+\d+(?:\s*(?:[-–]|to|,|&|and)\s*\d+)*/i.test(body)) return true;
+    if (/\bL\d+(?:-\d+)?\b/.test(body)) return true;
+    const fileLine =
+        /(?:^|[^\w./\\-])((?:[\w.-]+[\\/])*[\w.-]+\.[A-Za-z][\w]*):(\d+)(?:(?:\s*[-–]\s*|\s*,\s*)\d+)*/g;
+    let match = fileLine.exec(body);
+    while (match) {
+        const pathStart = match.index + match[0].indexOf(match[1]);
+        if (!citationIsUrlPort(body, pathStart)) return true;
+        match = fileLine.exec(body);
+    }
+    return false;
+}
+
+/**
+ * @param {string} text
  * @param {{ file?: string, language?: string }} [context]
  * @returns {boolean}
  */
@@ -287,20 +319,24 @@ export function languageFor(file, root = repoRoot) {
  * @param {string} file
  * @param {string} language
  * @param {Array<{ line: number, text: string, kind?: string }>} comments
- * @returns {{ allowed: Array<{ line: number, text: string }>, disallowed: Array<{ line: number, text: string }>, suppressions: string[] }}
+ * @returns {{ allowed: Array<{ line: number, text: string }>, disallowed: Array<{ line: number, text: string }>, suppressions: string[], lineCitations: string[] }}
  */
 export function classifyComments(file, language, comments) {
     const allowed = [];
     const disallowed = [];
     const suppressions = [];
+    const lineCitations = [];
     for (const comment of comments) {
         if (!phpcsSuppressionHasReason(comment.text) || !biomeSuppressionHasReason(comment.text)) {
             suppressions.push(`${file}:${comment.line}: suppression comment requires a reason`);
         }
+        if (commentCitesLineNumber(comment.text)) {
+            lineCitations.push(`${file}:${comment.line}: comment cites a line number; ${LINE_CITATION_FIX}`);
+        }
         if (isAllowedComment(comment.text, { file, language })) allowed.push(comment);
         else disallowed.push(comment);
     }
-    return { allowed, disallowed, suppressions };
+    return { allowed, disallowed, suppressions, lineCitations };
 }
 
 /**
@@ -321,7 +357,7 @@ export async function extractCommentsFromFile(file, root = repoRoot, phpComments
 
 /**
  * @param {string} [root]
- * @returns {Promise<{ counts: Record<string, number>, details: Record<string, Array<{ line: number, text: string }>>, suppressions: string[] }>}
+ * @returns {Promise<{ counts: Record<string, number>, details: Record<string, Array<{ line: number, text: string }>>, suppressions: string[], lineCitations: string[] }>}
  */
 export async function scanRepositoryComments(root = repoRoot) {
     const files = listScanFiles(root);
@@ -332,18 +368,20 @@ export async function scanRepositoryComments(root = repoRoot) {
     /** @type {Record<string, Array<{ line: number, text: string }>>} */
     const details = {};
     const suppressions = [];
+    const lineCitations = [];
     for (const file of files) {
         const rel = relative(root, file).replaceAll('\\', '/');
         const language = languageFor(file, root);
         const comments = await extractCommentsFromFile(file, root, phpComments);
         const classified = classifyComments(rel, language, comments);
         suppressions.push(...classified.suppressions);
+        lineCitations.push(...classified.lineCitations);
         if (classified.disallowed.length > 0) {
             counts[rel] = classified.disallowed.length;
             details[rel] = classified.disallowed;
         }
     }
-    return { counts, details, suppressions };
+    return { counts, details, suppressions, lineCitations };
 }
 
 /**
@@ -390,7 +428,10 @@ export function commentRatchetViolations(counts, baseline, details = {}, suppres
  */
 export async function repositoryCommentViolations(root = repoRoot, baseline = readCommentBaseline()) {
     const scan = await scanRepositoryComments(root);
-    return commentRatchetViolations(scan.counts, baseline, scan.details, scan.suppressions);
+    return [
+        ...scan.lineCitations,
+        ...commentRatchetViolations(scan.counts, baseline, scan.details, scan.suppressions),
+    ];
 }
 
 /**
