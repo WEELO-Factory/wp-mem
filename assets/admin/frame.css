@@ -1,4 +1,13 @@
 /* Workspace layout only. WordPress owns component appearance, focus and states. */
+:root {
+    --wm-safe-inline-start: env(safe-area-inset-left, 0px);
+    --wm-safe-inline-end: env(safe-area-inset-right, 0px);
+}
+[dir="rtl"] {
+    --wm-safe-inline-start: env(safe-area-inset-right, 0px);
+    --wm-safe-inline-end: env(safe-area-inset-left, 0px);
+}
+html, body.wp-mem-workspace { overscroll-behavior: none; }
 .wp-mem-ready #wp-mem-root {
     position: fixed;
     inset: 0;
@@ -47,18 +56,93 @@
     box-sizing: border-box;
 }
 /* Keep the account controls visible while the destinations scroll in the drawer. */
+.components-modal__frame {
+    box-sizing: border-box;
+    padding-inline-end: var(--wm-safe-inline-end);
+    padding-block-end: env(safe-area-inset-bottom, 0px);
+    padding-inline-start: var(--wm-safe-inline-start);
+}
+@media (max-width: 599px) {
+    .components-modal__frame {
+        max-height: calc(100% - max(var(--wpds-dimension-gap-3xl, 40px), env(safe-area-inset-top, 0px)));
+    }
+}
 .wm-sidebar-modal .components-modal__content,
 .wm-sidebar-modal .components-modal__children-container { display: flex; }
 .wm-sidebar-modal .components-modal__children-container { flex: 1; min-width: 0; }
 .wm-sidebar-modal #wm-sidebar { width: 100%; }
-/* The default modal margins can leave no room for navigation in landscape. */
-@media (max-height: 480px) {
-    .wm-sidebar-modal.components-modal__frame { max-height: 100%; }
-    .wm-sidebar-modal .wm-destinations { min-height: 80px; }
+.wp-mem-ready .components-dropdown-menu__popover .components-popover__content {
+    max-height: calc(100dvh - 32px);
+    max-width: calc(100vw - 32px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
 }
-#wm-sidebar .wm-destinations { overflow: auto; }
+.wm-sidebar-modal .components-popover__content {
+    max-height: calc(100dvh - 88px);
+    max-width: calc(100vw - 32px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+.wm-sidebar-modal #wm-sidebar :is(
+    [data-wm-action="tree-toggle"],
+    .wm-destinations .components-button.is-small.has-icon:not(.has-text),
+    .wm-personal-info button,
+    .wm-destinations .components-dropdown-menu__toggle
+) {
+    min-width: 36px;
+    min-height: 36px;
+    flex-shrink: 0;
+}
+/* The default modal margins can leave no room for navigation in landscape. */
+@media (max-height: 500px) {
+    .wp-mem-ready .components-modal__frame:not(.is-full-screen) {
+        max-height: calc(100dvh - max(16px, env(safe-area-inset-top, 0px)) - env(safe-area-inset-bottom, 0px));
+        margin-block-start: env(safe-area-inset-top, 0px);
+    }
+    .wp-mem-ready .components-modal__header {
+        height: 52px;
+        padding: var(--wpds-dimension-gap-sm, 8px) var(--wpds-dimension-gap-lg, 16px);
+    }
+    .wp-mem-ready .components-modal__content {
+        margin-top: 52px;
+        padding: var(--wpds-dimension-gap-xs, 4px) var(--wpds-dimension-gap-lg, 16px) var(--wpds-dimension-gap-lg, 16px);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+    .wp-mem-ready .components-modal__content.hide-header {
+        margin-top: 0;
+        padding-top: var(--wpds-dimension-gap-lg, 16px);
+    }
+    .wp-mem-ready .components-dropdown-menu__popover .components-popover__content {
+        max-height: calc(100dvh - 88px);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+    .wm-sidebar-modal.components-modal__frame {
+        max-height: calc(100dvh - max(16px, env(safe-area-inset-top, 0px)) - env(safe-area-inset-bottom, 0px));
+        margin-block-start: env(safe-area-inset-top, 0px);
+    }
+    .wm-sidebar-modal .components-modal__content {
+        padding-bottom: var(--wpds-dimension-gap-sm, 8px);
+    }
+    .wm-sidebar-modal #wm-sidebar .wm-site {
+        min-height: 0;
+        padding-block: var(--wpds-dimension-gap-xs, 4px);
+    }
+    .wm-sidebar-modal .wm-destinations {
+        min-height: 80px;
+    }
+}
+#wm-sidebar .wm-destinations { overflow: auto; overscroll-behavior-y: contain; }
 #wm-sidebar .wm-site, #wm-sidebar .wm-nav, #wm-admin {
     padding: var(--wpds-dimension-gap-sm, 8px) var(--wpds-dimension-gap-lg, 16px);
+}
+#wp-mem-root > #wm-sidebar .wm-site {
+    padding-block-start: calc(var(--wpds-dimension-gap-sm, 8px) + env(safe-area-inset-top, 0px));
+    padding-inline-start: max(var(--wpds-dimension-gap-lg, 16px), var(--wm-safe-inline-start));
+}
+#wp-mem-root > #wm-sidebar .wm-nav {
+    padding-inline-start: max(var(--wpds-dimension-gap-lg, 16px), var(--wm-safe-inline-start));
 }
 #wm-sidebar .wm-nav > button { width: 100%; }
 /* PanelBody wraps its entire title in a toggle. Keep the info button a sibling. */
@@ -102,6 +186,15 @@
 #wm-admin {
     margin-block-start: auto;
     border-block-start: 1px solid var(--wpds-color-stroke-surface-neutral, ButtonBorder);
+    padding-inline-end: max(var(--wpds-dimension-gap-lg, 16px), var(--wm-safe-inline-end));
+    padding-block-end: calc(var(--wpds-dimension-gap-sm, 8px) + env(safe-area-inset-bottom, 0px));
+    padding-inline-start: max(var(--wpds-dimension-gap-lg, 16px), var(--wm-safe-inline-start));
+}
+#wp-mem-root > #wm-sidebar #wm-admin {
+    padding-inline-end: var(--wpds-dimension-gap-lg, 16px);
+}
+.wm-sidebar-modal #wm-admin {
+    padding: var(--wpds-dimension-gap-sm, 8px) var(--wpds-dimension-gap-lg, 16px);
 }
 /* Keep the account's original casing and wrap long names inside the core menu label. */
 .wm-identity {
@@ -111,9 +204,15 @@
     text-transform: none;
 }
 #wp-mem-root .wm-toolbar {
-    padding: var(--wpds-dimension-gap-sm, 8px) var(--wpds-dimension-gap-lg, 16px);
+    padding-block-start: calc(var(--wpds-dimension-gap-sm, 8px) + env(safe-area-inset-top, 0px));
+    padding-inline-end: max(var(--wpds-dimension-gap-lg, 16px), var(--wm-safe-inline-end));
+    padding-block-end: var(--wpds-dimension-gap-sm, 8px);
+    padding-inline-start: max(var(--wpds-dimension-gap-lg, 16px), var(--wm-safe-inline-start));
     border-block-end: 1px solid var(--wpds-color-stroke-surface-neutral, ButtonBorder);
     box-sizing: border-box;
+}
+#wm-sidebar + #wm-main .wm-toolbar {
+    padding-inline-start: var(--wpds-dimension-gap-lg, 16px);
 }
 #wm-toggle, #wm-page-options { flex-shrink: 0; }
 /* Leave a readable path when the toolbar actions need to wrap. */
@@ -170,18 +269,39 @@
     line-height: 1.4;
     color: var(--wpds-color-foreground-content-neutral-weak, inherit);
 }
-#wm-content { flex: 1; overflow: auto; }
+#wm-content {
+    flex: 1;
+    overflow: auto;
+    overscroll-behavior-y: contain;
+    box-sizing: border-box;
+    padding-inline-end: var(--wm-safe-inline-end);
+    padding-block-end: env(safe-area-inset-bottom, 0px);
+    padding-inline-start: var(--wm-safe-inline-start);
+}
+#wm-sidebar + #wm-main #wm-content {
+    padding-inline-start: 0;
+}
 #wm-content .wm-screen, #wm-content .wm-database {
     box-sizing: border-box;
     padding: clamp(16px, 4vw, 48px);
     margin-inline: auto;
 }
 #wm-content .wm-screen { max-width: 896px; }
-#wm-content .wm-database { padding: var(--wpds-dimension-gap-xl, 24px); }
-#wp-mem-root .wm-notifications { position: absolute; inset-inline-start: 16px; bottom: 16px; }
+#wm-content .wm-database { padding: clamp(12px, 3vw, 24px); }
+#wm-content .wm-database > [aria-busy] { min-width: 0; }
+#wp-mem-root .wm-notifications {
+    position: absolute;
+    inset-inline-start: calc(16px + var(--wm-safe-inline-start));
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    max-width: calc(100% - 32px - var(--wm-safe-inline-start) - var(--wm-safe-inline-end));
+}
 #wm-content:has(.wm-editor) { display: flex; flex-direction: column; }
 #wm-content .wm-editor { display: block; width: 100%; flex: 1; min-height: 0; height: 100%; border: 0; }
-#wm-content .wm-initial-access-preview { flex: 0 0 auto; }
+#wm-content .wm-initial-access-preview {
+    flex: 0 0 auto;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
 #wm-content .wm-find {
     position: sticky;
     top: 0;
@@ -217,6 +337,29 @@
     border-radius: 2px;
 }
 #wm-content .wm-doc-body { overflow-wrap: anywhere; }
+#wm-content .wm-doc-body .wp-block-table {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    max-width: 100%;
+}
+:where(#wm-content .wm-doc-body .wp-block-table:not(.aligncenter, .alignleft, .alignright)) {
+    margin-inline: 0;
+}
+#wm-content .wm-doc-body table:not(.wp-block-table table, [data-wp-mem-embed-db] table, .dataviews-view-table, .widefat) {
+    display: block;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    max-width: 100%;
+    border-collapse: collapse;
+}
+:where(#wm-content .wm-doc-body table:not(.wp-block-table table, [data-wp-mem-embed-db] table, .dataviews-view-table, .widefat)) :where(th, td) {
+    border: 1px solid var(--wpds-color-stroke-surface-neutral, currentColor);
+    padding: 0.5em;
+}
+#wm-content .wm-doc-body table:not([data-wp-mem-embed-db] table, .dataviews-view-table, .widefat) :is(th, td) {
+    overflow-wrap: break-word;
+    word-break: normal;
+}
 #wm-content .wm-doc-body :is(img, video) { max-width: 100%; height: auto; }
 #wm-content .wm-doc-body audio { max-width: 100%; }
 #wm-content .wm-doc-body .wp-block-file__embed { display: block; width: 100%; border: 0; margin-block-end: var(--wpds-dimension-gap-sm, 8px); }
@@ -249,12 +392,16 @@
     display: flex;
     gap: var(--wpds-dimension-gap-lg, 16px);
     overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scroll-snap-type: x proximity;
+    scroll-padding-inline: 2px;
 }
 #wm-content .wm-board > section { flex: 1 0 240px; padding: 2px; }
 #wm-content .wm-calendar {
     display: grid;
     grid-template-columns: repeat(7, minmax(112px, 1fr));
     overflow: auto;
+    -webkit-overflow-scrolling: touch;
 }
 #wm-content .wm-calendar > div {
     border: 1px solid var(--wpds-color-stroke-surface-neutral-weak, ButtonBorder);
@@ -262,7 +409,62 @@
     min-height: 100px;
     overflow-wrap: anywhere;
 }
-.wm-property { padding: var(--wpds-dimension-gap-lg, 16px); min-width: min(260px, 75vw); }
+.wm-table-wrap {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+}
+.wm-record-properties { overflow-wrap: anywhere; }
+.wm-record-properties .wm-cell-edit.components-button {
+    max-width: 100%;
+    height: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: start;
+}
+.wm-property {
+    padding: var(--wpds-dimension-gap-lg, 16px);
+    min-width: min(260px, calc(100vw - 32px));
+    max-width: calc(100vw - 24px);
+    box-sizing: border-box;
+}
+@media (max-width: 600px) {
+    #wm-content .dataviews-layout__container {
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+    #wm-content .dataviews-view-table td,
+    #wm-content .dataviews-view-table th {
+        padding-inline: var(--wpds-dimension-padding-sm, 8px);
+    }
+    #wm-content .dataviews-view-table tr > td.dataviews-view-table__actions-column,
+    #wm-content .dataviews-view-table tr > th.dataviews-view-table__actions-column {
+        position: static;
+        inset-inline-end: auto;
+        padding-inline: var(--wpds-dimension-padding-sm, 8px);
+    }
+    #wm-content .dataviews-view-table .dataviews-view-table__actions-column::before,
+    #wm-content .dataviews-view-table .dataviews-view-table__actions-column::after,
+    #wm-content .dataviews-view-table tr::before,
+    #wm-content .dataviews-view-table:not(.has-actions) tr::after {
+        display: none;
+    }
+    #wm-content .wm-board > section {
+        flex: 0 0 min(82vw, 300px);
+        scroll-snap-align: start;
+    }
+    #wm-content .wm-calendar {
+        grid-template-columns: repeat(7, minmax(88px, 1fr));
+    }
+}
+@media (pointer: coarse), (max-width: 900px) {
+    #wm-content .wm-board .components-button.is-small:not(.is-link),
+    #wm-content .wm-calendar .components-button.is-small:not(.is-link),
+    #wm-content .wm-cell-edit.components-button {
+        height: auto;
+        min-height: 36px;
+        min-width: 36px;
+    }
+}
 .wm-relation-cell, .wm-relation-links {
     display: inline-flex;
     flex-wrap: wrap;
@@ -291,4 +493,85 @@
     outline: 2px solid var(--wp-admin-theme-color);
     outline-offset: 2px;
     border-radius: 2px;
+}
+@media (pointer: coarse), (max-width: 900px) {
+    .wp-mem-ready :is(#wp-mem-root, .components-modal__frame, .components-popover) :is(
+        input:not([type="checkbox"], [type="radio"], [type="range"], [type="submit"], [type="button"], [type="file"], [type="hidden"]),
+        select,
+        textarea,
+        .components-text-control__input,
+        .components-select-control__input,
+        .components-textarea-control__input,
+        .components-search-control__input,
+        .components-input-control__input
+    ) {
+        font-size: max(16px, 1em);
+    }
+    .wp-mem-ready .components-dropdown-menu__popover .components-popover__content {
+        max-height: calc(100dvh - 88px);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+    #wm-sidebar :is(
+        [data-wm-action="tree-toggle"],
+        .wm-destinations .components-button.is-small.has-icon:not(.has-text),
+        .wm-personal-info button,
+        .wm-destinations .components-dropdown-menu__toggle
+    ) {
+        min-width: 36px;
+        min-height: 36px;
+        flex-shrink: 0;
+    }
+    #wm-content .wm-doc-body .wp-block-table table.has-fixed-layout {
+        table-layout: auto;
+    }
+    #wm-content .wm-doc-body table:not([data-wp-mem-embed-db] table, .dataviews-view-table, .widefat) :is(th, td) {
+        min-width: 6.5rem;
+    }
+    #wm-content .wm-doc-body .wm-code-block__bar {
+        flex-wrap: wrap;
+    }
+    #wm-content .wm-doc-body .wm-code-block__bar .components-button {
+        min-height: 36px;
+        height: auto;
+        padding-inline: 10px;
+    }
+    #wm-content .wm-wiki-bar {
+        margin-block-end: var(--wpds-dimension-gap-md, 12px);
+        max-width: 100%;
+    }
+    #wm-content .wm-wiki-bar .components-base-control,
+    #wm-content .wm-wiki-bar .components-input-control {
+        min-width: 0;
+        max-width: 100%;
+    }
+    #wm-content .wm-wiki-bar :is(input, select) {
+        max-width: 100%;
+        box-sizing: border-box;
+    }
+    #wm-content .wm-wiki-bar .components-button {
+        min-height: 36px;
+        height: auto;
+    }
+    #wm-content .wm-initial-access-preview .components-notice {
+        margin: 0;
+        padding: 6px 12px;
+    }
+    #wm-content .wm-initial-access-preview .components-notice__content {
+        margin: 0;
+    }
+}
+@media (max-width: 600px) {
+    #wm-content .wm-wiki-bar .components-base-control,
+    #wm-content .wm-wiki-bar .components-input-control {
+        flex: 1 1 100%;
+        width: 100%;
+    }
+}
+@media (max-height: 500px) {
+    #wm-content .wm-initial-access-preview .components-notice {
+        padding: 4px 10px;
+        font-size: 12px;
+        line-height: 1.3;
+    }
 }
