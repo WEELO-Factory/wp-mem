@@ -263,6 +263,12 @@ test('#539 parsers ignore comment markers inside PHP, JavaScript, TypeScript and
         extractYamlComments("run: echo Don't hide this\n# real yaml after apostrophe\n").map((comment) => comment.text),
         ['# real yaml after apostrophe'],
     );
+    assert.deepEqual(
+        extractYamlComments('run: |\n  # shell comment in block\n  echo hi\n# real yaml after block\n').map(
+            (comment) => comment.text,
+        ),
+        ['# real yaml after block'],
+    );
 });
 
 test('#539 allowlist accepts tool-read comments and rejects ordinary prose', () => {
@@ -288,6 +294,12 @@ test('#539 allowlist accepts tool-read comments and rejects ordinary prose', () 
         true,
     );
     assert.equal(
+        isAllowedComment(
+            '// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only display filter. Keep this next to the query.',
+        ),
+        true,
+    );
+    assert.equal(
         isAllowedComment('// biome-ignore lint/suspicious/noControlCharactersInRegex: reject ASCII controls in archive entry paths'),
         true,
     );
@@ -298,6 +310,12 @@ test('#539 allowlist accepts tool-read comments and rejects ordinary prose', () 
 
 test('#539 suppressions without reasons fail even when the ratchet count is unchanged', () => {
     assert.equal(isAllowedComment('// phpcs:ignore WordPress.Security.NonceVerification.Recommended'), false);
+    assert.equal(
+        isAllowedComment(
+            '/* phpcs:ignore WordPress.Security.NonceVerification.Recommended\n * phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Static verified HTML. */',
+        ),
+        false,
+    );
     assert.equal(isAllowedComment('// biome-ignore lint/correctness/noEmptyPattern'), false);
     assert.equal(isAllowedComment('// biome-ignore-end lint/correctness/noEmptyPattern'), true);
     const violations = commentRatchetViolations(

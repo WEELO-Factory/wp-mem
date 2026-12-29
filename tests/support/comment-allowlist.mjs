@@ -384,8 +384,17 @@ export function extractYamlComments(contents) {
     const comments = [];
     const lines = contents.split('\n');
     let quote = '';
+    let blockIndent = -1;
     for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
         const line = lines[lineIndex];
+        const indent = (line.match(/^ */) || [''])[0].length;
+        if (blockIndent >= 0) {
+            if (line.trim() === '' || indent > blockIndent) continue;
+            blockIndent = -1;
+        }
+        if (/:\s*[|>][-+]?\s*(?:#.*)?$/.test(line) || /^\s*-\s*[|>][-+]?\s*(?:#.*)?$/.test(line)) {
+            blockIndent = indent;
+        }
         for (let i = 0; i < line.length; i += 1) {
             const char = line[i];
             if (quote) {
@@ -506,12 +515,15 @@ function isConcise(text) {
  * @returns {boolean}
  */
 export function phpcsSuppressionHasReason(text) {
-    const body = commentBody(text);
-    if (!/\b(?:phpcs:(?:ignoreFile|ignore|disable)|@codingStandardsIgnore(?:File|Start|Line))\b/i.test(body)) {
-        return true;
+    const lines = text.split('\n');
+    for (const line of lines) {
+        if (!/\b(?:phpcs:(?:ignoreFile|ignore|disable)|@codingStandardsIgnore(?:File|Start|Line))\b/i.test(line)) {
+            continue;
+        }
+        const match = line.match(/(?:^|\s)--\s+(.+?)(?:\*\/)?\s*$/);
+        if (!match || !/[A-Za-z0-9]/.test(match[1])) return false;
     }
-    const match = body.match(/(?:^|\s)--\s+(.+)$/);
-    return Boolean(match && /[A-Za-z0-9]/.test(match[1]));
+    return true;
 }
 
 /**

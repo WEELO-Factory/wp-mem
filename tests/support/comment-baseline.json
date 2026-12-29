@@ -1,5 +1,5 @@
 {
-    ".github/workflows/deploy.yml": 3,
+    ".github/workflows/deploy.yml": 1,
     "assets/admin/appearance.css": 9,
     "assets/admin/databases-block.js": 2,
     "assets/admin/document-editor.js": 9,
