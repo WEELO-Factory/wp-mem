@@ -50,7 +50,7 @@
 		return count( $q->posts );
 	};
 
-	$extract_block_ids = static function ( string $content ) use ( &$extract_block_ids ): array {
+	$extract_block_ids = static function ( string $content ): array {
 		$walk = static function ( array $blocks ) use ( &$walk ): array {
 			$ids = array();
 			foreach ( $blocks as $block ) {
@@ -353,7 +353,7 @@
 	$uploads_base_norm = rtrim( str_replace( '\\', '/', (string) realpath( wp_upload_dir()['basedir'] ) ), '/' ) . '/';
 	$private_storage   = wp_mem_media_private_storage_dir();
 	mcp_assert( is_array( $private_storage ) && ! empty( $private_storage['outsideWebroot'] ), 'Private media storage is outside webroot' );
-	mcp_assert( realpath( WP_MEM_PRIVATE_MEDIA_DIR ) === realpath( $private_storage['dir'] ), 'Uses the configured wp-config.php directory' );
+	mcp_assert( defined( 'WP_MEM_PRIVATE_MEDIA_DIR' ) && realpath( (string) WP_MEM_PRIVATE_MEDIA_DIR ) === realpath( $private_storage['dir'] ), 'Uses the configured wp-config.php directory' );
 	$private_base_norm = rtrim( str_replace( '\\', '/', (string) realpath( $private_storage['dir'] ) ), '/' ) . '/';
 
 	// Public page upload stays in standard public uploads; private/locked/unattached workspace uploads stay strictly outside webroot.
