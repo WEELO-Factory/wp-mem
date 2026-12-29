@@ -9,6 +9,8 @@ test('#600 bounded lock model preserves mutual exclusion, reclaim liveness, and 
     assert.equal(twoActors.sawReentrant, true);
     assert.equal(twoActors.sawMalformedReclaim, true);
     assert.equal(twoActors.sawExpiryReclaim, true);
+    assert.equal(twoActors.sawOlderHandle, true);
+    assert.equal(twoActors.sawStaleRelease, true);
     assert.ok(twoActors.statesExplored > 20);
 
     const threeActors = runLockModelCheck({ actors: 3, maxClock: 3, ttl: 2, maxDepth: 2, maxStates: 50000 });
