@@ -38,6 +38,8 @@ jobs:
             php -l "$file" || status=1
           done < <(find wp-mem.php includes scripts tests -type f -name '*.php' -print0 | sort -z)
           exit "$status"
+      - name: Install the TypeScript parser used by the comment ratchet
+        run: npm --prefix scripts/dataviews ci --ignore-scripts
       - name: Run unit and parity tests
         run: node --test tests/*.test.mjs scripts/parity/*.test.mjs
       - name: Run integration tests
