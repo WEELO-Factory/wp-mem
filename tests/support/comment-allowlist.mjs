@@ -245,12 +245,18 @@ export function biomeSuppressionHasReason(text) {
 }
 
 /**
+ * True when a host:port match sits in a URL authority, not a file path.
+ *
  * @param {string} text
  * @param {number} index
+ * @param {string} matchedPath
  * @returns {boolean}
  */
-function citationIsUrlPort(text, index) {
-    return /:\/\/[^\s]*$/.test(text.slice(0, index));
+function citationIsUrlPort(text, index, matchedPath) {
+    const host = matchedPath.replace(/^[\\/]+/, '');
+    if (!host || /[\\/]/.test(host)) return false;
+    const before = text.slice(0, index + (matchedPath.length - host.length));
+    return /:\/\/$/.test(before);
 }
 
 /**
@@ -264,11 +270,11 @@ export function commentCitesLineNumber(text) {
     if (/\blines?\s+\d+(?:\s*(?:[-–]|to|,|&|and)\s*\d+)*/i.test(body)) return true;
     if (/\bL\d+(?:-\d+)?\b/.test(body)) return true;
     const fileLine =
-        /(?:^|[^\w./\\-])((?:[\w.-]+[\\/])*[\w.-]+\.[A-Za-z][\w]*):(\d+)(?:(?:\s*[-–]\s*|\s*,\s*)\d+)*/g;
+        /(?<![\w.-])((?:[A-Za-z]:)?[\\/]?(?:[\w.-]+[\\/])*[\w.-]+\.[A-Za-z][\w]*):(\d+)(?:(?:\s*[-–]\s*|\s*,\s*)\d+)*/g;
     let match = fileLine.exec(body);
     while (match) {
         const pathStart = match.index + match[0].indexOf(match[1]);
-        if (!citationIsUrlPort(body, pathStart)) return true;
+        if (!citationIsUrlPort(body, pathStart, match[1])) return true;
         match = fileLine.exec(body);
     }
     return false;
