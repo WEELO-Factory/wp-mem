@@ -71,12 +71,67 @@ html, body.wp-mem-workspace { overscroll-behavior: none; }
 .wm-sidebar-modal .components-modal__children-container { display: flex; }
 .wm-sidebar-modal .components-modal__children-container { flex: 1; min-width: 0; }
 .wm-sidebar-modal #wm-sidebar { width: 100%; }
+.wp-mem-ready .components-dropdown-menu__popover .components-popover__content {
+    max-height: calc(100dvh - 32px);
+    max-width: calc(100vw - 32px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+.wm-sidebar-modal .components-popover__content {
+    max-height: calc(100dvh - 88px);
+    max-width: calc(100vw - 32px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+.wm-sidebar-modal #wm-sidebar :is(
+    [data-wm-action="tree-toggle"],
+    .wm-destinations .components-button.is-small.has-icon:not(.has-text),
+    .wm-personal-info button,
+    .wm-destinations .components-dropdown-menu__toggle
+) {
+    min-width: 36px;
+    min-height: 36px;
+    flex-shrink: 0;
+}
 /* The default modal margins can leave no room for navigation in landscape. */
-@media (max-height: 480px) {
-    .wm-sidebar-modal.components-modal__frame {
-        max-height: calc(100% - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+@media (max-height: 500px) {
+    .wp-mem-ready .components-modal__frame:not(.is-full-screen) {
+        max-height: calc(100dvh - max(16px, env(safe-area-inset-top, 0px)) - env(safe-area-inset-bottom, 0px));
+        margin-block-start: env(safe-area-inset-top, 0px);
     }
-    .wm-sidebar-modal .wm-destinations { min-height: 80px; }
+    .wp-mem-ready .components-modal__header {
+        height: 52px;
+        padding: var(--wpds-dimension-gap-sm, 8px) var(--wpds-dimension-gap-lg, 16px);
+    }
+    .wp-mem-ready .components-modal__content {
+        margin-top: 52px;
+        padding: var(--wpds-dimension-gap-xs, 4px) var(--wpds-dimension-gap-lg, 16px) var(--wpds-dimension-gap-lg, 16px);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+    .wp-mem-ready .components-modal__content.hide-header {
+        margin-top: 0;
+        padding-top: var(--wpds-dimension-gap-lg, 16px);
+    }
+    .wp-mem-ready .components-dropdown-menu__popover .components-popover__content {
+        max-height: calc(100dvh - 88px);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+    .wm-sidebar-modal.components-modal__frame {
+        max-height: calc(100dvh - max(16px, env(safe-area-inset-top, 0px)) - env(safe-area-inset-bottom, 0px));
+        margin-block-start: env(safe-area-inset-top, 0px);
+    }
+    .wm-sidebar-modal .components-modal__content {
+        padding-bottom: var(--wpds-dimension-gap-sm, 8px);
+    }
+    .wm-sidebar-modal #wm-sidebar .wm-site {
+        min-height: 0;
+        padding-block: var(--wpds-dimension-gap-xs, 4px);
+    }
+    .wm-sidebar-modal .wm-destinations {
+        min-height: 80px;
+    }
 }
 #wm-sidebar .wm-destinations { overflow: auto; overscroll-behavior-y: contain; }
 #wm-sidebar .wm-site, #wm-sidebar .wm-nav, #wm-admin {
@@ -366,6 +421,33 @@ html, body.wp-mem-workspace { overscroll-behavior: none; }
     border-radius: 2px;
 }
 @media (pointer: coarse), (max-width: 900px) {
+    .wp-mem-ready :is(#wp-mem-root, .components-modal__frame, .components-popover) :is(
+        input:not([type="checkbox"], [type="radio"], [type="range"], [type="submit"], [type="button"], [type="file"], [type="hidden"]),
+        select,
+        textarea,
+        .components-text-control__input,
+        .components-select-control__input,
+        .components-textarea-control__input,
+        .components-search-control__input,
+        .components-input-control__input
+    ) {
+        font-size: max(16px, 1em);
+    }
+    .wp-mem-ready .components-dropdown-menu__popover .components-popover__content {
+        max-height: calc(100dvh - 88px);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+    #wm-sidebar :is(
+        [data-wm-action="tree-toggle"],
+        .wm-destinations .components-button.is-small.has-icon:not(.has-text),
+        .wm-personal-info button,
+        .wm-destinations .components-dropdown-menu__toggle
+    ) {
+        min-width: 36px;
+        min-height: 36px;
+        flex-shrink: 0;
+    }
     #wm-content .wm-doc-body .wp-block-table table.has-fixed-layout {
         table-layout: auto;
     }
