@@ -292,6 +292,7 @@ function Cell({ db, field, record, people, editable }) {
                 <Dropdown
                     renderToggle={({ isOpen, onToggle }) => (
                         <Button
+                            className="wm-cell-edit"
                             size="small"
                             aria-label={'Edit ' + field.name + ' for ' + record.title}
                             aria-expanded={isOpen}
@@ -311,6 +312,7 @@ function Cell({ db, field, record, people, editable }) {
                     <Dropdown
                         renderToggle={({ isOpen, onToggle }) => (
                             <Button
+                                className="wm-cell-edit"
                                 size="small"
                                 icon={pencil}
                                 label={'Edit ' + field.name + ' for ' + record.title}
@@ -330,6 +332,7 @@ function Cell({ db, field, record, people, editable }) {
         <Dropdown
             renderToggle={({ isOpen, onToggle }) => (
                 <Button
+                    className="wm-cell-edit"
                     size="small"
                     aria-label={'Edit ' + field.name + ' for ' + record.title}
                     aria-expanded={isOpen}
@@ -359,8 +362,8 @@ export function RecordProperties({ page }) {
     const record = getRecordSaver(app).reconcileSingle(db.id, context.data.record);
     const back = resolveRecordReturnRoute(route.origin, db);
     return (
-        <Card>
-            <CardHeader>
+        <Card className="wm-record-properties">
+            <CardHeader wrap gap={2}>
                 <Button
                     icon={database}
                     variant="link"
@@ -384,7 +387,7 @@ export function RecordProperties({ page }) {
             </CardHeader>
             <CardBody>
                 {db.fields.map((field) => (
-                    <Flex key={field.id}>
+                    <Flex key={field.id} wrap gap={2} align="center">
                         <span>{field.name}</span>
                         <Cell {...{ db, record, people, field }} editable />
                     </Flex>
@@ -410,7 +413,7 @@ export function Directory() {
             align="stretch"
             className="wm-screen"
         >
-            <Flex>
+            <Flex wrap gap={2}>
                 <h1>Databases</h1>
                 {canCreate && (
                     <Button variant="primary" icon={plus} onClick={() => open('new-database')}>
@@ -1079,36 +1082,38 @@ function ClassicRecords({ db, records, fields, layout, callbacks, pagination, ch
         );
     return (
         <>
-            <table className="widefat striped">
-                <thead>
-                    <tr>
-                        <th>{db?.titleColumn || 'Title'}</th>
-                        {visibleFields.map((field) => (
-                            <th key={field.id}>{field.name}</th>
-                        ))}
-                        <th>Actions</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {records.map((record) => (
-                        <tr key={record.id}>
-                            <th scope="row">
-                                <Button variant="link" onClick={() => callbacks.open(record)}>
-                                    {record.title}
-                                </Button>
-                            </th>
+            <div className="wm-table-wrap">
+                <table className="widefat striped">
+                    <thead>
+                        <tr>
+                            <th>{db?.titleColumn || 'Title'}</th>
                             {visibleFields.map((field) => (
-                                <td key={field.id}>{callbacks.cell(record, field, layout === 'table')}</td>
+                                <th key={field.id}>{field.name}</th>
                             ))}
-                            <td>
-                                {record.canEdit && (
-                                    <Button onClick={() => callbacks.edit(record)}>Edit properties</Button>
-                                )}
-                            </td>
+                            <th>Actions</th>
                         </tr>
-                    ))}
-                </tbody>
-            </table>
+                    </thead>
+                    <tbody>
+                        {records.map((record) => (
+                            <tr key={record.id}>
+                                <th scope="row">
+                                    <Button variant="link" onClick={() => callbacks.open(record)}>
+                                        {record.title}
+                                    </Button>
+                                </th>
+                                {visibleFields.map((field) => (
+                                    <td key={field.id}>{callbacks.cell(record, field, layout === 'table')}</td>
+                                ))}
+                                <td>
+                                    {record.canEdit && (
+                                        <Button onClick={() => callbacks.edit(record)}>Edit properties</Button>
+                                    )}
+                                </td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
             {pager}
         </>
     );
@@ -1357,7 +1362,7 @@ function CustomLayout({
             </div>
             <PanelBody title={'Undated records (' + (pagination.lanes?.[0]?.total ?? matrix.undated.length) + ')'}>
                 {matrix.undated.map((record) => (
-                    <Flex key={record.id} {...draggable(record)}>
+                    <Flex key={record.id} wrap gap={2} align="center" {...draggable(record)}>
                         {link(record)}
                         <Cell {...{ db, record, field, people }} editable />
                     </Flex>
@@ -1512,7 +1517,7 @@ function DatabaseForm({ db } = {}) {
                 <>
                     <h2>Properties</h2>
                     {fields.map((field) => (
-                        <Flex key={field.id}>
+                        <Flex key={field.id} wrap gap={2} align="center" className="wm-member-row">
                             <span>
                                 {field.name} · {field.type}
                                 {field.required ? ' · required' : ''} {field.options?.join(', ')}
@@ -1696,7 +1701,7 @@ function RecordDialog({ type, db, people, record, preset = {} }) {
         >
             {template &&
                 templates.map((t) => (
-                    <Flex key={t.id}>
+                    <Flex key={t.id} wrap gap={2} align="center">
                         <span>{t.name}</span>
                         <Flex expanded={false} gap={1}>
                             <Button
@@ -1726,7 +1731,7 @@ function RecordDialog({ type, db, people, record, preset = {} }) {
                     </Flex>
                 ))}
             {template && editingTemplate && (
-                <Flex>
+                <Flex wrap gap={2} align="center">
                     <strong>Editing “{editingTemplate.name}”</strong>
                     <Button variant="tertiary" size="small" onClick={resetTemplateForm}>
                         New template

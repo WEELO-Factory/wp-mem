@@ -125,7 +125,8 @@
     margin-inline: auto;
 }
 #wm-content .wm-screen { max-width: 896px; }
-#wm-content .wm-database { padding: var(--wpds-dimension-gap-xl, 24px); }
+#wm-content .wm-database { padding: clamp(12px, 3vw, 24px); }
+#wm-content .wm-database > [aria-busy] { min-width: 0; }
 #wp-mem-root .wm-notifications { position: absolute; inset-inline-start: 16px; bottom: 16px; }
 #wm-content:has(.wm-editor) { display: flex; flex-direction: column; }
 #wm-content .wm-editor { display: block; width: 100%; flex: 1; min-height: 0; height: 100%; border: 0; }
@@ -175,12 +176,16 @@
     display: flex;
     gap: var(--wpds-dimension-gap-lg, 16px);
     overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scroll-snap-type: x proximity;
+    scroll-padding-inline: 2px;
 }
 #wm-content .wm-board > section { flex: 1 0 240px; padding: 2px; }
 #wm-content .wm-calendar {
     display: grid;
     grid-template-columns: repeat(7, minmax(112px, 1fr));
     overflow: auto;
+    -webkit-overflow-scrolling: touch;
 }
 #wm-content .wm-calendar > div {
     border: 1px solid var(--wpds-color-stroke-surface-neutral-weak, ButtonBorder);
@@ -188,7 +193,62 @@
     min-height: 100px;
     overflow-wrap: anywhere;
 }
-.wm-property { padding: var(--wpds-dimension-gap-lg, 16px); min-width: min(260px, 75vw); }
+.wm-table-wrap {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+}
+.wm-record-properties { overflow-wrap: anywhere; }
+.wm-record-properties .wm-cell-edit.components-button {
+    max-width: 100%;
+    height: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: start;
+}
+.wm-property {
+    padding: var(--wpds-dimension-gap-lg, 16px);
+    min-width: min(260px, calc(100vw - 32px));
+    max-width: calc(100vw - 24px);
+    box-sizing: border-box;
+}
+@media (max-width: 600px) {
+    #wm-content .dataviews-layout__container {
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+    #wm-content .dataviews-view-table td,
+    #wm-content .dataviews-view-table th {
+        padding-inline: var(--wpds-dimension-padding-sm, 8px);
+    }
+    #wm-content .dataviews-view-table tr > td.dataviews-view-table__actions-column,
+    #wm-content .dataviews-view-table tr > th.dataviews-view-table__actions-column {
+        position: static;
+        inset-inline-end: auto;
+        padding-inline: var(--wpds-dimension-padding-sm, 8px);
+    }
+    #wm-content .dataviews-view-table .dataviews-view-table__actions-column::before,
+    #wm-content .dataviews-view-table .dataviews-view-table__actions-column::after,
+    #wm-content .dataviews-view-table tr::before,
+    #wm-content .dataviews-view-table:not(.has-actions) tr::after {
+        display: none;
+    }
+    #wm-content .wm-board > section {
+        flex: 0 0 min(82vw, 300px);
+        scroll-snap-align: start;
+    }
+    #wm-content .wm-calendar {
+        grid-template-columns: repeat(7, minmax(88px, 1fr));
+    }
+}
+@media (pointer: coarse), (max-width: 900px) {
+    #wm-content .wm-board .components-button.is-small:not(.is-link),
+    #wm-content .wm-calendar .components-button.is-small:not(.is-link),
+    #wm-content .wm-cell-edit.components-button {
+        height: auto;
+        min-height: 36px;
+        min-width: 36px;
+    }
+}
 .wm-relation-cell, .wm-relation-links {
     display: inline-flex;
     flex-wrap: wrap;
