@@ -609,12 +609,13 @@ test('#45 record saver serializes consecutive edits, chains server revisions, re
                 { dbId: 5, recordId: 99, baseRevision: 3 },
                 async (rev) => {
                     assert.equal(rev, 3, 'A genuine conflict from another user (server now at rev 4) is NOT masked.');
-                    const err = new Error('Conflict');
-                    err.code = 'wp_mem_revision_conflict';
-                    err.data = {
-                        status: 409,
-                        record: { id: 99, revision: 4, fields: { status: 'Done', notes: 'External' } },
-                    };
+                    const err = Object.assign(new Error('Conflict'), {
+                        code: 'wp_mem_revision_conflict',
+                        data: {
+                            status: 409,
+                            record: { id: 99, revision: 4, fields: { status: 'Done', notes: 'External' } },
+                        },
+                    });
                     throw err;
                 },
                 { onConflict: (rec) => (conflictRecord = rec) }

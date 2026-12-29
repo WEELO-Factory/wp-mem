@@ -55,6 +55,11 @@ const HARDCODED_FALLBACK_PATTERNS = [
     },
 ];
 
+/**
+ * @param {string} dir
+ * @param {(file: string) => boolean} [filter]
+ * @returns {string[]}
+ */
 function walkFiles(dir, filter = () => true) {
     const results = [];
     for (const entry of readdirSync(dir, { withFileTypes: true })) {

@@ -31,6 +31,11 @@ export function itemIconName(postType) {
 }
 
 // Database creation is reported by the directory, independently of page and post access.
+/**
+ * @param {{ canCreate?: boolean, canCreatePost?: boolean }} access
+ * @param {boolean} [canCreateDatabase]
+ * @returns {string[]}
+ */
 export function creationActions({ canCreate, canCreatePost }, canCreateDatabase) {
     return [
         canCreate && 'new',

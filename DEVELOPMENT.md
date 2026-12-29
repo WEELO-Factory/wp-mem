@@ -67,7 +67,7 @@ npm --prefix scripts/dataviews run typecheck
 composer lint
 ```
 
-[JavaScript checks](.github/workflows/js-lint.yml) run Biome on `src/`, `scripts/` and `tests/`, and TypeScript `checkJs` on `src/**/*.mjs` and `src/admin/*.jsx`. [PHP checks](.github/workflows/php-lint.yml) cover syntax, reasons for `phpcs:ignore` comments, PHPCS and PHPStan level 5.
+[JavaScript checks](.github/workflows/js-lint.yml) run Biome on `src/`, `scripts/` and `tests/`, and TypeScript `checkJs` on `src/**/*.mjs`, `src/admin/*.jsx`, and the test files listed in `tsconfig.tests.json`. [PHP checks](.github/workflows/php-lint.yml) cover syntax, reasons for `phpcs:ignore` comments, PHPCS and PHPStan level 5.
 
 ### Run the tests
 
