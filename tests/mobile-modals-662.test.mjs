@@ -9,19 +9,31 @@ const frameCss = readFileSync(join(repoRoot, 'assets', 'admin', 'frame.css'), 'u
 const workspaceJsx = readFileSync(join(repoRoot, 'src', 'admin', 'workspace.jsx'), 'utf8');
 
 function extractMediaBlock(css, mediaHeader) {
-    const start = css.indexOf(mediaHeader);
-    assert.notEqual(start, -1, `Expected media query ${mediaHeader}`);
-    const openBrace = css.indexOf('{', start);
-    assert.notEqual(openBrace, -1);
-    let depth = 0;
-    for (let i = openBrace; i < css.length; i += 1) {
-        if (css[i] === '{') depth += 1;
-        else if (css[i] === '}') {
-            depth -= 1;
-            if (depth === 0) return css.slice(openBrace + 1, i);
+    const blocks = [];
+    let cursor = 0;
+    while (true) {
+        const start = css.indexOf(mediaHeader, cursor);
+        if (start === -1) break;
+        const openBrace = css.indexOf('{', start);
+        assert.notEqual(openBrace, -1);
+        let depth = 0;
+        let end = -1;
+        for (let i = openBrace; i < css.length; i += 1) {
+            if (css[i] === '{') depth += 1;
+            else if (css[i] === '}') {
+                depth -= 1;
+                if (depth === 0) {
+                    end = i;
+                    break;
+                }
+            }
         }
+        assert.notEqual(end, -1, `Unterminated media query ${mediaHeader}`);
+        blocks.push(css.slice(openBrace + 1, end));
+        cursor = end + 1;
     }
-    throw new Error(`Unterminated media query ${mediaHeader}`);
+    assert.ok(blocks.length > 0, `Expected media query ${mediaHeader}`);
+    return blocks.join('\n');
 }
 
 test('#662 frame stylesheet prevents iOS Safari auto-zoom on coarse pointers and <= 900px viewports', () => {
