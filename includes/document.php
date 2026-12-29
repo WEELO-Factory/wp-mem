@@ -1795,12 +1795,8 @@ function wp_mem_document_preserve_embed_redirect( mixed $location, int $post_id 
 }
 
 
-function wp_mem_document_enqueue_embed_assets(): void {
-	if ( ! wp_mem_document_is_embed_request() ) {
-		return;
-	}
-
-	$css = <<<'CSS'
+function wp_mem_document_embed_css(): string {
+	return <<<'CSS'
 html.wp-toolbar:has(body.wp-mem-embed) {
 	padding-top: 0 !important;
 }
@@ -1815,8 +1811,15 @@ body.wp-mem-embed #wpfooter,
 body.wp-mem-embed #screen-meta,
 body.wp-mem-embed #screen-meta-links,
 body.wp-mem-embed .edit-post-fullscreen-mode-close,
-body.wp-mem-embed .edit-site-hub__back-button {
+body.wp-mem-embed .edit-site-hub__back-button,
+body.wp-mem-embed .editor-header__back-button {
 	display: none !important;
+}
+body.wp-mem-embed .editor-header__back-button + .editor-header__toolbar {
+	grid-column: 1 / 3;
+}
+body.wp-mem-embed .editor-header__back-button + .editor-header__toolbar > :first-child {
+	margin-inline-start: 16px;
 }
 body.wp-mem-embed #wpcontent,
 body.wp-mem-embed #wpbody,
@@ -1829,6 +1832,10 @@ body.wp-mem-embed .interface-interface-skeleton {
 	top: 0 !important;
 	left: 0 !important;
 }
+body.wp-mem-embed .interface-interface-skeleton__footer,
+body.wp-mem-embed .interface-interface-skeleton__content {
+	padding-bottom: env(safe-area-inset-bottom, 0px);
+}
 body.wp-mem-embed .editor-post-publish-panel {
 	top: 0;
 }
@@ -1836,11 +1843,52 @@ body.wp-mem-embed .edit-post-header,
 body.wp-mem-embed .editor-header {
 	border-bottom-color: #e6e6e4;
 }
+@media (pointer: coarse), (max-width: 900px) {
+	body.wp-mem-embed :is(
+		input:not([type]),
+		input[type="text"],
+		input[type="search"],
+		input[type="email"],
+		input[type="number"],
+		input[type="date"],
+		input[type="datetime-local"],
+		input[type="url"],
+		input[type="password"],
+		input[type="tel"],
+		select,
+		textarea
+	) {
+		font-size: max(16px, 1em);
+	}
+}
+@media (max-height: 500px) {
+	body.wp-mem-embed .interface-interface-skeleton {
+		height: 100%;
+		max-height: 100%;
+		overflow: hidden;
+	}
+	body.wp-mem-embed .editor-header {
+		height: 48px;
+	}
+	body.wp-mem-embed .interface-interface-skeleton__body {
+		min-height: 0;
+	}
+	body.wp-mem-embed .interface-interface-skeleton__footer {
+		min-height: 24px;
+	}
+}
 CSS;
+}
+
+
+function wp_mem_document_enqueue_embed_assets(): void {
+	if ( ! wp_mem_document_is_embed_request() ) {
+		return;
+	}
 
 	wp_register_style( 'wp-mem-document-embed', false, array(), wp_mem_version() );
 	wp_enqueue_style( 'wp-mem-document-embed' );
-	wp_add_inline_style( 'wp-mem-document-embed', $css );
+	wp_add_inline_style( 'wp-mem-document-embed', wp_mem_document_embed_css() );
 
 	$script_path = wp_mem_document_plugin_dir() . 'assets/admin/document-editor.js';
 	$script_url  = wp_mem_document_plugin_url() . 'assets/admin/document-editor.js';
