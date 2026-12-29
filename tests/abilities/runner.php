@@ -1,5 +1,7 @@
 <?php
-if ( 'cli' !== PHP_SAPI || getcwd() !== realpath( getenv( 'WP_MEM_E2E_ROOT' ) ) || ! preg_match( '/^(?:[a-z-]+|launch-[0-9]+)$/D', $argv[1] ?? '' ) ) {
+require_once dirname( __DIR__, 2 ) . '/scripts/php-cli-argv.php';
+$cli_argv = wp_mem_cli_argv();
+if ( 'cli' !== PHP_SAPI || getcwd() !== realpath( getenv( 'WP_MEM_E2E_ROOT' ) ) || ! preg_match( '/^(?:[a-z-]+|launch-[0-9]+)$/D', $cli_argv[1] ?? '' ) ) {
 	exit( 1 );
 }
 $_SERVER['HTTP_HOST']       = '127.0.0.1';
@@ -93,6 +95,6 @@ function mcp_run_suite( $file ): void {
 	require $file;
 }
 
-mcp_run_suite( __DIR__ . '/' . $argv[1] . '.php' );
+mcp_run_suite( __DIR__ . '/' . $cli_argv[1] . '.php' );
 $report['calls'] = array_values( array_unique( $report['calls'] ) );
 file_put_contents( getenv( 'WP_MEM_E2E_STATE' ) . '/report.json', wp_json_encode( $report ) );

@@ -401,6 +401,30 @@ test('#604 suppression budget ratchets phpcs:ignore and biome-ignore counts', ()
 	assertSuppressionBudget('biome-ignore', biomeIgnore, BIOME_IGNORE_BUDGET);
 });
 
+function runCliArgv(body) {
+	const helper = join(rootDir, 'scripts', 'php-cli-argv.php');
+	return spawnSync('php', ['-r', `require $argv[1]; ${body}`, helper], {
+		cwd: rootDir,
+		encoding: 'utf8',
+	});
+}
+
+test('#604 wp_mem_cli_argv returns an empty list when argv is missing or invalid', () => {
+	const missing = runCliArgv("unset($_SERVER['argv']); echo json_encode(wp_mem_cli_argv());");
+	assert.equal(missing.status, 0, missing.stderr);
+	assert.deepEqual(JSON.parse(missing.stdout), []);
+
+	const invalid = runCliArgv("$_SERVER['argv'] = array('php', 1); echo json_encode(wp_mem_cli_argv());");
+	assert.equal(invalid.status, 0, invalid.stderr);
+	assert.deepEqual(JSON.parse(invalid.stdout), []);
+});
+
+test('#604 wp_mem_cli_argv returns the string argument list', () => {
+	const result = runCliArgv("$_SERVER['argv'] = array('php', 'scripts/php-lint.php', '--syntax'); echo json_encode(wp_mem_cli_argv());");
+	assert.equal(result.status, 0, result.stderr);
+	assert.deepEqual(JSON.parse(result.stdout), ['php', 'scripts/php-lint.php', '--syntax']);
+});
+
 test('#604 PHPStan analyses scripts and tests as well as plugin PHP', () => {
 	const main = readFileSync(join(rootDir, 'phpstan.neon.dist'), 'utf8');
 	assert.match(main, /^\s*- scripts\s*$/m);

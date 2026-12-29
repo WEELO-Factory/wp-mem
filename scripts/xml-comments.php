@@ -15,6 +15,8 @@
 
 declare( strict_types=1 );
 
+require_once __DIR__ . '/php-cli-argv.php';
+
 if ( PHP_SAPI !== 'cli' ) {
 	fwrite( STDERR, "This script must be run from the command line.\n" );
 	exit( 1 );
@@ -93,7 +95,7 @@ function wp_mem_xml_comments_extract_from_source( string $source ): array {
 	return $comments;
 }
 
-$args = array_slice( $argv, 1 );
+$args = array_slice( wp_mem_cli_argv(), 1 );
 if ( empty( $args ) ) {
 	$stdin = stream_get_contents( STDIN );
 	$args  = is_string( $stdin ) ? preg_split( '/\r\n|\r|\n/', $stdin ) : array();
