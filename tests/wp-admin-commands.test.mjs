@@ -170,7 +170,6 @@ test('#35 search results format sharing status consistently with Recently visite
         snippet: 'Body.',
     };
 
-    // Exact parity with Recently visited (pageRowParts) on every page and post state.
     for (const sample of [
         sharedDraft,
         unsharedEmptyDraft,
@@ -186,7 +185,7 @@ test('#35 search results format sharing status consistently with Recently visite
     ]) {
         const recent = pageRowParts({ ...sample, postType: sample.type }, { recent: true });
         const search = searchResultRowParts(sample);
-        assert.equal(search.title, recent.title);
+        assert.equal(search.title, recent.title, 'Exact parity with Recently visited (pageRowParts) on every page and post state.');
         assert.equal(search.suffix, recent.suffix);
     }
 
@@ -265,7 +264,6 @@ test('#35 search results format sharing status consistently with Recently visite
     assert.equal(commandPaletteResultLabel(recordItem), 'Cutover Runbook · record');
     assert.equal(commandPaletteResultLabel(commentItem), 'Architecture Notes · comment');
 
-    // Verify PHP search result sharing helper reuses active grant/link and visibility checks against post_author.
     const commandsFile = fileURLToPath(new URL('../includes/commands.php', import.meta.url));
     const treeFile = fileURLToPath(new URL('../includes/tree.php', import.meta.url));
     const phpWithModules = JSON.parse(
@@ -333,9 +331,8 @@ test('#35 search results format sharing status consistently with Recently visite
         internal: { visibility: 'internal', hasShares: false },
         record: [],
         pageRecord: [],
-    });
+    }, 'Verify PHP search result sharing helper reuses active grant/link and visibility checks against post_author.');
 
-    // When optional sharing/tree modules are absent, never fabricate hasShares: false.
     const phpWithoutModules = JSON.parse(
         execFileSync(
             'php',
@@ -352,7 +349,7 @@ test('#35 search results format sharing status consistently with Recently visite
             { encoding: 'utf8' }
         )
     );
-    assert.deepEqual(phpWithoutModules, []);
+    assert.deepEqual(phpWithoutModules, [], 'When optional sharing/tree modules are absent, never fabricate hasShares: false.');
 });
 
 function createMockWindow(initialHash = '', initialSearch = '') {
@@ -463,7 +460,6 @@ test('#35 searchResultNavigation targets Discuss for comments and replies while 
 });
 
 test('#35 workspace search loading lifecycle handles immediate open, debounce, clear, stale responses, pagination, and failures (#455)', () => {
-    // 1. Opening (or reopening) starts immediately in loading state with zero debounce delay.
     const initial = createWorkspaceSearchState();
     assert.equal(initial.status, 'loading');
     assert.equal(initial.path, '/search');
@@ -473,7 +469,6 @@ test('#35 workspace search loading lifecycle handles immediate open, debounce, c
     assert.deepEqual(initial.items, []);
     assert.equal(searchStatusMessage(initial), 'Loading accessible results…');
 
-    // 2. Matching response transitions cleanly to ready and formats singular/plural counts.
     const oneResult = reduceWorkspaceSearch(initial, {
         type: 'succeed',
         requestId: 1,
@@ -489,7 +484,6 @@ test('#35 workspace search loading lifecycle handles immediate open, debounce, c
     assert.equal(oneResult.authors.length, 1);
     assert.equal(searchStatusMessage(oneResult), 'Showing 1 of 1 result');
 
-    // 3. Typing a non-empty query enters debounced loading immediately and clears prior results.
     const typingA = reduceWorkspaceSearch(oneResult, { type: 'set-query', value: 'mig' });
     assert.equal(typingA.status, 'loading');
     assert.equal(typingA.delay, SEARCH_DEBOUNCE_MS);
@@ -498,9 +492,8 @@ test('#35 workspace search loading lifecycle handles immediate open, debounce, c
     assert.deepEqual(typingA.items, []);
     assert.equal(searchStatusMessage(typingA), 'Searching accessible results…');
 
-    // Trailing whitespace does not cancel or restart the active query.
     const typingSpace = reduceWorkspaceSearch(typingA, { type: 'set-query', value: 'mig ' });
-    assert.equal(typingSpace.requestId, 2);
+    assert.equal(typingSpace.requestId, 2, 'Trailing whitespace does not cancel or restart the active query.');
     assert.equal(typingSpace.q, 'mig ');
     assert.equal(typingSpace.status, 'loading');
 
@@ -510,14 +503,14 @@ test('#35 workspace search loading lifecycle handles immediate open, debounce, c
     assert.equal(typingB.delay, SEARCH_DEBOUNCE_MS);
     assert.equal(typingB.path, '/search?q=migration');
 
-    // Stale success or failure from earlier requests is completely ignored.
     assert.equal(
         reduceWorkspaceSearch(typingB, {
             type: 'succeed',
             requestId: 2,
             data: { results: [{ id: 'page:99', type: 'page', title: 'Stale' }], total: 1 },
         }),
-        typingB
+        typingB,
+        'Stale success or failure from earlier requests is completely ignored.'
     );
     assert.equal(
         reduceWorkspaceSearch(typingB, {
@@ -528,16 +521,14 @@ test('#35 workspace search loading lifecycle handles immediate open, debounce, c
         typingB
     );
 
-    // 4. Clearing the query while pending fires immediately (delay 0) with a new requestId.
     const cleared = reduceWorkspaceSearch(typingB, { type: 'set-query', value: '' });
-    assert.equal(cleared.requestId, 4);
+    assert.equal(cleared.requestId, 4, 'Clearing the query while pending fires immediately (delay 0) with a new requestId.');
     assert.equal(cleared.path, '/search');
     assert.equal(cleared.delay, 0);
     assert.equal(cleared.status, 'loading');
     assert.equal(searchStatusMessage(cleared), 'Loading accessible results…');
     assert.equal(cleared.authors.length, 1, 'Discovered authors persist across queries');
 
-    // 5. Empty response transitions cleanly from loading to empty state.
     const empty = reduceWorkspaceSearch(cleared, {
         type: 'succeed',
         requestId: 4,
@@ -547,9 +538,8 @@ test('#35 workspace search loading lifecycle handles immediate open, debounce, c
     assert.equal(searchStatusMessage(empty), '');
     assert.deepEqual(empty.recovery, { reason: 'workspace_empty', suggestions: [] });
 
-    // 6. Failure clears loading, records readable message, and Retry re-enters immediate loading.
     const filterLoading = reduceWorkspaceSearch(empty, { type: 'set-filter', key: 'type', value: 'page' });
-    assert.equal(filterLoading.delay, 0);
+    assert.equal(filterLoading.delay, 0, 'Failure clears loading, records readable message, and Retry re-enters immediate loading.');
     assert.equal(filterLoading.status, 'loading');
     assert.equal(filterLoading.path, '/search?type=page');
     assert.equal(searchStatusMessage(filterLoading), 'Searching accessible results…');
@@ -577,7 +567,6 @@ test('#35 workspace search loading lifecycle handles immediate open, debounce, c
     assert.equal(retrying.error, '');
     assert.equal(searchStatusMessage(retrying), 'Searching accessible results…');
 
-    // 7. Reversed dates cancel loading, invalidate active requestId, and recover cleanly on clear-filters.
     const withFrom = reduceWorkspaceSearch(retrying, { type: 'set-filter', key: 'from', value: '2026-04-20' });
     const invalidDates = reduceWorkspaceSearch(withFrom, { type: 'set-filter', key: 'to', value: '2026-04-05' });
     assert.equal(invalidDates.status, 'invalid');
@@ -602,7 +591,6 @@ test('#35 workspace search loading lifecycle handles immediate open, debounce, c
     assert.equal(recoveredFromDates.delay, 0);
     assert.equal(recoveredFromDates.dateError, '');
 
-    // 8. Pagination (Show more results) preserves loaded items, deduplicates, handles failure, and retries cleanly.
     const page1 = reduceWorkspaceSearch(recoveredFromDates, {
         type: 'succeed',
         requestId: recoveredFromDates.requestId,
@@ -691,9 +679,8 @@ test('#35 read route carries ephemeral route.discussion while preserving #/read/
     }
     await app.start();
 
-    // Comment navigation attaches ephemeral discussion metadata and keeps #/read/<id>.
     const ok = await app.go('read', 42, { scope: 'comment', threadId: '15' });
-    assert.equal(ok, true);
+    assert.equal(ok, true, 'Comment navigation attaches ephemeral discussion metadata and keeps #/read/<id>.');
     assert.equal(win.location.hash, '#/read/42');
     assert.deepEqual(app.route, {
         view: 'read',
@@ -701,8 +688,7 @@ test('#35 read route carries ephemeral route.discussion while preserving #/read/
         discussion: { scope: 'comment', threadId: '15' },
     });
 
-    // Parsing the URL hash (reload / history navigation) never carries route.discussion.
-    assert.deepEqual(parseRoute(win.location.hash), { view: 'read', id: 42 });
+    assert.deepEqual(parseRoute(win.location.hash), { view: 'read', id: 42 }, 'Parsing the URL hash (reload / history navigation) never carries route.discussion.');
 
     // Database savedView behavior remains intact.
     await app.go('database', 17, 'kanban');
@@ -715,18 +701,16 @@ test('#35 read route carries ephemeral route.discussion while preserving #/read/
     await Promise.resolve();
     assert.deepEqual(app.route, { view: 'read', id: 42 });
 
-    // Cancelled navigation (e.g. dirty editor guard) never activates route.discussion.
     await app.go('edit', 9);
     const unguard = app.guard(async () => false);
     const countBefore = rendered.length;
     const cancelled = await app.go('read', 42, { scope: 'comment', threadId: '15' });
-    assert.equal(cancelled, false);
+    assert.equal(cancelled, false, 'Cancelled navigation (e.g. dirty editor guard) never activates route.discussion.');
     assert.equal(rendered.length, countBefore);
     assert.deepEqual(app.route, { view: 'edit', id: 9 });
     assert.equal(win.location.hash, '#/edit/9');
     unguard();
 
-    // Superseded async navigation discards the earlier discussion route.
     let releaseFirst;
     const unguardSlow = app.guard(async (next) => {
         if (next.id === 42) {
@@ -738,7 +722,7 @@ test('#35 read route carries ephemeral route.discussion while preserving #/read/
     });
     const slowNav = app.go('read', 42, { scope: 'comment', threadId: '15' });
     const fastNav = app.go('read', 77);
-    assert.equal(await fastNav, true);
+    assert.equal(await fastNav, true, 'Superseded async navigation discards the earlier discussion route.');
     releaseFirst(true);
     assert.equal(await slowNav, false);
     assert.deepEqual(app.route, { view: 'read', id: 77 });
@@ -776,7 +760,6 @@ test('#69 discussion email links resolve ephemeral thread target and clean trans
     );
     assert.equal(parseDiscussionLinkParams('?wp_mem_page=42&wp_mem_scope=evil&wp_mem_thread=1'), null);
 
-    // Direct email link with hash and query params cleans URL to #/read/42 while preserving route.discussion once.
     const direct = createMockWindow('#/read/42', '?wp_mem_page=42&wp_mem_scope=comment&wp_mem_thread=15');
     const directApp = createWorkspace(direct.root, {}, async () => ({}));
     for (const view of ['home', 'read']) directApp.register(view, () => {});
@@ -785,11 +768,10 @@ test('#69 discussion email links resolve ephemeral thread target and clean trans
         view: 'read',
         id: 42,
         discussion: { scope: 'comment', threadId: '15' },
-    });
+    }, 'Direct email link with hash and query params cleans URL to #/read/42 while preserving route.discussion once.');
     assert.equal(direct.win.location.search, '');
     assert.equal(direct.win.location.hash, '#/read/42');
 
-    // Post-login redirect where browser dropped the hash still lands on page 42 focused on the note reply.
     const postLogin = createMockWindow('', '?wp_mem_page=42&wp_mem_scope=note&wp_mem_thread=note_9&wp_mem_message=rep_7');
     const postLoginApp = createWorkspace(postLogin.root, {}, async () => ({}));
     for (const view of ['home', 'read']) postLoginApp.register(view, () => {});
@@ -798,7 +780,7 @@ test('#69 discussion email links resolve ephemeral thread target and clean trans
         view: 'read',
         id: 42,
         discussion: { scope: 'note', threadId: 'note_9', messageId: 'rep_7' },
-    });
+    }, 'Post-login redirect where browser dropped the hash still lands on page 42 focused on the note reply.');
     assert.equal(postLogin.win.location.search, '');
     assert.equal(postLogin.win.location.hash, '#/read/42');
 });
@@ -872,7 +854,6 @@ test('#68 empty inbox follow-up targets and metadata format tasks, notes, and ch
 });
 
 test('#68 inbox follow-up pagination, stable tie-breakers, and standalone tasks (#421)', () => {
-    // JS pagination normalization: empty, exact 12, 13 across 2 pages, clamping, and legacy fallback.
     assert.deepEqual(followUpPaginationState({ followUps: [], followUpCount: 0 }), {
         page: 1,
         perPage: 12,
@@ -882,7 +863,7 @@ test('#68 inbox follow-up pagination, stable tie-breakers, and standalone tasks 
         hasPrevious: false,
         start: 0,
         end: 0,
-    });
+    }, 'JS pagination normalization: empty, exact 12, 13 across 2 pages, clamping, and legacy fallback.');
 
     const twelve = Array.from({ length: 12 }, (_, idx) => ({ id: `note-${idx + 1}`, pageId: idx + 1 }));
     assert.deepEqual(
@@ -939,7 +920,6 @@ test('#68 inbox follow-up pagination, stable tie-breakers, and standalone tasks 
         },
     );
 
-    // Out-of-range page clamps when access shrinks; standalone task metadata omits database name.
     assert.deepEqual(
         followUpPaginationState({
             followUps: twelve,
@@ -956,6 +936,7 @@ test('#68 inbox follow-up pagination, stable tie-breakers, and standalone tasks 
             start: 1,
             end: 12,
         },
+        'Out-of-range page clamps when access shrinks; standalone task metadata omits database name.'
     );
     assert.equal(
         formatFollowUpMeta({
@@ -1282,10 +1263,6 @@ test('#421 standalone task follow-ups apply due-date, ownership, completion, and
         plainDraft: false,
     });
 
-    // Order: overdue+mine (DB 110 due 01-02 before standalone 102 due 01-05),
-    // then overdue+not-mine (101 due 01-01 before 103 due 01-03),
-    // then upcoming+mine (104), then upcoming+not-mine (105 due today).
-    // Excluded: 106 (Done), 107 (Archived), 108 (note), 109 (empty/other).
     assert.deepEqual(
         result.ordered.items.map((item) => ({
             pageId: item.pageId,
@@ -1302,6 +1279,7 @@ test('#421 standalone task follow-ups apply due-date, ownership, completion, and
             { pageId: 104, overdue: false, assignedToMe: true, databaseId: 0, databaseName: '' },
             { pageId: 105, overdue: false, assignedToMe: false, databaseId: 0, databaseName: '' },
         ],
+        'Order: overdue+mine (DB 110 due 01-02 before standalone 102 due 01-05), then overdue+not-mine (101 due 01-01 before 103 due 01-03), then upcoming+mine (104), then upcoming+not-mine (105 due today). Excluded: 106 (Done), 107 (Archived), 108 (note), 109 (empty/other).'
     );
     assert.equal(result.ordered.count, 6);
 
@@ -1603,7 +1581,6 @@ test('#35 empty-search recovery avoids duplicate actions and falls back when una
         { id: 'help', label: 'Open Workspace help', ability: 'wp-mem/get-workspace-help' },
     ];
 
-    // Unmatched wiki query maps server browse-wiki to workspace destination 'wiki' exactly once.
     const wikiRecovery = buildSearchRecovery({
         query: 'wiki',
         filters: { type: 'all' },
@@ -1629,7 +1606,6 @@ test('#35 empty-search recovery avoids duplicate actions and falls back when una
     assert.match(wikiRecovery.actions.find((a) => a.id === 'wiki').label, /Team Wiki/);
     assert.doesNotMatch(wikiRecovery.message, /unavailable/i);
 
-    // Generic (non-wiki) unmatched query with filters maps browse-wiki and clear-filters cleanly.
     const genericRecovery = buildSearchRecovery({
         query: 'workshop385transfer',
         filters: { type: 'record' },
@@ -1656,7 +1632,6 @@ test('#35 empty-search recovery avoids duplicate actions and falls back when una
         ['clear-filters', 'clear-query', 'home', 'databases', 'wiki', 'new', 'help']
     );
 
-    // Duplicate server suggestions and overlap with already-rendered commands never produce duplicates.
     const deduped = buildSearchRecovery({
         query: 'wiki',
         filters: { type: 'all' },
@@ -1679,7 +1654,8 @@ test('#35 empty-search recovery avoids duplicate actions and falls back when una
     });
     assert.deepEqual(
         deduped.actions.map((a) => a.id),
-        ['wiki']
+        ['wiki'],
+        'Duplicate server suggestions and overlap with already-rendered commands never produce duplicates.'
     );
 
     const wikiAlreadyInCommands = buildSearchRecovery({
@@ -1704,7 +1680,6 @@ test('#35 empty-search recovery avoids duplicate actions and falls back when una
     );
     assert.doesNotMatch(wikiAlreadyInCommands.message, /unavailable/i);
 
-    // Restricted reader and users without valid destinations see no unavailable, unauthorized, or unknown actions.
     const restrictedReader = buildSearchRecovery({
         query: 'payroll',
         filters: { type: 'all' },
@@ -1728,10 +1703,10 @@ test('#35 empty-search recovery avoids duplicate actions and falls back when una
     });
     assert.deepEqual(
         restrictedReader.actions.map((a) => a.id),
-        ['clear-query', 'home', 'wiki', 'help']
+        ['clear-query', 'home', 'wiki', 'help'],
+        'Restricted reader and users without valid destinations see no unavailable, unauthorized, or unknown actions.'
     );
 
-    // When server omits browse-wiki or client cannot browse wiki/databases, those destinations stay absent.
     const noWikiDestination = buildSearchRecovery({
         query: 'wiki',
         filters: { type: 'all' },
@@ -1787,7 +1762,6 @@ test('#35 empty-search recovery avoids duplicate actions and falls back when una
     });
     assert.match(filtered.message, /Active filters.*Team Wiki is unavailable/);
 
-    // Unavailable response (missing/malformed server recovery) preserves permission-checked local recovery.
     const unavailableFallback = buildSearchRecovery({
         query: 'wiki',
         filters: { type: 'all' },
@@ -1801,7 +1775,8 @@ test('#35 empty-search recovery avoids duplicate actions and falls back when una
     });
     assert.deepEqual(
         unavailableFallback.actions.map((a) => a.id),
-        ['clear-query', 'databases', 'help']
+        ['clear-query', 'databases', 'help'],
+        'Unavailable response (missing/malformed server recovery) preserves permission-checked local recovery.'
     );
 
     // Verify PHP recovery helper gates browse-wiki when wiki browsing is unavailable.
@@ -1853,7 +1828,6 @@ test('#35 empty-search recovery avoids duplicate actions and falls back when una
 });
 
 test('#35 omits Team Wiki browsing from empty search when no wiki pages are accessible (#457)', () => {
-    // Empty workspace never offers Browse Team Wiki even if canBrowseWiki is true or server payload is stale.
     const emptyWorkspace = buildSearchRecovery({
         query: '',
         filters: { type: 'all' },
@@ -1883,7 +1857,6 @@ test('#35 omits Team Wiki browsing from empty search when no wiki pages are acce
     assert.match(emptyWorkspace.message, /Ask the page owner/);
     assert.match(emptyWorkspace.message, /site administrator/);
 
-    // Non-empty workspace without accessible wiki omits wiki action, keeps accessible browsing, and explains unavailability.
     const noAccessibleWiki = buildSearchRecovery({
         query: 'handbook',
         filters: { type: 'all' },
@@ -2035,14 +2008,13 @@ test('#38 empty-search recovery surfaces explicit readable handbook homes withou
         multiHomeRecovery.actions.map((a) => a.id),
         ['clear-query', 'home', 'read:10', 'read:20', 'help']
     );
-    // Avoid duplicating Engineering Handbook (10) in suggestedPages when already offered as a wiki home action.
     assert.deepEqual(
         multiHomeRecovery.suggestedPages.map((p) => p.id),
-        [30]
+        [30],
+        'Avoid duplicating Engineering Handbook (10) in suggestedPages when already offered as a wiki home action.'
     );
     assert.doesNotMatch(multiHomeRecovery.message, /unavailable/i);
 
-    // Stale explicit wiki home suggestions are suppressed when the workspace is empty or wiki browsing is disallowed.
     const staleDenied = buildSearchRecovery({
         query: 'handbook',
         canBrowseWiki: false,
@@ -2058,7 +2030,8 @@ test('#38 empty-search recovery surfaces explicit readable handbook homes withou
     });
     assert.deepEqual(
         staleDenied.actions.map((a) => a.id),
-        ['clear-query', 'help']
+        ['clear-query', 'help'],
+        'Stale explicit wiki home suggestions are suppressed when the workspace is empty or wiki browsing is disallowed.'
     );
     assert.match(staleDenied.message, /Team Wiki is unavailable/i);
 
@@ -2161,7 +2134,6 @@ test('#39 help role and topic matrix aligns visible controls, includes wiki guid
         true
     );
 
-    // Read-only user on a view-only page sees no instructions for absent Import, Quick capture shortcut, Share, Discuss, or absent wiki shortcut.
     const viewOnlyReader = buildHelpTopics({
         canCreate: false,
         canCreatePost: false,
@@ -2181,20 +2153,19 @@ test('#39 help role and topic matrix aligns visible controls, includes wiki guid
         false
     );
 
-    // Reader with comment access on the open page sees Discuss guidance, still no Share or Import.
     const commenter = buildHelpTopics({
         canCreate: false,
         canCreatePost: false,
         canEditPages: false,
         pageContext: { isDatabase: false, canEdit: false, canDiscuss: true, canShare: false },
     });
-    assert.match(commenter.find((t) => t.id === 'sharing').steps.join(' '), /\bDiscuss\b/);
+    assert.match(commenter.find((t) => t.id === 'sharing').steps.join(' '), /\bDiscuss\b/, 'Reader with comment access on the open page sees Discuss guidance, still no Share or Import.');
     assert.doesNotMatch(commenter.find((t) => t.id === 'sharing').steps.join(' '), /\bShare\b/);
 
-    // Searching by 'wiki' and by a phrase inside a step finds matching topics; unmatched returns empty.
     assert.deepEqual(
         filterHelpTopics(viewOnlyReader, 'wiki').map((t) => t.id),
-        ['wiki']
+        ['wiki'],
+        'Searching by \'wiki\' and by a phrase inside a step finds matching topics; unmatched returns empty.'
     );
     assert.deepEqual(
         filterHelpTopics(editorTopics, 'column type mapping').map((t) => t.id),
@@ -2211,7 +2182,6 @@ test('#39 editing help matches active page, post, database, record, editor, and 
     const editingOf = (options) => buildHelpTopics(options).find((t) => t.id === 'editing');
     const sharingOf = (options) => buildHelpTopics(options).find((t) => t.id === 'sharing');
 
-    // Editable database: never suggests an absent page-header Edit button; explains opening an editable record first.
     const editableDbOptions = {
         canCreate: true,
         canCreatePost: true,
@@ -2221,12 +2191,12 @@ test('#39 editing help matches active page, post, database, record, editor, and 
             isDatabase: true,
             canEdit: true,
             canCreateRecord: true,
-            canDiscuss: true, // Forced off for databases even if passed truthy.
+            canDiscuss: true,
             canShare: true,
         },
     };
     const editableDbSteps = editingOf(editableDbOptions).steps.join(' ');
-    assert.equal(editableDbSteps.includes('Choose Edit in the page header'), false);
+    assert.equal(editableDbSteps.includes('Choose Edit in the page header'), false, 'Forced off for databases even if passed truthy.');
     assert.match(editableDbSteps, /Open a page or post/);
     assert.match(editableDbSteps, /open an editable record first/i);
     assert.match(editableDbSteps, /Edit properties/);
@@ -2236,7 +2206,6 @@ test('#39 editing help matches active page, post, database, record, editor, and 
     assert.match(sharingOf(editableDbOptions).steps.join(' '), /Use Share in the header/);
     assert.doesNotMatch(sharingOf(editableDbOptions).steps.join(' '), /\bDiscuss\b/);
 
-    // Scoped database collaborator without site-wide page creation rights.
     const scopedDbSteps = editingOf({
         canCreate: false,
         canCreatePost: false,
@@ -2250,12 +2219,11 @@ test('#39 editing help matches active page, post, database, record, editor, and 
             canShare: false,
         },
     }).steps.join(' ');
-    assert.equal(scopedDbSteps.includes('Choose Edit in the page header'), false);
+    assert.equal(scopedDbSteps.includes('Choose Edit in the page header'), false, 'Scoped database collaborator without site-wide page creation rights.');
     assert.match(scopedDbSteps, /open an editable record first/i);
     assert.match(scopedDbSteps, /New record/);
     assert.doesNotMatch(scopedDbSteps, /New page/);
 
-    // Read-only database for a reader: no Edit, New record, Database options, or Edit properties.
     const readOnlyDbSteps = editingOf({
         canCreate: false,
         canCreatePost: false,
@@ -2269,12 +2237,11 @@ test('#39 editing help matches active page, post, database, record, editor, and 
             canShare: false,
         },
     }).steps.join(' ');
-    assert.equal(readOnlyDbSteps.includes('Choose Edit in the page header'), false);
+    assert.equal(readOnlyDbSteps.includes('Choose Edit in the page header'), false, 'Read-only database for a reader: no Edit, New record, Database options, or Edit properties.');
     assert.match(readOnlyDbSteps, /This database is view-only for your account\./);
     assert.match(readOnlyDbSteps, /Open a record to read it/);
     assert.doesNotMatch(readOnlyDbSteps, /New record|Database options|Edit properties|New page/);
 
-    // Editable vs read-only record.
     const editableRecordSteps = editingOf({
         canCreate: true,
         canEditPages: true,
@@ -2282,7 +2249,8 @@ test('#39 editing help matches active page, post, database, record, editor, and 
     }).steps.join(' ');
     assert.match(
         editableRecordSteps,
-        /Choose Edit in the page header to update this record in the block editor, or Edit properties to change its database fields\./
+        /Choose Edit in the page header to update this record in the block editor, or Edit properties to change its database fields\./,
+        'Editable vs read-only record.'
     );
 
     const readOnlyRecordSteps = editingOf({
@@ -2294,13 +2262,12 @@ test('#39 editing help matches active page, post, database, record, editor, and 
     assert.match(readOnlyRecordSteps, /This record is view-only for your account\./);
     assert.doesNotMatch(readOnlyRecordSteps, /Edit properties/);
 
-    // Editable vs read-only page and post (including an editor/writer viewing another user's view-only page).
     const editablePageSteps = editingOf({
         canCreate: true,
         canEditPages: true,
         pageContext: { objectType: 'page', canEdit: true, canDiscuss: true, canShare: true },
     }).steps.join(' ');
-    assert.match(editablePageSteps, /Choose Edit in the page header to update this page in the block editor\./);
+    assert.match(editablePageSteps, /Choose Edit in the page header to update this page in the block editor\./, 'Editable vs read-only page and post (including an editor/writer viewing another user\'s view-only page).');
 
     const viewOnlyPageForWriterSteps = editingOf({
         canCreate: true,
@@ -2327,13 +2294,12 @@ test('#39 editing help matches active page, post, database, record, editor, and 
     assert.equal(readOnlyPostSteps.includes('Choose Edit in the page header'), false);
     assert.match(readOnlyPostSteps, /This post is view-only for your account\./);
 
-    // Active block editor routes (edit, new, new-post) never suggest an absent Edit button.
     const activeEditRecord = editingOf({
         canCreate: true,
         canEditPages: true,
         pageContext: { objectType: 'record', isRecord: true, mode: 'edit', canEdit: true, canDiscuss: true, canShare: true },
     }).steps.join(' ');
-    assert.equal(activeEditRecord.includes('Choose Edit in the page header'), false);
+    assert.equal(activeEditRecord.includes('Choose Edit in the page header'), false, 'Active block editor routes (edit, new, new-post) never suggest an absent Edit button.');
     assert.match(activeEditRecord, /You are editing this record in the block editor\. Choose Save in the page header/);
 
     const activeCreatePost = editingOf({
@@ -2359,7 +2325,6 @@ test('#39 editing help matches active page, post, database, record, editor, and 
 });
 
 test('#416 buildHelpPageContext derives accurate screen type, mode, and fail-closed permissions across workspace routes', () => {
-    // Database route: editable, read-only, loading fallback, and fail-closed revocation.
     assert.deepEqual(
         buildHelpPageContext({
             route: { view: 'database', id: 12 },
@@ -2380,7 +2345,8 @@ test('#416 buildHelpPageContext derives accurate screen type, mode, and fail-clo
             canCreateRecord: true,
             canDiscuss: false,
             canShare: true,
-        }
+        },
+        'Database route: editable, read-only, loading fallback, and fail-closed revocation.'
     );
     assert.deepEqual(
         buildHelpPageContext({
@@ -2422,7 +2388,6 @@ test('#416 buildHelpPageContext derives accurate screen type, mode, and fail-clo
         }
     );
 
-    // Record, page, and post reading routes + fail-closed access checks.
     assert.deepEqual(
         buildHelpPageContext({
             route: { view: 'read', id: 44 },
@@ -2444,7 +2409,8 @@ test('#416 buildHelpPageContext derives accurate screen type, mode, and fail-clo
             canCreateRecord: false,
             canDiscuss: true,
             canShare: false,
-        }
+        },
+        'Record, page, and post reading routes + fail-closed access checks.'
     );
     assert.deepEqual(
         buildHelpPageContext({
@@ -2530,8 +2496,7 @@ test('#17 shouldRouteSidebarToggle routes Ctrl/Cmd+\\ from canvas while ignoring
         }),
         true,
     );
-    // Ordinary text input & form controls must not be hijacked.
-    assert.equal(shouldRouteSidebarToggle({ key: '\\' }), false);
+    assert.equal(shouldRouteSidebarToggle({ key: '\\' }), false, 'Ordinary text input & form controls must not be hijacked.');
     assert.equal(shouldRouteSidebarToggle({ key: '|', ctrlKey: true, shiftKey: true }), false);
     assert.equal(shouldRouteSidebarToggle({ key: '\\', ctrlKey: true, altKey: true }), false);
     assert.equal(shouldRouteSidebarToggle({ key: 'k', ctrlKey: true }), false);
@@ -2554,8 +2519,7 @@ test('#17 shouldRouteSidebarToggle routes Ctrl/Cmd+\\ from canvas while ignoring
         }),
         false,
     );
-    // IME composition and open menus/dialogs block routing.
-    assert.equal(shouldRouteSidebarToggle({ key: '\\', ctrlKey: true, isComposing: true }), false);
+    assert.equal(shouldRouteSidebarToggle({ key: '\\', ctrlKey: true, isComposing: true }), false, 'IME composition and open menus/dialogs block routing.');
     assert.equal(shouldRouteSidebarToggle({ key: 'Process', ctrlKey: true, keyCode: 229 }), false);
     assert.equal(shouldRouteSidebarToggle({ key: '\\', ctrlKey: true, hasOpenOverlay: true }), false);
     assert.equal(shouldRouteSidebarToggle({ key: '\\', ctrlKey: true, defaultPrevented: true }), false);
@@ -3191,10 +3155,8 @@ test('#33 pending quick capture task draft helpers resume, preserve fields, and 
     assert.equal(resumed.dueDate, '2027-02-15');
     assert.equal(resumed.databaseId, 42);
 
-    // Waiting or revoked: save stays disabled until the database is editable.
-    assert.equal(canSaveCapture(resumed, { canCreate: true, databases: [] }), false);
-    // Granted: save becomes enabled without losing resumed fields.
-    assert.equal(canSaveCapture(resumed, { canCreate: true, databases: [{ id: 42, title: 'Workshop Prep' }] }), true);
+    assert.equal(canSaveCapture(resumed, { canCreate: true, databases: [] }), false, 'Waiting or revoked: save stays disabled until the database is editable.');
+    assert.equal(canSaveCapture(resumed, { canCreate: true, databases: [{ id: 42, title: 'Workshop Prep' }] }), true, 'Granted: save becomes enabled without losing resumed fields.');
     // Revoked again: save is disabled again.
     assert.equal(canSaveCapture(resumed, { canCreate: true, databases: [] }), false);
 });

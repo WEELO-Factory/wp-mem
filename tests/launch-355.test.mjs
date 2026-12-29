@@ -196,8 +196,7 @@ test('#355 default, allowed, and withdrawn resharing policy separates distributi
     assert.equal(result.delegatesErr, false);
     assert.equal(result.withdrawnErr, false);
 
-    // Default owner_only: only owner and siteAdmin can share or manage policy; editors still edit!
-    assert.deepEqual(result.default.owner, { read: true, comment: true, edit: true, share: true, managePolicy: true, maxGrant: 'edit' });
+    assert.deepEqual(result.default.owner, { read: true, comment: true, edit: true, share: true, managePolicy: true, maxGrant: 'edit' }, 'Default owner_only: only owner and siteAdmin can share or manage policy; editors still edit!');
     assert.deepEqual(result.default.siteAdmin, { read: true, comment: true, edit: true, share: true, managePolicy: true, maxGrant: 'edit' });
     assert.deepEqual(result.default.coreEditor, { read: true, comment: true, edit: true, share: false, managePolicy: false, maxGrant: '' });
     assert.deepEqual(result.default.scopedEditor, { read: true, comment: true, edit: true, share: false, managePolicy: false, maxGrant: '' });
@@ -205,8 +204,7 @@ test('#355 default, allowed, and withdrawn resharing policy separates distributi
     assert.deepEqual(result.default.viewer, { read: true, comment: false, edit: false, share: false, managePolicy: false, maxGrant: '' });
     assert.deepEqual(result.default.outsider, { read: false, comment: false, edit: false, share: false, managePolicy: false, maxGrant: '' });
 
-    // Allowed editors mode (capped at comment): both coreEditor and scopedEditor gain share up to comment, never managePolicy; commenter/viewer/outsider remain blocked.
-    assert.equal(result.editorsAllowed.coreEditor.share, true);
+    assert.equal(result.editorsAllowed.coreEditor.share, true, 'Allowed editors mode (capped at comment): both coreEditor and scopedEditor gain share up to comment, never managePolicy; commenter/viewer/outsider remain blocked.');
     assert.equal(result.editorsAllowed.coreEditor.managePolicy, false);
     assert.equal(result.editorsAllowed.coreEditor.maxGrant, 'comment');
     assert.equal(result.editorsAllowed.scopedEditor.share, true);
@@ -216,14 +214,12 @@ test('#355 default, allowed, and withdrawn resharing policy separates distributi
     assert.equal(result.editorsAllowed.viewer.share, false);
     assert.equal(result.editorsAllowed.outsider.share, false);
 
-    // Delegates mode: per-user caps enforced; page 102 unaffected.
     assert.equal(result.delegatesAllowed.coreEditor.maxGrant, 'view');
     assert.equal(result.delegatesAllowed.scopedEditor.maxGrant, 'comment');
     assert.equal(result.otherPage.coreEditor.share, false);
     assert.equal(result.otherPage.scopedEditor.share, false);
 
-    // Withdrawn: immediately reverts to default; ordinary edit/comment/read preserved.
-    assert.deepEqual(result.withdrawn, result.default);
+    assert.deepEqual(result.withdrawn, result.default, 'Withdrawn: immediately reverts to default; ordinary edit/comment/read preserved.');
 });
 
 test('#355 invalid delegation, policy takeover attempts, cross-page entries, and revoked or expired access fail closed', () => {
@@ -523,8 +519,7 @@ test('#355 lowering or raising a delegate ceiling updates per-item actions and w
     assert.equal(result.atEdit.grantEdit.canUpdate, true);
     assert.deepEqual(result.atEdit.grantEdit.allowedLevels, ['view', 'comment', 'edit']);
 
-    // Lowered edit -> comment: edit grant becomes owner-only while comment grant stays manageable.
-    assert.equal(result.atComment.grantEdit.canRevoke, false);
+    assert.equal(result.atComment.grantEdit.canRevoke, false, 'Lowered edit -> comment: edit grant becomes owner-only while comment grant stays manageable.');
     assert.equal(result.atComment.grantEdit.canUpdate, false);
     assert.deepEqual(result.atComment.grantEdit.allowedLevels, []);
     assert.equal(result.atComment.grantEdit.managedBy, 'owner');
@@ -534,8 +529,7 @@ test('#355 lowering or raising a delegate ceiling updates per-item actions and w
     assert.equal(result.atComment.grantComment.canRevoke, true);
     assert.equal(result.atComment.revokeCommentWrite, 'allow');
 
-    // Lowered comment -> view: comment grant/link/invite become owner-only; view items stay revocable; owner retains full control.
-    assert.equal(result.atView.grantComment.canRevoke, false);
+    assert.equal(result.atView.grantComment.canRevoke, false, 'Lowered comment -> view: comment grant/link/invite become owner-only; view items stay revocable; owner retains full control.');
     assert.equal(result.atView.grantComment.canUpdate, false);
     assert.deepEqual(result.atView.grantComment.allowedLevels, []);
     assert.equal(result.atView.grantComment.managedBy, 'owner');
@@ -561,13 +555,11 @@ test('#355 lowering or raising a delegate ceiling updates per-item actions and w
     assert.equal(result.atView.ownerRevokeComment, 'allow');
     assert.equal(result.atView.ownerDowngradeComment, 'allow');
 
-    // Raised back to comment: delegate regains control over pre-existing comment grant.
-    assert.equal(result.raisedBack.grantComment.canRevoke, true);
+    assert.equal(result.raisedBack.grantComment.canRevoke, true, 'Raised back to comment: delegate regains control over pre-existing comment grant.');
     assert.deepEqual(result.raisedBack.grantComment.allowedLevels, ['view', 'comment']);
     assert.equal(result.raisedBack.revokeCommentGrant, 'allow');
 
-    // Editors mode capped at view enforces identical restriction.
-    assert.equal(result.editorsView.grantComment.canRevoke, false);
+    assert.equal(result.editorsView.grantComment.canRevoke, false, 'Editors mode capped at view enforces identical restriction.');
     assert.equal(result.editorsView.revokeCommentGrant, 'wp_mem_resharing_level_exceeded');
 });
 
@@ -615,7 +607,6 @@ test('#355 UI share row helpers hide unavailable controls, explain owner-only it
         ''
     );
 
-    // Restricted pre-existing comment grant for view-capped delegate hides Revoke & dropdown and surfaces reason.
     const restrictedGrant = shareItemActions(
         {
             id: 'grt_1',
@@ -632,11 +623,10 @@ test('#355 UI share row helpers hide unavailable controls, explain owner-only it
         },
         { group: 'grants', resharing: delegateViewResharing, commentsOpen: true }
     );
-    assert.equal(restrictedGrant.canRevoke, false);
+    assert.equal(restrictedGrant.canRevoke, false, 'Restricted pre-existing comment grant for view-capped delegate hides Revoke & dropdown and surfaces reason.');
     assert.equal(restrictedGrant.showLevelSelect, false);
     assert.match(restrictedGrant.reason, /page owner or a site administrator/);
 
-    // Within-limit view grant for view-capped delegate keeps Revoke and hides single-option no-op select.
     const ownViewGrant = shareItemActions(
         {
             id: 'grt_2',
@@ -653,11 +643,10 @@ test('#355 UI share row helpers hide unavailable controls, explain owner-only it
         },
         { group: 'grants', resharing: delegateViewResharing, commentsOpen: true }
     );
-    assert.equal(ownViewGrant.canRevoke, true);
+    assert.equal(ownViewGrant.canRevoke, true, 'Within-limit view grant for view-capped delegate keeps Revoke and hides single-option no-op select.');
     assert.equal(ownViewGrant.showLevelSelect, false);
     assert.equal(ownViewGrant.reason, '');
 
-    // Existing comment grant while comments are closed offers disabled current value + valid targets.
     const closedCommentGrant = shareItemActions(
         {
             id: 'grt_3',
@@ -674,7 +663,7 @@ test('#355 UI share row helpers hide unavailable controls, explain owner-only it
         },
         { group: 'grants', resharing: ownerResharing, commentsOpen: false }
     );
-    assert.equal(closedCommentGrant.showLevelSelect, true);
+    assert.equal(closedCommentGrant.showLevelSelect, true, 'Existing comment grant while comments are closed offers disabled current value + valid targets.');
     assert.deepEqual(closedCommentGrant.selectOptions, [
         { value: 'comment', label: 'Can comment (comments closed)', disabled: true },
         { value: 'view', label: 'Can view' },

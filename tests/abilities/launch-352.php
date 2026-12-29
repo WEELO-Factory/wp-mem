@@ -42,9 +42,8 @@ mcp_assert(
 	'Owner must receive full workspace administration capability flags'
 );
 
-// 2. Read current defaults and update safe site settings while preserving personal overrides.
 $initial = mcp_call( 'get-workspace-settings' );
-mcp_assert( 'workspace' === $initial['defaultMode'], 'Initial defaultMode should be workspace' );
+mcp_assert( 'workspace' === $initial['defaultMode'], 'Read current defaults and update safe site settings while preserving personal overrides. Initial defaultMode should be workspace');
 mcp_assert( 1 === $initial['siteId'], 'Settings should report current siteId' );
 $role_slugs = array_column( $initial['editableRoles'], 'slug' );
 mcp_assert( ! in_array( 'administrator', $role_slugs, true ), 'editableRoles must exclude administrator for default_role' );
@@ -74,9 +73,8 @@ mcp_assert( 'workspace' === get_user_option( WP_MEM_MODE_OPTION, 1 ) && 'workspa
 mcp_assert( 'workspace' === wp_mem_switch_get_mode( 2 ), 'Personal workspace override must win after site default change' );
 mcp_assert( 'native' === wp_mem_switch_get_mode( 3 ), 'User without override must follow updated site default' );
 
-// Resaving the same default through both update-workspace-settings and Settings → wp-mem helper must preserve owner and user overrides.
 $resaved = mcp_call( 'update-workspace-settings', array( 'defaultMode' => 'native' ) );
-mcp_assert( 'native' === $resaved['defaultMode'], 'Resaving unchanged defaultMode must succeed' );
+mcp_assert( 'native' === $resaved['defaultMode'], 'Resaving the same default through both update-workspace-settings and Settings → wp-mem helper must preserve owner and user overrides. Resaving unchanged defaultMode must succeed');
 mcp_assert( 'workspace' === get_user_option( WP_MEM_MODE_OPTION, 1 ) && 'workspace' === get_user_option( WP_MEM_MODE_OPTION, 2 ), 'Resaving defaultMode via ability must preserve all explicit personal overrides' );
 $shared_save = wp_mem_settings_update_default_mode( 'native' );
 mcp_assert( ! empty( $shared_save['ok'] ) && 'workspace' === get_user_option( WP_MEM_MODE_OPTION, 1 ) && 'workspace' === get_user_option( WP_MEM_MODE_OPTION, 2 ), 'Settings → wp-mem save helper must preserve owner and other personal overrides' );
@@ -103,7 +101,6 @@ foreach ( array( 'user_pass', 'user_activation_key', 'session_tokens', 'applicat
 $searched = mcp_call( 'list-workspace-members', array( 'search' => 'reader', 'role' => 'subscriber' ) );
 mcp_assert( 1 === $searched['total'] && 'reader' === $searched['items'][0]['login'], 'Member search + role filter failed' );
 
-// 4. Safe member creation (site default role, welcome email, no secret disclosure) and removal guards.
 $added = mcp_call(
 	'add-workspace-member',
 	array(
@@ -114,7 +111,7 @@ $added = mcp_call(
 	)
 );
 $fixture_id = (int) ( $added['member']['id'] ?? 0 );
-mcp_assert( $fixture_id > 0 && 'mcpfixture352' === $added['member']['login'], 'Fixture member was not created' );
+mcp_assert( $fixture_id > 0 && 'mcpfixture352' === $added['member']['login'], 'Safe member creation (site default role, welcome email, no secret disclosure) and removal guards. Fixture member was not created');
 mcp_assert( array( 'contributor' ) === $added['member']['roles'], 'New member must inherit current site default_role' );
 mcp_assert( true === $added['notificationSent'], 'Welcome email flag should be true' );
 $encoded_added = wp_json_encode( $added );
@@ -129,7 +126,6 @@ mcp_denied( 'add-workspace-member', array( 'login' => 'badrole352', 'email' => '
 mcp_denied( 'remove-workspace-member', array( 'userId' => 1 ), 400 );
 mcp_denied( 'remove-workspace-member', array( 'userId' => 999999 ), 404 );
 
-// Member who owns workspace content must not be deleted without reassignment (#359 boundary).
 $author_res = mcp_call(
 	'add-workspace-member',
 	array(
@@ -148,16 +144,14 @@ $owned_page = wp_insert_post(
 	),
 	true
 );
-mcp_assert( is_int( $owned_page ) && $owned_page > 0, 'Failed to seed owned page' );
+mcp_assert( is_int( $owned_page ) && $owned_page > 0, 'Member who owns workspace content must not be deleted without reassignment (#359 boundary). Failed to seed owned page');
 mcp_denied( 'remove-workspace-member', array( 'userId' => $author_id ), 409 );
 mcp_assert( false !== get_userdata( $author_id ), 'Member with content must remain intact after 409 refusal' );
 
-// Zero-content fixture member can be safely removed.
 $removed = mcp_call( 'remove-workspace-member', array( 'userId' => $fixture_id ) );
-mcp_assert( true === $removed['removed'] && $fixture_id === $removed['userId'], 'Fixture member removal failed' );
+mcp_assert( true === $removed['removed'] && $fixture_id === $removed['userId'], 'Zero-content fixture member can be safely removed. Fixture member removal failed');
 mcp_assert( false === get_userdata( $fixture_id ), 'Removed member still exists' );
 
-// 5. Granular capability separation: settings-only, list-users-only, and remove-only custom roles.
 add_role( 'wp_mem_settings_only', 'Settings only', array( 'read' => true, 'manage_options' => true ) );
 add_role( 'wp_mem_list_only', 'List only', array( 'read' => true, 'list_users' => true ) );
 add_role( 'wp_mem_remove_only', 'Remove only', array( 'read' => true, 'delete_users' => true ) );
@@ -185,7 +179,7 @@ $remove_user_id = wp_insert_user(
 		'role'       => 'wp_mem_remove_only',
 	)
 );
-mcp_assert( is_int( $settings_user_id ) && is_int( $list_user_id ) && is_int( $remove_user_id ), 'Failed to seed granular capability users' );
+mcp_assert( is_int( $settings_user_id ) && is_int( $list_user_id ) && is_int( $remove_user_id ), 'Granular capability separation: settings-only, list-users-only, and remove-only custom roles. Failed to seed granular capability users');
 
 wp_set_current_user( $remove_user_id );
 $remove_only_cfg = wp_mem_entry_build_config()['admin'];
@@ -212,11 +206,10 @@ mcp_denied( 'update-workspace-settings', array( 'defaultMode' => 'native' ), 403
 mcp_denied( 'add-workspace-member', array( 'login' => 'nope2', 'email' => 'nope2@example.test' ), 403 );
 mcp_denied( 'remove-workspace-member', array( 'userId' => $author_id ), 403 );
 
-// 6. Ordinary members (editor and subscriber) and anonymous users are denied all admin operations.
 foreach ( array( 2, 3 ) as $member_id ) {
 	wp_set_current_user( $member_id );
 	$member_admin = wp_mem_entry_build_config()['admin'];
-	mcp_assert( ! $member_admin['canAccess'], "Ordinary member $member_id must not receive admin access flags" );
+	mcp_assert( ! $member_admin['canAccess'], "Ordinary members (editor and subscriber) and anonymous users are denied all admin operations. Ordinary member $member_id must not receive admin access flags");
 	mcp_denied( 'get-workspace-settings', array(), 403 );
 	mcp_denied( 'update-workspace-settings', array( 'defaultMode' => 'native', 'siteTitle' => 'Unauthorized' ), 403 );
 	mcp_denied( 'list-workspace-members', array(), 403 );
@@ -231,7 +224,6 @@ mcp_denied( 'list-workspace-members', array(), 401 );
 mcp_denied( 'add-workspace-member', array( 'login' => 'anon352', 'email' => 'anon352@example.test' ), 401 );
 mcp_denied( 'remove-workspace-member', array( 'userId' => $author_id ), 401 );
 
-// 7. Re-verify as owner that denied writes left settings intact.
 wp_set_current_user( 1 );
 $final = mcp_call( 'get-workspace-settings' );
-mcp_assert( 'workspace' === $final['defaultMode'] && 'Team Admin Hub' === $final['siteTitle'], 'Denied callers must not alter stored defaults' );
+mcp_assert( 'workspace' === $final['defaultMode'] && 'Team Admin Hub' === $final['siteTitle'], 'Re-verify as owner that denied writes left settings intact. Denied callers must not alter stored defaults');

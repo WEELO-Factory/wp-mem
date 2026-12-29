@@ -688,12 +688,9 @@ test('#38 PHP nested wiki homes, restricted homes/ancestors, and legacy curated 
     assert.equal(shouldShowWikiStatusBar(result.legacyMember, { rootPageId: 300, tab: 'owned' }), false);
     assert.deepEqual(result.legacyGuideIds, [101]);
 
-    // Reader discovers readable legacy + readable explicit homes (sorted by menu_order, title, ID), never locked/private homes.
-    assert.deepEqual(result.readerHomeIds, [100, 200, 400, 202]);
+    assert.deepEqual(result.readerHomeIds, [100, 200, 400, 202], 'Reader discovers readable legacy + readable explicit homes (sorted by menu_order, title, ID), never locked/private homes.');
 
-    // Company Handbook lists Welcome, nested Engineering Sub-Wiki, and Granted Leaf (without Secret Folder),
-    // does NOT duplicate Runbook Inside Sub-Wiki, and does NOT leak Secret Folder / Secret Sub-Wiki / Granted Inside Secret Sub-Wiki.
-    assert.deepEqual(result.companyReaderEntryIds.sort((a, b) => a - b), [201, 202, 205]);
+    assert.deepEqual(result.companyReaderEntryIds.sort((a, b) => a - b), [201, 202, 205], 'Company Handbook lists Welcome, nested Engineering Sub-Wiki, and Granted Leaf (without Secret Folder), does NOT duplicate Runbook Inside Sub-Wiki, and does NOT leak Secret Folder / Secret Sub-Wiki / Granted Inside Secret Sub-Wiki.');
     assert.deepEqual(result.companyReaderNestedIds, [202]);
     assert.equal(result.companyReaderJson.includes('Secret Folder'), false);
     assert.equal(result.companyReaderJson.includes('Secret Sub-Wiki'), false);
@@ -703,8 +700,7 @@ test('#38 PHP nested wiki homes, restricted homes/ancestors, and legacy curated 
     // Engineering Sub-Wiki owns its own descendant.
     assert.deepEqual(result.subReaderEntryIds, [203]);
 
-    // Restricted homes expose zero ID, title, entries, or count even with a direct grant on a child.
-    assert.deepEqual(result.lockedReader, { rootPageId: 0, rootTitle: null, totalPages: 0 });
+    assert.deepEqual(result.lockedReader, { rootPageId: 0, rootTitle: null, totalPages: 0 }, 'Restricted homes expose zero ID, title, entries, or count even with a direct grant on a child.');
     assert.deepEqual(result.secretSubReader, { rootPageId: 0, rootTitle: null, totalPages: 0 });
     assert.equal(result.ctxGrantedExecChild, null);
     assert.equal(result.ctxGrantedSecretSubChild, null);

@@ -24,44 +24,46 @@ export async function checkClassicIndexSections(page, site, guideId, rootId) {
         route => route.fulfill({ status: 403, json: { message: 'Section change denied.' } }),
         { times: 1 }
     );
-    // Both the original PHP row and rows rebuilt after a successful change
-    // must revert a failed choice and allow another attempt.
-    await expect(picker).toHaveValue('guides');
-    await denyOnce();
-    await picker.selectOption('decisions');
-    await expect(feedback).toHaveText('Section change denied.');
-    await expect(picker).toHaveValue('guides');
-    await expect(picker).toBeEnabled();
-    await picker.selectOption('policies');
-    await expect(feedback).toHaveText('Page section updated.');
-    await expect(picker).toHaveValue('policies');
-    await denyOnce();
-    await picker.selectOption('');
-    await expect(feedback).toHaveText('Section change denied.');
-    await expect(picker).toHaveValue('policies');
-    await expect(picker).toBeEnabled();
+    let context;
+    await test.step('Both the original PHP row and rows rebuilt after a successful change', async () => {
+        // must revert a failed choice and allow another attempt.
+        await expect(picker).toHaveValue('guides');
+        await denyOnce();
+        await picker.selectOption('decisions');
+        await expect(feedback).toHaveText('Section change denied.');
+        await expect(picker).toHaveValue('guides');
+        await expect(picker).toBeEnabled();
+        await picker.selectOption('policies');
+        await expect(feedback).toHaveText('Page section updated.');
+        await expect(picker).toHaveValue('policies');
+        await denyOnce();
+        await picker.selectOption('');
+        await expect(feedback).toHaveText('Section change denied.');
+        await expect(picker).toHaveValue('policies');
+        await expect(picker).toBeEnabled();
 
-    const context = await page.context().browser().newContext({
-        javaScriptEnabled: false, storageState: await page.context().storageState(),
+        context = await page.context().browser().newContext({
+            javaScriptEnabled: false, storageState: await page.context().storageState(),
+        });
+        try {
+            const plain = await context.newPage();
+            await plain.goto(page.url());
+            const row = plain.locator(`[data-wp-mem-wiki-row="${guideId}"]`);
+            const section = row.getByLabel('Section for Deployment Guide', { exact: true });
+            await expect(section).toHaveValue('policies');
+            await section.selectOption('guides');
+            await row.getByRole('button', { name: 'Save section', exact: true }).click();
+            await expect(plain.locator('[data-wp-mem-wiki-feedback]')).toHaveText('Page section updated.');
+            expect(new URL(plain.url()).searchParams.get('root_page_id')).toBe(String(rootId));
+            await expect(section).toHaveValue('guides');
+            await expect(row.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Verified');
+            const doc = await site.api('GET', `/wp-mem/v1/document/${guideId}`);
+            expect(doc.wiki.section).toBe('guides');
+            expect(doc.wiki.reviewNote).toBe('Checked for Q2 release');
+        } finally {
+            await context.close();
+        }
     });
-    try {
-        const plain = await context.newPage();
-        await plain.goto(page.url());
-        const row = plain.locator(`[data-wp-mem-wiki-row="${guideId}"]`);
-        const section = row.getByLabel('Section for Deployment Guide', { exact: true });
-        await expect(section).toHaveValue('policies');
-        await section.selectOption('guides');
-        await row.getByRole('button', { name: 'Save section', exact: true }).click();
-        await expect(plain.locator('[data-wp-mem-wiki-feedback]')).toHaveText('Page section updated.');
-        expect(new URL(plain.url()).searchParams.get('root_page_id')).toBe(String(rootId));
-        await expect(section).toHaveValue('guides');
-        await expect(row.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Verified');
-        const doc = await site.api('GET', `/wp-mem/v1/document/${guideId}`);
-        expect(doc.wiki.section).toBe('guides');
-        expect(doc.wiki.reviewNote).toBe('Checked for Q2 release');
-    } finally {
-        await context.close();
-    }
 }
 
 export async function checkSectionMoves(page, site, server) {

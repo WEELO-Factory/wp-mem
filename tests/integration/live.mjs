@@ -81,7 +81,6 @@ try {
     assert.equal(first.snapshot.unsupportedBlocks.length, 1);
     assert.equal(first.snapshot.unsupportedBlocks[0].label, 'Table');
 
-    // Concurrent edits on opposite sides of a formatted paragraph + independent list items.
     first.edit('note', 'Team Plan with bold word');
     first.edit('list/item-0', 'First item by Maya');
     second.edit('note', 'Plan with bold word 2027');
@@ -95,9 +94,9 @@ try {
 
     await ticks.shift()();
     loseReply = true;
-    await ticks.shift()(); // A response gets lost after the save.
     await ticks.shift()();
-    await ticks.shift()(); // The second editor retries the same operation idempotently.
+    await ticks.shift()();
+    await ticks.shift()();
     assert.equal(first.text('note'), 'Team Plan with bold word 2027');
     assert.equal(second.text('note'), 'Team Plan with bold word 2027');
     assert.equal(first.text('list/item-0'), 'First item by Maya');
@@ -173,7 +172,6 @@ try {
             cSession.edit('note', 'Team Plan!');
             releaseFirstPost();
             await inFlight;
-            // Roll over the 1-entry ack window before composition ends.
             ackWindow.splice(0, ackWindow.length, 'other-user-op');
             cSession.compose(false);
             await cTicks.shift()();

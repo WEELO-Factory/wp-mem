@@ -395,13 +395,12 @@ test('#34 captureFindContext and restoreFindContext restore a reader text select
 
     const snapshot = mod.captureFindContext({ root: body, scope: article, doc, win, pageId: 10 });
 
-    // Simulate Find focusing input (clearing reader selection), scrolling away, and highlighting both target and here.
     selection.removeAllRanges();
     scroller.scrollTop = 1400;
     win.scrollY = 0;
 
     const firstMarks = mod.highlightMatches(body, 'target');
-    assert.equal(firstMarks.length, 1);
+    assert.equal(firstMarks.length, 1, 'Simulate Find focusing input (clearing reader selection), scrolling away, and highlighting both target and here.');
     mod.clearHighlights(firstMarks);
 
     const overlappingMarks = mod.highlightMatches(body, 'here');
@@ -438,25 +437,23 @@ test('#34 restoreFindContext preserves collapsed carets, backward selections, an
     article.append(body);
     doc.body.append(article);
 
-    // 1. Collapsed caret inside a text node later split by highlights.
     selection.setBaseAndExtent(p.firstChild, 2, p.firstChild, 2);
     const caretSnap = mod.captureFindContext({ root: body, scope: article, doc, win, pageId: 11 });
     selection.removeAllRanges();
     const marks1 = mod.highlightMatches(body, 'Look');
     mod.clearHighlights(marks1);
-    assert.equal(mod.restoreFindContext(caretSnap, { root: body, scope: article, doc, win, pageId: 11 }), true);
+    assert.equal(mod.restoreFindContext(caretSnap, { root: body, scope: article, doc, win, pageId: 11 }), true, 'Collapsed caret inside a text node later split by highlights.');
     assert.equal(selection.isCollapsed, true);
     assert.equal(selection.anchorNode, p.firstChild);
     assert.equal(selection.anchorOffset, 2);
 
-    // 2. Backward selection across inline formatting.
     const trailingText = p.childNodes[2];
     selection.setBaseAndExtent(trailingText, 4, p.firstChild, 3);
     const backwardSnap = mod.captureFindContext({ root: body, scope: article, doc, win, pageId: 11 });
     selection.removeAllRanges();
     const marks2 = mod.highlightMatches(body, 'here');
     mod.clearHighlights(marks2);
-    assert.equal(mod.restoreFindContext(backwardSnap, { root: body, scope: article, doc, win, pageId: 11 }), true);
+    assert.equal(mod.restoreFindContext(backwardSnap, { root: body, scope: article, doc, win, pageId: 11 }), true, 'Backward selection across inline formatting.');
     assert.equal(selection.toString(), 'k right here now');
     assert.equal(selection.anchorNode, p.childNodes[2]);
     assert.equal(selection.anchorOffset, 4);
@@ -488,23 +485,20 @@ test('#34 restoreFindContext restores focus, text input caret, and compact trigg
     article.append(body);
     doc.body.append(article, trigger, compactMenu);
 
-    // 1. Focus on an in-document link restores with preventScroll.
     link.focus();
     const linkSnap = mod.captureFindContext({ root: body, scope: article, doc, win, pageId: 12 });
     doc.activeElement = doc.body;
-    assert.equal(mod.restoreFindContext(linkSnap, { root: body, scope: article, doc, win, pageId: 12 }), true);
+    assert.equal(mod.restoreFindContext(linkSnap, { root: body, scope: article, doc, win, pageId: 12 }), true, 'Focus on an in-document link restores with preventScroll.');
     assert.equal(doc.activeElement, link);
     assert.deepEqual(link.focusCalls.at(-1), { preventScroll: true });
 
-    // 2. Focus on a text input restores focus and selectionStart/selectionEnd.
     input.focus();
     const inputSnap = mod.captureFindContext({ root: body, scope: article, doc, win, pageId: 12 });
     doc.activeElement = doc.body;
-    assert.equal(mod.restoreFindContext(inputSnap, { root: body, scope: article, doc, win, pageId: 12 }), true);
+    assert.equal(mod.restoreFindContext(inputSnap, { root: body, scope: article, doc, win, pageId: 12 }), true, 'Focus on a text input restores focus and selectionStart/selectionEnd.');
     assert.equal(doc.activeElement, input);
     assert.deepEqual(restoredRange, { start: 2, end: 5, direction: 'forward' });
 
-    // 3. Disconnected trigger button falls back to compact menu button.
     doc.activeElement = doc.body;
     const triggerSnap = mod.captureFindContext({
         root: body,
@@ -516,7 +510,7 @@ test('#34 restoreFindContext restores focus, text input caret, and compact trigg
         fallbackFocus: compactMenu,
     });
     trigger.replaceWith(); // Disconnect trigger as compact dropdown closes.
-    assert.equal(mod.restoreFindContext(triggerSnap, { root: body, scope: article, doc, win, pageId: 12 }), true);
+    assert.equal(mod.restoreFindContext(triggerSnap, { root: body, scope: article, doc, win, pageId: 12 }), true, 'Disconnected trigger button falls back to compact menu button.');
     assert.equal(doc.activeElement, compactMenu);
 });
 
@@ -540,7 +534,6 @@ test('#34 restoreFindContext never carries selection, focus, or scroll across pa
     selection.setBaseAndExtent(pA.firstChild, 5, pA.firstChild, 9);
     const snapA = mod.captureFindContext({ root: bodyA, scope: articleA, doc, win, pageId: 20 });
 
-    // Navigate to Page B: replace articleA with articleB and clear selection.
     const articleB = doc.createElement('article');
     const bodyB = doc.createElement('div');
     const pB = doc.createElement('p');
@@ -551,13 +544,11 @@ test('#34 restoreFindContext never carries selection, focus, or scroll across pa
     scroller.scrollTop = 0;
     selection.removeAllRanges();
 
-    // Must refuse to restore across different pageId.
-    assert.equal(mod.restoreFindContext(snapA, { root: bodyB, scope: articleB, doc, win, pageId: 21 }), false);
+    assert.equal(mod.restoreFindContext(snapA, { root: bodyB, scope: articleB, doc, win, pageId: 21 }), false, 'Must refuse to restore across different pageId.');
     assert.equal(selection.toString(), '');
     assert.equal(scroller.scrollTop, 0);
 
-    // Must also refuse if pageId matches or is omitted when original root/element is detached.
-    assert.equal(mod.restoreFindContext(snapA, { root: bodyA, scope: articleA, doc, win, pageId: 20 }), false);
+    assert.equal(mod.restoreFindContext(snapA, { root: bodyA, scope: articleA, doc, win, pageId: 20 }), false, 'Must also refuse if pageId matches or is omitted when original root/element is detached.');
     assert.equal(selection.toString(), '');
     assert.equal(scroller.scrollTop, 0);
 });
@@ -681,17 +672,15 @@ test('#27 plain permalink with manual anchor preserves anchor across workspace n
     assert.equal(win.location.href, 'https://demo.invalid/?page_id=42#pricing-faq');
     assert.deepStrictEqual(seen.at(-1), { view: 'read', id: 42, anchor: 'pricing-faq' });
 
-    // Same-document hash jump to another block anchor stays on the document instead of falling back to home.
     win.navigateHash('#block-b-9988776655');
     await Promise.resolve();
-    assert.deepStrictEqual(seen.at(-1), { view: 'read', id: 42, anchor: 'block-b-9988776655' });
+    assert.deepStrictEqual(seen.at(-1), { view: 'read', id: 42, anchor: 'block-b-9988776655' }, 'Same-document hash jump to another block anchor stays on the document instead of falling back to home.');
 
     // Navigate away to Home on workspace root.
     await app.go('home');
     assert.equal(win.location.href, 'https://demo.invalid/#/home');
     assert.deepStrictEqual(seen.at(-1), { view: 'home', id: 0 });
 
-    // Back -> second anchor -> first manual anchor, then Forward -> second anchor -> Home.
     win.back();
     await Promise.resolve();
     assert.equal(win.location.href, 'https://demo.invalid/?page_id=42#block-b-9988776655');
@@ -906,7 +895,7 @@ test('#38 wiki inventory state, query params, DataViews mapping, dynamic section
         rootPageId: 42,
         tab: 'owned',
         search: '',
-        owner: 0, // owned tab clears conflicting explicit owner filter
+        owner: 0,
         section: 'troubleshooting',
         reviewStatus: 'needs_review',
         sortBy: 'reviewedAt',
@@ -928,9 +917,8 @@ test('#38 wiki inventory state, query params, DataViews mapping, dynamic section
         owned_by_me: '1',
         section: 'troubleshooting',
         review_status: 'needs_review',
-    });
+    }, 'owned tab clears conflicting explicit owner filter');
 
-    // DataViews view uses list layout on narrow screens and table on desktop unless overridden.
     const compactView = wikiInventoryModule.wikiInventoryViewFromState(
         { tab: 'all_pages', owner: 5, reviewStatus: 'needs_review' },
         { compact: true }
@@ -951,7 +939,6 @@ test('#38 wiki inventory state, query params, DataViews mapping, dynamic section
     assert.equal(next.sortBy, 'owner');
     assert.equal(next.sortDirection, 'desc');
 
-    // Consumes dynamic section definitions (#498) via availableSections or sectionDefinitions and readable homes (#492).
     assert.deepEqual(
         wikiInventoryModule.wikiSectionChoices({
             availableSections: [
@@ -962,7 +949,8 @@ test('#38 wiki inventory state, query params, DataViews mapping, dynamic section
         [
             { key: 'troubleshooting', label: 'Troubleshooting', count: 3 },
             { key: 'uncategorized', label: 'Uncategorized', count: 2 },
-        ]
+        ],
+        'Consumes dynamic section definitions (#498) via availableSections or sectionDefinitions and readable homes (#492).'
     );
     assert.deepEqual(
         wikiInventoryModule.wikiSectionChoices({
@@ -980,10 +968,9 @@ test('#38 wiki inventory state, query params, DataViews mapping, dynamic section
         ]
     );
 
-    // Clamped pagination reconciles client wikiState.page to server pagination.page without mutating Home tab.
     const staleState = wikiInventoryModule.normalizeWikiState({ tab: 'all_pages', page: 3, perPage: 10 });
     const reconciled = wikiInventoryModule.reconcileWikiPagination(staleState, { pagination: { page: 1, totalPages: 1 } });
-    assert.equal(reconciled.page, 1);
+    assert.equal(reconciled.page, 1, 'Clamped pagination reconciles client wikiState.page to server pagination.page without mutating Home tab.');
     assert.equal(wikiInventoryModule.reconcileWikiPagination(reconciled, { pagination: { page: 1 } }), reconciled);
     const homeState = wikiInventoryModule.normalizeWikiState({ tab: 'home', page: 2 });
     assert.equal(wikiInventoryModule.reconcileWikiPagination(homeState, { pagination: { page: 1 } }), homeState);
@@ -1059,7 +1046,6 @@ test('#38 workspace router preserves wiki view state and origin across read and 
     assert.equal(seen.at(-1).view, 'edit');
     assert.equal(seen.at(-1).wikiOrigin.tab, 'owned');
 
-    // Browser back from read returns to #/wiki with the saved wikiState intact.
     historyIndex = 0;
     win.location = new URL(historyStack[0].url);
     listeners.get('popstate')();
@@ -1069,7 +1055,6 @@ test('#38 workspace router preserves wiki view state and origin across read and 
     assert.equal(seen.at(-1).wikiState.reviewStatus, 'needs_review');
     assert.equal(seen.at(-1).wikiState.page, 2);
 
-    // Saving a new default from a scoped URL must not reinstate the old home on reload.
     await app.go('wiki', 12);
     app.syncWikiState({ rootPageId: 0, tab: 'home' });
     assert.equal(win.location.hash, '#/wiki');
@@ -1366,13 +1351,13 @@ test('#16 browserSupportsPdfPreview and resolveSafePdfPreview enforce browser ca
         }
     );
 
-    // Reject cross-origin, scriptable URLs, non-PDF MIME, invalid slot IDs, and missing attachment IDs.
     assert.equal(
         documentModule.resolveSafePdfPreview(
             { slotId: 'pdf-42-a1b2c3d4e5f6', attachmentId: 42, url: 'https://evil.example/spec.pdf', mimeType: 'application/pdf' },
             origin
         ),
-        null
+        null,
+        'Reject cross-origin, scriptable URLs, non-PDF MIME, invalid slot IDs, and missing attachment IDs.'
     );
     assert.equal(
         documentModule.resolveSafePdfPreview(
@@ -1457,14 +1442,13 @@ test('#16 mountPdfPreviews mounts only server-validated PDF slots once, removes 
         height: 640,
     };
 
-    // Supported browser mounts ONLY the first matching server slot and removes forged & replayed slots.
     const supported = createSlotContainer();
     const count = documentModule.mountPdfPreviews(supported.container, [previewEntry], {
         origin: 'https://workspace.example',
         navigator: { pdfViewerEnabled: true },
         doc: supported.doc,
     });
-    assert.equal(count, 1);
+    assert.equal(count, 1, 'Supported browser mounts ONLY the first matching server slot and removes forged & replayed slots.');
     assert.equal(supported.createdObjects.length, 1);
     assert.equal(supported.validSlot.replacedWith, supported.createdObjects[0]);
     assert.equal(supported.createdObjects[0].tagName, 'OBJECT');
@@ -1476,14 +1460,13 @@ test('#16 mountPdfPreviews mounts only server-validated PDF slots once, removes 
     assert.equal(supported.replaySlot.removed, true);
     assert.equal(supported.forgedSlot.removed, true);
 
-    // Unsupported browser (e.g. mobile without PDF viewer) removes all preview slots cleanly, leaving download links intact.
     const unsupported = createSlotContainer();
     const fallbackCount = documentModule.mountPdfPreviews(unsupported.container, [previewEntry], {
         origin: 'https://workspace.example',
         navigator: { pdfViewerEnabled: false, userAgent: 'Mozilla/5.0 (Linux; Android 14; Mobile)' },
         doc: unsupported.doc,
     });
-    assert.equal(fallbackCount, 0);
+    assert.equal(fallbackCount, 0, 'Unsupported browser (e.g. mobile without PDF viewer) removes all preview slots cleanly, leaving download links intact.');
     assert.equal(unsupported.createdObjects.length, 0);
     assert.equal(unsupported.validSlot.removed, true);
     assert.equal(unsupported.replaySlot.removed, true);
@@ -1495,8 +1478,7 @@ test('#5 #6 reader color allowlist preserves safe palette/custom colors and reje
     assert.equal(typeof documentModule.sanitizeSafeColorStyle, 'function');
     assert.equal(typeof documentModule.resolveCalloutIcon, 'function');
 
-    // Allowed safe color values: hex, bounded rgb/rgba, hsl/hsla, WP preset color vars, named colors.
-    assert.equal(documentModule.isSafeColorValue('#fcb900'), true);
+    assert.equal(documentModule.isSafeColorValue('#fcb900'), true, 'Allowed safe color values: hex, bounded rgb/rgba, hsl/hsla, WP preset color vars, named colors.');
     assert.equal(documentModule.isSafeColorValue('#14532d'), true);
     assert.equal(documentModule.isSafeColorValue('rgba(0, 0, 0, 0)'), true);
     assert.equal(documentModule.isSafeColorValue('rgb(207, 46, 46)'), true);
@@ -1505,8 +1487,7 @@ test('#5 #6 reader color allowlist preserves safe palette/custom colors and reje
     assert.equal(documentModule.isSafeColorValue('transparent'), true);
     assert.equal(documentModule.isSafeColorValue('crimson'), true);
 
-    // Rejected unsafe CSS values and arbitrary properties.
-    assert.equal(documentModule.isSafeColorValue('url(https://evil.invalid/x.png)'), false);
+    assert.equal(documentModule.isSafeColorValue('url(https://evil.invalid/x.png)'), false, 'Rejected unsafe CSS values and arbitrary properties.');
     assert.equal(documentModule.isSafeColorValue('expression(alert(1))'), false);
     assert.equal(documentModule.isSafeColorValue('var(--custom-evil)'), false);
     assert.equal(documentModule.isSafeColorValue('var(--wp--preset--color--red, url(x))'), false);
@@ -1524,7 +1505,6 @@ test('#5 #6 reader color allowlist preserves safe palette/custom colors and reje
         '',
     );
 
-    // Trusted callout icon mapping rejects unknown/injected identifiers.
     assert.equal(documentModule.resolveCalloutIcon('warning', 'alert'), 'alert');
     assert.equal(documentModule.resolveCalloutIcon('warning', 'javascript:evil'), 'alert');
     assert.equal(documentModule.resolveCalloutIcon('success', ''), 'check');
@@ -1545,7 +1525,6 @@ test('#13 extractCodeElementText and copyCodeText preserve literal code across h
     const extracted = documentModule.extractCodeElementText(code);
     assert.equal(extracted, '\tif (a < b && c > 0) {\n\n\t\treturn "&amp;";\n\t}');
 
-    // 1. Clipboard API success writes verbatim text.
     let copied = '';
     const okResult = await documentModule.copyCodeText({
         text: extracted,
@@ -1554,10 +1533,9 @@ test('#13 extractCodeElementText and copyCodeText preserve literal code across h
         doc,
         win,
     });
-    assert.deepEqual(okResult, { ok: true, method: 'clipboard', fallbackSelected: false, reason: null });
+    assert.deepEqual(okResult, { ok: true, method: 'clipboard', fallbackSelected: false, reason: null }, 'Clipboard API success writes verbatim text.');
     assert.equal(copied, extracted);
 
-    // 2. Denied clipboard access falls back to selecting the <code> contents.
     doc.createRange = () => ({
         startNode: null,
         selectNodeContents(el) {
@@ -1586,10 +1564,9 @@ test('#13 extractCodeElementText and copyCodeText preserve literal code across h
         method: 'fallback',
         fallbackSelected: true,
         reason: 'clipboard-denied',
-    });
+    }, 'Denied clipboard access falls back to selecting the <code> contents.');
     assert.equal(selectedElement, code);
 
-    // 3. Highlight walker ignores .wm-code-block__bar so Find never highlights toolbar labels.
     const wrapper = doc.createElement('div');
     wrapper.className = 'wm-code-block';
     const bar = doc.createElement('div');
@@ -1604,7 +1581,7 @@ test('#13 extractCodeElementText and copyCodeText preserve literal code across h
     body.append(wrapper, p);
     doc.body.append(body);
     const marks = documentModule.highlightMatches(body, 'Copy');
-    assert.equal(marks.length, 1);
+    assert.equal(marks.length, 1, 'Highlight walker ignores .wm-code-block__bar so Find never highlights toolbar labels.');
     assert.equal(marks[0].parentElement, p);
     documentModule.clearHighlights(marks);
 });

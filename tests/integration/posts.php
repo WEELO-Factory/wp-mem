@@ -114,9 +114,9 @@ function wp_mem_posts_verify() {
 	$restored = wp_mem_posts_request( 'POST', "/transfer/trash/$id/restore" );
 	wp_mem_posts_check( 'publish' === $restored['status'], 'Restore lost an explicit choice to publish.' );
 	wp_mem_posts_request( 'POST', "/transfer/trash/$id" );
-	delete_post_meta( $id, '_wp_mem_explicit_public' ); // Simulate content trashed before activation.
+	delete_post_meta( $id, '_wp_mem_explicit_public' );
 	$restored = wp_mem_posts_request( 'POST', "/transfer/trash/$id/restore" );
-	wp_mem_posts_check( 'private' === $restored['status'], 'An old trashed item was made public without consent.' );
+	wp_mem_posts_check( 'private' === $restored['status'], 'Simulate content trashed before activation. An old trashed item was made public without consent.');
 	echo "Passed native post roles, navigation, search, sharing, export and restore checks.\n";
 }
 

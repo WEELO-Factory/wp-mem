@@ -246,18 +246,16 @@ test('#351 channel and event matrix, missing defaults, and legacy reply settings
         replies: { inbox: true, email: true },
     });
 
-    // Site-level legacy reply-email opt-out sets default replies.email to false while preserving mentions.
     assert.deepEqual(defaultNotificationPreferences({ replyEmailsEnabled: false }), {
         mentions: { inbox: true, email: true },
         replies: { inbox: true, email: false },
-    });
+    }, 'Site-level legacy reply-email opt-out sets default replies.email to false while preserving mentions.');
 
-    // Prior per-user reply opt-out and email opt-out survive missing matrix keys and partial updates.
     const legacyReplyOptOut = normalizeNotificationPreferences(null, {}, { replyEmails: '0' });
     assert.deepEqual(legacyReplyOptOut, {
         mentions: { inbox: true, email: true },
         replies: { inbox: true, email: false },
-    });
+    }, 'Prior per-user reply opt-out and email opt-out survive missing matrix keys and partial updates.');
     const afterPartial = applyNotificationUpdate(legacyReplyOptOut, { mentions: { inbox: false } });
     assert.deepEqual(afterPartial, {
         mentions: { inbox: false, email: true },
@@ -270,7 +268,6 @@ test('#351 channel and event matrix, missing defaults, and legacy reply settings
         replies: { inbox: false, email: false },
     });
 
-    // Site-wide email suppression turns off effective email delivery without losing saved user choices.
     const suppressed = effectiveNotificationPreferences(
         { mentions: { inbox: true, email: true }, replies: { inbox: false, email: true } },
         { emailEnabled: false, replyEmailsEnabled: true, emailSuppressed: true }
@@ -278,7 +275,7 @@ test('#351 channel and event matrix, missing defaults, and legacy reply settings
     assert.deepEqual(suppressed, {
         mentions: { inbox: true, email: false },
         replies: { inbox: false, email: false },
-    });
+    }, 'Site-wide email suppression turns off effective email delivery without losing saved user choices.');
 
     // UI helper mutates immutably.
     const next = setNotificationChannel(defaultNotificationPreferences(), 'mentions', 'email', false);
@@ -341,8 +338,6 @@ test('#351 mention and reply overlap honors each enabled channel without droppin
         },
     ];
 
-    // All three recipients qualify for BOTH mention and reply on the same event.
-    // Self-notification (actorId = 1 in both mentionedIds and participantIds) must be excluded.
     const planned = planDiscussionDelivery({
         page: { id: 10, status: 'publish', allowedUserIds: [1, 2, 3, 4], editorUserIds: [1] },
         actorId: 1,
@@ -354,7 +349,7 @@ test('#351 mention and reply overlap honors each enabled channel without droppin
         users,
     });
 
-    assert.equal(planned.inbox.length, 3);
+    assert.equal(planned.inbox.length, 3, 'All three recipients qualify for BOTH mention and reply on the same event. Self-notification (actorId = 1 in both mentionedIds and participantIds) must be excluded.');
     assert.equal(planned.email.length, 3);
     assert.deepEqual(
         planned.inbox.map((item) => [item.recipientId, item.kind]),
@@ -413,7 +408,6 @@ test('#351 access loss and private preview redaction are enforced before deliver
     assert.equal(privateComment.email[0].recipientId, 2);
     assert.equal(privateComment.email[0].preview, 'Open the workspace to view this update.');
 
-    // Private editorial note requires editor access even on a published page.
     const privateNote = planDiscussionDelivery({
         page: { id: 21, status: 'publish', allowedUserIds: [1, 2, 3], editorUserIds: [1, 2] },
         scope: 'note',
@@ -425,7 +419,7 @@ test('#351 access loss and private preview redaction are enforced before deliver
         participantIds: [3],
         users,
     });
-    assert.deepEqual(privateNote.inbox.map((i) => i.recipientId), [2]);
+    assert.deepEqual(privateNote.inbox.map((i) => i.recipientId), [2], 'Private editorial note requires editor access even on a published page.');
     assert.deepEqual(privateNote.email.map((e) => e.recipientId), [2]);
     assert.doesNotMatch(privateNote.inbox[0].message, /InternalOnlyBudget777/);
     assert.doesNotMatch(privateNote.email[0].preview, /InternalOnlyBudget777/);
@@ -449,9 +443,7 @@ test('#351 PHP dispatcher enforces per-user matrix, overlap, site suppression, l
             101: { 1: ['read', 'edit'], 2: ['read'] },
         },
         userOptions: [
-            // Legacy user opted out of reply emails previously on blog 3.
             { blog: 3, user: 3, key: 'wp_mem_sharing_reply_emails', value: '0' },
-            // Reader has different choices on blog 2 that must NOT leak into blog 3.
             {
                 blog: 2,
                 user: 2,
@@ -460,14 +452,11 @@ test('#351 PHP dispatcher enforces per-user matrix, overlap, site suppression, l
             },
         ],
         updates: [
-            // Reader sets opposite channels on blog 3.
             { user: 2, patch: { mentions: { inbox: true, email: false }, replies: { inbox: false, email: true } } },
-            // Legacy updates only mentions.inbox, preserving replies.email = false.
             { user: 3, patch: { mentions: { inbox: false } } },
         ],
         readUsers: [2, 3],
         events: [
-            // Event 1: mention-only to reader (user 2) & legacy (user 3) & actor self (1) & revoked (4)
             {
                 pageId: 100,
                 actorId: 1,
@@ -476,7 +465,6 @@ test('#351 PHP dispatcher enforces per-user matrix, overlap, site suppression, l
                 mentionedIds: [1, 2, 3, 4],
                 participantIds: [],
             },
-            // Event 2: reply-only to reader (2) & legacy (3)
             {
                 pageId: 100,
                 actorId: 1,
@@ -485,7 +473,6 @@ test('#351 PHP dispatcher enforces per-user matrix, overlap, site suppression, l
                 mentionedIds: [],
                 participantIds: [1, 2, 3, 4],
             },
-            // Event 3: overlap (both mention and reply) to reader (2) on private doc -> both channels fire once, redacted!
             {
                 pageId: 101,
                 actorId: 1,
@@ -494,7 +481,6 @@ test('#351 PHP dispatcher enforces per-user matrix, overlap, site suppression, l
                 mentionedIds: [2, 4],
                 participantIds: [2, 4],
             },
-            // Event 4: duplicate eventId for event 3 -> deduplicated in inbox.
             {
                 pageId: 101,
                 actorId: 1,
@@ -504,7 +490,6 @@ test('#351 PHP dispatcher enforces per-user matrix, overlap, site suppression, l
                 participantIds: [],
             },
         ],
-        // Even if reader disables all discussion emails, invitations still deliver.
         invites: [
             {
                 recipientId: 2,
@@ -518,7 +503,7 @@ test('#351 PHP dispatcher enforces per-user matrix, overlap, site suppression, l
     });
 
     // Persisted as site-scoped (is_global === false).
-    assert.equal(result.siteScoped['3:2:wp_mem_notification_preferences'], false);
+    assert.equal(result.siteScoped['3:2:wp_mem_notification_preferences'], false, 'Even if reader disables all discussion emails, invitations still deliver.', 'Event 4: duplicate eventId for event 3 -> deduplicated in inbox.', 'Event 3: overlap (both mention and reply) to reader (2) on private doc -> both channels fire once, redacted!', 'Event 2: reply-only to reader (2) & legacy (3)', 'Event 1: mention-only to reader (user 2) & legacy (user 3) & actor self (1) & revoked (4)', 'Legacy updates only mentions.inbox, preserving replies.email = false.', 'Reader sets opposite channels on blog 3.', 'Reader has different choices on blog 2 that must NOT leak into blog 3.', 'Legacy user opted out of reply emails previously on blog 3.');
     assert.equal(result.payloads['2'].siteId, 3);
     assert.deepEqual(result.payloads['2'].preferences, {
         mentions: { inbox: true, email: false },
@@ -535,17 +520,15 @@ test('#351 PHP dispatcher enforces per-user matrix, overlap, site suppression, l
     // Revoked user receives nothing.
     assert.equal(result.inbox['4'].length, 0);
 
-    // Reader inbox: Event 1 (mention) + Event 3 (mention, redacted, deduplicated against Event 4). NO Event 2 (reply).
-    assert.equal(result.inbox['2'].length, 2);
+    assert.equal(result.inbox['2'].length, 2, 'Reader inbox: Event 1 (mention) + Event 3 (mention, redacted, deduplicated against Event 4). NO Event 2 (reply).');
     assert.equal(result.inbox['2'][0].kind, 'mention');
     assert.match(result.inbox['2'][0].message, /private discussion/);
     assert.doesNotMatch(result.inbox['2'][0].message, /ConfidentialSecretPhrase/);
     assert.equal(result.inbox['2'][1].kind, 'mention');
     assert.match(result.inbox['2'][1].message, /Mention body one/);
 
-    // Reader emails: Event 2 (reply) + Event 3 (reply, redacted) + Invite. NO Event 1 (mention email off).
     const readerMails = result.mails.filter((m) => m.to === 'reader@example.test');
-    assert.equal(readerMails.length, 3);
+    assert.equal(readerMails.length, 3, 'Reader emails: Event 2 (reply) + Event 3 (reply, redacted) + Invite. NO Event 1 (mention email off).');
     assert.match(readerMails[0].subject, /New reply/);
     assert.match(readerMails[0].body, /Reply body two/);
     assert.match(readerMails[1].subject, /New reply/);
@@ -554,14 +537,12 @@ test('#351 PHP dispatcher enforces per-user matrix, overlap, site suppression, l
     assert.equal(readerMails[2].subject, 'Invited to collaborate');
     assert.equal(result.inviteResults[0], true);
 
-    // Legacy user: Event 1 email only (mentions.inbox=false), Event 2 inbox only (replies.email=false).
-    assert.equal(result.inbox['3'].length, 1);
+    assert.equal(result.inbox['3'].length, 1, 'Legacy user: Event 1 email only (mentions.inbox=false), Event 2 inbox only (replies.email=false).');
     assert.equal(result.inbox['3'][0].kind, 'reply');
     const legacyMails = result.mails.filter((m) => m.to === 'legacy@example.test');
     assert.equal(legacyMails.length, 1);
     assert.match(legacyMails[0].subject, /mentioned you/);
 
-    // Site-wide email suppression blocks discussion emails while keeping inbox delivery active.
     const suppressed = runPhpScenario({
         options: { wp_mem_sharing_email_enabled: false },
         users: [
@@ -582,7 +563,7 @@ test('#351 PHP dispatcher enforces per-user matrix, overlap, site suppression, l
             },
         ],
     });
-    assert.equal(suppressed.payloads['2'].site.emailEnabled, false);
+    assert.equal(suppressed.payloads['2'].site.emailEnabled, false, 'Site-wide email suppression blocks discussion emails while keeping inbox delivery active.');
     assert.equal(suppressed.payloads['2'].effective.mentions.email, false);
     assert.equal(suppressed.payloads['2'].preferences.mentions.email, true);
     assert.equal(suppressed.inbox['2'].length, 1);
@@ -605,7 +586,6 @@ test('#351 top-level mention of page author never falls back to reply, while thr
         },
     ];
 
-    // 1. Top-level comment mentioning page author (id=2): must NOT emit a reply email or page_author fallback.
     const topLevelMention = planDiscussionDelivery({
         page: { id: 50, status: 'publish', allowedUserIds: [1, 2, 3], editorUserIds: [1, 2] },
         scope: 'comment',
@@ -621,11 +601,11 @@ test('#351 top-level mention of page author never falls back to reply, while thr
     });
     assert.deepEqual(
         topLevelMention.inbox.map((i) => [i.recipientId, i.kind]),
-        [[2, 'mention']]
+        [[2, 'mention']],
+        'Top-level comment mentioning page author (id=2): must NOT emit a reply email or page_author fallback.'
     );
     assert.equal(topLevelMention.email.length, 0, 'Opted-out top-level mention must not fall back to reply or page_author email');
 
-    // 2. Top-level comment WITHOUT mentioning page author: explicit pageOwner subscription emits page_author.
     const topLevelUnmentioned = planDiscussionDelivery({
         page: { id: 50, status: 'publish', allowedUserIds: [1, 2, 3], editorUserIds: [1, 2] },
         scope: 'comment',
@@ -641,15 +621,14 @@ test('#351 top-level mention of page author never falls back to reply, while thr
     });
     assert.deepEqual(
         topLevelUnmentioned.inbox.map((i) => [i.recipientId, i.kind]),
-        [[2, 'page_author']]
+        [[2, 'page_author']],
+        'Top-level comment WITHOUT mentioning page author: explicit pageOwner subscription emits page_author.'
     );
     assert.deepEqual(
         topLevelUnmentioned.email.map((e) => [e.recipientId, e.kind]),
         [[2, 'page_author']]
     );
 
-    // 3. Threaded reply to starter (id=3) on author's (id=2) page mentioning starter:
-    // starter qualifies for BOTH mention and reply -> inbox gets mention, email gets reply; author gets page_author.
     const threadedOverlap = planDiscussionDelivery({
         page: { id: 50, status: 'publish', allowedUserIds: [1, 2, 3], editorUserIds: [1, 2] },
         scope: 'comment',
@@ -668,7 +647,8 @@ test('#351 top-level mention of page author never falls back to reply, while thr
         [
             [3, 'mention'],
             [2, 'page_author'],
-        ]
+        ],
+        'Threaded reply to starter (id=3) on author\'s (id=2) page mentioning starter: starter qualifies for BOTH mention and reply -> inbox gets mention, email gets reply; author gets page_author.'
     );
     assert.deepEqual(
         threadedOverlap.email.map((e) => [e.recipientId, e.kind]),
@@ -678,8 +658,6 @@ test('#351 top-level mention of page author never falls back to reply, while thr
         ]
     );
 
-    // 4. PHP dispatcher mirrors exact top-level vs reply classification, explicit pageOwner opt-out,
-    // and WordPress Discussion comments_notify / wp_notes_notify switches (#69, #351).
     const phpCheck = runPhpScenario({
         users: [
             { id: 1, name: 'Admin', email: 'admin@example.test' },
@@ -700,7 +678,6 @@ test('#351 top-level mention of page author never falls back to reply, while thr
         ],
         readUsers: [2],
         events: [
-            // Top-level comment mentioning page author -> 1 mention in inbox, 0 emails.
             {
                 pageId: 200,
                 scope: 'comment',
@@ -714,7 +691,6 @@ test('#351 top-level mention of page author never falls back to reply, while thr
                 isReply: false,
                 pageAuthorId: 2,
             },
-            // Threaded private note reply where Starter started the note on Author's page (no mention).
             {
                 pageId: 200,
                 scope: 'note',
@@ -731,7 +707,7 @@ test('#351 top-level mention of page author never falls back to reply, while thr
         ],
     });
 
-    assert.equal(phpCheck.payloads['2'].pageOwner.email, true);
+    assert.equal(phpCheck.payloads['2'].pageOwner.email, true, 'Threaded private note reply where Starter started the note on Author\'s page (no mention).', 'Top-level comment mentioning page author -> 1 mention in inbox, 0 emails.', 'PHP dispatcher mirrors exact top-level vs reply classification, explicit pageOwner opt-out, and WordPress Discussion comments_notify / wp_notes_notify switches (#69, #351).');
     const authorMails = phpCheck.mails.filter((m) => m.to === 'author@example.test');
     const starterMails = phpCheck.mails.filter((m) => m.to === 'starter@example.test');
     assert.equal(authorMails.length, 1, 'Author gets only the unmentioned private note page_author email, never the opted-out top-level mention');
@@ -745,7 +721,6 @@ test('#351 top-level mention of page author never falls back to reply, while thr
     assert.doesNotMatch(starterMails[0].body, /SecretNoteReplyBody/);
     assert.match(starterMails[0].body, /wp_mem_scope=note&wp_mem_thread=note_abc&wp_mem_message=rep_1#\/read\/200/);
 
-    // Disabling WordPress core comments_notify blocks comment emails while allowing notes and invitations (#69).
     const coreDiscussionGate = runPhpScenario({
         options: { comments_notify: '', wp_notes_notify: '1' },
         users: [
@@ -790,7 +765,7 @@ test('#351 top-level mention of page author never falls back to reply, while thr
             },
         ],
     });
-    assert.equal(coreDiscussionGate.payloads['2'].site.commentsNotify, false);
+    assert.equal(coreDiscussionGate.payloads['2'].site.commentsNotify, false, 'Disabling WordPress core comments_notify blocks comment emails while allowing notes and invitations (#69).');
     assert.equal(coreDiscussionGate.payloads['2'].site.notesNotify, true);
     assert.equal(coreDiscussionGate.inbox['2'].length, 2, 'Inbox alerts continue even when core Discussion email switch is off');
     assert.equal(coreDiscussionGate.mails.length, 2, 'Comment email blocked; note email and invitation still delivered');
@@ -807,8 +782,7 @@ test('#351 (#419) 0.0.9 saved reply channels inherit into pageOwner across parti
         { inbox: true, email: true },
     ];
 
-    // 1. JS normalization, partial pageOwner updates, explicit overrides, fresh defaults, and delivery planning.
-    assert.deepEqual(normalizePageOwnerPreferences(null), { inbox: true, email: true });
+    assert.deepEqual(normalizePageOwnerPreferences(null), { inbox: true, email: true }, 'JS normalization, partial pageOwner updates, explicit overrides, fresh defaults, and delivery planning.');
     assert.deepEqual(normalizePageOwnerPreferences(undefined), { inbox: true, email: true });
 
     for (const replies of combinations) {
@@ -847,14 +821,14 @@ test('#351 (#419) 0.0.9 saved reply channels inherit into pageOwner across parti
         }
     }
 
-    // Per-channel inheritance when pageOwner only overrides one channel, plus explicit full override.
     assert.deepEqual(
         normalizePageOwnerPreferences({
             mentions: { inbox: false, email: false },
             replies: { inbox: false, email: false },
             pageOwner: { email: true },
         }),
-        { inbox: false, email: true }
+        { inbox: false, email: true },
+        'Per-channel inheritance when pageOwner only overrides one channel, plus explicit full override.'
     );
     assert.deepEqual(
         normalizePageOwnerPreferences({
@@ -876,7 +850,6 @@ test('#351 (#419) 0.0.9 saved reply channels inherit into pageOwner across parti
         }
     );
 
-    // 2. PHP replay of all four 0.0.9 combinations across two sites, published & private pages, and partial saves.
     for (const replies of combinations) {
         const legacy009 = {
             mentions: { inbox: false, email: false },
@@ -887,7 +860,6 @@ test('#351 (#419) 0.0.9 saved reply channels inherit into pageOwner across parti
             replies: { inbox: !replies.inbox, email: !replies.email },
         };
 
-        // A) Read & deliver before any new save.
         const beforeSave = runPhpScenario({
             blogId: 1,
             users: [
@@ -941,7 +913,7 @@ test('#351 (#419) 0.0.9 saved reply channels inherit into pageOwner across parti
             ],
         });
 
-        assert.equal(beforeSave.sitePayloads['1:2'].pageOwner.inbox, replies.inbox);
+        assert.equal(beforeSave.sitePayloads['1:2'].pageOwner.inbox, replies.inbox, 'A) Read & deliver before any new save.');
         assert.equal(beforeSave.sitePayloads['1:2'].pageOwner.email, replies.email);
         assert.equal(beforeSave.sitePayloads['2:2'].pageOwner.inbox, !replies.inbox);
         assert.equal(beforeSave.sitePayloads['2:2'].pageOwner.email, !replies.email);
@@ -957,7 +929,6 @@ test('#351 (#419) 0.0.9 saved reply channels inherit into pageOwner across parti
             assert.doesNotMatch(authorMails[1].body, /PrivateOwnerSecret419/);
         }
 
-        // B) Unrelated partial update on Site 1 persists inherited pageOwner without leaking to Site 2.
         const afterUnrelated = runPhpScenario({
             blogId: 1,
             users: [
@@ -991,7 +962,7 @@ test('#351 (#419) 0.0.9 saved reply channels inherit into pageOwner across parti
             ],
         });
 
-        assert.equal(afterUnrelated.siteScoped['1:2:wp_mem_notification_preferences'], false);
+        assert.equal(afterUnrelated.siteScoped['1:2:wp_mem_notification_preferences'], false, 'B) Unrelated partial update on Site 1 persists inherited pageOwner without leaking to Site 2.');
         assert.equal(afterUnrelated.sitePayloads['1:2'].preferences.mentions.inbox, true);
         assert.equal(afterUnrelated.sitePayloads['1:2'].pageOwner.inbox, replies.inbox);
         assert.equal(afterUnrelated.sitePayloads['1:2'].pageOwner.email, replies.email);
@@ -1004,8 +975,6 @@ test('#351 (#419) 0.0.9 saved reply channels inherit into pageOwner across parti
         );
     }
 
-    // 3. Re-enabling replies on a 0.0.9 opt-out never silently turns pageOwner on;
-    //    explicit per-channel and full overrides win; fresh accounts keep defaults across sites and site switches.
     const edgeCases = runPhpScenario({
         blogId: 1,
         options: { wp_mem_sharing_reply_emails: '0' },
@@ -1027,21 +996,18 @@ test('#351 (#419) 0.0.9 saved reply channels inherit into pageOwner across parti
             4202: { 1: ['read', 'edit'], 3: ['read', 'edit'] },
         },
         userOptions: [
-            // User 2: 0.0.9 option with both reply channels disabled.
             {
                 blog: 1,
                 user: 2,
                 key: 'wp_mem_notification_preferences',
                 value: { mentions: { inbox: false, email: false }, replies: { inbox: false, email: false } },
             },
-            // User 3: 0.0.9 option with mentions inbox-only, replies email-only; will explicitly override only pageOwner.inbox.
             {
                 blog: 1,
                 user: 3,
                 key: 'wp_mem_notification_preferences',
                 value: { mentions: { inbox: true, email: false }, replies: { inbox: false, email: true } },
             },
-            // User 4: stored partial pageOwner (only email=true) over replies={false, false}.
             {
                 blog: 1,
                 user: 4,
@@ -1052,7 +1018,6 @@ test('#351 (#419) 0.0.9 saved reply channels inherit into pageOwner across parti
                     pageOwner: { email: true },
                 },
             },
-            // User 6: explicitly enabled pageOwner, but revoked from private page 4201.
             {
                 blog: 1,
                 user: 6,
@@ -1065,11 +1030,8 @@ test('#351 (#419) 0.0.9 saved reply channels inherit into pageOwner across parti
             },
         ],
         updates: [
-            // Re-enabling replies on user 2 must NOT silently turn on inherited pageOwner opt-outs.
             { blog: 1, user: 2, patch: { replies: { inbox: true, email: true } } },
-            // User 3 updates only pageOwner.inbox -> keeps inherited pageOwner.email=true.
             { blog: 1, user: 3, patch: { pageOwner: { inbox: true } } },
-            // Fresh user 5 saves replies=false on a site with replyEmailsEnabled=false -> keeps fresh pageOwner defaults.
             { blog: 1, user: 5, patch: { replies: { inbox: false, email: false } } },
         ],
         readSiteUsers: [
@@ -1080,7 +1042,6 @@ test('#351 (#419) 0.0.9 saved reply channels inherit into pageOwner across parti
             { blog: 1, user: 5 },
         ],
         events: [
-            // Revoked author receives nothing on private page even with pageOwner enabled.
             {
                 pageId: 4201,
                 scope: 'comment',
@@ -1093,8 +1054,6 @@ test('#351 (#419) 0.0.9 saved reply channels inherit into pageOwner across parti
                 isReply: true,
                 pageAuthorId: 6,
             },
-            // User 3 has mentions={inbox:true,email:false}, replies={inbox:false,email:true} (site replyEmails=0),
-            // pageOwner={inbox:true,email:true}. Real top-level mention produces 1 mention inbox and 0 emails.
             {
                 pageId: 4202,
                 scope: 'comment',
@@ -1110,7 +1069,7 @@ test('#351 (#419) 0.0.9 saved reply channels inherit into pageOwner across parti
         ],
     });
 
-    assert.equal(edgeCases.sitePayloads['1:2'].preferences.replies.inbox, true);
+    assert.equal(edgeCases.sitePayloads['1:2'].preferences.replies.inbox, true, 'User 3 has mentions={inbox:true,email:false}, replies={inbox:false,email:true} (site replyEmails=0), pageOwner={inbox:true,email:true}. Real top-level mention produces 1 mention inbox and 0 emails.', 'Revoked author receives nothing on private page even with pageOwner enabled.', 'Fresh user 5 saves replies=false on a site with replyEmailsEnabled=false -> keeps fresh pageOwner defaults.', 'User 3 updates only pageOwner.inbox -> keeps inherited pageOwner.email=true.', 'Re-enabling replies on user 2 must NOT silently turn on inherited pageOwner opt-outs.', 'User 6: explicitly enabled pageOwner, but revoked from private page 4201.', 'User 4: stored partial pageOwner (only email=true) over replies={false, false}.', 'User 3: 0.0.9 option with mentions inbox-only, replies email-only; will explicitly override only pageOwner.inbox.', 'User 2: 0.0.9 option with both reply channels disabled.', 'Re-enabling replies on a 0.0.9 opt-out never silently turns pageOwner on; explicit per-channel and full overrides win; fresh accounts keep defaults across sites and site switches.');
     assert.equal(edgeCases.sitePayloads['1:2'].preferences.replies.email, true);
     assert.equal(edgeCases.sitePayloads['1:2'].pageOwner.inbox, false);
     assert.equal(edgeCases.sitePayloads['1:2'].pageOwner.email, false);

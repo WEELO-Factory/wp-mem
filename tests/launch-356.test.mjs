@@ -210,9 +210,8 @@ test('#356 combines capabilities across multiple roles and honors explicit per-u
     assert.equal(multiOwner.summary.capabilities.manageSettings, true);
     assert.equal(multiOwner.summary.capabilities.manageRoles, true);
 
-    // Explicit per-user denial revokes owner status even when assigned the administrator role.
     const restrictedAdmin = summarizeRoles(['administrator'], { administrator: true, promote_users: false });
-    assert.equal(restrictedAdmin.summary.capabilities.manageSettings, true);
+    assert.equal(restrictedAdmin.summary.capabilities.manageSettings, true, 'Explicit per-user denial revokes owner status even when assigned the administrator role.');
     assert.equal(restrictedAdmin.summary.capabilities.manageRoles, false);
     assert.equal(restrictedAdmin.summary.isOwner, false);
     assert.equal(restrictedAdmin.summary.tier, 'member');
@@ -442,7 +441,6 @@ test('#356 prevents self-escalation, privilege escalation, and removal of the la
 });
 
 test('#356 preserves separate individual page grants when a site role changes', () => {
-    // Simulate a page grant store alongside a role transition: role evaluation never mutates grants.
     const pageGrants = Object.freeze([
         Object.freeze({ pageId: 42, userId: 3, level: 'view' }),
     ]);
@@ -468,7 +466,7 @@ test('#356 preserves separate individual page grants when a site role changes', 
         },
         targetRole: 'author',
     });
-    assert.equal(decision.allowed, true);
+    assert.equal(decision.allowed, true, 'Simulate a page grant store alongside a role transition: role evaluation never mutates grants.');
     assert.equal(decision.resultingSummary.capabilities.readPrivateContent, false);
     assert.deepEqual(pageGrants, [{ pageId: 42, userId: 3, level: 'view' }]);
 });
@@ -505,8 +503,7 @@ test('#356 UI helpers format multi-role labels, capability groups, and assignabl
         { value: 'subscriber', label: 'Subscriber (Member)' },
     ]);
 
-    // Multi-role member can submit even if selecting a role matching primaryRole, provided it is assignable.
-    assert.equal(canSubmitRoleChange(member, 'editor', false), true);
+    assert.equal(canSubmitRoleChange(member, 'editor', false), true, 'Multi-role member can submit even if selecting a role matching primaryRole, provided it is assignable.');
     assert.equal(canSubmitRoleChange(member, 'administrator', false), false);
     assert.equal(canSubmitRoleChange({ ...member, hasMultipleRoles: false, primaryRole: 'editor' }, 'editor', false), false);
 
@@ -595,13 +592,11 @@ test('#356 server-side pagination and search locate members past 50 accounts and
     assert.equal(results.memberSub.isOwner, false);
     assert.doesNotMatch(results.memberSub.roleDescription, /Page-only guest/i);
 
-    // Effective owner capabilities always win over any stale guest flag.
     assert.equal(results.ownerFlag.tier, 'owner');
     assert.equal(results.ownerFlag.isOwner, true);
     assert.equal(results.ownerFlag.isGuest, false);
 
-    // DataViews server-side query builders reset to page 1 when search, role filter, or perPage change.
-    assert.deepEqual(memberRolesQueryParams(DEFAULT_MEMBER_ROLES_VIEW), { page: 1, per_page: 20 });
+    assert.deepEqual(memberRolesQueryParams(DEFAULT_MEMBER_ROLES_VIEW), { page: 1, per_page: 20 }, 'DataViews server-side query builders reset to page 1 when search, role filter, or perPage change.');
     const onPage3 = nextMemberRolesView(DEFAULT_MEMBER_ROLES_VIEW, { page: 3 });
     assert.equal(onPage3.page, 3);
     const searched = nextMemberRolesView(onPage3, { search: 'member_054' });

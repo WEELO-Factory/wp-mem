@@ -51,8 +51,7 @@ foreach ( $listed as $name => $item ) {
 		mcp_assert( ( $info['name'] ?? '' ) === $name && isset( $info['input_schema'], $info['output_schema'] ), "MCP describe failed for $name" );
 	}
 
-	// Reject extra parameters, including attempts to override the route or caller.
-	mcp_assert( 400 === mcp_response( $slug, array( 'unauthorizedOverride' => 1 ) )->get_status(), "Unexpected input accepted for $name" );
+	mcp_assert( 400 === mcp_response( $slug, array( 'unauthorizedOverride' => 1 ) )->get_status(), "Reject extra parameters, including attempts to override the route or caller. Unexpected input accepted for $name");
 	$wrong_method = $meta['annotations']['readonly'] ? 'POST' : 'GET';
 	mcp_assert( 405 === mcp_response( $slug, array(), $wrong_method )->get_status(), "Wrong method allowed for $name" );
 }

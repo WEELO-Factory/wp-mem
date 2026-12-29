@@ -52,18 +52,15 @@ $snapshot_temp_files = static function (): array {
 	);
 };
 
-// Verify preview-import uses POST (readonly === false) so large payloads stay out of GET URLs.
 $preview_ability = wp_get_ability( 'wp-mem/preview-import' );
-mcp_assert( null !== $preview_ability, 'preview-import ability must be registered.' );
+mcp_assert( null !== $preview_ability, 'Verify preview-import uses POST (readonly === false) so large payloads stay out of GET URLs. preview-import ability must be registered.');
 $preview_annotations = $preview_ability->get_meta_item( 'annotations' );
 mcp_assert( false === ( $preview_annotations['readonly'] ?? true ), 'preview-import must not use GET URL transport.' );
 mcp_assert( false === ( $preview_annotations['destructive'] ?? true ), 'preview-import must be non-destructive.' );
 mcp_assert( true === ( $preview_annotations['idempotent'] ?? false ), 'preview-import must be idempotent.' );
 
-// =========================================================================
 // #70: Notion ZIP preview and import with nested pages, CSV, assets, links,
 // unsafe entry protection, warnings, and temporary file cleanup.
-// =========================================================================
 wp_set_current_user( 1 );
 
 $folder     = 'Project Hub 1234567890abcdef1234567890abcdef';
@@ -208,7 +205,6 @@ mcp_denied( 'preview-import', array( 'filename' => 'bad-b64.zip', 'contentBase64
 mcp_denied( 'preview-import', array( 'filename' => '../etc/passwd.zip', 'contentBase64' => $project_zip_b64 ), 400 );
 mcp_denied( 'preview-import', array( 'filename' => 'https://example.com/export.zip', 'contentBase64' => $project_zip_b64 ), 400 );
 
-// User with edit_pages but without upload_files imports ZIP pages while skipping attachments with warning.
 $limited_user_id = wp_insert_user(
 	array(
 		'user_login' => 'limited_importer',
@@ -217,7 +213,7 @@ $limited_user_id = wp_insert_user(
 		'role'       => 'subscriber',
 	)
 );
-mcp_assert( ! is_wp_error( $limited_user_id ) && $limited_user_id > 0, 'Created limited importer user.' );
+mcp_assert( ! is_wp_error( $limited_user_id ) && $limited_user_id > 0, 'User with edit_pages but without upload_files imports ZIP pages while skipping attachments with warning. Created limited importer user.');
 $limited_user = new WP_User( $limited_user_id );
 $limited_user->add_cap( 'edit_pages' );
 wp_set_current_user( $limited_user_id );
@@ -236,7 +232,6 @@ mcp_assert(
 	'Missing upload_files capability must be reported in warnings.'
 );
 
-// Real Notion Markdown & CSV export layout (QA #70): Private & Shared wrapper,
 // stripped-ID companion folders, _all.csv duplicate, task row Markdown files,
 // leading title H1 alongside secondary H1, internal links, and PNG + PDF assets.
 wp_set_current_user( 1 );
@@ -290,7 +285,7 @@ $atlas_preview = mcp_call(
 		'contentBase64' => $atlas_zip_b64,
 	)
 );
-mcp_assert( 3 === count( $atlas_preview['pages'] ), 'Atlas preview must list exactly 3 nested pages.' );
+mcp_assert( 3 === count( $atlas_preview['pages'] ), 'Real Notion Markdown & CSV export layout (QA #70): Private & Shared wrapper,. Atlas preview must list exactly 3 nested pages.');
 mcp_assert( 1 === count( $atlas_preview['databases'] ), 'Atlas preview must deduplicate _all.csv into 1 database.' );
 mcp_assert( 2 === $atlas_preview['databases'][0]['rowCount'], 'Atlas preview database reports 2 task rows.' );
 mcp_assert( 2 === count( $atlas_preview['assets'] ), 'Atlas preview lists both PNG and PDF assets.' );
@@ -344,7 +339,6 @@ $atlas_records = array_column( $atlas_db_read['records'], 'title' );
 sort( $atlas_records );
 mcp_assert( array( 'Check permissions', 'Verify links' ) === $atlas_records, 'Atlas Tasks contains both task records.' );
 
-// #412: Child page nested under a database record reports path-specific unsupported_parent
 // consistently in preview-import and import-content, rewrites the link from the record,
 // preserves supported grandchild page nesting, isolates _all.csv aliases and missing row parents,
 // and denies unauthorized accounts and record parentId destinations.
@@ -399,7 +393,7 @@ $rc_preview = mcp_call(
 		'contentBase64' => $atlas_row_child_b64,
 	)
 );
-mcp_assert( 5 === count( $rc_preview['pages'] ), '#412 preview lists 5 standalone pages without duplicating task rows.' );
+mcp_assert( 5 === count( $rc_preview['pages'] ), '#412: Child page nested under a database record reports path-specific unsupported_parent. #412 preview lists 5 standalone pages without duplicating task rows.');
 mcp_assert( 1 === count( $rc_preview['databases'] ), '#412 preview deduplicates _all.csv into 1 database.' );
 $rc_preview_by_path = array_column( $rc_preview['pages'], null, 'path' );
 mcp_assert( null === $rc_preview_by_path[ $row_child_path ]['parentPath'], '#412 row child parentPath is null in preview.' );
@@ -697,10 +691,8 @@ mcp_denied( 'import-content', array( 'filename' => 'atlas.zip', 'contentBase64' 
 
 mcp_feature( 70 );
 
-// =========================================================================
 // #71: Markdown and plain-text preview and import, safe private defaults,
 // binary/unsupported rejections, and unauthorized parent denials.
-// =========================================================================
 wp_set_current_user( 1 );
 
 $md_content = implode(
@@ -792,7 +784,6 @@ mcp_assert( in_array( 'unsafe_url', array_column( $import_551['warnings'], 'code
 $clean_export_551 = wp_mem_transfer_sanitize_export_html( '<p><a href="//evil.example">Proto</a> <a href="/\\evil.example">Slash</a> <a href="tel:+15551234567">Call</a> <img src="//evil.example/x.png" alt="Img" /> <img src="mailto:team@example.org" alt="MailImg" /> <a href="/docs/guide">Safe</a></p>' );
 mcp_assert( ! str_contains( $clean_export_551, 'evil.example' ) && ! str_contains( $clean_export_551, 'tel:+15551234567' ) && ! str_contains( $clean_export_551, 'mailto:team@example.org' ) && str_contains( $clean_export_551, 'href="/docs/guide"' ), '#551 export/preview HTML sanitizer strips protocol-relative, backslash, tel:, and image mailto: URLs directly.' );
 
-// QA #71 regression: mixed Markdown preserves intraword underscores, formatted link labels,
 // combined emphasis, nested lists, task lists (wp-mem/checklist), GFM tables, and warns on unsupported syntax.
 $mixed_md = implode(
 	"\n",
@@ -829,7 +820,7 @@ $mixed_preview = mcp_call(
 		'content'  => $mixed_md,
 	)
 );
-mcp_assert( 'Mixed Spec' === $mixed_preview['title'], 'Mixed Markdown preview extracts H1 title.' );
+mcp_assert( 'Mixed Spec' === $mixed_preview['title'], 'QA #71 regression: mixed Markdown preserves intraword underscores, formatted link labels,. Mixed Markdown preview extracts H1 title.');
 mcp_assert( ( $mixed_preview['warningCount'] ?? 0 ) >= 3, 'Mixed Markdown preview reports warnings for raw HTML, math, and footnote.' );
 mcp_assert( str_contains( $mixed_preview['previewHtml'], 'snake_case_identifier' ), 'Preview keeps snake_case_identifier literal.' );
 mcp_assert( ! str_contains( $mixed_preview['previewHtml'], '<em>case</em>' ), 'Preview does not italicize intraword underscores.' );
@@ -997,10 +988,8 @@ mcp_denied(
 
 mcp_feature( 71 );
 
-// =========================================================================
 // #72: CSV preview without mutation, validated columnTypes overrides,
 // database creation, accepted/rejected rows, and error details.
-// =========================================================================
 wp_set_current_user( 1 );
 
 $csv_content = implode(
@@ -1113,7 +1102,6 @@ $stored_schema = get_post_meta( $csv_db_id, '_wp_mem_db_schema', true );
 $schema_by_name = is_array( $stored_schema ) ? array_column( $stored_schema, 'type', 'name' ) : array();
 mcp_assert( 'text' === ( $schema_by_name['Code'] ?? '' ) && 'number' === ( $schema_by_name['Amount'] ?? '' ), 'Persisted database meta schema reflects overrides.' );
 
-// QA #72 regression: typed first column (no duplicate on export), literal angle brackets & quoted newlines
 // in title and text, preservation warnings, and >10 conversion errors reported in full.
 $qa72_rows = array(
 	'Code,Item,Notes,Flag',
@@ -1136,7 +1124,7 @@ $qa72_preview = mcp_call(
 		),
 	)
 );
-mcp_assert( 12 === ( $qa72_preview['errorCount'] ?? 0 ) && 12 === count( $qa72_preview['errors'] ), 'CSV preview reports all 12 invalid rows without silent truncation.' );
+mcp_assert( 12 === ( $qa72_preview['errorCount'] ?? 0 ) && 12 === count( $qa72_preview['errors'] ), 'QA #72 regression: typed first column (no duplicate on export), literal angle brackets & quoted newlines. CSV preview reports all 12 invalid rows without silent truncation.');
 mcp_assert( 4 === $qa72_preview['errors'][0]['row'] && 15 === $qa72_preview['errors'][11]['row'], 'CSV preview reports exact source row numbers for all 12 errors.' );
 mcp_assert( ( $qa72_preview['warningCount'] ?? 0 ) >= 4, 'CSV preview warns before import when number/boolean types normalize literal values (001, 1.50, yes, no).' );
 mcp_assert( in_array( 'value_not_preserved', array_column( $qa72_preview['warnings'], 'code' ), true ), 'Preservation warning uses value_not_preserved code.' );
@@ -1157,9 +1145,8 @@ mcp_assert( 2 === $qa72_import['importedCount'] && 12 === $qa72_import['rejected
 mcp_assert( 12 === ( $qa72_import['errorCount'] ?? 0 ), 'CSV import reports full errorCount.' );
 mcp_assert( '' !== ( $qa72_import['database']['titleFieldId'] ?? '' ), 'Numeric first column records unambiguous titleFieldId.' );
 
-// Export numeric-first-column CSV back: Code must appear ONCE (no duplicate header), and multiline/literal text must survive.
 $qa72_export = mcp_call( 'export-database', array( 'databaseId' => $qa72_import['database']['id'] ) );
-mcp_assert( array( 'Code', 'Item', 'Notes', 'Flag' ) === $qa72_export['columns'], 'Typed first column exports once without duplicating Code header.' );
+mcp_assert( array( 'Code', 'Item', 'Notes', 'Flag' ) === $qa72_export['columns'], 'Export numeric-first-column CSV back: Code must appear ONCE (no duplicate header), and multiline/literal text must survive. Typed first column exports once without duplicating Code header.');
 $qa72_fp = fopen( 'php://temp', 'r+' );
 fwrite( $qa72_fp, $qa72_export['content'] );
 rewind( $qa72_fp );
@@ -1210,10 +1197,8 @@ mcp_assert( $dbs_before_denied === $dbs_after_denied, 'Denied subscriber CSV imp
 
 mcp_feature( 72 );
 
-// =========================================================================
 // #73: Export individual pages as Markdown and standalone HTML,
 // honoring object-level permissions and excluding unrelated content.
-// =========================================================================
 wp_set_current_user( 1 );
 
 $public_page_id = wp_insert_post(
@@ -1294,7 +1279,6 @@ mcp_assert( ! str_contains( wp_json_encode( $private_denied ), 'Confidential' ) 
 mcp_denied( 'export-page', array( 'pageId' => $draft_page_id, 'format' => 'html' ), 403 );
 mcp_denied( 'export-page', array( 'pageId' => $public_page_id, 'format' => 'pdf' ), 400 );
 
-// QA #73 regression: private page canonical title (no Private: prefix), nested lists, GFM table
 // with escaped pipe, wp-mem/checklist round-trip, restricted attachment filtering, REST vs MCP parity.
 wp_set_current_user( 1 );
 $structured_md = implode(
@@ -1370,7 +1354,6 @@ wp_update_post(
 	)
 );
 
-// Grant Editor (user 2) read access to $structured_page_id? Actually Editor can read admin's private pages,
 // so grant Subscriber (user 3) read-only access to $structured_page_id ONLY (not $secret_owner_id).
 mcp_call(
 	'grant-page-access',
@@ -1389,7 +1372,7 @@ $priv_html_mcp = mcp_call( 'export-page', array( 'pageId' => $structured_page_id
 $rest_exp_req = new WP_REST_Request( 'GET', '/wp-mem/v1/transfer/export/page/' . $structured_page_id );
 $rest_exp_req->set_param( 'format', 'markdown' );
 $rest_exp_res = rest_do_request( $rest_exp_req );
-mcp_assert( 200 === $rest_exp_res->get_status(), 'REST export-page succeeds for authorized reader.' );
+mcp_assert( 200 === $rest_exp_res->get_status(), 'QA #73 regression: private page canonical title (no Private: prefix), nested lists, GFM table. Grant Editor (user 2) read access to $structured_page_id? Actually Editor can read admin\\\'s private pages,. REST export-page succeeds for authorized reader.');
 mcp_assert( $priv_md_mcp['content'] === $rest_exp_res->get_data()['content'], 'REST and MCP Markdown exports match identically.' );
 
 mcp_assert( 'quarterly-plan.md' === $priv_md_mcp['filename'], 'Private page Markdown filename omits private- prefix.' );
@@ -1408,7 +1391,6 @@ mcp_assert( str_contains( $priv_html_mcp['content'], '<table' ) && str_contains(
 mcp_assert( str_contains( $priv_html_mcp['content'], 'type="checkbox"' ) && str_contains( $priv_html_mcp['content'], 'checked' ), 'HTML export preserves read-only checklist checkboxes.' );
 mcp_assert( ! str_contains( $priv_html_mcp['content'], 'secret-attachment.png' ), 'HTML export filters restricted attachment references.' );
 
-// Round-trip: reimport exported Markdown as admin and verify canonical title + wp-mem/checklist state + table + nested list survive.
 wp_set_current_user( 1 );
 $reimported = mcp_call(
 	'import-content',
@@ -1417,7 +1399,7 @@ $reimported = mcp_call(
 		'content'  => $priv_md_mcp['content'],
 	)
 );
-mcp_assert( 'Quarterly Plan' === $reimported['page']['title'], 'Reimported Markdown keeps canonical title without Private: prefix.' );
+mcp_assert( 'Quarterly Plan' === $reimported['page']['title'], 'Round-trip: reimport exported Markdown as admin and verify canonical title + wp-mem/checklist state + table + nested list survive. Reimported Markdown keeps canonical title without Private: prefix.');
 $reimported_blocks = array_values( array_filter( parse_blocks( get_post( $reimported['page']['id'] )->post_content ), static fn( $b ) => ! empty( $b['blockName'] ) ) );
 $re_checklist      = array_values( array_filter( $reimported_blocks, static fn( $b ) => 'wp-mem/checklist' === $b['blockName'] ) )[0] ?? null;
 mcp_assert( null !== $re_checklist && 2 === count( $re_checklist['attrs']['items'] ?? array() ), 'Reimported Markdown restores wp-mem/checklist.' );
@@ -1427,10 +1409,8 @@ mcp_assert( in_array( 'core/list', array_column( $reimported_blocks, 'blockName'
 
 mcp_feature( 73 );
 
-// =========================================================================
 // #74: Export full and filtered/sorted database views as RFC 4180 CSV
 // across every page of results, rejecting another user's private view.
-// =========================================================================
 wp_set_current_user( 1 );
 
 $db_create_req = new WP_REST_Request( 'POST', '/wp-mem/v1/databases' );
@@ -1571,7 +1551,6 @@ mcp_denied(
 	403
 );
 
-// QA #74 regression: readable labels for person, accessible relation (excluding restricted targets),
 // tags, empty boolean, preserved multiline text from REST & MCP writes, and canonical private DB filename.
 wp_set_current_user( 1 );
 $rel_target_db = mcp_call(
@@ -1633,7 +1612,7 @@ $mcp_rich_rec = mcp_call(
 		),
 	)
 );
-mcp_assert( "First line\nSecond line <tag> & \"q\"" === ( $mcp_rich_rec['record']['fields']['notes'] ?? '' ), 'MCP create-record preserves multiline text and literal angle brackets.' );
+mcp_assert( "First line\nSecond line <tag> & \"q\"" === ( $mcp_rich_rec['record']['fields']['notes'] ?? '' ), 'QA #74 regression: readable labels for person, accessible relation (excluding restricted targets),. MCP create-record preserves multiline text and literal angle brackets.');
 
 // Create record via REST with multiline text, plus a restricted private record.
 $rest_rec_req = new WP_REST_Request( 'POST', '/wp-mem/v1/databases/' . $rich_db_id . '/records' );
@@ -1664,11 +1643,10 @@ mcp_call(
 	)
 );
 
-// Export as Subscriber (user 3): readable person display name, only accessible relation, comma-joined tags,
 // empty boolean stays empty, multiline notes intact, restricted record and restricted relation target excluded!
 wp_set_current_user( 3 );
 $reader_rich_csv = mcp_call( 'export-database', array( 'databaseId' => $rich_db_id ) );
-mcp_assert( 2 === $reader_rich_csv['rowCount'], 'Subscriber export excludes Admin Secret Record.' );
+mcp_assert( 2 === $reader_rich_csv['rowCount'], 'Export as Subscriber (user 3): readable person display name, only accessible relation, comma-joined tags,. Subscriber export excludes Admin Secret Record.');
 mcp_assert( ! str_contains( $reader_rich_csv['content'], 'Admin Secret Record' ), 'Restricted record absent from subscriber CSV.' );
 mcp_assert( ! str_contains( $reader_rich_csv['content'], 'Restricted Milestone' ), 'Restricted relation target absent from subscriber CSV.' );
 mcp_assert( ! str_contains( $reader_rich_csv['content'], '["backend"' ), 'Tags are not serialized as JSON array.' );
@@ -1721,10 +1699,8 @@ mcp_denied(
 
 mcp_feature( 74 );
 
-// =========================================================================
 // #75: Trash a nested page, verify permission-filtered trash list,
 // and restore with original content and parent hierarchy intact.
-// =========================================================================
 wp_set_current_user( 1 );
 
 $handbook_id = wp_insert_post(
@@ -1802,10 +1778,8 @@ mcp_denied( 'restore-trashed-page', array( 'pageId' => $expired_id ), 410 );
 
 mcp_feature( 75 );
 
-// =========================================================================
 // #76: List revisions, compare against current and between two historical
 // revisions, restore while preserving history, and enforce cross-page & role guards.
-// =========================================================================
 wp_set_current_user( 1 );
 
 $policy_id = wp_insert_post(

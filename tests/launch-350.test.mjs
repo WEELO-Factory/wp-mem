@@ -190,7 +190,6 @@ test('#350 handles non-browser callers and invalid cookies explicitly without mi
     assert.equal(nonBrowser.totalCount, 1);
     assert.equal(nonBrowser.sessions[0].isCurrent, false);
 
-    // A cookie belonging to another user (current_cookie_valid = false) must never mark a session as current.
     const invalidCookie = runPhp(
         'echo json_encode(wp_mem_sessions_build_list(5, $payload["sessions"], $payload["token"], $payload["now"], $payload["secret"], false));',
         { sessions, token: tokenA, now: NOW, secret: TEST_SECRET }
@@ -199,12 +198,11 @@ test('#350 handles non-browser callers and invalid cookies explicitly without mi
     assert.equal(invalidCookie.hasCurrentSession, false);
     assert.equal(invalidCookie.currentSessionId, null);
 
-    // Calling revoke-others with no browser session and no keepSessionId must be rejected and change nothing.
     const rejectedBulk = runPhp(
         'echo json_encode(wp_mem_sessions_apply_revoke_others(5, $payload["sessions"], "", null, $payload["now"], $payload["secret"], false));',
         { sessions, now: NOW, secret: TEST_SECRET }
     );
-    assert.equal(rejectedBulk.ok, false);
+    assert.equal(rejectedBulk.ok, false, 'Calling revoke-others with no browser session and no keepSessionId must be rejected and change nothing.');
     assert.equal(rejectedBulk.httpStatus, 409);
     assert.equal(rejectedBulk.errorCode, 'wp_mem_no_browser_session');
 });

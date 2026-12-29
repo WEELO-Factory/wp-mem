@@ -30,7 +30,6 @@ test('#349 enrollment requires proof of possession, succeeds once, and rejects w
     assert.equal(start.state.enabled, false);
     assert.equal(start.state.pending.expiresAt, 1300);
 
-    // Wrong proof leaves protection disabled and increments attempt count.
     const wrong = callPhp('wp_mem_two_factor_enrollment_transition', start.state, {
         action: 'verify',
         userId: 7,
@@ -38,12 +37,11 @@ test('#349 enrollment requires proof of possession, succeeds once, and rejects w
         proofValid: false,
         now: 1020,
     });
-    assert.equal(wrong.ok, false);
+    assert.equal(wrong.ok, false, 'Wrong proof leaves protection disabled and increments attempt count.');
     assert.equal(wrong.reason, 'invalid_proof');
     assert.equal(wrong.state.enabled, false);
     assert.equal(wrong.state.pending.attempts, 1);
 
-    // Expired proof fails and leaves protection disabled.
     const expired = callPhp('wp_mem_two_factor_enrollment_transition', wrong.state, {
         action: 'verify',
         userId: 7,
@@ -51,12 +49,11 @@ test('#349 enrollment requires proof of possession, succeeds once, and rejects w
         proofValid: true,
         now: 1300,
     });
-    assert.equal(expired.ok, false);
+    assert.equal(expired.ok, false, 'Expired proof fails and leaves protection disabled.');
     assert.equal(expired.reason, 'challenge_expired');
     assert.equal(expired.state.enabled, false);
     assert.equal(expired.state.pending, null);
 
-    // Valid proof within lifetime enables protection exactly once.
     const verified = callPhp('wp_mem_two_factor_enrollment_transition', wrong.state, {
         action: 'verify',
         userId: 7,
@@ -64,14 +61,13 @@ test('#349 enrollment requires proof of possession, succeeds once, and rejects w
         proofValid: true,
         now: 1299,
     });
-    assert.equal(verified.ok, true);
+    assert.equal(verified.ok, true, 'Valid proof within lifetime enables protection exactly once.');
     assert.equal(verified.reason, 'enrolled');
     assert.equal(verified.state.status, 'enabled');
     assert.equal(verified.state.enabled, true);
     assert.equal(verified.state.provider, 'Two_Factor_Totp');
     assert.equal(verified.state.pending, null);
 
-    // Replaying the same enrollment challenge is rejected.
     const replay = callPhp('wp_mem_two_factor_enrollment_transition', verified.state, {
         action: 'verify',
         userId: 7,
@@ -79,7 +75,7 @@ test('#349 enrollment requires proof of possession, succeeds once, and rejects w
         proofValid: true,
         now: 1299,
     });
-    assert.equal(replay.ok, false);
+    assert.equal(replay.ok, false, 'Replaying the same enrollment challenge is rejected.');
     assert.equal(replay.reason, 'challenge_reused');
 });
 
@@ -105,7 +101,6 @@ test('#349 cancelled or attempt-exhausted enrollment leaves protection disabled'
     assert.equal(cancelled.state.enabled, false);
     assert.equal(cancelled.state.pending, null);
 
-    // Verification after cancellation cannot succeed.
     const afterCancel = callPhp('wp_mem_two_factor_enrollment_transition', cancelled.state, {
         action: 'verify',
         userId: 9,
@@ -113,11 +108,10 @@ test('#349 cancelled or attempt-exhausted enrollment leaves protection disabled'
         proofValid: true,
         now: 2020,
     });
-    assert.equal(afterCancel.ok, false);
+    assert.equal(afterCancel.ok, false, 'Verification after cancellation cannot succeed.');
     assert.equal(afterCancel.reason, 'no_pending_enrollment');
     assert.equal(afterCancel.state.enabled, false);
 
-    // Exhausting attempt limit locks the pending enrollment even if a valid code follows.
     const fail1 = callPhp('wp_mem_two_factor_enrollment_transition', start.state, {
         action: 'verify', userId: 9, challengeId: 'enroll-cancel', proofValid: false, now: 2010,
     });
@@ -160,27 +154,24 @@ test('#349 challenge lifetime, rate-limit backoff, attempt limits and single-use
     assert.equal(miss1.reason, 'invalid_code');
     assert.equal(miss1.challenge.attempts, 1);
 
-    // Immediate retry before backoff elapses is rate-limited without consuming another attempt.
     const throttled = callPhp('wp_mem_two_factor_evaluate_challenge', miss1.challenge, {
         userId: 12, now: 5012, codeValid: true, timeStep: 101,
     });
-    assert.equal(throttled.allowed, false);
+    assert.equal(throttled.allowed, false, 'Immediate retry before backoff elapses is rate-limited without consuming another attempt.');
     assert.equal(throttled.reason, 'rate_limited');
     assert.equal(throttled.retryAfter, 2);
     assert.equal(throttled.challenge.attempts, 1);
 
-    // Replaying an already-used TOTP time step is rejected even after backoff.
     const oldStep = callPhp('wp_mem_two_factor_evaluate_challenge', miss1.challenge, {
         userId: 12, now: 5014, codeValid: true, timeStep: 100,
     });
-    assert.equal(oldStep.allowed, false);
+    assert.equal(oldStep.allowed, false, 'Replaying an already-used TOTP time step is rejected even after backoff.');
     assert.equal(oldStep.reason, 'code_reused');
 
-    // Valid code with a newer time step after backoff succeeds exactly once.
     const pass = callPhp('wp_mem_two_factor_evaluate_challenge', miss1.challenge, {
         userId: 12, now: 5014, codeValid: true, timeStep: 101,
     });
-    assert.equal(pass.allowed, true);
+    assert.equal(pass.allowed, true, 'Valid code with a newer time step after backoff succeeds exactly once.');
     assert.equal(pass.reason, 'verified');
     assert.equal(pass.challenge.consumed, true);
     assert.equal(pass.challenge.lastUsedStep, 101);
@@ -243,11 +234,10 @@ test('#349 recovery codes succeed once, reject replay, and enforce user isolatio
     assert.equal(wrong.reason, 'invalid_recovery_code');
     assert.equal(wrong.remaining, 2);
 
-    // Valid code (with whitespace/hyphen normalization) succeeds once and is removed.
     const first = callPhp('wp_mem_two_factor_consume_recovery_code', initial, {
         userId: 4, code: '1111-2222',
     });
-    assert.equal(first.allowed, true);
+    assert.equal(first.allowed, true, 'Valid code (with whitespace/hyphen normalization) succeeds once and is removed.');
     assert.equal(first.reason, 'recovered');
     assert.equal(first.remaining, 1);
     assert.equal(first.state.usedCount, 1);
@@ -341,7 +331,6 @@ test('#349 user isolation and fail-closed handling when a configured provider is
     assert.equal(missingProviderStatus.required, true);
     assert.equal(missingProviderStatus.failClosed, true);
 
-    // Two-Factor plugin itself is deactivated while user has stored providers -> fail closed.
     const inactivePluginEnrolled = callPhp('wp_mem_two_factor_resolve_status', {
         userId: 21,
         pluginActive: false,
@@ -361,12 +350,11 @@ test('#349 user isolation and fail-closed handling when a configured provider is
         userId: 21, hashes: ['sha256:abc'], providerAvailable: false,
     }, { userId: 21, code: '12345678' }).reason, 'provider_unavailable');
 
-    // Handoff refuses disable or enroll while fail-closed, and never leaks secrets.
     const blockedPlan = callPhp('wp_mem_two_factor_plan_handoff', missingProviderStatus, 'disable', {
         profileUrl: 'http://example.test/wp-admin/profile.php#two-factor-options',
         revalidateProfileUrl: 'http://example.test/wp-login.php?action=revalidate_2fa',
     });
-    assert.equal(blockedPlan.ok, false);
+    assert.equal(blockedPlan.ok, false, 'Handoff refuses disable or enroll while fail-closed, and never leaks secrets.');
     assert.equal(blockedPlan.status, 409);
     assert.equal(blockedPlan.code, 'wp_mem_two_factor_provider_unavailable');
 
@@ -407,9 +395,8 @@ test('#349 handoff sequence makes post-enrollment revalidation explicit and maps
         profileUrl: urls.profileUrl,
     });
 
-    // Enrolling from a password-only session must tell the caller to revalidate before generating recovery codes.
     const enrollPlan = callPhp('wp_mem_two_factor_plan_handoff', disabledStatus, 'enroll', urls);
-    assert.equal(enrollPlan.ok, true);
+    assert.equal(enrollPlan.ok, true, 'Enrolling from a password-only session must tell the caller to revalidate before generating recovery codes.');
     assert.equal(enrollPlan.data.handoffUrl, urls.profileUrl);
     assert.equal(enrollPlan.data.recoveryRevalidateUrl, urls.revalidateBackupCodesUrl);
     assert.equal(enrollPlan.data.requiresFreshProof, false);

@@ -504,8 +504,7 @@ test('#38 (#499) controlled clock evaluates effective review status before, at, 
     assert.equal(res.beforeCtx.reviewStatus, 'verified');
     assert.equal(res.beforeCtx.reviewExpired, false);
 
-    // At expiry (exact boundary, no cron run): immediately Needs review, last human review preserved.
-    assert.deepEqual(res.atIndex.countsByStatus, { verified: 1, needs_review: 1 });
+    assert.deepEqual(res.atIndex.countsByStatus, { verified: 1, needs_review: 1 }, 'At expiry (exact boundary, no cron run): immediately Needs review, last human review preserved.');
     assert.equal(res.atCtx.reviewStatus, 'needs_review');
     assert.equal(res.atCtx.reviewStatusLabel, 'Needs review');
     assert.equal(res.atCtx.reviewExpired, true);
@@ -513,8 +512,7 @@ test('#38 (#499) controlled clock evaluates effective review status before, at, 
     assert.equal(res.atCtx.reviewedByName, 'Reviewer Carol');
     assert.equal(res.atCtx.reviewNote, 'Checked steps');
 
-    // After expiry (late cron): still Needs review; legacy indefinite page stays Verified; ownership/status untouched; reads never send mail.
-    assert.deepEqual(res.afterIndex.countsByStatus, { verified: 1, needs_review: 1 });
+    assert.deepEqual(res.afterIndex.countsByStatus, { verified: 1, needs_review: 1 }, 'After expiry (late cron): still Needs review; legacy indefinite page stays Verified; ownership/status untouched; reads never send mail.');
     assert.equal(res.afterCtx.reviewStatus, 'needs_review');
     assert.equal(res.indefiniteAfter.reviewStatus, 'verified');
     assert.equal(res.indefiniteAfter.reviewExpiresAt, null);

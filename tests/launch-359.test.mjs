@@ -521,14 +521,13 @@ test('#359 lists only current-site members with accurate counts, supports remove
         ],
         steps: [
             { op: 'members', actorId: 10 },
-            // Member 5 has zero workspace items: preview shows canConfirm=false and confirm rejects cleanly.
             { op: 'preview', actorId: 10, from: 5, to: 3 },
             { op: 'confirm', actorId: 10, from: 5, to: 3, token: '@lastPreview', confirm: true },
         ],
     });
 
     const list = out.results[0].value;
-    assert.equal(out.results[0].isError, false);
+    assert.equal(out.results[0].isError, false, 'Member 5 has zero workspace items: preview shows canConfirm=false and confirm rejects cleanly.');
     assert.equal(list.siteId, 1);
     assert.equal(list.coreRemoval.isMultisite, true);
     assert.equal(list.coreRemoval.deletesAccount, false);
@@ -571,9 +570,8 @@ test('#359 reconciles mixed inventory removal blockers across preview, partial f
         ],
     });
 
-    // 1. Initial preview projects the 2 non-workspace blockers that will remain after transfer.
     const initialPreview = out.results[0].value;
-    assert.equal(initialPreview.total, 2);
+    assert.equal(initialPreview.total, 2, 'Initial preview projects the 2 non-workspace blockers that will remain after transfer.');
     assert.equal(initialPreview.removalBlockers.total, 2);
     assert.equal(initialPreview.removalBlockers.workspaceCount, 0);
     assert.equal(initialPreview.removalBlockers.unassociatedMedia, 1);
@@ -583,16 +581,14 @@ test('#359 reconciles mixed inventory removal blockers across preview, partial f
     assert.deepEqual(initialPreview.removalBlockers.items.map((item) => item.id), [72, 73]);
     assert.match(initialPreview.removalBlockers.guidance, /Attribute all content to/i);
 
-    // 2. Partial failure reports the 1 failed workspace item PLUS the 2 non-workspace items.
     const partial = out.results[1].value;
     assert.equal(partial.status, 'partial');
     assert.equal(partial.removalBlockers.workspaceCount, 1);
     assert.equal(partial.removalBlockers.nonWorkspaceTotal, 2);
     assert.equal(partial.removalBlockers.total, 3);
 
-    // 3. Retry finishes the workspace item; unattached upload and unrelated CPT stay untouched and surfaced.
     const retried = out.results[3].value;
-    assert.equal(retried.completed, true);
+    assert.equal(retried.completed, true, 'Retry finishes the workspace item; unattached upload and unrelated CPT stay untouched and surfaced.');
     assert.equal(retried.transferredCount, 1);
     assert.equal(retried.removalBlockers.workspaceCount, 0);
     assert.equal(retried.removalBlockers.unassociatedMedia, 1);
@@ -605,15 +601,13 @@ test('#359 reconciles mixed inventory removal blockers across preview, partial f
     assert.equal(out.posts[72].post_author, 2);
     assert.equal(out.posts[73].post_author, 2);
 
-    // 4. Repeat preview and live blocker scan agree 100% with post-retry blockers.
     const repeatPreview = out.results[4].value;
     const liveBlockers = out.results[5].value;
-    assert.equal(repeatPreview.total, 0);
+    assert.equal(repeatPreview.total, 0, 'Repeat preview and live blocker scan agree 100% with post-retry blockers.');
     assert.equal(repeatPreview.canConfirm, false);
     assert.deepEqual(repeatPreview.removalBlockers, liveBlockers);
     assert.deepEqual(retried.removalBlockers, liveBlockers);
 
-    // 5. #352 member removal validation surfaces the exact reconciled blockers and guidance.
     const adminRemovalCheck = JSON.parse(execFileSync('php', ['-r', `
         define('ABSPATH', dirname($argv[1]) . '/');
         require $argv[1];
@@ -648,7 +642,7 @@ test('#359 reconciles mixed inventory removal blockers across preview, partial f
         ], JSON_THROW_ON_ERROR);
     `, adminModulePath, JSON.stringify(liveBlockers)], { encoding: 'utf8' }));
 
-    assert.equal(adminRemovalCheck.blocked.ok, false);
+    assert.equal(adminRemovalCheck.blocked.ok, false, '#352 member removal validation surfaces the exact reconciled blockers and guidance.');
     assert.equal(adminRemovalCheck.blocked.status, 409);
     assert.equal(adminRemovalCheck.blocked.message, liveBlockers.guidance);
     assert.deepEqual(adminRemovalCheck.blocked.blockers, liveBlockers);

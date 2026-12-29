@@ -120,7 +120,6 @@ ob_start();
 wp_mem_entry_render_page();
 $html = ob_get_clean();
 expect( str_contains( $html, 'wp-mem-root' ) && str_contains( $html, 'wp-mem-switch' ), 'Fallback markup' );
-// The workspace must load as an ordinary bundled script, including on 6.2.
 function get_bloginfo( $name ) { return 'version' === $name ? $GLOBALS['wp_test_version'] : 'Example'; }
 function wp_register_style() {}
 function wp_enqueue_style( $name, $url = '', $deps = array() ) {
@@ -153,7 +152,7 @@ foreach ( array( '6.2', '7.2' ) as $version ) {
 	foreach ( array( 'wp-block-code', 'wp-block-table' ) as $handle ) {
 		expect( ( '7.2' === $version ) === in_array( $handle, $styles, true ), 'Use separate block styles only when registered' );
 	}
-	expect( ( '6.2' === $version ) === in_array( 'wp-block-library-theme', $styles, true ), 'Use the bundled fallback when separate block styles are absent' );
+	expect( ( '6.2' === $version ) === in_array( 'wp-block-library-theme', $styles, true ), 'The workspace must load as an ordinary bundled script, including on 6.2. Use the bundled fallback when separate block styles are absent' );
 	expect( in_array( 'wp-components', $deps, true ) && in_array( 'wp-element', $deps, true ), 'Missing core UI dependencies' );
 	expect( ( '7.2' === $version ) === in_array( 'wp-mem-dataviews', $deps, true ), 'Unexpected DataViews version gate' );
 	expect( str_starts_with( $GLOBALS['inline']['wp-mem-workspace']['before'], 'window.wpMemConfig = ' ), 'Missing configuration' );

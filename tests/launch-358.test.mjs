@@ -164,9 +164,7 @@ test('#358 aggregates mixed sources, deduplicates accepted invites, handles expi
     const serialized = JSON.stringify(result);
     assert.equal(serialized.includes('secret_hash_'), false, 'Inventory must never leak token hashes');
 
-    // Accepted invite inv_accepted is deduplicated into grt_from_invite -> 5 records total:
-    // 2 active (grt_direct, grt_from_invite), 1 pending (inv_pending), 2 ended/expired (grt_link_expired, inv_expired).
-    assert.deepEqual(result.counts, { total: 5, active: 2, pending: 1, ended: 2, guests: 3 });
+    assert.deepEqual(result.counts, { total: 5, active: 2, pending: 1, ended: 2, guests: 3 }, 'Accepted invite inv_accepted is deduplicated into grt_from_invite -> 5 records total: 2 active (grt_direct, grt_from_invite), 1 pending (inv_pending), 2 ended/expired (grt_link_expired, inv_expired).');
     assert.equal(result.items.some((i) => i.recordId === 'inv_accepted'), false);
 
     // Duplicate guest records for reader@example.test merge into a single user:3 guest summary.
@@ -285,12 +283,11 @@ test('#358 single revocation preserves independent grants, handles stale retries
         ],
     };
 
-    // Revoking grt_inv invalidates inv_a's hash, but keeps grt_dir & grt_other active and retains shared index.
     const first = runPhp(
         'echo json_encode(wp_mem_guests_revoke_single($input["page"], $input["kind"], $input["id"], $input["now"]), JSON_THROW_ON_ERROR);',
         { page: pageSnapshot, kind: 'grant', id: 'grt_inv', now: NOW }
     );
-    assert.equal(first.ok, true);
+    assert.equal(first.ok, true, 'Revoking grt_inv invalidates inv_a\'s hash, but keeps grt_dir & grt_other active and retains shared index.');
     assert.equal(first.revoked, true);
     assert.equal(first.alreadyEnded, false);
     assert.equal(first.retainedPageAccess, true);
@@ -300,24 +297,22 @@ test('#358 single revocation preserves independent grants, handles stale retries
     assert.equal(first.grants.find((g) => g.id === 'grt_dir').revoked_at, 0);
     assert.equal(first.grants.find((g) => g.id === 'grt_other').revoked_at, 0);
 
-    // Stale retry on already-revoked grt_inv is idempotent and preserves original revoked_at timestamp.
     const updatedPage = { ...pageSnapshot, grants: first.grants, invites: first.invites };
     const retry = runPhp(
         'echo json_encode(wp_mem_guests_revoke_single($input["page"], $input["kind"], $input["id"], $input["now"]), JSON_THROW_ON_ERROR);',
         { page: updatedPage, kind: 'grant', id: 'grt_inv', now: NOW + 500 }
     );
-    assert.equal(retry.ok, true);
+    assert.equal(retry.ok, true, 'Stale retry on already-revoked grt_inv is idempotent and preserves original revoked_at timestamp.');
     assert.equal(retry.revoked, false);
     assert.equal(retry.alreadyEnded, true);
     assert.equal(retry.grantsChanged, false);
     assert.equal(retry.grants.find((g) => g.id === 'grt_inv').revoked_at, NOW);
 
-    // Revoking the final remaining grant grt_dir removes user 3 from shared index.
     const second = runPhp(
         'echo json_encode(wp_mem_guests_revoke_single($input["page"], $input["kind"], $input["id"], $input["now"]), JSON_THROW_ON_ERROR);',
         { page: updatedPage, kind: 'grant', id: 'grt_dir', now: NOW + 10 }
     );
-    assert.equal(second.revoked, true);
+    assert.equal(second.revoked, true, 'Revoking the final remaining grant grt_dir removes user 3 from shared index.');
     assert.equal(second.retainedPageAccess, false);
     assert.deepEqual(second.removeSharedUsers, [3]);
 
@@ -568,7 +563,6 @@ test('#358 inventory, single revoke, bulk revoke and verification cover mixed ob
     assert.equal(deniedDb.ok, false);
     assert.equal(deniedDb.status, 403);
 
-    // Bulk revocation covers page + wp_mem_db + wp_mem_record and reports remaining access when verification finds any.
     const verifiedIncomplete = runPhp(
         `
         $saved = [];

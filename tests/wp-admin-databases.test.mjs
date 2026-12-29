@@ -132,10 +132,9 @@ test('#42 createWorkspace round-trips saved database views across direct entry, 
     await env.popTo(2);
     assert.deepEqual(rendered.at(-1), { view: 'database', id: 42, savedView: 'view_Board77' });
 
-    // Replacing a deleted or invalid view cleans the current entry without growing history.
     const countBeforeReplace = env.entries.length;
     await app.go('database', 42, '', { replace: true });
-    assert.equal(env.entries.length, countBeforeReplace);
+    assert.equal(env.entries.length, countBeforeReplace, 'Replacing a deleted or invalid view cleans the current entry without growing history.');
     assert.equal(env.win.location.hash, '#/database/42');
     assert.deepEqual(rendered.at(-1), { view: 'database', id: 42 });
 
@@ -568,7 +567,6 @@ test('#45 record saver serializes consecutive edits, chains server revisions, re
         releaseFirst = resolve;
     });
 
-    // Enqueue two rapid edits on the same record while both start from revision 1.
     const first = saver.save(
         { dbId: 5, recordId: 99, baseRevision: 1 },
         async (rev) => {
@@ -594,25 +592,23 @@ test('#45 record saver serializes consecutive edits, chains server revisions, re
     assert.deepEqual(sentRevisions, [
         { edit: 1, rev: 1 },
         { edit: 2, rev: 2 },
-    ]);
+    ], 'Enqueue two rapid edits on the same record while both start from revision 1.');
     assert.deepEqual(
         applied.map((r) => r.revision),
         [2, 3]
     );
 
-    // A stale out-of-order GET response at revision 2 cannot overwrite revision 3.
     const reconciled = saver.reconcile(5, [{ id: 99, revision: 2, fields: { status: 'Review', notes: 'Old' } }]);
-    assert.equal(reconciled[0].revision, 3);
+    assert.equal(reconciled[0].revision, 3, 'A stale out-of-order GET response at revision 2 cannot overwrite revision 3.');
     assert.equal(reconciled[0].fields.notes, 'New');
 
-    // A genuine conflict from another user (server now at rev 4) is NOT masked.
     let conflictRecord = null;
     await assert.rejects(
         () =>
             saver.save(
                 { dbId: 5, recordId: 99, baseRevision: 3 },
                 async (rev) => {
-                    assert.equal(rev, 3);
+                    assert.equal(rev, 3, 'A genuine conflict from another user (server now at rev 4) is NOT masked.');
                     const err = new Error('Conflict');
                     err.code = 'wp_mem_revision_conflict';
                     err.data = {
@@ -627,7 +623,6 @@ test('#45 record saver serializes consecutive edits, chains server revisions, re
     );
     assert.equal(conflictRecord?.revision, 4);
 
-    // After conflict cleared the chain, a leftover edit based on rev 1 does NOT silently upgrade to rev 4.
     const afterConflictRevs = [];
     await assert.rejects(
         () =>
@@ -637,7 +632,7 @@ test('#45 record saver serializes consecutive edits, chains server revisions, re
             }),
         /Still stale/
     );
-    assert.deepEqual(afterConflictRevs, [1]);
+    assert.deepEqual(afterConflictRevs, [1], 'After conflict cleared the chain, a leftover edit based on rev 1 does NOT silently upgrade to rev 4.');
 });
 
 test('#47 board transitions allow clearing optional status to Unassigned and deny required status or read-only moves', () => {
@@ -732,7 +727,6 @@ test('#48 calendar month normalization, view deletion fallback and history trans
         savedView: 'view_calendar',
     });
 
-    // Return-route resolution restores existing saved view + calendar month and falls back when deleted.
     const db = {
         id: 42,
         defaultViewId: 'view_table',
@@ -745,7 +739,8 @@ test('#48 calendar month normalization, view deletion fallback and history trans
     };
     assert.deepEqual(
         resolveRecordReturnRoute({ dbId: 42, savedView: 'view_calendar', month: '2027-01' }, db),
-        { dbId: 42, savedView: 'view_calendar', month: '2027-01' }
+        { dbId: 42, savedView: 'view_calendar', month: '2027-01' },
+        'Return-route resolution restores existing saved view + calendar month and falls back when deleted.'
     );
     assert.deepEqual(
         resolveRecordReturnRoute({ dbId: 42, savedView: 'view_list', month: '2027-01' }, db),
@@ -760,7 +755,6 @@ test('#48 calendar month normalization, view deletion fallback and history trans
         { dbId: 42, savedView: '', month: '' }
     );
 
-    // History transitions preserve calendar month via syncRoute and record origin across read <-> edit and Back.
     const env = mockWorkspaceEnv('https://example.test/#/database/42/view_calendar');
     const rendered = [];
     const app = createWorkspace(env.root, { workspaceUrl: 'https://example.test/' }, async () => ({}));
@@ -771,10 +765,9 @@ test('#48 calendar month normalization, view deletion fallback and history trans
     await app.start();
     assert.equal(env.win.location.hash, '#/database/42/view_calendar');
 
-    // Moving to a non-current month updates the URL in place without adding extra renders.
     const rendersBeforeSync = rendered.length;
     app.syncRoute({ savedView: 'view_calendar', month: '2027-01' });
-    assert.equal(rendered.length, rendersBeforeSync);
+    assert.equal(rendered.length, rendersBeforeSync, 'Moving to a non-current month updates the URL in place without adding extra renders.');
     assert.equal(env.win.location.hash, '#/database/42/view_calendar?month=2027-01');
 
     // Opening a record stores the originating view and month in history state.
@@ -782,9 +775,8 @@ test('#48 calendar month normalization, view deletion fallback and history trans
     assert.equal(env.win.location.hash, '#/read/77');
     assert.deepEqual(rendered.at(-1).origin, { dbId: 42, savedView: 'view_calendar', month: '2027-01' });
 
-    // Switching to edit and back to read on the same record preserves origin.
     await app.go('edit', 77);
-    assert.deepEqual(rendered.at(-1).origin, { dbId: 42, savedView: 'view_calendar', month: '2027-01' });
+    assert.deepEqual(rendered.at(-1).origin, { dbId: 42, savedView: 'view_calendar', month: '2027-01' }, 'Switching to edit and back to read on the same record preserves origin.');
     await app.go('read', 77);
     assert.deepEqual(rendered.at(-1).origin, { dbId: 42, savedView: 'view_calendar', month: '2027-01' });
 

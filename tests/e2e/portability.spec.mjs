@@ -190,43 +190,48 @@ test('#70 imports a Notion ZIP archive with nested folders, database, attachment
 
     const diagram = page.locator('.wm-doc-body img[alt="System diagram"]');
     await expect(diagram).toBeVisible();
-    // Imported drafts use protected media. Verify the actual imported file,
-    // including the denial at the same URL outside the signed-in workspace.
-    await expect(diagram).toHaveAttribute('src', /[?&]wp_mem_media=\d+/);
-    const diagramUrl = await diagram.getAttribute('src');
-    const authorized = await page.request.get(diagramUrl);
-    expect(authorized.status()).toBe(200);
-    expect(await authorized.body()).toEqual(TINY_PNG);
-    const anonymous = await site.visitor();
-    const denied = await anonymous.request.get(diagramUrl);
-    expect(denied.status()).toBe(401);
-    expect(denied.headers()['cache-control']).toContain('no-store');
-    expect(await denied.body()).not.toEqual(TINY_PNG);
-    await expect
-        .poll(() => diagram.evaluate((img) => img.complete && img.naturalWidth > 0))
-        .toBe(true);
+    let authorized;
+    let anonymous;
+    let denied;
+    await test.step('Imported drafts use protected media. Verify the actual imported file,', async () => {
+        // including the denial at the same URL outside the signed-in workspace.
+        await expect(diagram).toHaveAttribute('src', /[?&]wp_mem_media=\d+/);
+        const diagramUrl = await diagram.getAttribute('src');
+        authorized = await page.request.get(diagramUrl);
+        expect(authorized.status()).toBe(200);
+        expect(await authorized.body()).toEqual(TINY_PNG);
+        anonymous = await site.visitor();
+        denied = await anonymous.request.get(diagramUrl);
+        expect(denied.status()).toBe(401);
+        expect(denied.headers()['cache-control']).toContain('no-store');
+        expect(await denied.body()).not.toEqual(TINY_PNG);
+        await expect
+            .poll(() => diagram.evaluate((img) => img.complete && img.naturalWidth > 0))
+            .toBe(true);
 
-    await expect(page.getByRole('heading', { name: 'Subpages' })).toBeVisible();
-    await expect(page.locator('#wm-content').getByRole('menuitem', { name: 'Design Spec' })).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'Subpages' })).toBeVisible();
+        await expect(page.locator('#wm-content').getByRole('menuitem', { name: 'Design Spec' })).toBeVisible();
 
-    // Follow rewritten relative link to child page and verify hierarchy persists across reload.
-    await page.locator('.wm-doc-body a', { hasText: 'Design Spec' }).click();
-    await expect(page.locator('#wm-content > article > h1')).toHaveText('Design Spec');
-    await expect(page.locator('.wm-doc-body')).toContainText('Detailed architecture notes for the child page.');
-    await expect(page.locator('#wm-breadcrumbs')).toContainText('Project Hub');
+    });
+    await test.step('Follow rewritten relative link to child page and verify hierarchy persists across reload.', async () => {
+        await page.locator('.wm-doc-body a', { hasText: 'Design Spec' }).click();
+        await expect(page.locator('#wm-content > article > h1')).toHaveText('Design Spec');
+        await expect(page.locator('.wm-doc-body')).toContainText('Detailed architecture notes for the child page.');
+        await expect(page.locator('#wm-breadcrumbs')).toContainText('Project Hub');
 
-    await page.reload();
-    await expect(page.locator('#wm-sidebar')).toBeVisible();
-    await expect(page.locator('#wm-content > article > h1')).toHaveText('Design Spec');
-    await expect(page.locator('#wm-breadcrumbs')).toContainText('Project Hub');
+        await page.reload();
+        await expect(page.locator('#wm-sidebar')).toBeVisible();
+        await expect(page.locator('#wm-content > article > h1')).toHaveText('Design Spec');
+        await expect(page.locator('#wm-breadcrumbs')).toContainText('Project Hub');
 
-    // Follow breadcrumb back to parent, then follow rewritten link to imported CSV database.
-    await page.locator('#wm-breadcrumbs').getByRole('button', { name: 'Project Hub' }).click();
-    await expect(page.locator('#wm-content > article > h1')).toHaveText('Project Hub');
-    await page.locator('.wm-doc-body a', { hasText: 'Sprint Tasks' }).click();
-    await expect(page.locator('#wm-content .wm-database h1')).toHaveText('Sprint Tasks');
-    await expect(page.locator('#wm-content')).toContainText('Ship importer');
-    await expect(page.locator('#wm-content')).toContainText('Verify links');
+        // Follow breadcrumb back to parent, then follow rewritten link to imported CSV database.
+        await page.locator('#wm-breadcrumbs').getByRole('button', { name: 'Project Hub' }).click();
+        await expect(page.locator('#wm-content > article > h1')).toHaveText('Project Hub');
+        await page.locator('.wm-doc-body a', { hasText: 'Sprint Tasks' }).click();
+        await expect(page.locator('#wm-content .wm-database h1')).toHaveText('Sprint Tasks');
+        await expect(page.locator('#wm-content')).toContainText('Ship importer');
+        await expect(page.locator('#wm-content')).toContainText('Verify links');
+    });
 });
 
 test('#70 skips unsafe archive entries, protects root-level assets, preserves backslashes, and reports unresolved references', async ({
@@ -456,98 +461,105 @@ test('#70 imports a real Notion export with stripped companion folders, _all CSV
     expect(preview.pages.find((p) => p.path === instructionsPath)?.parentPath).toBeNull();
     expect(preview.pages.find((p) => p.path === checklistPath)?.parentPath).toBe(instructionsPath);
 
-    // Compare UI preview with Abilities preview-import on the exact same ZIP fixture.
-    const abilityPreview = await site.post('/wp-abilities/v1/abilities/wp-mem/preview-import/run', {
-        input: { filename: 'atlas.zip', contentBase64: zipBuffer.toString('base64') },
+    let imported;
+    let complete;
+    let ids;
+    let docs;
+    await test.step('Compare UI preview with Abilities preview-import on the exact same ZIP fixture.', async () => {
+        const abilityPreview = await site.post('/wp-abilities/v1/abilities/wp-mem/preview-import/run', {
+            input: { filename: 'atlas.zip', contentBase64: zipBuffer.toString('base64') },
+        });
+        expect(abilityPreview.pages).toEqual(preview.pages);
+        expect(abilityPreview.warnings).toEqual(preview.warnings);
+
+        const [importResp] = await Promise.all([
+            page.waitForResponse((r) => decodeURIComponent(r.url()).includes('/transfer/import')),
+            dialog.getByRole('button', { name: 'Import', exact: true }).click(),
+        ]);
+        expect(importResp.ok()).toBe(true);
+        imported = await importResp.json();
+
+        complete = page.getByRole('dialog', { name: 'Import complete' });
+        await expect(complete).toBeVisible();
+        await expect(complete.locator('.components-notice.is-warning')).toHaveCount(1);
+        await expect(complete.locator('.components-notice.is-warning')).toContainText(instructionsPath);
+        await expect(complete.locator('.components-notice.is-warning')).toContainText('Verify links');
+
+        expect(imported.pages).toHaveLength(5);
+        expect(imported.databases).toHaveLength(1);
+        expect(imported.assets).toHaveLength(2);
+        expect(imported.warnings).toEqual(preview.warnings);
+
+        ids = ['WMQA19 Atlas', 'WMQA19 Review', 'WMQA19 Schedule', 'Instructions', 'Checklist'].map(
+            (name) => imported.pages.find((x) => x.title === name)?.id
+        );
+        expect(ids.every((id) => Number.isInteger(id) && id > 0)).toBe(true);
+
+        docs = await Promise.all(ids.map((id) => site.api('GET', `/wp/v2/pages/${id}?context=edit`)));
+        expect(docs.map((d) => d.parent)).toEqual([0, ids[0], ids[1], 0, ids[3]]);
+
+        const db = imported.databases[0];
+        const dbData = await site.api('GET', `/wp-mem/v1/databases/${db.id}`);
+        expect(dbData.records.map((r) => r.title).sort()).toEqual(['Check permissions', 'Verify links']);
+
     });
-    expect(abilityPreview.pages).toEqual(preview.pages);
-    expect(abilityPreview.warnings).toEqual(preview.warnings);
+    await test.step('Navigate from Atlas -> Review -> Schedule, checking single title headings and working links.', async () => {
+        await complete.getByRole('button', { name: 'WMQA19 Atlas' }).click();
+        await expect(page.locator('#wm-content > article > h1')).toHaveText('WMQA19 Atlas');
+        await expect(page.getByRole('heading', { name: 'WMQA19 Atlas', exact: true })).toHaveCount(1);
+        await expect(page.getByRole('heading', { name: 'Release plan', exact: true })).toHaveCount(1);
+        await expect(page.locator('#wm-tree')).not.toContainText('Check permissions');
+        await expect(page.locator('#wm-tree')).not.toContainText('Verify links');
 
-    const [importResp] = await Promise.all([
-        page.waitForResponse((r) => decodeURIComponent(r.url()).includes('/transfer/import')),
-        dialog.getByRole('button', { name: 'Import', exact: true }).click(),
-    ]);
-    expect(importResp.ok()).toBe(true);
-    const imported = await importResp.json();
+        const reviewLink = page.locator('.wm-doc-body a', { hasText: 'WMQA19 Review' }).first();
+        await expect(reviewLink).toHaveAttribute('href', new RegExp(`/read/${ids[1]}$`));
+        await reviewLink.click();
 
-    const complete = page.getByRole('dialog', { name: 'Import complete' });
-    await expect(complete).toBeVisible();
-    await expect(complete.locator('.components-notice.is-warning')).toHaveCount(1);
-    await expect(complete.locator('.components-notice.is-warning')).toContainText(instructionsPath);
-    await expect(complete.locator('.components-notice.is-warning')).toContainText('Verify links');
+        await expect(page.locator('#wm-content > article > h1')).toHaveText('WMQA19 Review');
+        await expect(page.getByRole('heading', { name: 'WMQA19 Review', exact: true })).toHaveCount(1);
+        await expect(page.locator('#wm-breadcrumbs')).toContainText('WMQA19 Atlas');
 
-    expect(imported.pages).toHaveLength(5);
-    expect(imported.databases).toHaveLength(1);
-    expect(imported.assets).toHaveLength(2);
-    expect(imported.warnings).toEqual(preview.warnings);
+        const scheduleLink = page.locator('.wm-doc-body a', { hasText: 'WMQA19 Schedule' }).first();
+        await expect(scheduleLink).toHaveAttribute('href', new RegExp(`/read/${ids[2]}$`));
+        await scheduleLink.click();
 
-    const ids = ['WMQA19 Atlas', 'WMQA19 Review', 'WMQA19 Schedule', 'Instructions', 'Checklist'].map(
-        (name) => imported.pages.find((x) => x.title === name)?.id
-    );
-    expect(ids.every((id) => Number.isInteger(id) && id > 0)).toBe(true);
+        await expect(page.locator('#wm-content > article > h1')).toHaveText('WMQA19 Schedule');
+        await expect(page.getByRole('heading', { name: 'WMQA19 Schedule', exact: true })).toHaveCount(1);
+        await expect(page.locator('#wm-breadcrumbs')).toContainText('WMQA19 Atlas');
+        await expect(page.locator('#wm-breadcrumbs')).toContainText('WMQA19 Review');
 
-    const docs = await Promise.all(ids.map((id) => site.api('GET', `/wp/v2/pages/${id}?context=edit`)));
-    expect(docs.map((d) => d.parent)).toEqual([0, ids[0], ids[1], 0, ids[3]]);
+        const imgUrl = await page.locator('.wm-doc-body img').first().getAttribute('src');
+        const pdfUrl = await page.locator('.wm-doc-body a').first().getAttribute('href');
+        const imgRes = await page.request.get(imgUrl);
+        const pdfRes = await page.request.get(pdfUrl);
+        expect(imgRes.ok()).toBe(true);
+        expect(pdfRes.ok()).toBe(true);
+        expect((await imgRes.body()).equals(PNG_BYTES)).toBe(true);
+        expect((await pdfRes.body()).equals(PDF_BYTES)).toBe(true);
 
-    const db = imported.databases[0];
-    const dbData = await site.api('GET', `/wp-mem/v1/databases/${db.id}`);
-    expect(dbData.records.map((r) => r.title).sort()).toEqual(['Check permissions', 'Verify links']);
+        // Follow breadcrumb back to Atlas and open the linked Atlas Tasks database.
+        await page.locator('#wm-breadcrumbs').getByRole('button', { name: 'WMQA19 Atlas' }).click();
+        await page.locator('.wm-doc-body a', { hasText: 'Atlas Tasks' }).first().click();
+        await expect(page.locator('#wm-content .wm-database h1')).toHaveText('Atlas Tasks');
+        await expect(page.locator('#wm-content')).toContainText('Check permissions');
+        await expect(page.locator('#wm-content')).toContainText('Verify links');
 
-    // Navigate from Atlas -> Review -> Schedule, checking single title headings and working links.
-    await complete.getByRole('button', { name: 'WMQA19 Atlas' }).click();
-    await expect(page.locator('#wm-content > article > h1')).toHaveText('WMQA19 Atlas');
-    await expect(page.getByRole('heading', { name: 'WMQA19 Atlas', exact: true })).toHaveCount(1);
-    await expect(page.getByRole('heading', { name: 'Release plan', exact: true })).toHaveCount(1);
-    await expect(page.locator('#wm-tree')).not.toContainText('Check permissions');
-    await expect(page.locator('#wm-tree')).not.toContainText('Verify links');
+    });
+    await test.step('Open the Verify links record, follow its rewritten link to Instructions, and verify Checklist nests under Instructions.', async () => {
+        await page.locator('#wm-content').getByRole('button', { name: 'Verify links' }).first().click();
+        await expect(page.locator('#wm-content > article > h1')).toHaveText('Verify links');
+        const instructionsLink = page.locator('.wm-doc-body a', { hasText: 'Instructions' }).first();
+        await expect(instructionsLink).toHaveAttribute('href', new RegExp(`/read/${ids[3]}$`));
+        await instructionsLink.click();
 
-    const reviewLink = page.locator('.wm-doc-body a', { hasText: 'WMQA19 Review' }).first();
-    await expect(reviewLink).toHaveAttribute('href', new RegExp(`/read/${ids[1]}$`));
-    await reviewLink.click();
-
-    await expect(page.locator('#wm-content > article > h1')).toHaveText('WMQA19 Review');
-    await expect(page.getByRole('heading', { name: 'WMQA19 Review', exact: true })).toHaveCount(1);
-    await expect(page.locator('#wm-breadcrumbs')).toContainText('WMQA19 Atlas');
-
-    const scheduleLink = page.locator('.wm-doc-body a', { hasText: 'WMQA19 Schedule' }).first();
-    await expect(scheduleLink).toHaveAttribute('href', new RegExp(`/read/${ids[2]}$`));
-    await scheduleLink.click();
-
-    await expect(page.locator('#wm-content > article > h1')).toHaveText('WMQA19 Schedule');
-    await expect(page.getByRole('heading', { name: 'WMQA19 Schedule', exact: true })).toHaveCount(1);
-    await expect(page.locator('#wm-breadcrumbs')).toContainText('WMQA19 Atlas');
-    await expect(page.locator('#wm-breadcrumbs')).toContainText('WMQA19 Review');
-
-    const imgUrl = await page.locator('.wm-doc-body img').first().getAttribute('src');
-    const pdfUrl = await page.locator('.wm-doc-body a').first().getAttribute('href');
-    const imgRes = await page.request.get(imgUrl);
-    const pdfRes = await page.request.get(pdfUrl);
-    expect(imgRes.ok()).toBe(true);
-    expect(pdfRes.ok()).toBe(true);
-    expect((await imgRes.body()).equals(PNG_BYTES)).toBe(true);
-    expect((await pdfRes.body()).equals(PDF_BYTES)).toBe(true);
-
-    // Follow breadcrumb back to Atlas and open the linked Atlas Tasks database.
-    await page.locator('#wm-breadcrumbs').getByRole('button', { name: 'WMQA19 Atlas' }).click();
-    await page.locator('.wm-doc-body a', { hasText: 'Atlas Tasks' }).first().click();
-    await expect(page.locator('#wm-content .wm-database h1')).toHaveText('Atlas Tasks');
-    await expect(page.locator('#wm-content')).toContainText('Check permissions');
-    await expect(page.locator('#wm-content')).toContainText('Verify links');
-
-    // Open the Verify links record, follow its rewritten link to Instructions, and verify Checklist nests under Instructions.
-    await page.locator('#wm-content').getByRole('button', { name: 'Verify links' }).first().click();
-    await expect(page.locator('#wm-content > article > h1')).toHaveText('Verify links');
-    const instructionsLink = page.locator('.wm-doc-body a', { hasText: 'Instructions' }).first();
-    await expect(instructionsLink).toHaveAttribute('href', new RegExp(`/read/${ids[3]}$`));
-    await instructionsLink.click();
-
-    await expect(page.locator('#wm-content > article > h1')).toHaveText('Instructions');
-    await expect(page.getByRole('heading', { name: 'Instructions', exact: true })).toHaveCount(1);
-    await expect(page.locator('.wm-doc-body')).toContainText('Confirm every internal link opens in the workspace.');
-    await expect(page.locator('#wm-content').getByRole('menuitem', { name: 'Checklist' })).toBeVisible();
-    await page.locator('#wm-content').getByRole('menuitem', { name: 'Checklist' }).click();
-    await expect(page.locator('#wm-content > article > h1')).toHaveText('Checklist');
-    await expect(page.locator('#wm-breadcrumbs')).toContainText('Instructions');
+        await expect(page.locator('#wm-content > article > h1')).toHaveText('Instructions');
+        await expect(page.getByRole('heading', { name: 'Instructions', exact: true })).toHaveCount(1);
+        await expect(page.locator('.wm-doc-body')).toContainText('Confirm every internal link opens in the workspace.');
+        await expect(page.locator('#wm-content').getByRole('menuitem', { name: 'Checklist' })).toBeVisible();
+        await page.locator('#wm-content').getByRole('menuitem', { name: 'Checklist' }).click();
+        await expect(page.locator('#wm-content > article > h1')).toHaveText('Checklist');
+        await expect(page.locator('#wm-breadcrumbs')).toContainText('Instructions');
+    });
 });
 
 test('#70 preserves same-name sibling pages, reports ambiguous folders, and enforces import permissions', async ({
@@ -624,57 +636,60 @@ test('#70 preserves same-name sibling pages, reports ambiguous folders, and enfo
     await expect(page.locator('.wm-doc-body a', { hasText: 'Beta' })).toHaveAttribute('href', new RegExp(`/read/${betaId}$`));
     await expect(page.locator('.wm-doc-body a', { hasText: 'Docs' })).toHaveAttribute('href', 'https://wordpress.org/documentation/');
 
-    // Read-only subscriber sees no Import control and is rejected by the REST importer endpoints.
-    const readerPage = await site.login('reader');
-    await site.open(readerPage);
-    await expect((await openAccountMenu(readerPage)).getByRole('menuitem', { name: 'Import', exact: true })).toHaveCount(0);
+    let readerPage;
+    await test.step('Read-only subscriber sees no Import control and is rejected by the REST importer endpoints.', async () => {
+        readerPage = await site.login('reader');
+        await site.open(readerPage);
+        await expect((await openAccountMenu(readerPage)).getByRole('menuitem', { name: 'Import', exact: true })).toHaveCount(0);
 
-    const readerStatus = await readerPage.evaluate(async (bytes) => {
-        const results = {};
-        for (const action of ['preview', 'import']) {
-            const body = new FormData();
-            body.append('file', new File([new Uint8Array(bytes)], 'same-name.zip', { type: 'application/zip' }));
-            try {
-                await wp.apiFetch({ path: '/wp-mem/v1/transfer/' + action, method: 'POST', body });
-                results[action] = 200;
-            } catch (err) {
-                results[action] = err?.data?.status ?? 0;
+        const readerStatus = await readerPage.evaluate(async (bytes) => {
+            const results = {};
+            for (const action of ['preview', 'import']) {
+                const body = new FormData();
+                body.append('file', new File([new Uint8Array(bytes)], 'same-name.zip', { type: 'application/zip' }));
+                try {
+                    await wp.apiFetch({ path: '/wp-mem/v1/transfer/' + action, method: 'POST', body });
+                    results[action] = 200;
+                } catch (err) {
+                    results[action] = err?.data?.status ?? 0;
+                }
             }
-        }
-        return results;
-    }, Array.from(zipBuffer));
-    expect(readerStatus).toEqual({ preview: 403, import: 403 });
+            return results;
+        }, Array.from(zipBuffer));
+        expect(readerStatus).toEqual({ preview: 403, import: 403 });
 
-    // Malformed ZIP fails with 400 and importing under a trashed parent fails with 403.
-    const trashedId = await site.createPage('Trashed Destination', '<!-- wp:paragraph --><p>Temp</p><!-- /wp:paragraph -->');
-    await site.post(`/wp-mem/v1/transfer/trash/${trashedId}`, {});
+    });
+    await test.step('Malformed ZIP fails with 400 and importing under a trashed parent fails with 403.', async () => {
+        const trashedId = await site.createPage('Trashed Destination', '<!-- wp:paragraph --><p>Temp</p><!-- /wp:paragraph -->');
+        await site.post(`/wp-mem/v1/transfer/trash/${trashedId}`, {});
 
-    const boundaryStatus = await page.evaluate(
-        async ({ validBytes, parentId }) => {
-            const out = {};
-            const badBody = new FormData();
-            badBody.append('file', new File([new TextEncoder().encode('not-a-zip')], 'broken.zip', { type: 'application/zip' }));
-            try {
-                await wp.apiFetch({ path: '/wp-mem/v1/transfer/preview', method: 'POST', body: badBody });
-                out.badZip = 200;
-            } catch (err) {
-                out.badZip = err?.data?.status ?? 0;
-            }
+        const boundaryStatus = await page.evaluate(
+            async ({ validBytes, parentId }) => {
+                const out = {};
+                const badBody = new FormData();
+                badBody.append('file', new File([new TextEncoder().encode('not-a-zip')], 'broken.zip', { type: 'application/zip' }));
+                try {
+                    await wp.apiFetch({ path: '/wp-mem/v1/transfer/preview', method: 'POST', body: badBody });
+                    out.badZip = 200;
+                } catch (err) {
+                    out.badZip = err?.data?.status ?? 0;
+                }
 
-            const trashBody = new FormData();
-            trashBody.append('file', new File([new Uint8Array(validBytes)], 'same-name.zip', { type: 'application/zip' }));
-            trashBody.append('parentId', String(parentId));
-            try {
-                await wp.apiFetch({ path: '/wp-mem/v1/transfer/import', method: 'POST', body: trashBody });
-                out.trashedParent = 200;
-            } catch (err) {
-                out.trashedParent = err?.data?.status ?? 0;
-            }
-            return out;
-        },
-        { validBytes: Array.from(zipBuffer), parentId: trashedId }
-    );
-    expect(boundaryStatus).toEqual({ badZip: 400, trashedParent: 403 });
+                const trashBody = new FormData();
+                trashBody.append('file', new File([new Uint8Array(validBytes)], 'same-name.zip', { type: 'application/zip' }));
+                trashBody.append('parentId', String(parentId));
+                try {
+                    await wp.apiFetch({ path: '/wp-mem/v1/transfer/import', method: 'POST', body: trashBody });
+                    out.trashedParent = 200;
+                } catch (err) {
+                    out.trashedParent = err?.data?.status ?? 0;
+                }
+                return out;
+            },
+            { validBytes: Array.from(zipBuffer), parentId: trashedId }
+        );
+        expect(boundaryStatus).toEqual({ badZip: 400, trashedParent: 403 });
+    });
 });
 
 test('#71 imports a Markdown file with headings, lists, and safe links into an editable document', async ({
@@ -857,70 +872,74 @@ test('#71 imports mixed Markdown with snake_case, formatted links, nested lists,
     expect(match).not.toBeNull();
     const uiPageId = Number(match[1]);
 
-    // Compare block tree against authorized REST and Abilities/MCP imports of the same Markdown.
-    const restImported = await site.post('/wp-mem/v1/transfer/import', {
-        filename: 'mixed-qa-spec.md',
-        content: markdown,
-    });
-    const mcpImported = await site.post('/wp-abilities/v1/abilities/wp-mem/import-content/run', {
-        input: { filename: 'mixed-qa-spec.md', content: markdown },
-    });
-    const [uiBlocks, restBlocks, mcpBlocks] = await Promise.all([
-        site.api('GET', `/wp-abilities/v1/abilities/wp-mem/get-document-blocks/run`, {
-            'input[pageId]': String(uiPageId),
-        }),
-        site.api('GET', `/wp-abilities/v1/abilities/wp-mem/get-document-blocks/run`, {
-            'input[pageId]': String(restImported.page.id),
-        }),
-        site.api('GET', `/wp-abilities/v1/abilities/wp-mem/get-document-blocks/run`, {
-            'input[pageId]': String(mcpImported.page.id),
-        }),
-    ]);
-    const stripBlockIds = (blocks) =>
-        blocks.map((b) => ({
-            blockName: b.blockName,
-            text: b.text,
-            innerHtml: b.innerHtml,
-            attrs: b.attrs,
-            innerBlocks: stripBlockIds(b.innerBlocks || []),
-        }));
-    expect(stripBlockIds(uiBlocks.blocks)).toEqual(stripBlockIds(restBlocks.blocks));
-    expect(stripBlockIds(uiBlocks.blocks)).toEqual(stripBlockIds(mcpBlocks.blocks));
+    await test.step('Compare block tree against authorized REST and Abilities/MCP imports of the same Markdown.', async () => {
+        const restImported = await site.post('/wp-mem/v1/transfer/import', {
+            filename: 'mixed-qa-spec.md',
+            content: markdown,
+        });
+        const mcpImported = await site.post('/wp-abilities/v1/abilities/wp-mem/import-content/run', {
+            input: { filename: 'mixed-qa-spec.md', content: markdown },
+        });
+        const [uiBlocks, restBlocks, mcpBlocks] = await Promise.all([
+            site.api('GET', `/wp-abilities/v1/abilities/wp-mem/get-document-blocks/run`, {
+                'input[pageId]': String(uiPageId),
+            }),
+            site.api('GET', `/wp-abilities/v1/abilities/wp-mem/get-document-blocks/run`, {
+                'input[pageId]': String(restImported.page.id),
+            }),
+            site.api('GET', `/wp-abilities/v1/abilities/wp-mem/get-document-blocks/run`, {
+                'input[pageId]': String(mcpImported.page.id),
+            }),
+        ]);
+        const stripBlockIds = (blocks) =>
+            blocks.map((b) => ({
+                blockName: b.blockName,
+                text: b.text,
+                innerHtml: b.innerHtml,
+                attrs: b.attrs,
+                innerBlocks: stripBlockIds(b.innerBlocks || []),
+            }));
+        expect(stripBlockIds(uiBlocks.blocks)).toEqual(stripBlockIds(restBlocks.blocks));
+        expect(stripBlockIds(uiBlocks.blocks)).toEqual(stripBlockIds(mcpBlocks.blocks));
 
-    // Open in Gutenberg, verify zero block validation warnings, edit, save, and reopen.
-    const canvas = await site.editor(page, uiPageId);
-    await expect(canvas.locator('.block-editor-warning')).toHaveCount(0);
-    await expect(canvas.locator('table')).toContainText('a | b');
-    await expect(canvas.locator('a strong', { hasText: 'Bold Link' })).toBeVisible();
-    await canvas.getByText('snake_case_identifier').click();
-    await page.keyboard.press('End');
-    await page.keyboard.type(' edited_suffix');
-    await saveEditor(page);
-
-    const reopenedCanvas = await site.editor(page, uiPageId);
-    await expect(reopenedCanvas.locator('.block-editor-warning')).toHaveCount(0);
-    await expect(reopenedCanvas.locator('body')).toContainText('edited_suffix');
-    await expect(reopenedCanvas.locator('table')).toContainText('a | b');
-
-    // Denied subscriber cannot create a page via REST import.
-    const readerPage = await site.login('reader');
-    await site.open(readerPage);
-    const pagesBefore = (await site.api('GET', '/wp/v2/pages', { status: 'any', per_page: 100 })).length;
-    const deniedStatus = await readerPage.evaluate(async () => {
-        try {
-            await wp.apiFetch({
-                path: '/wp-mem/v1/transfer/import',
-                method: 'POST',
-                data: { filename: 'denied.md', content: '# Denied' },
-            });
-            return 200;
-        } catch (err) {
-            return err?.data?.status ?? 0;
-        }
     });
-    expect(deniedStatus).toBe(403);
-    const pagesAfter = (await site.api('GET', '/wp/v2/pages', { status: 'any', per_page: 100 })).length;
-    expect(pagesAfter).toBe(pagesBefore);
+    let canvas;
+    let readerPage;
+    await test.step('Open in Gutenberg, verify zero block validation warnings, edit, save, and reopen.', async () => {
+        canvas = await site.editor(page, uiPageId);
+        await expect(canvas.locator('.block-editor-warning')).toHaveCount(0);
+        await expect(canvas.locator('table')).toContainText('a | b');
+        await expect(canvas.locator('a strong', { hasText: 'Bold Link' })).toBeVisible();
+        await canvas.getByText('snake_case_identifier').click();
+        await page.keyboard.press('End');
+        await page.keyboard.type(' edited_suffix');
+        await saveEditor(page);
+
+        const reopenedCanvas = await site.editor(page, uiPageId);
+        await expect(reopenedCanvas.locator('.block-editor-warning')).toHaveCount(0);
+        await expect(reopenedCanvas.locator('body')).toContainText('edited_suffix');
+        await expect(reopenedCanvas.locator('table')).toContainText('a | b');
+
+        // Denied subscriber cannot create a page via REST import.
+        readerPage = await site.login('reader');
+        await site.open(readerPage);
+        const pagesBefore = (await site.api('GET', '/wp/v2/pages', { status: 'any', per_page: 100 })).length;
+        const deniedStatus = await readerPage.evaluate(async () => {
+            try {
+                await wp.apiFetch({
+                    path: '/wp-mem/v1/transfer/import',
+                    method: 'POST',
+                    data: { filename: 'denied.md', content: '# Denied' },
+                });
+                return 200;
+            } catch (err) {
+                return err?.data?.status ?? 0;
+            }
+        });
+        expect(deniedStatus).toBe(403);
+        const pagesAfter = (await site.api('GET', '/wp/v2/pages', { status: 'any', per_page: 100 })).length;
+        expect(pagesAfter).toBe(pagesBefore);
+    });
 });
 
 test('#71 import preview strips protocol-relative and backslash links and images without remote requests (#551)', async ({
@@ -1099,70 +1118,76 @@ test('#72 preserves literal text, quoted newlines, unambiguous numeric first col
     page,
     site,
 }) => {
-    // 1. Preview >10 invalid rows + value preservation warnings before import.
-    const warnRows = [
-        'Code,Item,Flag',
-        '001,Alpha,yes',
-        '1.50,Beta,no',
-    ];
-    for (let i = 1; i <= 12; i++) {
-        warnRows.push(`bad-${i},Broken ${i},true`);
-    }
+    let dialog;
+    await test.step('Preview >10 invalid rows + value preservation warnings before import.', async () => {
+        const warnRows = [
+            'Code,Item,Flag',
+            '001,Alpha,yes',
+            '1.50,Beta,no',
+        ];
+        for (let i = 1; i <= 12; i++) {
+            warnRows.push(`bad-${i},Broken ${i},true`);
+        }
 
-    await site.open(page);
-    const dialog = await openImportDialog(page);
-    await chooseFile(page, dialog, {
-        name: 'many_warnings.csv',
-        mimeType: 'text/csv',
-        buffer: Buffer.from(warnRows.join('\n'), 'utf8'),
+        await site.open(page);
+        dialog = await openImportDialog(page);
+        await chooseFile(page, dialog, {
+            name: 'many_warnings.csv',
+            mimeType: 'text/csv',
+            buffer: Buffer.from(warnRows.join('\n'), 'utf8'),
+        });
+
+        await dialog.getByLabel('Code').selectOption('number');
+        await expect(dialog).toContainText('12 conversion warnings (showing first 10; 2 more omitted)');
+        await expect(dialog).toContainText('value preservation notes');
+        await expect(dialog).toContainText('001');
+        await dialog.getByRole('button', { name: 'Show all 12' }).click();
+        await expect(dialog).toContainText('Row 15 · Code');
+
     });
+    let roundtripCsv;
+    let complete;
+    await test.step('Import a CSV with numeric first column Code + quoted newlines, literal <tag>, quotes, &, Unicode.', async () => {
+        roundtripCsv = [
+            'Code,Notes,Flag',
+            '101,"Line 1\n<v1> & ""quoted""\n日本語",true',
+            '202,"Plain <b>tag</b>, ok",false',
+        ].join('\n');
 
-    await dialog.getByLabel('Code').selectOption('number');
-    await expect(dialog).toContainText('12 conversion warnings (showing first 10; 2 more omitted)');
-    await expect(dialog).toContainText('value preservation notes');
-    await expect(dialog).toContainText('001');
-    await dialog.getByRole('button', { name: 'Show all 12' }).click();
-    await expect(dialog).toContainText('Row 15 · Code');
+        await chooseFile(page, dialog, {
+            name: 'numeric_first.csv',
+            mimeType: 'text/csv',
+            buffer: Buffer.from(roundtripCsv, 'utf8'),
+        });
 
-    // 2. Import a CSV with numeric first column Code + quoted newlines, literal <tag>, quotes, &, Unicode.
-    const roundtripCsv = [
-        'Code,Notes,Flag',
-        '101,"Line 1\n<v1> & ""quoted""\n日本語",true',
-        '202,"Plain <b>tag</b>, ok",false',
-    ].join('\n');
+        await expect(dialog.getByLabel('Code')).toHaveValue('number');
+        await dialog.getByLabel('Title').fill('Numeric Code Roundtrip');
+        await dialog.getByRole('button', { name: 'Import', exact: true }).click();
 
-    await chooseFile(page, dialog, {
-        name: 'numeric_first.csv',
-        mimeType: 'text/csv',
-        buffer: Buffer.from(roundtripCsv, 'utf8'),
+        complete = page.getByRole('dialog', { name: 'Import complete' });
+        await expect(complete).toBeVisible();
+        await expect(complete.getByText('2 imported · 0 rejected')).toBeVisible();
+        await complete.getByRole('button', { name: 'Numeric Code Roundtrip' }).click();
+
+        await expect(page.locator('#wm-content h1')).toHaveText('Numeric Code Roundtrip');
     });
+    await test.step('Code column appears once (not duplicated) in the table UI and in the downloaded CSV.', async () => {
+        await expect(page.locator('#wm-content')).toContainText('<v1> & "quoted"');
+        await expect(page.locator('#wm-content')).toContainText('<b>tag</b>');
 
-    await expect(dialog.getByLabel('Code')).toHaveValue('number');
-    await dialog.getByLabel('Title').fill('Numeric Code Roundtrip');
-    await dialog.getByRole('button', { name: 'Import', exact: true }).click();
+        await page.getByRole('button', { name: 'Export', exact: true }).click();
+        const exported = await captureDownload(page, () =>
+            page.getByRole('menuitem', { name: 'Export database CSV' }).click()
+        );
+        expect(exported.filename).toBe('numeric-code-roundtrip.csv');
 
-    const complete = page.getByRole('dialog', { name: 'Import complete' });
-    await expect(complete).toBeVisible();
-    await expect(complete.getByText('2 imported · 0 rejected')).toBeVisible();
-    await complete.getByRole('button', { name: 'Numeric Code Roundtrip' }).click();
-
-    await expect(page.locator('#wm-content h1')).toHaveText('Numeric Code Roundtrip');
-    // Code column appears once (not duplicated) in the table UI and in the downloaded CSV.
-    await expect(page.locator('#wm-content')).toContainText('<v1> & "quoted"');
-    await expect(page.locator('#wm-content')).toContainText('<b>tag</b>');
-
-    await page.getByRole('button', { name: 'Export', exact: true }).click();
-    const exported = await captureDownload(page, () =>
-        page.getByRole('menuitem', { name: 'Export database CSV' }).click()
-    );
-    expect(exported.filename).toBe('numeric-code-roundtrip.csv');
-
-    const sourceRows = parseCsvRfc4180(roundtripCsv);
-    const exportedRows = parseCsvRfc4180(exported.content);
-    expect(exportedRows[0]).toEqual(sourceRows[0]);
-    expect(new Set(exportedRows[0]).size).toBe(exportedRows[0].length);
-    const sortByCode = (rows) => rows.slice(1).sort((a, b) => Number(a[0]) - Number(b[0]));
-    expect(sortByCode(exportedRows)).toEqual(sortByCode(sourceRows));
+        const sourceRows = parseCsvRfc4180(roundtripCsv);
+        const exportedRows = parseCsvRfc4180(exported.content);
+        expect(exportedRows[0]).toEqual(sourceRows[0]);
+        expect(new Set(exportedRows[0]).size).toBe(exportedRows[0].length);
+        const sortByCode = (rows) => rows.slice(1).sort((a, b) => Number(a[0]) - Number(b[0]));
+        expect(sortByCode(exportedRows)).toEqual(sortByCode(sourceRows));
+    });
 });
 
 test('#73 exports an individual page as Markdown and standalone HTML without leaking other pages', async ({
@@ -1310,25 +1335,27 @@ test('#73 exports a private page with nested lists, GFM table, and checklist wit
         await standalone.close();
     }
 
-    // Reimport the downloaded Markdown in Chromium and confirm title, nested list, table, and checklist states survive.
-    const dialog = await openImportDialog(page);
-    await chooseFile(page, dialog, {
-        name: md.filename,
-        mimeType: 'text/markdown',
-        buffer: Buffer.from(md.content, 'utf8'),
-    });
-    await expect(dialog.getByLabel('Title')).toHaveValue('Private Spec');
-    await dialog.getByRole('button', { name: 'Import', exact: true }).click();
-    const complete = page.getByRole('dialog', { name: 'Import complete' });
-    await expect(complete).toBeVisible();
-    await complete.getByRole('button', { name: 'Private Spec' }).click();
+    let dialog;
+    await test.step('Reimport the downloaded Markdown in Chromium and confirm title, nested list, table, and checklist states survive.', async () => {
+        dialog = await openImportDialog(page);
+        await chooseFile(page, dialog, {
+            name: md.filename,
+            mimeType: 'text/markdown',
+            buffer: Buffer.from(md.content, 'utf8'),
+        });
+        await expect(dialog.getByLabel('Title')).toHaveValue('Private Spec');
+        await dialog.getByRole('button', { name: 'Import', exact: true }).click();
+        const complete = page.getByRole('dialog', { name: 'Import complete' });
+        await expect(complete).toBeVisible();
+        await complete.getByRole('button', { name: 'Private Spec' }).click();
 
-    await expect(page.locator('#wm-content > article > h1')).toHaveText('Private Spec');
-    await expect(page.locator('.wm-doc-body ul > li > ul > li')).toContainText('Child bullet');
-    await expect(page.locator('.wm-doc-body ul.wp-block-list > li').filter({ hasText: '[x] A literal marker' })).toHaveCount(1);
-    await expect(page.locator('.wm-doc-body table td')).toContainText(['PipeCell', 'left | right']);
-    await expect(page.locator('.wm-doc-body .wp-mem-checklist input[type="checkbox"]').nth(0)).not.toBeChecked();
-    await expect(page.locator('.wm-doc-body .wp-mem-checklist input[type="checkbox"]').nth(1)).toBeChecked();
+        await expect(page.locator('#wm-content > article > h1')).toHaveText('Private Spec');
+        await expect(page.locator('.wm-doc-body ul > li > ul > li')).toContainText('Child bullet');
+        await expect(page.locator('.wm-doc-body ul.wp-block-list > li').filter({ hasText: '[x] A literal marker' })).toHaveCount(1);
+        await expect(page.locator('.wm-doc-body table td')).toContainText(['PipeCell', 'left | right']);
+        await expect(page.locator('.wm-doc-body .wp-mem-checklist input[type="checkbox"]').nth(0)).not.toBeChecked();
+        await expect(page.locator('.wm-doc-body .wp-mem-checklist input[type="checkbox"]').nth(1)).toBeChecked();
+    });
 });
 
 test('#74 exports an entire database as RFC 4180 CSV with human-readable headers and typed values', async ({
@@ -1477,75 +1504,79 @@ test('#74 preserves multiline writes from UI, REST, and MCP and exports readable
     });
     const dbId = created.database.id;
 
-    // 1. Create a record in Chromium UI with a real multiline Notes value and literal angle-bracket text.
-    await site.open(page, `database/${dbId}`);
-    await page.getByRole('button', { name: 'New record' }).click();
-    const recDialog = page.getByRole('dialog', { name: 'New record' });
-    await expect(recDialog).toBeVisible();
-    await recDialog.getByLabel('Title').fill('UI Multiline Row');
-    await recDialog.getByLabel('Notes').fill('UI line 1\nUI line 2 <v1> & "ok"');
-    await recDialog.getByRole('button', { name: 'Create', exact: true }).click();
-    await expect(recDialog).toBeHidden();
-    await expect(page.locator('#wm-content')).toContainText('UI Multiline Row');
+    await test.step('Create a record in Chromium UI with a real multiline Notes value and literal angle-bracket text.', async () => {
+        await site.open(page, `database/${dbId}`);
+        await page.getByRole('button', { name: 'New record' }).click();
+        const recDialog = page.getByRole('dialog', { name: 'New record' });
+        await expect(recDialog).toBeVisible();
+        await recDialog.getByLabel('Title').fill('UI Multiline Row');
+        await recDialog.getByLabel('Notes').fill('UI line 1\nUI line 2 <v1> & "ok"');
+        await recDialog.getByRole('button', { name: 'Create', exact: true }).click();
+        await expect(recDialog).toBeHidden();
+        await expect(page.locator('#wm-content')).toContainText('UI Multiline Row');
 
-    // 2. Create a record via REST (with person, mixed accessible + secret relations, tags, multiline notes).
-    await site.post(`/wp-mem/v1/databases/${dbId}/records`, {
-        title: 'REST Typed Row',
-        visibility: 'workspace',
-        fields: {
-            owner: 2,
-            milestone: [pubMilestone.record.id, secretMilestone.record.id],
-            tags: ['api', 'docs'],
-            notes: 'REST line 1\nREST line 2',
-        },
     });
-
-    // 3. Create a record via Abilities/MCP and a private restricted record.
-    await site.post('/wp-abilities/v1/abilities/wp-mem/create-record/run', {
-        input: {
-            databaseId: dbId,
-            title: 'MCP Typed Row',
+    await test.step('Create a record via REST (with person, mixed accessible + secret relations, tags, multiline notes).', async () => {
+        await site.post(`/wp-mem/v1/databases/${dbId}/records`, {
+            title: 'REST Typed Row',
             visibility: 'workspace',
             fields: {
-                owner: 1,
-                tags: ['docs'],
-                notes: 'MCP line 1\nMCP line 2',
+                owner: 2,
+                milestone: [pubMilestone.record.id, secretMilestone.record.id],
+                tags: ['api', 'docs'],
+                notes: 'REST line 1\nREST line 2',
             },
-        },
+        });
+
     });
-    await site.post(`/wp-mem/v1/databases/${dbId}/records`, {
-        title: 'Private Admin Row',
-        visibility: 'private',
-        fields: { notes: 'Restricted body' },
+    let readerPage;
+    await test.step('Create a record via Abilities/MCP and a private restricted record.', async () => {
+        await site.post('/wp-abilities/v1/abilities/wp-mem/create-record/run', {
+            input: {
+                databaseId: dbId,
+                title: 'MCP Typed Row',
+                visibility: 'workspace',
+                fields: {
+                    owner: 1,
+                    tags: ['docs'],
+                    notes: 'MCP line 1\nMCP line 2',
+                },
+            },
+        });
+        await site.post(`/wp-mem/v1/databases/${dbId}/records`, {
+            title: 'Private Admin Row',
+            visibility: 'private',
+            fields: { notes: 'Restricted body' },
+        });
+
+        // Download full CSV as read-only subscriber and parse independently.
+        readerPage = await site.login('reader');
+        await site.open(readerPage, `database/${dbId}`);
+        await expect(readerPage.locator('#wm-content')).toContainText('UI Multiline Row');
+        await expect(readerPage.locator('#wm-content')).not.toContainText('Private Admin Row');
+
+        await readerPage.getByRole('button', { name: 'Export', exact: true }).click();
+        const fullCsv = await captureDownload(readerPage, () =>
+            readerPage.getByRole('menuitem', { name: 'Export database CSV' }).click()
+        );
+        expect(fullCsv.filename).toBe('team-deliverables.csv');
+        expect(fullCsv.content).not.toContain('Private Admin Row');
+        expect(fullCsv.content).not.toContain('Secret Launch');
+        expect(fullCsv.content).not.toContain('["api"');
+
+        const parsed = parseCsvRfc4180(fullCsv.content);
+        expect(parsed[0]).toEqual(['Title', 'Owner', 'Milestone', 'Tags', 'Notes']);
+        expect(new Set(parsed[0]).size).toBe(parsed[0].length);
+        const byTitle = Object.fromEntries(parsed.slice(1).map((r) => [r[0], r]));
+        expect(Object.keys(byTitle).sort()).toEqual(['MCP Typed Row', 'REST Typed Row', 'UI Multiline Row']);
+        expect(byTitle['UI Multiline Row'][4]).toBe('UI line 1\nUI line 2 <v1> & "ok"');
+        expect(byTitle['REST Typed Row'][1]).not.toMatch(/^\d+$/);
+        expect(byTitle['REST Typed Row'][1]).not.toContain('@');
+        expect(byTitle['REST Typed Row'][2]).toBe(`Beta Launch (#${pubMilestone.record.id})`);
+        expect(byTitle['REST Typed Row'][3]).toBe('api, docs');
+        expect(byTitle['REST Typed Row'][4]).toBe('REST line 1\nREST line 2');
+        expect(byTitle['MCP Typed Row'][4]).toBe('MCP line 1\nMCP line 2');
     });
-
-    // Download full CSV as read-only subscriber and parse independently.
-    const readerPage = await site.login('reader');
-    await site.open(readerPage, `database/${dbId}`);
-    await expect(readerPage.locator('#wm-content')).toContainText('UI Multiline Row');
-    await expect(readerPage.locator('#wm-content')).not.toContainText('Private Admin Row');
-
-    await readerPage.getByRole('button', { name: 'Export', exact: true }).click();
-    const fullCsv = await captureDownload(readerPage, () =>
-        readerPage.getByRole('menuitem', { name: 'Export database CSV' }).click()
-    );
-    expect(fullCsv.filename).toBe('team-deliverables.csv');
-    expect(fullCsv.content).not.toContain('Private Admin Row');
-    expect(fullCsv.content).not.toContain('Secret Launch');
-    expect(fullCsv.content).not.toContain('["api"');
-
-    const parsed = parseCsvRfc4180(fullCsv.content);
-    expect(parsed[0]).toEqual(['Title', 'Owner', 'Milestone', 'Tags', 'Notes']);
-    expect(new Set(parsed[0]).size).toBe(parsed[0].length);
-    const byTitle = Object.fromEntries(parsed.slice(1).map((r) => [r[0], r]));
-    expect(Object.keys(byTitle).sort()).toEqual(['MCP Typed Row', 'REST Typed Row', 'UI Multiline Row']);
-    expect(byTitle['UI Multiline Row'][4]).toBe('UI line 1\nUI line 2 <v1> & "ok"');
-    expect(byTitle['REST Typed Row'][1]).not.toMatch(/^\d+$/);
-    expect(byTitle['REST Typed Row'][1]).not.toContain('@');
-    expect(byTitle['REST Typed Row'][2]).toBe(`Beta Launch (#${pubMilestone.record.id})`);
-    expect(byTitle['REST Typed Row'][3]).toBe('api, docs');
-    expect(byTitle['REST Typed Row'][4]).toBe('REST line 1\nREST line 2');
-    expect(byTitle['MCP Typed Row'][4]).toBe('MCP line 1\nMCP line 2');
 });
 
 test('#75 moves a nested page to trash and restores it with its content and parent hierarchy intact', async ({
@@ -1713,50 +1744,53 @@ test('#76 restores an earlier revision after another user saved a bad edit while
     await editorPage.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(editorPage.getByTestId('snackbar')).toContainText('Page updated.');
 
-    // Original author inspects history, sees the editor's revision, and restores the earlier version.
-    await site.open(page, `read/${pageId}`);
-    await expect(page.locator('.wm-doc-body')).toContainText('Accidental bad overwrite by editor.');
+    let beforeCount;
+    await test.step('Original author inspects history, sees the editor\'s revision, and restores the earlier version.', async () => {
+        await site.open(page, `read/${pageId}`);
+        await expect(page.locator('.wm-doc-body')).toContainText('Accidental bad overwrite by editor.');
 
-    await page.getByRole('button', { name: 'Export and history' }).click();
-    await page.getByRole('menuitem', { name: 'Version history' }).click();
+        await page.getByRole('button', { name: 'Export and history' }).click();
+        await page.getByRole('menuitem', { name: 'Version history' }).click();
 
-    const historyDialog = page.getByRole('dialog', { name: 'Version history' });
-    const revisionSelect = historyDialog.getByLabel('Revision');
-    await expect(revisionSelect).toBeVisible();
+        const historyDialog = page.getByRole('dialog', { name: 'Version history' });
+        const revisionSelect = historyDialog.getByLabel('Revision');
+        await expect(revisionSelect).toBeVisible();
 
-    const options = await revisionSelect.locator('option').evaluateAll((opts) =>
-        opts.map((o) => ({ value: o.value, text: o.textContent || '' })).filter((o) => o.value !== '')
-    );
-    expect(options.length).toBeGreaterThanOrEqual(2);
-    expect(options.some((o) => o.text.includes('editor'))).toBe(true);
-    const beforeCount = options.length;
-    const originalRev = options[options.length - 1].value;
+        const options = await revisionSelect.locator('option').evaluateAll((opts) =>
+            opts.map((o) => ({ value: o.value, text: o.textContent || '' })).filter((o) => o.value !== '')
+        );
+        expect(options.length).toBeGreaterThanOrEqual(2);
+        expect(options.some((o) => o.text.includes('editor'))).toBe(true);
+        beforeCount = options.length;
+        const originalRev = options[options.length - 1].value;
 
-    await revisionSelect.selectOption(originalRev);
-    await expect(historyDialog.locator('pre.wm-revisions')).toContainText('- Approved milestone schedule.');
-    await expect(historyDialog.locator('pre.wm-revisions')).toContainText('+ Accidental bad overwrite by editor.');
+        await revisionSelect.selectOption(originalRev);
+        await expect(historyDialog.locator('pre.wm-revisions')).toContainText('- Approved milestone schedule.');
+        await expect(historyDialog.locator('pre.wm-revisions')).toContainText('+ Accidental bad overwrite by editor.');
 
-    await historyDialog.getByRole('button', { name: 'Restore revision' }).click();
-    const confirmRestore = page.getByRole('dialog', { name: 'Restore revision?' });
-    await expect(confirmRestore).toContainText(/The current version will remain in the .*history\./);
-    await confirmRestore.getByRole('button', { name: 'Restore' }).click();
+        await historyDialog.getByRole('button', { name: 'Restore revision' }).click();
+        const confirmRestore = page.getByRole('dialog', { name: 'Restore revision?' });
+        await expect(confirmRestore).toContainText(/The current version will remain in the .*history\./);
+        await confirmRestore.getByRole('button', { name: 'Restore' }).click();
 
-    await expect(page.locator('.wm-notifications')).toContainText('Revision restored.');
-    await expect(page.locator('.wm-doc-body')).toContainText('Approved milestone schedule.');
-    await expect(page.locator('.wm-doc-body')).not.toContainText('Accidental bad overwrite by editor.');
+        await expect(page.locator('.wm-notifications')).toContainText('Revision restored.');
+        await expect(page.locator('.wm-doc-body')).toContainText('Approved milestone schedule.');
+        await expect(page.locator('.wm-doc-body')).not.toContainText('Accidental bad overwrite by editor.');
 
-    await page.reload();
-    await expect(page.locator('#wm-sidebar')).toBeVisible();
-    await expect(page.locator('.wm-doc-body')).toContainText('Approved milestone schedule.');
+        await page.reload();
+        await expect(page.locator('#wm-sidebar')).toBeVisible();
+        await expect(page.locator('.wm-doc-body')).toContainText('Approved milestone schedule.');
 
-    // Reopen history to confirm the superseded bad edit remained preserved in revision history.
-    await page.getByRole('button', { name: 'Export and history' }).click();
-    await page.getByRole('menuitem', { name: 'Version history' }).click();
-    const reopened = page.getByRole('dialog', { name: 'Version history' });
-    const afterSelect = reopened.getByLabel('Revision');
-    await expect(afterSelect).toBeVisible();
-    const afterOptions = await afterSelect.locator('option').evaluateAll((opts) =>
-        opts.map((o) => o.value).filter(Boolean)
-    );
-    expect(afterOptions.length).toBeGreaterThan(beforeCount);
+    });
+    await test.step('Reopen history to confirm the superseded bad edit remained preserved in revision history.', async () => {
+        await page.getByRole('button', { name: 'Export and history' }).click();
+        await page.getByRole('menuitem', { name: 'Version history' }).click();
+        const reopened = page.getByRole('dialog', { name: 'Version history' });
+        const afterSelect = reopened.getByLabel('Revision');
+        await expect(afterSelect).toBeVisible();
+        const afterOptions = await afterSelect.locator('option').evaluateAll((opts) =>
+            opts.map((o) => o.value).filter(Boolean)
+        );
+        expect(afterOptions.length).toBeGreaterThan(beforeCount);
+    });
 });

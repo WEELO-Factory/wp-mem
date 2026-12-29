@@ -111,17 +111,15 @@ test('#473 regression: file() refuses to double-file a pre-existing sibling job 
     db.prepare("INSERT INTO jobs(key,title,body,stage) VALUES('k1','Search: hides project','<!-- blue-finch:v1:k1 -->','creating')").run();
     db.prepare("INSERT INTO jobs(key,title,body,stage) VALUES('k2','Search hides project','<!-- blue-finch:v1:k2 -->','ready')").run();
 
-    // Delayed receipt for k1: neither k1 nor k2 may POST a new issue.
     await assert.rejects(worker.drain(), /Reporting incomplete/);
-    assert.equal(createCalls, 0);
+    assert.equal(createCalls, 0, 'Delayed receipt for k1: neither k1 nor k2 may POST a new issue.');
 
-    // Once k1's receipt arrives, k1 reconciles and k2 becomes duplicate without calling create().
     issues.push({
         id: 'i1', number: 1, title: 'Maintainer renamed issue',
         body: '<!-- blue-finch:v1:k1 -->', state: 'OPEN',
     });
     await worker.drain();
-    assert.equal(createCalls, 0);
+    assert.equal(createCalls, 0, 'Once k1\'s receipt arrives, k1 reconciles and k2 becomes duplicate without calling create().');
     assert.deepEqual(
         worker.status().reports.map(r => ({ number: r.number, stage: r.stage })),
         [{ number: 1, stage: 'backlog' }, { number: 1, stage: 'duplicate' }],
@@ -164,17 +162,14 @@ test('#473 regression: beforeWrite atomically rejects writes after concurrent le
     plan.setEnabled(true);
 
     const firstTick = plan.tick();
-    // Wait until perform() is parked at the gate before calling beforeWrite().
     while (!capturedBeforeWrite) await new Promise(resolve => setImmediate(resolve));
 
-    // Expire the 15-minute lease and reclaim via a concurrent tick while attempted is still 0.
     time += 15 * 60000;
     await plan.tick();
     const rowAfterReclaim = db.prepare("SELECT state, attempted FROM shifts WHERE actor='jo'").get();
-    assert.deepEqual({ ...rowAfterReclaim }, { state: 'interrupted', attempted: 0 });
+    assert.deepEqual({ ...rowAfterReclaim }, { state: 'interrupted', attempted: 0 }, 'Expire the 15-minute lease and reclaim via a concurrent tick while attempted is still 0.');
 
-    // Stalled worker wakes up and invokes beforeWrite(): must throw and must NOT set attempted=1 on the closed shift.
-    assert.throws(() => capturedBeforeWrite!(), /Paused or expired visit/);
+    assert.throws(() => capturedBeforeWrite!(), /Paused or expired visit/, 'Stalled worker wakes up and invokes beforeWrite(): must throw and must NOT set attempted=1 on the closed shift.');
     const rowAfterAttempt = db.prepare("SELECT state, attempted FROM shifts WHERE actor='jo'").get();
     assert.deepEqual({ ...rowAfterAttempt }, { state: 'interrupted', attempted: 0 });
 
@@ -195,7 +190,6 @@ test('#473 conformance: SQLite budget ledger preserves unsettled reservations ac
     assert.equal(Math.round(beforeMidnight.held * 1e6), 2_163_840);
     assert.equal(Math.round(beforeMidnight.remaining * 1e6), 2_836_160);
 
-    // Cross Vienna midnight without settling: reservation stays held in Pilot 1.
     time += 10_000;
     const afterMidnight = ledger.status();
     assert.equal(afterMidnight.date, '2026-12-19');
@@ -203,10 +197,9 @@ test('#473 conformance: SQLite budget ledger preserves unsettled reservations ac
     assert.equal(Math.round(afterMidnight.pilot!.held * 1e6), 2_163_840);
     assert.equal(Math.round(afterMidnight.remaining * 1e6), 2_836_160);
 
-    // Settle after midnight: updates original 2026-12-18 row, never misattributed to 2026-12-19.
     settle1({ input_tokens: 1000, output_tokens: 100 });
     const afterSettle = ledger.status();
-    assert.equal(afterSettle.spent, 0);
+    assert.equal(afterSettle.spent, 0, 'Settle after midnight: updates original 2026-12-18 row, never misattributed to 2026-12-19.');
     assert.equal(afterSettle.held, 0);
     assert.equal(Math.round(afterSettle.pilot!.spent * 1e6), 14_000);
     assert.equal(afterSettle.pilot!.held, 0);
