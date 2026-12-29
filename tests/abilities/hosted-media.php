@@ -1,5 +1,4 @@
 <?php
-/** WordPress.com hosting policy on an isolated local Atomic fixture. */
 defined( 'ABSPATH' ) || exit;
 
 foreach ( array( 'upload-media', 'attach-file', 'import-content', 'validate-workspace-backup', 'restore-workspace-backup' ) as $slug ) {

@@ -175,7 +175,6 @@ test('#499 (#38) verifies a page with site-timezone expiry, reassigns author, ex
         await expect(docWiki.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Verified');
         await expect(docWiki.locator('[data-wp-mem-wiki-expiry]')).toContainText('July 2, 2026');
 
-        // 2. Reassign authorship explicitly to Bob before expiry.
         runWpPhp(
             server.state,
             `wp_update_post(['ID' => ${seeded.guideId}, 'post_author' => ${seeded.bobId}]);`,
@@ -218,7 +217,6 @@ test('#499 (#38) verifies a page with site-timezone expiry, reassigns author, ex
         expect(cronResults[0].status).toBe('delivered');
         expect(cronResults[0].ownerId).toBe(seeded.bobId);
 
-        // Repeat the same verification expiry handler directly to confirm deduplication.
         const dupOut = JSON.parse(
             runWpPhp(
                 server.state,
@@ -269,7 +267,6 @@ test('#499 (#38) verifies a page with site-timezone expiry, reassigns author, ex
         await site.open(bobPage, 'inbox');
         await expect(bobPage.locator('#wm-content')).toContainText('No updates yet.');
 
-        // Renew again as indefinite using the No expiry button.
         await docWiki.locator('[data-wp-mem-wiki-clear-expiry]').click();
         await docWiki.locator('[data-wp-mem-wiki-action="verified"]').click();
         await expect(docWiki.locator('[data-wp-mem-wiki-expiry]')).toHaveText('No expiry');
@@ -474,7 +471,6 @@ test('#499 (#38) respects pageOwner opt-outs, private email redaction, and denie
         ),
     );
 
-    // Owner disables pageOwner email notifications via the workspace Notification settings dialog.
     const ownerPage = await site.login('optowner499');
     await site.open(ownerPage, 'inbox');
     const dialog = await openAndFocusDialog(
@@ -512,7 +508,6 @@ test('#499 (#38) respects pageOwner opt-outs, private email redaction, and denie
         expect(afterBypass.wiki?.reviewStatus).toBe('verified');
         expect(afterBypass.wiki?.reviewExpiresAt).toBe('2026-07-11T14:00:00Z');
 
-        // Advance clock past expiry and trigger WP-Cron.
         setClock(server.state, Math.floor(Date.parse('2026-07-11T15:00:00Z') / 1000));
         mailBefore = site.mail().length;
         triggerDueWikiCron(server.state);
@@ -590,7 +585,6 @@ test('#499 (#38) preserves expired human review and Inbox reminder on partial me
         ),
     );
 
-    // Expire and deliver reminder to Alice.
     setClock(server.state, Math.floor(Date.parse('2026-08-02T15:00:00Z') / 1000));
     triggerDueWikiCron(server.state);
 
@@ -615,7 +609,6 @@ test('#499 (#38) preserves expired human review and Inbox reminder on partial me
         await expect(metaBox.locator('#wp-mem-wiki-category')).toHaveValue('policy');
         await expect(metaBox.locator('#wp-mem-wiki-review-status')).toHaveValue('expired');
 
-        // Edit ONLY the review note without choosing Verified or Needs review, then save the page.
         await metaBox.locator('#wp-mem-wiki-review-note').fill('Note without explicit status');
         await saveWithMetabox(page);
 
@@ -707,7 +700,6 @@ test('#494 the credited author stays the only page owner through publication and
 test('#494 a missing author can be repaired through WordPress without a silent reassignment (#20)', async ({ page, site, server }) => {
     const id = await site.createPage('Unassigned page', '<p>Plan</p>');
     const owner = page.locator('article [data-wp-mem-page-owner]');
-    // Simulate an existing page whose account no longer exists.
     runWpPhp(server.state, `wp_update_post(['ID' => ${id}, 'post_author' => 99999999]);`);
     await site.open(page, 'read/' + id);
     await expect(owner).toContainText('Unassigned');

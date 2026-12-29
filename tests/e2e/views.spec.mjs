@@ -72,7 +72,6 @@ test('#49 saves a named view with layout, sorting, and grouping that persists ac
     const inProgressTitles = inProgressGroup.locator('tr.dataviews-view-table__row button[type="button"].is-link');
     await expect(inProgressTitles).toHaveText(['Ship dark mode', 'Fix auth bug']);
 
-    // Reload and verify the saved view retains grouping and sort order.
     await openDatabase(page, site, db.id, 'Sprint Tasks');
     await page.getByLabel('Saved view').selectOption({ label: 'Grouped by status' });
     await expect(page.locator('.dataviews-view-table__group-header-cell')).toHaveCount(3);
@@ -83,7 +82,6 @@ test('#49 saves a named view with layout, sorting, and grouping that persists ac
             .locator('tr.dataviews-view-table__row button[type="button"].is-link')
     ).toHaveText(['Ship dark mode', 'Fix auth bug']);
 
-    // Default Table view remains ungrouped.
     await page.getByLabel('Saved view').selectOption({ label: 'Table' });
     await expect(page.locator('.dataviews-view-table__group-header-cell')).toHaveCount(0);
     await expect(tableBodyRows(page)).toHaveCount(4);
@@ -108,7 +106,6 @@ test('#49 isolates private views per user while sharing shared views and deletin
     await expect(dialog).toBeHidden();
     await expect(page.locator('.dataviews-view-grid')).toBeVisible();
 
-    // Create a private List view for admin only.
     await openDbOption(page, 'New view');
     dialog = page.getByRole('dialog', { name: 'New view' });
     await dialog.getByLabel('View name').fill('Admin scratchpad');
@@ -268,7 +265,6 @@ test('#50 filters records using DataViews typed operators for number and date fi
     await openDatabase(page, site, db.id, 'Deliverables');
     await expect(tableBodyRows(page)).toHaveCount(4);
 
-    // Add Priority >= 5 filter using DataViews 7.2 native filter controls.
     await page.getByRole('button', { name: 'Add filter' }).click();
     await page.getByRole('menuitem', { name: 'Priority' }).click();
     const filterPopover = page.locator('.dataviews-filters__summary-popover');
@@ -284,7 +280,6 @@ test('#50 filters records using DataViews typed operators for number and date fi
     await expect(page.locator('.dataviews-view-table')).toContainText('Delta archive');
     await expect(page.locator('.dataviews-view-table')).not.toContainText('Alpha spec');
 
-    // Combine with Due date < 2026-05-25 filter.
     await page.getByRole('button', { name: 'Add filter' }).click();
     await page.getByRole('menuitem', { name: 'Due date' }).click();
     await expect(filterPopover).toBeVisible();
@@ -298,7 +293,6 @@ test('#50 filters records using DataViews typed operators for number and date fi
     await expect(page.locator('.dataviews-view-table')).toContainText('Gamma audit');
     await expect(page.locator('.dataviews-view-table')).not.toContainText('Delta archive');
 
-    // Reset filters restores all records.
     await page.getByRole('button', { name: 'Reset view' }).click();
     await expect(tableBodyRows(page)).toHaveCount(4);
 });
@@ -313,7 +307,6 @@ test('#50 applies advanced filter operators including is me, date before, and is
     await openDatabase(page, site, db.id, 'Ownership Queue');
     await expect(tableBodyRows(page)).toHaveCount(4);
 
-    // Apply Owner is_me AND Due date before 2026-06-15.
     await page.getByRole('button', { name: 'Advanced filters' }).click();
     let dialog = page.getByRole('dialog', { name: 'Advanced filters' });
     await dialog.getByRole('button', { name: 'Add filter' }).click();
@@ -332,7 +325,6 @@ test('#50 applies advanced filter operators including is me, date before, and is
     await expect(tableBodyRows(page)).toHaveCount(1);
     await expect(page.locator('.dataviews-view-table')).toContainText('Admin early');
 
-    // Replace with Due date is_empty.
     await page.getByRole('button', { name: 'Advanced filters (2)' }).click();
     dialog = page.getByRole('dialog', { name: 'Advanced filters' });
     await dialog.getByRole('button', { name: 'Remove rule' }).first().click();
@@ -566,7 +558,6 @@ test('#51 saves current DataViews filters as a preset, edits, deletes, and prese
         await expect(page.locator('.dataviews-view-table')).toContainText('High ready');
         await expect(page.locator('.dataviews-view-table')).toContainText('High active');
 
-        // Rename and modify the saved preset; base view remains untouched.
         await page.getByRole('button', { name: 'Edit quick filter' }).click();
         dialog = page.getByRole('dialog', { name: 'Edit quick filter' });
         await expect(dialog.getByLabel('Preset name')).toHaveValue('Active work');
@@ -679,7 +670,6 @@ test('#52 creates views with distinct visible fields that persist independently 
         await expect(tableHeaders(page).filter({ hasText: 'Tags' })).toBeVisible();
         await expect(page.locator('.dataviews-view-table')).toContainText('Verify checksums');
 
-        // Reload and confirm Compact summary persisted its reduced column set.
         await openDatabase(page, site, db.id, 'Release Tracker');
         await page.getByLabel('Saved view').selectOption({ label: 'Compact summary' });
         await expect(tableHeaders(page).filter({ hasText: 'Status' })).toBeVisible();
@@ -771,12 +761,10 @@ test('#53 searches records by title, property text, and page body scoped to the 
         await expect(page.locator('.dataviews-view-table')).toContainText('Deploy billing service');
         await expect(page.locator('.dataviews-view-table')).not.toContainText('Deploy billing newsletter');
 
-        // Matches property text.
         await searchInput.fill('cloudflare');
         await expect(tableBodyRows(page)).toHaveCount(1);
         await expect(page.locator('.dataviews-view-table')).toContainText('Audit DNS records');
 
-        // Matches record page body content.
         await searchInput.fill('webhook retry');
         await expect(tableBodyRows(page)).toHaveCount(1);
         await expect(page.locator('.dataviews-view-table')).toContainText('Deploy billing service');
@@ -792,7 +780,6 @@ test('#53 combines database search with active filters and clears cleanly', asyn
     await openDatabase(page, site, db.id, 'Launch Checklist');
     await expect(tableBodyRows(page)).toHaveCount(3);
 
-    // Filter to In progress via Advanced filters, then narrow with database search.
     await page.getByRole('button', { name: 'Advanced filters' }).click();
     const dialog = page.getByRole('dialog', { name: 'Advanced filters' });
     await dialog.getByRole('button', { name: 'Add filter' }).click();
@@ -859,7 +846,6 @@ test('#53 searches records by visible related project title and person display n
 
     const searchInput = page.locator('.dataviews-search input[type="search"]');
 
-    // Match by title.
     await searchInput.fill('Pier');
     await expect(tableBodyRows(page)).toHaveCount(1);
     await expect(page.locator('.dataviews-view-table')).toContainText('Pier');
@@ -870,12 +856,10 @@ test('#53 searches records by visible related project title and person display n
         await expect(page.locator('.dataviews-view-table')).toContainText('Aster');
         await expect(page.locator('.dataviews-view-table')).toContainText('Bay');
 
-        // Match by assigned person display name.
         await searchInput.fill('editor');
         await expect(tableBodyRows(page)).toHaveCount(1);
         await expect(page.locator('.dataviews-view-table')).toContainText('Bay');
 
-        // Match by page body, then clear to restore all records.
         await searchInput.fill('Hull preparation');
         await expect(tableBodyRows(page)).toHaveCount(1);
         await expect(page.locator('.dataviews-view-table')).toContainText('Aster');
@@ -883,7 +867,6 @@ test('#53 searches records by visible related project title and person display n
         await searchInput.fill('');
         await expect(tableBodyRows(page)).toHaveCount(3);
 
-        // Rename Sailing -> HarborWay and confirm search updates immediately.
         await site.api('PATCH', `/wp-mem/v1/databases/${projects.id}/records/${sailing.id}`, {
             revision: sailing.revision,
             title: 'HarborWay',
@@ -989,7 +972,6 @@ test('#54 hides inaccessible related records from viewers without read access', 
         { content: '<!-- wp:paragraph --><p>Client handoff summary.</p><!-- /wp:paragraph -->' }
     );
 
-    // Admin sees both linked projects in the table.
     await openDatabase(page, site, tasks.id, 'Shared Tasks');
     await expect(page.locator('.dataviews-view-table')).toContainText('Public Project');
     await expect(page.locator('.dataviews-view-table')).toContainText('Secret Project');
@@ -1080,7 +1062,6 @@ test('#54 opens linked targets by keyboard, reflects renames by stable ID and pr
         await expect(renameDialog).toBeHidden();
         await expect(page.locator('#wm-content h1')).toHaveText('Ship New Navigation');
 
-        // Return to Website Relaunch record page, verify the updated title and open the second linked task by keyboard.
         await site.open(page, `read/${relaunch.id}`);
         await expect(page.getByRole('link', { name: 'Open Ship New Navigation', exact: true })).toBeVisible();
         await expect(page.getByRole('button', { name: 'Edit Tasks for Website Relaunch', exact: true })).toBeVisible();
@@ -1240,7 +1221,6 @@ test('#55 creates a reciprocal relation field and mirrors links on both database
         { content: '<!-- wp:paragraph --><p>Specification notes.</p><!-- /wp:paragraph -->' }
     );
 
-    // Configure reciprocal relation Project <-> Tasks via Database settings UI.
     await openDatabase(page, site, tasks.id, 'Work Items');
     await openDbOption(page, 'Database settings');
     const settings = page.getByRole('dialog', { name: 'Database settings' });
@@ -1252,7 +1232,6 @@ test('#55 creates a reciprocal relation field and mirrors links on both database
     await settings.getByRole('button', { name: 'Save' }).click();
     await expect(settings).toBeHidden();
 
-    // Link Draft spec -> Apollo.
     await site.open(page, `read/${spec.id}`);
     await page.getByRole('button', { name: 'Edit properties' }).click();
     const dialog = page.getByRole('dialog', { name: 'Edit properties' });
@@ -1267,7 +1246,6 @@ test('#55 creates a reciprocal relation field and mirrors links on both database
     await expect(page.locator('#wm-content')).toContainText('Tasks');
     await expect(page.locator('#wm-content')).toContainText('Draft spec');
 
-    // Reload Apollo to verify reciprocal link persisted.
     await page.reload();
     await expect(page.locator('#wm-sidebar')).toBeVisible();
     await expect(page.locator('#wm-content')).toContainText('Draft spec');
@@ -1315,11 +1293,9 @@ test('#55 updates both ends when a reciprocal link is reassigned to another reco
         { content: '<!-- wp:paragraph --><p>Runbook draft.</p><!-- /wp:paragraph -->' }
     );
 
-    // Confirm initial reciprocal link on Apollo.
     await site.open(page, `read/${apollo.id}`);
     await expect(page.locator('#wm-content')).toContainText('Write runbook');
 
-    // Reassign Write runbook from Apollo to Gemini via UI.
     await site.open(page, `read/${runbook.id}`);
     await page.getByRole('button', { name: 'Edit properties' }).click();
     const dialog = page.getByRole('dialog', { name: 'Edit properties' });
@@ -1330,7 +1306,6 @@ test('#55 updates both ends when a reciprocal link is reassigned to another reco
     await expect(dialog).toBeHidden();
     await expect(page.locator('#wm-content')).toContainText('Gemini');
 
-    // Apollo no longer lists Write runbook, while Gemini now lists it.
     await site.open(page, `read/${apollo.id}`);
     await expect(page.locator('#wm-content')).toContainText('Linked tasks');
     await expect(page.locator('#wm-content')).not.toContainText('Write runbook');
@@ -1429,7 +1404,6 @@ test('#55 disables unavailable reciprocal setup, rejects one-sided REST pairing 
         await adminSettings.getByRole('button', { name: 'Save' }).click();
         await expect(adminSettings).toBeHidden();
 
-        // Link both specs with duplicate input to verify deduplication, then open Draft API spec directly from Apollo.
         const dupRes = await site.api('PATCH', `/wp-mem/v1/databases/${workItems.id}/records/${specOne.id}`, {
             revision: specOne.revision,
             fields: { program: [apollo.id, apollo.id] },
@@ -1463,7 +1437,6 @@ test('#55 disables unavailable reciprocal setup, rejects one-sided REST pairing 
         await expect(page.locator('#wm-content')).not.toContainText('Draft API spec');
         await expect(page.getByRole('link', { name: 'Open Write migration guide', exact: true })).toBeVisible();
 
-        // Confirm Draft API spec's reverse link was removed while Write migration guide stayed linked.
         await site.open(page, `read/${specOne.id}`);
         await expect(page.locator('#wm-content')).not.toContainText('Apollo Program');
         await site.open(page, `read/${specTwo.id}`);
@@ -1567,7 +1540,6 @@ test('#56 creates a recurring entry template with default properties and page co
     await dialog.getByRole('button', { name: 'Save template' }).click();
     await expect(dialog).toBeHidden();
 
-    // Reload and confirm template persists in both Templates dialog and New record selector.
     await openDatabase(page, site, db.id, 'Bug Tracker');
     await openDbOption(page, 'Templates');
     dialog = page.getByRole('dialog', { name: 'Templates' });
@@ -1639,7 +1611,6 @@ test('#56 reconciles removed properties, repairs templates in the UI, filters re
     const templateBody =
         '<!-- wp:heading --><h2>Reproduction checklist</h2><!-- /wp:heading --><!-- wp:paragraph --><p>Attach failing trace.</p><!-- /wp:paragraph -->';
 
-    // Save template via UI using Severity and both public + private Project defaults.
     await openDatabase(page, site, bugs.id, 'Defect Queue');
     await openDbOption(page, 'Templates');
     let tplDialog = page.getByRole('dialog', { name: 'Templates' });
@@ -1672,7 +1643,6 @@ test('#56 reconciles removed properties, repairs templates in the UI, filters re
         expect(readerRest.dbTemplates[0].fields.project).toEqual([pubProject.id]);
         expect(readerRest.listTemplates[0].fields.project).toEqual([pubProject.id]);
 
-        // Remove the Severity property used by Bug report via Database settings UI.
         await openDbOption(page, 'Database settings');
         const settingsDialog = page.getByRole('dialog', { name: 'Database settings' });
         await settingsDialog.getByRole('button', { name: 'Remove Severity' }).click();
@@ -1720,7 +1690,6 @@ test('#56 reconciles removed properties, repairs templates in the UI, filters re
         await newDialog.getByRole('button', { name: 'Create' }).click();
         await expect(newDialog).toBeHidden();
 
-        // Edit Bug Alpha's properties AND body in Gutenberg.
         await page.getByRole('button', { name: 'Bug Alpha', exact: true }).click();
         await expect(page.locator('#wm-content')).toContainText('Reproduction checklist');
         await expect(page.locator('#wm-content')).toContainText('Attach failing trace.');
@@ -1771,12 +1740,10 @@ test('#57 creates a new record from a template with pre-filled properties and pa
     await dialog.getByLabel('Title').fill('API outage 2026-05');
     await dialog.getByLabel('Template').selectOption({ label: 'Incident Review' });
 
-    // Choosing the template pre-fills the property inputs.
     await expect(dialog.getByLabel('Status')).toHaveValue('Review');
     await expect(dialog.getByLabel('Priority')).toHaveValue('1');
     await expect(dialog.getByLabel('Notes')).toHaveValue('Postmortem required');
 
-    // Override Priority before creating the record.
     await dialog.getByLabel('Priority').fill('2');
     await dialog.getByRole('button', { name: 'Create' }).click();
     await expect(dialog).toBeHidden();
@@ -1817,7 +1784,6 @@ test('#57 creates a blank record alongside a templated one and opens the editor 
         await expect(page.locator('#wm-content')).not.toContainText('From template');
         await expect(page.getByRole('button', { name: 'Edit Status for Ad-hoc scratch note' })).toHaveText('To do');
 
-        // Return to database and create a templated record with "Open editor after creating".
         await openDatabase(page, site, db.id, 'Notes Hub');
         await page.getByRole('button', { name: 'New record' }).click();
         dialog = page.getByRole('dialog', { name: 'New record' });
@@ -1858,24 +1824,20 @@ test('#58 paginates a large database view with deterministic ordering and no dup
     const prevBtn = page.getByRole('button', { name: 'Previous page' });
     const nextBtn = page.getByRole('button', { name: 'Next page' });
 
-    // Page 1: Task 01..Task 10.
     await expect(rowTitles).toHaveText(Array.from({ length: 10 }, (_, i) => `Task ${String(i + 1).padStart(2, '0')}`));
     await expect(page.locator('.dataviews-pagination')).toContainText('of 3');
     await expect(prevBtn).toBeDisabled();
     await expect(nextBtn).toBeEnabled();
 
-    // Page 2: Task 11..Task 20.
     await nextBtn.click();
     await expect(rowTitles).toHaveText(Array.from({ length: 10 }, (_, i) => `Task ${String(i + 11).padStart(2, '0')}`));
     await expect(prevBtn).toBeEnabled();
     await expect(nextBtn).toBeEnabled();
 
-    // Page 3: Task 21..Task 26.
     await nextBtn.click();
     await expect(rowTitles).toHaveText(Array.from({ length: 6 }, (_, i) => `Task ${String(i + 21).padStart(2, '0')}`));
     await expect(nextBtn).toBeDisabled();
 
-    // Back to Page 2.
     await prevBtn.click();
     await expect(rowTitles).toHaveText(Array.from({ length: 10 }, (_, i) => `Task ${String(i + 11).padStart(2, '0')}`));
 });
@@ -1905,7 +1867,6 @@ test('#58 changes page size in DataViews View options and paginates Board lanes 
     await expect(tableBodyRows(page)).toHaveCount(10);
     await expect(page.getByRole('button', { name: 'Next page' })).toBeVisible();
 
-    // Increase Items per page from 10 to 20 via DataViews 7.2 View options.
     await page.getByRole('button', { name: 'View options' }).click();
     const popover = page.locator('.dataviews-config__popover');
     await expect(popover).toBeVisible();
@@ -1915,7 +1876,6 @@ test('#58 changes page size in DataViews View options and paginates Board lanes 
     await expect(tableBodyRows(page)).toHaveCount(15);
     await expect(page.locator('.dataviews-pagination')).toHaveCount(0);
 
-    // Switch to Board view and verify independent per-lane pagination.
     await page.getByLabel('Saved view').selectOption({ label: 'Board' });
     const todoLane = page.locator('.wm-board section[aria-label="To do"]');
     const doneLane = page.locator('.wm-board section[aria-label="Done"]');

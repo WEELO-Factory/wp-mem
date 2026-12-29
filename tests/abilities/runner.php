@@ -1,5 +1,4 @@
 <?php
-/** Run one integration suite inside a disposable, activated WordPress install. */
 require_once dirname( __DIR__, 2 ) . '/scripts/php-cli-argv.php';
 $cli_argv = wp_mem_cli_argv();
 if ( 'cli' !== PHP_SAPI || getcwd() !== realpath( getenv( 'WP_MEM_E2E_ROOT' ) ) || ! preg_match( '/^(?:[a-z-]+|launch-[0-9]+)$/D', $cli_argv[1] ?? '' ) ) {

@@ -1921,7 +1921,6 @@ test('#38 per-handbook custom sections validate names, isolate handbooks, preser
         },
     ];
 
-    // Reject empty, overly long, reserved, duplicate names and reader writes.
     assert.equal(wiki.manageWikiSections({ actorId: 'clara', rootPageId: 'support-home', action: 'add', label: 'FAQs', pages: basePages }).error, 'forbidden');
     assert.equal(wiki.manageWikiSections({ actorId: 'alice', rootPageId: 'support-home', action: 'add', label: '   ', pages: basePages }).error, 'invalid_section_name');
     assert.equal(wiki.manageWikiSections({ actorId: 'alice', rootPageId: 'support-home', action: 'add', label: 'x'.repeat(81), pages: basePages }).error, 'invalid_section_name');

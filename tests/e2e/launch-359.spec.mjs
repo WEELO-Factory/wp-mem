@@ -117,13 +117,11 @@ test('#359 previews, cancels, then confirms ownership transfer in the workspace 
     await expect(modal.locator('.wm-ownership-preview')).toContainText('Handoff Task');
     await expect(modal.locator('.wm-ownership-preview')).toContainText('1 unassociated media');
 
-    // Cancel without modifying ownership.
     await modal.getByRole('button', { name: 'Cancel' }).click();
     await expect(modal).toBeHidden();
     const stillDeparting = await site.api('GET', '/wp/v2/pages/' + parent.id, { context: 'edit' });
     expect(stillDeparting.author).toBe(departing.id);
 
-    // Reopen, preview, confirm transfer.
     await openAccountMenu(page);
     await launcher.click();
     await expect(modal).toBeVisible();
@@ -204,7 +202,6 @@ test('#359 removes the departing member through core WordPress Users after trans
         status: 'private',
     });
 
-    // Non-owner (editor) sees no ownership transfer button and is denied REST + wp-admin access.
     const editorPage = await site.login('editor');
     await site.open(editorPage);
     await expect((await openAccountMenu(editorPage)).getByRole('menuitem', { name: 'Transfer ownership' })).toHaveCount(0);
@@ -277,7 +274,6 @@ test('#359 verifies discovery, permission checks, conflict handling and executio
 
     const adminApi = await restClient(page);
 
-    // Discover all three ownership transfer abilities in the Abilities REST catalog.
     const names = [];
     for (let p = 1; p <= 10; p++) {
         const res = await adminApi.raw('GET', '/wp-abilities/v1/abilities', {
@@ -294,7 +290,6 @@ test('#359 verifies discovery, permission checks, conflict handling and executio
     expect(names).toContain('wp-mem/preview-ownership-transfer');
     expect(names).toContain('wp-mem/transfer-ownership');
 
-    // Non-owner (editor) is denied through Abilities REST.
     const editorPage = await site.login('editor');
     const editorApi = await restClient(editorPage);
     const denied = await editorApi.raw('GET', abilityRoute('preview-ownership-transfer'), {

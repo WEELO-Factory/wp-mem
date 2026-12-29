@@ -6,12 +6,6 @@ import { fileURLToPath } from 'node:url';
 const modulePath = fileURLToPath(new URL('../includes/ownership-transfer.php', import.meta.url));
 const adminModulePath = fileURLToPath(new URL('../includes/workspace-admin.php', import.meta.url));
 
-/**
- * Execute real includes/ownership-transfer.php functions in PHP CLI against an
- * isolated, in-memory WordPress fixture store so unit tests verify actual
- * selection, authorization, preview tokens, partial failures, retries, and
- * metadata/relationship preservation without touching any external state.
- */
 function runPhpScenario(scenario) {
     const script = String.raw`
         define('ABSPATH', dirname($argv[1]) . '/');
@@ -356,9 +350,7 @@ test('#359 enforces user-level, site-level, successor-eligibility and object-lev
             { op: 'preview', actorId: 4, from: 2, to: 3 },
             // Off-site admin is forbidden on site 1.
             { op: 'preview', actorId: 6, from: 2, to: 3 },
-            // Identical source and target rejected.
             { op: 'preview', actorId: 1, from: 2, to: 2 },
-            // Missing source or target rejected.
             { op: 'preview', actorId: 1, from: 0, to: 3 },
             { op: 'preview', actorId: 1, from: 2, to: 999 },
             // Off-site successor rejected (scoped to current site).
@@ -400,9 +392,7 @@ test('#359 rejects unconfirmed requests and changed previews without modifying a
         ],
         steps: [
             { op: 'preview', from: 2, to: 3 },
-            // Cancellation / unconfirmed request writes nothing.
             { op: 'confirm', from: 2, to: 3, token: '@lastPreview', confirm: false },
-            // Mutate departing user's content after preview.
             { op: 'addPost', post: { ID: 41, post_author: 2, post_type: 'page', post_status: 'draft', post_title: 'Late Draft', post_parent: 0 } },
             // Preview again after the content change; the stale-token confirm runs below.
             { op: 'preview', from: 2, to: 3 },
@@ -413,7 +403,6 @@ test('#359 rejects unconfirmed requests and changed previews without modifying a
     assert.equal(out.results[1].isError, true);
     assert.equal(out.results[1].code, 'wp_mem_ownership_confirmation_required');
 
-    // Run explicit stale-token confirm directly.
     const conflict = runPhpScenario({
         siteId: 1,
         actorId: 1,
@@ -474,7 +463,6 @@ test('#359 surfaces partial write failures, allows safe retry, and preserves hie
     assert.equal(partial.remainingCount, 1);
     assert.ok(partial.retryPreviewToken.length > 0);
 
-    // Retry transfers only the remaining failed item (51).
     const retry = out.results[3].value;
     assert.equal(out.results[3].isError, false);
     assert.equal(retry.completed, true);
@@ -484,7 +472,6 @@ test('#359 surfaces partial write failures, allows safe retry, and preserves hie
     assert.equal(retry.failedCount, 0);
     assert.equal(retry.remainingCount, 0);
 
-    // Verify all 5 items now belong to successor (3) with preserved state.
     for (const id of [50, 51, 52, 53, 54]) {
         assert.equal(out.posts[id].post_author, 3, 'Post ' + id + ' reassigned to successor');
     }
@@ -497,7 +484,6 @@ test('#359 surfaces partial write failures, allows safe retry, and preserves hie
     assert.equal(out.meta[53]._wp_mem_db, 52);
     assert.deepEqual(out.meta[53]._wp_mem_fields, { priority: 'High' });
 
-    // Other author untouched and departing account NOT deleted.
     assert.equal(out.posts[55].post_author, 5);
     assert.ok(out.usersRemaining.includes(2));
 });
@@ -531,17 +517,14 @@ test('#359 lists only current-site members with accurate counts, supports remove
     assert.equal(list.siteId, 1);
     assert.equal(list.coreRemoval.isMultisite, true);
     assert.equal(list.coreRemoval.deletesAccount, false);
-    // Off-site user (ID 6) is excluded from members and successors.
     assert.equal(list.members.some((m) => m.id === 6), false);
     assert.equal(list.successors.some((s) => s.id === 6), false);
-    // Subscriber (ID 4) is in members but NOT eligible successors.
     assert.equal(list.members.some((m) => m.id === 4), true);
     assert.equal(list.successors.some((s) => s.id === 4), false);
     const departing = list.members.find((m) => m.id === 2);
     assert.equal(departing.counts.total, 1);
     assert.equal(departing.counts.documents, 1);
 
-    // Empty transfer preview cannot be confirmed.
     assert.equal(out.results[1].value.total, 0);
     assert.equal(out.results[1].value.canConfirm, false);
     assert.equal(out.results[2].isError, true);

@@ -508,7 +508,6 @@ test('#30 guides a reader from an empty workspace to shared pages without reveal
     const dialog = reader.getByRole('dialog', { name: 'Search workspace' });
     const search = dialog.getByRole('searchbox');
     const results = dialog.getByRole('menu', { name: 'Results and actions' });
-    // #457 Empty workspace search omits Browse Team Wiki, explains unavailability, and retains access guidance.
     await expect(dialog).toContainText('No matching results.');
     await expect(dialog).toContainText('Team Wiki is unavailable');
     await expect(dialog).toContainText('Ask the page owner');
@@ -722,7 +721,6 @@ test('#30 moves Personal pages to Shared on live share links, honors independent
         await expect(sidebarPanel(readerPage, 'Shared').getByRole('button', { name: 'Link Shared Brief', exact: true })).toBeVisible();
         await expect(readerPage.locator('#wm-sidebar')).not.toContainText('Private Parent Vault');
 
-        // Revoke link -> returns to Personal for owner and disappears for reader.
         await page.getByRole('button', { name: 'Share', exact: true }).click();
         const revokeModal = page.getByRole('dialog', { name: 'Share page' });
         const linkRow = revokeModal.getByText('Guest review link · view', { exact: true }).locator('..');
@@ -1054,7 +1052,6 @@ test('#31 pins database records in Favorites across reloads, unpins by keyboard,
         });
     });
 
-    // Pin an ordinary page, then star a database record from the reader header.
     await page.getByRole('button', { name: 'Add to favorites — Ops Handbook' }).click();
     await site.open(page, `read/${privateRecord.id}`);
     await expect(page.locator('#wm-content article h1')).toHaveText('Escalation Alpha');
@@ -1116,7 +1113,6 @@ test('#31 pins database records in Favorites across reloads, unpins by keyboard,
             'Escalation Alpha',
         ]);
 
-        // Second account (reader): grant both database and private record read access.
         grantFor = async (objectId) => {
             const res = await site.post(`/wp-mem/v1/sharing/pages/${objectId}/grants`, { user_id: 3, level: 'view' });
             return res.grants.find((g) => g.userId === 3 && !g.revokedAt).id;
@@ -1830,7 +1826,6 @@ test('#33 switching to Task by keyboard explains missing databases, sets up a ta
         await expect(adminDialog.getByLabel('Details')).toHaveValue('');
         await adminDialog.getByRole('button', { name: 'Cancel' }).click();
 
-        // Requester reloads while waiting and resumes all four private draft fields.
         await reloadWorkspace(writerPage);
         await openWriterTaskCapture();
         await expect(writerDialog).toContainText('Access requested');
@@ -1839,7 +1834,6 @@ test('#33 switching to Task by keyboard explains missing databases, sets up a ta
         await expect(writerDialog.getByLabel('Owner (optional)')).toHaveValue(String(writer.id));
         await expect(writerDialog.getByLabel('Due date')).toHaveValue('2026-07-12');
 
-        // Manager grants edit access and then revokes it.
         const firstGrantRes = await site.post(`/wp-mem/v1/sharing/pages/${prepDbId}/grants`, {
             user_id: writer.id,
             level: 'edit',
@@ -1908,7 +1902,6 @@ test('#33 switching to Task by keyboard explains missing databases, sets up a ta
         const savedDoc = await site.api('GET', `/wp-mem/v1/document/${savedTasks[0].id}`);
         expect(savedDoc.html).toContain('Pack spare AV\\USB-C adapters.');
 
-        // Saving cleared the pending task draft across reload.
         await reloadWorkspace(writerPage);
         await openWriterTaskCapture();
         await expect(writerDialog.getByLabel('Title')).toHaveValue('');
@@ -1960,7 +1953,6 @@ test('#33 surfaces accessible existing notes and updates one intentionally witho
     await page.locator('#wm-sidebar [data-wm-action="capture"]').click();
     const dialog = page.getByRole('dialog', { name: 'Quick capture' });
 
-    // First capture saves a follow-up draft note.
     await dialog.getByLabel('Title').fill('Follow up on instructor brief for Sam');
     await dialog.getByLabel('Details').fill('Confirm room setup and schedule with Sam.');
     await dialog.getByRole('button', { name: 'Save', exact: true }).click();
@@ -2590,7 +2582,6 @@ test('#35 enforces permissions in workspace search and offers safe empty-search 
     await expect(adminResults).toContainText('Executive Migration Plan');
     await expect(adminResults).toContainText('Private Migration Task');
 
-    // #418 Unmatched wiki query surfaces Team Wiki exactly once and opens #/wiki via keyboard activation.
     await adminSearch.fill('wiki');
     await expect(adminResults).toContainText('No matching results.');
     const adminWikiItems = adminResults.getByRole('menuitem', { name: /wiki/i });
@@ -2811,7 +2802,6 @@ test('#35 opens Discuss focused on the matching comment while pages and records 
     const results = searchModal.getByRole('menu', { name: 'Results and actions' });
     const discuss = page.getByRole('dialog', { name: 'Discuss' });
 
-    // Record result opens the record page without opening Discuss.
     await page.locator('#wm-sidebar [data-wm-action="search"]').click();
     await searchBox.fill('migration');
     await results.getByRole('menuitem', { name: /Cutover Runbook/ }).click();
@@ -2820,7 +2810,6 @@ test('#35 opens Discuss focused on the matching comment while pages and records 
     await expect(page.locator('#wm-content h1')).toHaveText('Cutover Runbook');
     await expect(discuss).toHaveCount(0);
 
-    // Page result opens the page without opening Discuss.
     await page.locator('#wm-sidebar [data-wm-action="search"]').click();
     await searchBox.fill('migration');
     await results.getByRole('menuitem', { name: /Storage Migration Guide/ }).click();
@@ -2861,7 +2850,6 @@ test('#35 opens Discuss focused on the matching comment while pages and records 
         await expect(page.locator('#wm-content h1')).toHaveText('Architecture Notes');
         await expect(discuss).toHaveCount(0);
 
-        // Command palette comment results use the same read-route discussion target.
         await page.locator('#wm-sidebar [data-wm-action="home"]').click();
         await page.locator('#wm-content h1').click();
         await page.keyboard.press('ControlOrMeta+k');
@@ -2970,7 +2958,6 @@ test('#35 opens Discuss focused on the matching comment while pages and records 
         await expect(searchModal.locator('.components-spinner')).toBeVisible();
         await expect(searchModal.locator('[aria-busy="true"]')).toHaveCount(1);
 
-        // Release the closed modal's stale request first with a sentinel title.
         closedReq.gate.resolve({
             kind: 'custom',
             response: {
@@ -3021,7 +3008,6 @@ test('#35 opens Discuss focused on the matching comment while pages and records 
         expect(seenQueries).toEqual(['cutover']);
         await expect(searchModal.getByRole('status')).toHaveText('Searching accessible results…');
 
-        // Deliver newer cutover response first, then stale mig response.
         cutoverReq.gate.resolve({ kind: 'real' });
         await expect(results).toContainText('Cutover Runbook');
         await expect(searchModal.locator('[aria-busy="false"]')).toHaveCount(1);
@@ -3189,7 +3175,6 @@ test('#35 scrolls and focuses a nested reply inside a crowded discussion and sup
         expect(box.y).toBeGreaterThanOrEqual(headerBox.y + headerBox.height - 2);
         expect(box.y + box.height).toBeLessThanOrEqual(contentBox.y + contentBox.height + 2);
 
-        // Close Discuss while staying on the same page, then jump to the first comment from Search.
         await page.keyboard.press('Escape');
         await expect(discuss).toHaveCount(0);
 
@@ -3253,7 +3238,6 @@ test('#35 rechecks access and safely handles read-only viewers, revoked access, 
             content: 'Internal quarterly35sync editor-only note.',
         });
 
-        // Grant reader view-only access to the private page.
         grantRes = await site.post(`/wp-mem/v1/sharing/pages/${sharedId}/grants`, {
             email: 'reader@example.test',
             level: 'view',
@@ -4469,7 +4453,6 @@ test('#38 surfaces Team Wiki and document review badges in the workspace with la
         await expect(editorWiki).toHaveAttribute('data-root-page-id', String(altRootId));
         await expect(editorWiki.locator(`[data-wp-mem-wiki-row="${runbookId}"]`)).toContainText('Release Runbook');
 
-        // Direct REST and Abilities REST allow readable root updates and reject inaccessible roots without mutating state.
         const editorDirectOk = await restCall(editorOnly, 'POST', '/wp-mem/v1/wiki/root', { root_page_id: rootId });
         expect(editorDirectOk.status).toBe(200);
         expect(editorDirectOk.body?.index?.rootPageId).toBe(rootId);
@@ -4523,7 +4506,6 @@ test('#38 surfaces Team Wiki and document review badges in the workspace with la
         await expect(creatorWiki).toHaveAttribute('data-root-page-id', String(altRootId));
         await expect(creatorWiki.locator(`[data-wp-mem-wiki-row="${runbookId}"]`)).toContainText('Release Runbook');
 
-        // Direct REST and Abilities REST both deny writes and preserve the existing wiki root.
         for (const attemptRoot of [rootId, 0, privateRootId]) {
             expect(
                 (await restCall(creatorOnly, 'POST', '/wp-mem/v1/wiki/root', { root_page_id: attemptRoot })).status
@@ -4624,7 +4606,6 @@ test('#38 aligns wiki visibility and offers search without changing an inaccessi
             { apiRoute: route, apiMethod: method, apiData: data, apiQuery: query }
         );
 
-    // Owner sees all 3 wiki pages in workspace Team Wiki.
     await site.open(page, 'wiki');
     await expect(page.locator('[data-wp-mem-wiki-total]')).toHaveText('3');
     await expect(page.locator('[data-wp-mem-wiki-verified]')).toHaveText('1');
@@ -4646,13 +4627,11 @@ test('#38 aligns wiki visibility and offers search without changing an inaccessi
         await expect(readerWiki).not.toContainText('Secret Runbook');
         await expect(readerWiki.getByRole('button', { name: 'Search workspace' })).toHaveCount(0);
 
-        // Reader cannot write review status via REST.
         const deniedWrite = await restAsReader(readerPage, `/wp-mem/v1/wiki/pages/${securityId}/review`, 'POST', {
             status: 'verified',
         });
         expect(deniedWrite.status).toBe(403);
 
-        // Granting named page access exposes Compensation Policy in workspace wiki, document badge, and REST.
         grantRes = await site.post(`/wp-mem/v1/sharing/pages/${compId}/grants`, {
             user_id: readerUser.id,
             level: 'view',
@@ -4677,7 +4656,6 @@ test('#38 aligns wiki visibility and offers search without changing an inaccessi
         await expect(grantedBadge.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Verified');
         await expect(grantedBadge.locator('[data-wp-mem-wiki-action]')).toHaveCount(0);
 
-        // Revoking grant hides Compensation Policy again across workspace wiki and REST.
         await site.api('DELETE', `/wp-mem/v1/sharing/pages/${compId}/grants/${grantId}`);
         await site.open(readerPage, 'wiki');
         await expect(readerWiki.locator('[data-wp-mem-wiki-total]')).toHaveText('1');
@@ -4871,7 +4849,6 @@ test('#39 aligns help with active page permissions, includes wiki guidance, filt
         await expect(readerModal.getByRole('button', { name: 'Team wiki', exact: true })).toBeVisible();
         await readerModal.getByRole('button', { name: 'Close' }).click();
 
-        // Upgrade reader to comment access on that page -> Discuss now appears in page header and Help.
         await site.api('PATCH', `/wp-mem/v1/sharing/pages/${viewOnlyId}/grants/${grantId}`, {
             level: 'comment',
             enableComments: true,
@@ -4970,7 +4947,6 @@ test('#39 matches editing guidance to database, record, page, post, editor, and 
         await expect(editorModal).not.toContainText('Use Share in the header');
         await expect(editorModal).not.toContainText('Discuss');
 
-        // Empty search recovery restores focus to the search input cleanly.
         await editorFilter.fill('zz-missing-help-topic');
         await expect(editorModal).toContainText('No help topics match “zz-missing-help-topic”');
         await editorModal.getByRole('button', { name: 'Clear search', exact: true }).click();
@@ -4979,7 +4955,6 @@ test('#39 matches editing guidance to database, record, page, post, editor, and 
         await editorFilter.press('Escape');
         await expect(editorModal).toHaveCount(0);
 
-        // Follow Help instructions from the database into the record.
         await editorPage.locator('#wm-content').getByText('Draft Release Checklist', { exact: true }).first().click();
         await expect(editorPage).toHaveURL(new RegExp(`#/read/${record.id}`));
         await expect(editorPage.locator('#wm-page-actions').getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
@@ -5012,7 +4987,6 @@ test('#39 matches editing guidance to database, record, page, post, editor, and 
         await expect(editorModal).not.toContainText('Choose Edit in the page header');
         await editorModal.getByRole('searchbox', { name: 'Filter help' }).press('Escape');
 
-        // Editable page and post screens both match their real Edit header action.
         await site.open(editorPage, `read/${pageId}`);
         await expect(editorPage.locator('#wm-page-actions').getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
         await editorPage.locator('#wm-sidebar [data-wm-action="help"]').click();
@@ -5058,7 +5032,6 @@ test('#39 matches editing guidance to database, record, page, post, editor, and 
         await readerFilter.press('Escape');
         await expect(readerModal).toHaveCount(0);
 
-        // Reader opens the record from the database -> view-only record guidance.
         await readerPage.locator('#wm-content').getByText('Draft Release Checklist', { exact: true }).first().click();
         await expect(readerPage).toHaveURL(new RegExp(`#/read/${record.id}`));
         await expect(readerPage.locator('#wm-page-actions').getByRole('button', { name: 'Edit', exact: true })).toHaveCount(
@@ -5073,7 +5046,6 @@ test('#39 matches editing guidance to database, record, page, post, editor, and 
         await expect(readerModal).not.toContainText('Edit properties');
         await readerModal.getByRole('searchbox', { name: 'Filter help' }).press('Escape');
 
-        // Reader on the published post -> view-only post guidance.
         await site.open(readerPage, `read/${post.id}`);
         await expect(readerPage.locator('#wm-page-actions').getByRole('button', { name: 'Edit', exact: true })).toHaveCount(
             0
@@ -5102,7 +5074,6 @@ test('#37 omits empty wiki shortcuts across navigation, command palette, Help, a
         await page.keyboard.press('Escape');
         await page.setViewportSize({ width: 1280, height: 800 });
 
-        // Command palette omits Team Wiki when no handbook exists.
         await page.locator('#wm-content h1').click();
         await page.keyboard.press('Control+k');
         const palette = page.locator('.commands-command-menu__container');
@@ -5139,7 +5110,6 @@ test('#37 omits empty wiki shortcuts across navigation, command palette, Help, a
         await expect(page.locator('[data-wp-mem-wiki-index]').getByRole('button', { name: 'Search workspace' })).toBeVisible();
         await expect(page.locator('[data-wp-mem-wiki-index]').getByRole('button', { name: 'Browse Home' })).toBeVisible();
 
-        // Editor Help explains wiki shortcuts stay hidden and points to Wiki setup in Export and history.
         await page.locator('#wm-sidebar [data-wm-action="help"]').click();
         const editorHelp = page.getByRole('dialog', { name: 'Workspace help' });
         await editorHelp.getByRole('searchbox', { name: 'Filter help' }).fill('wiki');
@@ -5147,7 +5117,6 @@ test('#37 omits empty wiki shortcuts across navigation, command palette, Help, a
         await expect(editorHelp).toContainText('Wiki setup in Export and history');
         await page.keyboard.press('Escape');
 
-        // Search works for linked notes and empty recovery omits wiki browsing.
         await page.locator('#wm-sidebar [data-wm-action="search"]').click();
         const searchDialog = page.getByRole('dialog', { name: 'Search workspace' });
         const searchBox = searchDialog.getByRole('searchbox', { name: 'Search' });
@@ -5267,12 +5236,10 @@ test('#39 shows readable handbook shortcuts for one and two homes, integrates Fa
         await expect(page).toHaveURL(new RegExp(`#/read/${engHomeId}$`));
         await expect(page.locator('#wm-content article h1')).toHaveText('Engineering Handbook');
 
-        // Old #/wiki bookmark directs reader to the actual readable handbook home.
         await site.open(page, 'wiki');
         await page.locator('[data-wp-mem-wiki-index]').getByRole('button', { name: 'Open Engineering Handbook' }).click();
         await expect(page).toHaveURL(new RegExp(`#/read/${engHomeId}$`));
 
-        // Help reflects the active readable handbook.
         await page.locator('#wm-sidebar [data-wm-action="help"]').click();
         const helpDialog = page.getByRole('dialog', { name: 'Workspace help' });
         await helpDialog.getByRole('searchbox', { name: 'Filter help' }).fill('wiki');
@@ -5290,11 +5257,9 @@ test('#39 shows readable handbook shortcuts for one and two homes, integrates Fa
         await expect(page.locator(`#wm-sidebar [data-wm-action="wiki-home"][data-wiki-home-id="${engHomeId}"]`)).toHaveCount(0);
         await expect(toolbarToggle).toBeFocused();
 
-        // Unpinning returns the shortcut cleanly to .wm-nav.
         await page.getByRole('button', { name: 'Unpin from favorites', exact: true }).click();
         await expect(page.locator(`#wm-sidebar [data-wm-action="wiki-home"][data-wiki-home-id="${engHomeId}"]`)).toBeVisible();
 
-        // Rename immediately reflects in the sidebar shortcut on refresh.
         await site.post(`/wp/v2/pages/${engHomeId}`, { title: 'Platform Handbook' });
         await site.open(page, 'home');
         const renamedShortcut = page.locator(`#wm-sidebar [data-wm-action="wiki-home"][data-wiki-home-id="${engHomeId}"]`);
@@ -5334,7 +5299,6 @@ test('#39 shows readable handbook shortcuts for one and two homes, integrates Fa
         expect(['inbox', 'home']).toContain(activeTagAfterDrop.action);
         dropShortcut = false;
 
-        // Trash removes the shortcut; restoring brings it back.
         runSitePhp(`wp_trash_post(${engHomeId});`);
         await site.open(page, 'home');
         await expect(page.locator('#wm-sidebar [data-wm-action="wiki-home"]')).toHaveCount(0);
@@ -5363,7 +5327,6 @@ test('#39 shows readable handbook shortcuts for one and two homes, integrates Fa
         await expect(wikisPanel).toContainText('Platform Handbook');
         await expect(wikisPanel).toContainText('Security Handbook');
 
-        // Admin empty-search recovery lists both handbooks without duplicates and opens the chosen home.
         await page.locator('#wm-sidebar [data-wm-action="search"]').click();
         const adminSearchDialog = page.getByRole('dialog', { name: 'Search workspace' });
         await adminSearchDialog.getByRole('searchbox', { name: 'Search' }).fill('unmatched496twohomes');
@@ -5373,7 +5336,6 @@ test('#39 shows readable handbook shortcuts for one and two homes, integrates Fa
         await adminMenu.getByRole('menuitem', { name: 'Open Security Handbook' }).click();
         await expect(page).toHaveURL(new RegExp(`#/read/${secHomeId}$`));
 
-        // Pinning the other home moves the focused handbook out of the panel and back.
         await expect(page.locator('#wm-content article h1')).toHaveText('Security Handbook');
         await engShortcut.focus();
         await page.getByRole('button', { name: 'Pin to favorites', exact: true }).evaluate((button) => button.click());
@@ -5411,7 +5373,6 @@ test('#39 shows readable handbook shortcuts for one and two homes, integrates Fa
         await expect(readerPage.locator(`#wm-sidebar [data-wm-action="wiki-home"][data-wiki-home-id="${engHomeId}"]`)).toBeVisible();
         await expect(readerPage.locator('#wm-sidebar')).not.toContainText('Security Handbook');
 
-        // Grant reader access to Security Handbook -> reader sees both under Wikis and pins Security Handbook without duplicates.
         const grantRes = await site.post(`/wp-mem/v1/sharing/pages/${secHomeId}/grants`, {
             user_id: readerUser.id,
             level: 'view',

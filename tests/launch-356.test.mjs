@@ -92,14 +92,12 @@ const ROLE_DEFS = {
             edit_pages: true,
         },
     },
-    // Misleading display name: calls itself "Workspace Owner" but only grants read.
     fake_owner: {
         name: 'Workspace Owner',
         capabilities: {
             read: true,
         },
     },
-    // Misleading display name: calls itself "Quiet Helper" but holds full owner capabilities.
     quiet_owner: {
         name: 'Quiet Helper',
         capabilities: {
@@ -109,7 +107,6 @@ const ROLE_DEFS = {
             manage_options: true,
         },
     },
-    // Delegated user manager: can promote users but lacks manage_options.
     user_manager: {
         name: 'User Manager',
         capabilities: {
@@ -203,7 +200,6 @@ test('#356 combines capabilities across multiple roles and honors explicit per-u
     assert.equal(multiContent.summary.capabilities.createPages, true);
     assert.equal(multiContent.summary.capabilities.publishPages, false);
 
-    // Two non-owner roles whose combined capabilities grant both manage_options and promote_users.
     const multiOwner = summarizeRoles(['settings_only', 'user_manager']);
     assert.equal(multiOwner.summary.tier, 'owner');
     assert.equal(multiOwner.summary.isOwner, true);
@@ -246,7 +242,6 @@ test('#356 allows valid role transitions and blocks unauthorized, invalid, non-e
     assert.equal(allowed.role, 'editor');
     assert.equal(allowed.resultingSummary.capabilities.editOthersPages, true);
 
-    // Member without promote_users is denied.
     const deniedMember = evaluateTransition({
         ...base,
         actor: {
@@ -261,7 +256,6 @@ test('#356 allows valid role transitions and blocks unauthorized, invalid, non-e
     assert.equal(deniedMember.status, 403);
     assert.equal(deniedMember.code, 'wp_mem_forbidden');
 
-    // Target outside the current site is denied.
     const foreignUser = evaluateTransition({
         ...base,
         target: { ...base.target, isSiteMember: false },
@@ -270,13 +264,11 @@ test('#356 allows valid role transitions and blocks unauthorized, invalid, non-e
     assert.equal(foreignUser.status, 403);
     assert.equal(foreignUser.code, 'wp_mem_foreign_user');
 
-    // Explicit site mismatch is denied.
     const wrongSite = evaluateTransition({ ...base, requestedSiteId: 2 });
     assert.equal(wrongSite.allowed, false);
     assert.equal(wrongSite.status, 403);
     assert.equal(wrongSite.code, 'wp_mem_wrong_site');
 
-    // Missing target user returns 404.
     const missingUser = evaluateTransition({
         ...base,
         target: { ...base.target, id: 9999, exists: false },
@@ -285,13 +277,11 @@ test('#356 allows valid role transitions and blocks unauthorized, invalid, non-e
     assert.equal(missingUser.status, 404);
     assert.equal(missingUser.code, 'wp_mem_user_not_found');
 
-    // Unknown or unsupported role returns 400.
     const unknownRole = evaluateTransition({ ...base, targetRole: 'super_owner' });
     assert.equal(unknownRole.allowed, false);
     assert.equal(unknownRole.status, 400);
     assert.equal(unknownRole.code, 'wp_mem_invalid_role');
 
-    // Role filtered out of editable_roles returns 403.
     const nonEditable = evaluateTransition({
         ...base,
         editableRoles: ['editor', 'subscriber'],
@@ -305,7 +295,6 @@ test('#356 allows valid role transitions and blocks unauthorized, invalid, non-e
 test('#356 prevents self-escalation, privilege escalation, and removal of the last owner', () => {
     const editableRoles = Object.keys(ROLE_DEFS);
 
-    // A delegated user manager (promote_users without manage_options) cannot escalate themselves.
     const selfEscalation = evaluateTransition({
         siteId: 1,
         allRoles: ROLE_DEFS,
@@ -332,7 +321,6 @@ test('#356 prevents self-escalation, privilege escalation, and removal of the la
     assert.equal(selfEscalation.status, 403);
     assert.equal(selfEscalation.code, 'wp_mem_self_escalation');
 
-    // That same user manager cannot grant manage_options to another user either.
     const peerEscalation = evaluateTransition({
         siteId: 1,
         allRoles: ROLE_DEFS,
@@ -359,7 +347,6 @@ test('#356 prevents self-escalation, privilege escalation, and removal of the la
     assert.equal(peerEscalation.status, 403);
     assert.equal(peerEscalation.code, 'wp_mem_privilege_escalation');
 
-    // Demoting the sole owner (otherOwnerCount === 0) is blocked.
     const lastOwnerDemotion = evaluateTransition({
         siteId: 1,
         allRoles: ROLE_DEFS,
@@ -386,7 +373,6 @@ test('#356 prevents self-escalation, privilege escalation, and removal of the la
     assert.equal(lastOwnerDemotion.status, 409);
     assert.equal(lastOwnerDemotion.code, 'wp_mem_last_owner');
 
-    // Assigning a misleadingly named non-owner role to the sole owner is also blocked.
     const fakeOwnerDemotion = evaluateTransition({
         siteId: 1,
         allRoles: ROLE_DEFS,
@@ -413,7 +399,6 @@ test('#356 prevents self-escalation, privilege escalation, and removal of the la
     assert.equal(fakeOwnerDemotion.status, 409);
     assert.equal(fakeOwnerDemotion.code, 'wp_mem_last_owner');
 
-    // Demoting an owner succeeds once another effective owner exists on the site.
     const allowedOwnerDemotion = evaluateTransition({
         siteId: 1,
         allRoles: ROLE_DEFS,
@@ -579,7 +564,6 @@ test('#356 server-side pagination and search locate members past 50 accounts and
 
     assert.deepEqual(results.clamped, { search: 'member_054', role: '', page: 1, perPage: 100, offset: 0 });
 
-    // Page-only guest vs ordinary subscriber with the exact same core WordPress role.
     assert.equal(results.guestSub.tier, 'guest');
     assert.equal(results.guestSub.tierLabel, 'Guest');
     assert.equal(results.guestSub.isGuest, true);

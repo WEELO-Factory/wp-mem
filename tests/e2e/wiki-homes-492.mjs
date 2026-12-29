@@ -86,7 +86,6 @@ export async function runWikiHomesScenario({ page, site, readerPage, readerUser,
             .count();
         expect(introCount).toBe(1);
 
-        // Clicking a listed entry links back to the existing page.
         await page
             .locator(`[data-wp-mem-wiki-home-index] [data-wp-mem-wiki-row="${alphaUncatId}"]`)
             .getByRole('button', { name: 'Alpha Onboarding', exact: true })
@@ -106,7 +105,6 @@ export async function runWikiHomesScenario({ page, site, readerPage, readerUser,
         await site.post('/wp-mem/v1/wiki/sections', { root_page_id: alphaId, action: 'add', label: 'Teams' });
         await site.post(`/wp-mem/v1/wiki/pages/${alphaSubWikiId}/section`, { root_page_id: alphaId, section: 'teams' });
 
-        // Nested wiki home appears in Alpha's Nested wikis without duplicating its own descendant.
         await site.open(page, `read/${alphaId}`);
         const alphaWithNested = page.locator('[data-wp-mem-wiki-home-index]');
         await expect(alphaWithNested.locator('[data-wp-mem-wiki-section="teams"]')).toContainText('Alpha Platform Wiki');
@@ -137,7 +135,6 @@ export async function runWikiHomesScenario({ page, site, readerPage, readerUser,
         await site.open(page, `read/${betaId}`);
         await expect(page.locator('[data-wp-mem-wiki-home-index]')).not.toContainText('Beta Launch Checklist');
 
-        // Trash and restore moved page -> live membership updates.
         await site.post(`/wp-mem/v1/transfer/trash/${betaChildId}`);
         await site.open(page, `read/${alphaId}`);
         await expect(page.locator('[data-wp-mem-wiki-home-index]')).not.toContainText('Beta Launch Checklist');
@@ -164,13 +161,11 @@ export async function runWikiHomesScenario({ page, site, readerPage, readerUser,
         await expect(readerAlpha).toContainText('Alpha Onboarding');
         await expect(readerAlpha).not.toContainText('Alpha Private Postmortem');
 
-        // Reader denied writing wiki home toggle via REST.
         const deniedToggle = await restAsReader(readerPage, `/wp-mem/v1/wiki/pages/${alphaId}/home`, 'POST', {
             enabled: false,
         });
         expect(deniedToggle.status).toBe(403);
 
-        // Grant access to Alpha Private Postmortem -> visible -> revoke -> hidden again.
         const privGrantRes = await site.post(`/wp-mem/v1/sharing/pages/${alphaPrivateId}/grants`, {
             user_id: readerUser.id,
             level: 'view',

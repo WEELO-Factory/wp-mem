@@ -90,7 +90,6 @@ defined( 'ABSPATH' ) || exit;
 		'Appearance must be persisted under the current site prefix'
 	);
 
-	// Idempotent appearance write succeeds cleanly.
 	$admin_dark_again = mcp_call( 'update-account', array( 'appearance' => 'dark' ) );
 	mcp_assert( 'dark' === $admin_dark_again['appearance'], 'Idempotent appearance update should succeed' );
 
@@ -141,7 +140,6 @@ defined( 'ABSPATH' ) || exit;
 	mcp_assert( 'system' === $reader_acct['appearance'], 'Appearance must not fall back to global user option or other site prefix' );
 	mcp_assert( 'system' === wp_mem_account_get_appearance( 3 ), 'Early helper must ignore global user option and other site prefix' );
 
-	// Corrupt per-site stored appearance resolves safely to system.
 	$reader_site_appearance_key = $wpdb->get_blog_prefix() . WP_MEM_APPEARANCE_OPTION;
 	update_user_meta( 3, $reader_site_appearance_key, 'invalid-theme' );
 	mcp_assert( 'system' === wp_mem_account_get_appearance( 3 ), 'Corrupt per-site appearance must default to system' );
@@ -325,7 +323,6 @@ defined( 'ABSPATH' ) || exit;
 	mcp_assert( 'Reader One' === get_userdata( 3 )->display_name, 'A reader whose self edit_user capability is withheld is denied via both REST and MCP. Denied self-edit update mutated account');
 	mcp_assert( 'dark' === wp_mem_account_get_appearance( 3 ), 'Denied self-edit update mutated appearance' );
 
-	// 9. Anonymous caller is denied on both read and update.
 	wp_set_current_user( 0 );
 	mcp_denied( 'get-account', array(), 401 );
 	mcp_denied( 'update-account', array( 'displayName' => 'Anonymous' ), 401 );

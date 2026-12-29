@@ -202,7 +202,6 @@ test('#23.1 duplicates a nested page from Pages list preserving blocks, parent, 
             expect(sourceBlockIds).not.toContain(id);
         }
 
-        // Original page stays published and unchanged.
         const sourceAfter = await site.api('GET', `/wp/v2/pages/${sourceId}?context=edit`);
         expect(sourceAfter.status).toBe('publish');
         expect(sourceAfter.title.raw).toBe('Q3 Brief');
@@ -225,7 +224,6 @@ test('#27.2 preserves manual HTML anchors and keeps block deep links stable afte
 
     const canvas = await site.editor(page, pageId);
 
-    // Heading with manual anchor preserves #pricing-faq.
     await openBlockOptionsMenu(page, canvas.locator('h2', { hasText: 'Pricing FAQ' }));
     await page.getByRole('menuitem', { name: 'Copy link', exact: true }).click();
     const headingUrl = await page.evaluate(() => navigator.clipboard.readText());

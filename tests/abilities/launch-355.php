@@ -1,10 +1,4 @@
 <?php
-/**
- * Integration tests for #355 — Control who can reshare private content
- * through WordPress Abilities REST and the MCP adapter.
- *
- * @package wp-mem
- */
 
 defined( 'ABSPATH' ) || exit;
 
@@ -50,7 +44,6 @@ mcp_assert( is_int( $recipient_id ) && $recipient_id > 0, 'Created disposable re
 $page_a = $make_page( 'Board Briefing', $block( 'Confidential board figures.' ), 'private', 1 );
 $page_b = $make_page( 'Executive Comp', $block( 'Strictly separate private page.' ), 'private', 1 );
 
-// 1. Anonymous callers are denied.
 wp_set_current_user( 0 );
 mcp_denied( 'get-resharing-policy', array( 'pageId' => $page_a ), 401 );
 mcp_denied( 'set-resharing-policy', array( 'pageId' => $page_a, 'mode' => 'editors' ), 401 );
@@ -78,13 +71,11 @@ $owner_link = mcp_call(
 );
 $owner_link_id = $owner_link['link']['id'];
 
-// Outsider (recipient) has no access at all.
 wp_set_current_user( $recipient_id );
 mcp_denied( 'get-resharing-policy', array( 'pageId' => $page_a ), 403 );
 mcp_denied( 'set-resharing-policy', array( 'pageId' => $page_a, 'mode' => 'editors' ), 403 );
 mcp_denied( 'create-share-link', array( 'pageId' => $page_a, 'level' => 'view' ), 403 );
 
-// Core editor (user 2) can read and edit content, but cannot share or change policy under owner_only.
 wp_set_current_user( 2 );
 $editor_policy_default = mcp_call( 'get-resharing-policy', array( 'pageId' => $page_a ) );
 mcp_assert( false === $editor_policy_default['canShare'], 'Owner creates a baseline owner-owned link to prove delegates cannot tamper with owner items later. Core editor cannot share by default');
@@ -169,7 +160,6 @@ mcp_assert( false === $editor_policy_allowed['canManagePolicy'], 'Delegation nev
 mcp_assert( 'comment' === $editor_policy_allowed['maxGrantLevel'], 'Delegated ceiling exposed as comment' );
 mcp_assert( array( 'view', 'comment' ) === $editor_policy_allowed['allowedGrantLevels'], 'Allowed levels capped at view and comment' );
 
-// Delegate sees only their own sharing items (never owner's link or reader's owner-created grant).
 $editor_sharing = mcp_call( 'get-page-sharing', array( 'pageId' => $page_a ) );
 mcp_assert( empty( $editor_sharing['links'] ), 'Delegate does not see owner-created links' );
 mcp_assert( empty( $editor_sharing['grants'] ), 'Delegate does not see owner-created grants' );
@@ -201,7 +191,6 @@ $upd_grant    = mcp_call( 'update-page-grant', array( 'pageId' => $page_a, 'gran
 mcp_assert( 'comment' === $upd_grant['grants'][0]['level'], 'Delegate can update own grant up to maxLevel' );
 mcp_denied( 'update-page-grant', array( 'pageId' => $page_a, 'grantId' => $del_grant_id, 'level' => 'edit' ), 403 );
 
-// Recipient gets only the allowed comment access (no edit, no share).
 wp_set_current_user( $recipient_id );
 $recipient_state = mcp_call( 'get-page-sharing', array( 'pageId' => $page_a ) );
 mcp_assert( true === $recipient_state['access']['read'], 'Recipient can read' );
@@ -210,7 +199,6 @@ mcp_assert( false === $recipient_state['access']['edit'], 'Recipient cannot edit
 mcp_assert( false === $recipient_state['access']['share'], 'Recipient cannot reshare' );
 mcp_denied( 'create-share-link', array( 'pageId' => $page_a, 'level' => 'view' ), 403 );
 
-// Delegate revokes their own link.
 wp_set_current_user( 2 );
 $rev_link = mcp_call( 'revoke-share-link', array( 'pageId' => $page_a, 'linkId' => $del_link_id ) );
 mcp_assert( true === $rev_link['revoked'], 'Delegate can revoke own share link' );
@@ -229,7 +217,6 @@ $scoped_link = mcp_call( 'create-share-link', array( 'pageId' => $page_a, 'level
 mcp_denied( 'create-share-link', array( 'pageId' => $page_a, 'level' => 'comment' ), 403 );
 mcp_denied( 'set-resharing-policy', array( 'pageId' => $page_a, 'mode' => 'owner_only' ), 403 );
 
-// Owner downgrades reader from edit to comment -> reader immediately loses resharing.
 wp_set_current_user( 1 );
 mcp_call( 'update-page-grant', array( 'pageId' => $page_a, 'grantId' => $reader_grant_id, 'level' => 'comment' ) );
 wp_set_current_user( 3 );
@@ -253,7 +240,6 @@ wp_set_current_user( $recipient_id );
 $recipient_still = mcp_call( 'get-page-sharing', array( 'pageId' => $page_a ) );
 mcp_assert( true === $recipient_still['access']['comment'], 'Existing recipient grant on page A remains active until owner explicitly revokes it. Existing grant preserved after resharing withdrawal');
 
-// Owner can review and revoke the delegate-created grant cleanly.
 wp_set_current_user( 1 );
 $rev_del_grant = mcp_call( 'revoke-page-grant', array( 'pageId' => $page_a, 'grantId' => $del_grant_id ) );
 mcp_assert( true === $rev_del_grant['revoked'], 'Owner revokes delegate-created grant' );
@@ -285,7 +271,6 @@ $before_grant = array_values( array_filter( $before_lower['grants'], static fn( 
 mcp_assert( true === $before_grant['actions']['canRevoke'] && true === $before_grant['actions']['canUpdate'], 'Lowering a delegate\'s ceiling updates per-item actions immediately and matches write authorization. Delegate can revoke and update own comment grant before ceiling lowers');
 mcp_assert( array( 'view', 'comment' ) === $before_grant['actions']['allowedLevels'], 'Delegate allowedLevels includes view and comment before ceiling lowers' );
 
-// Owner lowers delegate's maximum from comment to view.
 wp_set_current_user( 1 );
 mcp_call(
 	'set-resharing-policy',
@@ -310,7 +295,6 @@ mcp_assert( false === $after_clink['actions']['canRevoke'] && 'owner' === $after
 mcp_assert( false === $after_inv['actions']['canRevoke'] && 'owner' === $after_inv['actions']['managedBy'], 'Pre-existing comment invite marked owner-managed' );
 mcp_assert( true === $after_vlink['actions']['canRevoke'] && 'delegate' === $after_vlink['actions']['managedBy'], 'Within-limit view link stays revocable by delegate' );
 
-// Denied mutations match the read actions exactly.
 mcp_denied( 'revoke-page-grant', array( 'pageId' => $page_a, 'grantId' => $lowered_grant_id ), 403 );
 mcp_denied( 'update-page-grant', array( 'pageId' => $page_a, 'grantId' => $lowered_grant_id, 'level' => 'view' ), 403 );
 mcp_denied( 'update-page-grant', array( 'pageId' => $page_a, 'grantId' => $lowered_grant_id, 'level' => 'edit' ), 403 );
@@ -318,7 +302,6 @@ mcp_denied( 'grant-page-access', array( 'pageId' => $page_a, 'userId' => $recipi
 mcp_denied( 'revoke-share-link', array( 'pageId' => $page_a, 'linkId' => $lowered_clink_id ), 403 );
 mcp_denied( 'revoke-page-invite', array( 'pageId' => $page_a, 'inviteId' => $lowered_inv_id ), 403 );
 
-// Offered within-limit revocation succeeds.
 $rev_vlink = mcp_call( 'revoke-share-link', array( 'pageId' => $page_a, 'linkId' => $lowered_vlink_id ) );
 mcp_assert( true === $rev_vlink['revoked'], 'Delegate successfully revokes own within-limit view link' );
 
@@ -326,7 +309,6 @@ wp_set_current_user( $recipient_id );
 $preserved_state = mcp_call( 'get-page-sharing', array( 'pageId' => $page_a ) );
 mcp_assert( 'comment' === $preserved_state['level'] && true === $preserved_state['access']['comment'], 'Pre-existing recipient comment grant remains preserved until owner explicitly modifies or revokes it. Pre-existing recipient comment grant preserved after ceiling reduction');
 
-// Owner sees full actions and successfully downgrades and revokes the delegate-created items.
 wp_set_current_user( 1 );
 $owner_lower_view = mcp_call( 'get-page-sharing', array( 'pageId' => $page_a ) );
 $owner_seen_grant = array_values( array_filter( $owner_lower_view['grants'], static fn( $g ) => $g['id'] === $lowered_grant_id ) )[0];

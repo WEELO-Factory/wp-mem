@@ -167,7 +167,6 @@ test('#358 aggregates mixed sources, deduplicates accepted invites, handles expi
     assert.deepEqual(result.counts, { total: 5, active: 2, pending: 1, ended: 2, guests: 3 }, 'Accepted invite inv_accepted is deduplicated into grt_from_invite -> 5 records total: 2 active (grt_direct, grt_from_invite), 1 pending (inv_pending), 2 ended/expired (grt_link_expired, inv_expired).');
     assert.equal(result.items.some((i) => i.recordId === 'inv_accepted'), false);
 
-    // Duplicate guest records for reader@example.test merge into a single user:3 guest summary.
     const reader = result.guests.find((g) => g.guestKey === 'user:3');
     assert.ok(reader);
     assert.equal(reader.name, 'Reader Guest');
@@ -179,7 +178,6 @@ test('#358 aggregates mixed sources, deduplicates accepted invites, handles expi
     assert.equal(reader.highestLevel, 'edit');
     assert.deepEqual(reader.sources, ['direct', 'invite']);
 
-    // Expired grant and expired invite are ended and non-revocable.
     const expInvite = result.items.find((i) => i.recordId === 'inv_expired');
     const expGrant = result.items.find((i) => i.recordId === 'grt_link_expired');
     assert.equal(expInvite.state, 'ended');
@@ -390,7 +388,6 @@ test('#358 bulk revocation enforces per-page auth, reports partial failures and 
     assert.deepEqual(partialOutcome.savedPageIds, [40], 'Unauthorized page 42 must never be persisted');
     assert.equal(partialOutcome.otherGrantRevoked, 0, 'Unrelated guest on page 40 must remain active');
 
-    // When all records are already ended, a stale retry reports complete + alreadyEnded.
     const alreadyEndedPages = [
         {
             id: 40,
@@ -547,7 +544,6 @@ test('#358 inventory, single revoke, bulk revoke and verification cover mixed ob
     assert.equal(pendingGuest.isGuestAccount, false);
     assert.equal(pendingGuest.accountScope, 'invited');
 
-    // Single revocation works on wp_mem_db and denies unmanageable wp_mem_db.
     const singleDb = runPhp(
         'echo json_encode(wp_mem_guests_revoke_single($input["page"], "grant", "grt_db_51", $input["now"]), JSON_THROW_ON_ERROR);',
         { page: pages[1], now: NOW }

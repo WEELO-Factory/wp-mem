@@ -519,7 +519,6 @@ test('#35 workspace search loading lifecycle handles immediate open, debounce, c
     assert.equal(typingSpace.q, 'mig ');
     assert.equal(typingSpace.status, 'loading');
 
-    // Typing another character advances requestId and stays debounced.
     const typingB = reduceWorkspaceSearch(typingSpace, { type: 'set-query', value: 'migration' });
     assert.equal(typingB.requestId, 3);
     assert.equal(typingB.delay, SEARCH_DEBOUNCE_MS);
@@ -597,7 +596,6 @@ test('#35 workspace search loading lifecycle handles immediate open, debounce, c
     assert.match(invalidDates.dateError, /From date.*To date/i);
     assert.equal(searchStatusMessage(invalidDates), '');
     assert.equal(invalidDates.requestId, withFrom.requestId + 1);
-    // Late response for the pre-invalid request is ignored.
     assert.equal(
         reduceWorkspaceSearch(invalidDates, {
             type: 'succeed',
@@ -636,7 +634,6 @@ test('#35 workspace search loading lifecycle handles immediate open, debounce, c
     assert.equal(loadingMore.path, '/search?offset=2');
     assert.equal(loadingMore.items.length, 2);
     assert.equal(searchStatusMessage(loadingMore), 'Showing 2 of 3 results · Loading more results…');
-    // Duplicate load-more while busy is ignored.
     assert.equal(reduceWorkspaceSearch(loadingMore, { type: 'load-more' }), loadingMore);
 
     const loadMoreFailed = reduceWorkspaceSearch(loadingMore, {
@@ -712,12 +709,10 @@ test('#35 read route carries ephemeral route.discussion while preserving #/read/
 
     assert.deepEqual(parseRoute(win.location.hash), { view: 'read', id: 42 }, 'Parsing the URL hash (reload / history navigation) never carries route.discussion.');
 
-    // Database savedView behavior remains intact.
     await app.go('database', 17, 'kanban');
     assert.equal(win.location.hash, '#/database/17/kanban');
     assert.deepEqual(app.route, { view: 'database', id: 17, savedView: 'kanban' });
 
-    // Popstate back to #/read/42 omits ephemeral discussion state.
     setHash('#/read/42');
     win.dispatch('popstate');
     await Promise.resolve();
@@ -989,7 +984,6 @@ test('#68 inbox follow-up pagination, stable tie-breakers, and standalone tasks 
         { view: 'read', id: 91 },
     );
 
-    // PHP sort + pagination across empty, 12, 13 items and tied sort keys.
     const file = fileURLToPath(new URL('../includes/commands.php', import.meta.url));
     const phpPaging = JSON.parse(
         execFileSync(
@@ -2328,7 +2322,6 @@ test('#39 editing help matches active page, post, database, record, editor, and 
     assert.equal(activeCreatePost.includes('Choose Edit in the page header'), false);
     assert.match(activeCreatePost, /You are creating a new post in the block editor\. Choose Save in the page header/);
 
-    // Searching step text finds database and record editing guidance accurately.
     const dbTopics = buildHelpTopics(editableDbOptions);
     assert.deepEqual(
         filterHelpTopics(dbTopics, 'open an editable record').map((t) => t.id),
@@ -2453,7 +2446,6 @@ test('#416 buildHelpPageContext derives accurate screen type, mode, and fail-clo
         }
     );
 
-    // Editor and creation routes.
     assert.deepEqual(
         buildHelpPageContext({
             route: { view: 'edit', id: 44 },
@@ -2491,7 +2483,6 @@ test('#416 buildHelpPageContext derives accurate screen type, mode, and fail-clo
         }
     );
 
-    // Non-item workspace screens return null.
     assert.equal(buildHelpPageContext({ route: { view: 'home' }, header: { title: 'Home' } }), null);
     assert.equal(buildHelpPageContext({ route: { view: 'databases' }, header: { title: 'Databases' } }), null);
 });
@@ -2541,7 +2532,6 @@ test('#17 shouldRouteSidebarToggle routes Ctrl/Cmd+\\ from canvas while ignoring
     assert.equal(shouldRouteSidebarToggle({ key: '\\', ctrlKey: true, hasOpenOverlay: true }), false);
     assert.equal(shouldRouteSidebarToggle({ key: '\\', ctrlKey: true, defaultPrevented: true }), false);
 
-    // Help documents both sidebar toggle (embedded editor) and table cell navigation/exit.
     const shortcuts = buildHelpTopics({ canCreate: true, isMac: false }).find(({ id }) => id === 'shortcuts');
     assert.ok(shortcuts.shortcuts.some((s) => s.keys === 'Ctrl+\\' && /embedded editor/i.test(s.label)));
     assert.ok(shortcuts.shortcuts.some((s) => s.keys === 'Tab / Shift+Tab' && /leave the table/i.test(s.label)));
@@ -2635,7 +2625,6 @@ function runPhpContrastRedirectCases(cases, useHostCheck = false) {
 }
 
 const contrastReturnParityCases = [
-    // Valid saved database calendar and view routes
     {
         label: 'saved calendar view with noncurrent month',
         referer: 'https://example.test/',
@@ -2676,7 +2665,6 @@ const contrastReturnParityCases = [
         expectedRedirect: 'https://example.test/#/database/17/view_board',
         parsed: { view: 'database', id: 17, savedView: 'view_board' },
     },
-    // Valid document, editor and anchor routes
     {
         label: 'reader document route',
         referer: 'https://example.test/',
@@ -2700,7 +2688,6 @@ const contrastReturnParityCases = [
         expectedHash: '#section-2',
         expectedRedirect: 'https://example.test/sample-page/#section-2',
     },
-    // Invalid / malformed calendar months and query strings
     {
         label: 'month 13 rejected',
         referer: 'https://example.test/',
@@ -2785,7 +2772,6 @@ const contrastReturnParityCases = [
         expectedHash: '',
         expectedRedirect: 'https://example.test/',
     },
-    // Month parameter outside database routes or with invalid database/view segments
     {
         label: 'month parameter on reader route rejected',
         referer: 'https://example.test/',
@@ -2835,7 +2821,6 @@ const contrastReturnParityCases = [
         expectedHash: '',
         expectedRedirect: 'https://example.test/sample-page/',
     },
-    // External referers and unsafe URLs rejected even when hash is valid
     {
         label: 'cross-origin referer rejected with valid calendar hash',
         referer: 'https://evil.invalid/phish',
@@ -3176,7 +3161,6 @@ test('#33 pending quick capture task draft helpers resume, preserve fields, and 
 
     assert.equal(canSaveCapture(resumed, { canCreate: true, databases: [] }), false, 'Waiting or revoked: save stays disabled until the database is editable.');
     assert.equal(canSaveCapture(resumed, { canCreate: true, databases: [{ id: 42, title: 'Workshop Prep' }] }), true, 'Granted: save becomes enabled without losing resumed fields.');
-    // Revoked again: save is disabled again.
     assert.equal(canSaveCapture(resumed, { canCreate: true, databases: [] }), false);
 });
 

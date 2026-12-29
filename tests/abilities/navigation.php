@@ -81,7 +81,6 @@ $pw_protected  = $nav_page( 'Protected Spec', '<p>Secret body.</p>', array( 'pos
 $shared_branch = $nav_page( 'Partner Hub', '<p>Shared branch.</p>', array( 'post_status' => 'draft' ) );
 $shared_child  = $nav_page( 'Partner Details', '<p>Child details.</p>', array( 'post_status' => 'draft', 'post_parent' => $shared_branch ) );
 
-// Admin expands Engineering and verifies persistence via get-tree.
 $exp = mcp_call( 'set-tree-branch', array( 'pageId' => $eng_id, 'expanded' => true ) );
 mcp_assert( in_array( $eng_id, $exp['expanded'], true ), '#29 admin expanded Engineering' );
 
@@ -90,7 +89,6 @@ mcp_assert( in_array( $eng_id, $admin_tree['expanded'], true ), '#29 Engineering
 mcp_assert( in_array( $secret_id, $nav_ids( $admin_tree['pages'] ), true ), '#29 admin sees private Executive Plan' );
 mcp_assert( in_array( $api_guide_id, $nav_ids( $admin_tree['pages'] ), true ), '#29 admin sees nested API Guide' );
 
-// Validation errors on set-tree-branch.
 mcp_denied( 'set-tree-branch', array(), 400 );
 mcp_denied( 'set-tree-branch', array( 'pageId' => $eng_id ), 400 );
 mcp_denied( 'set-tree-branch', array( 'pageId' => $eng_id, 'expanded' => true, 'expandedIds' => array( $eng_id ) ), 400 );
@@ -114,7 +112,6 @@ mcp_assert( in_array( $ops_id, $reader_exp['expanded'], true ), '#29 reader expa
 mcp_assert( in_array( $shared_branch, $reader_exp['expanded'], true ), '#29 reader expands granted Partner Hub' );
 mcp_assert( ! in_array( $secret_id, $reader_exp['expanded'], true ), '#29 inaccessible ID silently excluded from expandedIds' );
 
-// Revoke Partner Hub grant -> disappears from reader tree and expanded state on reload.
 $nav_revoke( $shared_branch, $grant_branch );
 $nav_revoke( $shared_child, $grant_child );
 $reader_tree_after = mcp_call( 'get-tree' );
@@ -122,7 +119,6 @@ mcp_assert( ! in_array( $shared_branch, $nav_ids( $reader_tree_after['pages'] ),
 mcp_assert( ! in_array( $shared_branch, $reader_tree_after['expanded'], true ), '#29 revoked page pruned from expanded' );
 mcp_assert( in_array( $ops_id, $reader_tree_after['expanded'], true ), '#29 remaining expanded branch kept' );
 
-// Admin's expanded list is completely unaffected by reader's actions.
 wp_set_current_user( 1 );
 $admin_tree_check = mcp_call( 'get-tree' );
 mcp_assert( in_array( $eng_id, $admin_tree_check['expanded'], true ), '#29 admin expanded branch preserved' );
@@ -148,7 +144,6 @@ mcp_assert( ! in_array( $admin_draft_id, $nav_ids( $admin_shared['sections']['sh
 mcp_assert( in_array( $editor_draft_id, $nav_ids( $admin_shared['sections']['shared'] ), true ), '#30 other user draft appears in admin Shared' );
 mcp_assert( in_array( $eng_id, $nav_ids( $admin_shared['sections']['shared'] ), true ), '#30 published page is in Shared' );
 
-// Share admin's draft with reader -> moves to Shared for admin AND appears in Shared for reader.
 $draft_grant = $nav_grant( $admin_draft_id, 3, 'view' );
 $admin_after_share = mcp_call( 'get-tree' );
 mcp_assert( in_array( $admin_draft_id, $nav_ids( $admin_after_share['sections']['shared'] ), true ), '#30 shared draft moves to owner Shared section' );
@@ -159,7 +154,6 @@ $reader_after_share = mcp_call( 'get-tree' );
 mcp_assert( in_array( $admin_draft_id, $nav_ids( $reader_after_share['sections']['shared'] ), true ), '#30 recipient sees granted draft in Shared' );
 mcp_assert( empty( $reader_after_share['sections']['personal'] ), '#30 reader has empty Personal section' );
 
-// Revoke grant -> moves back to Personal for admin and disappears for reader.
 $nav_revoke( $admin_draft_id, $draft_grant );
 $reader_after_revoke = mcp_call( 'get-tree' );
 mcp_assert( ! in_array( $admin_draft_id, $nav_ids( $reader_after_revoke['pages'] ), true ), '#30 recipient loses access after revoke' );
@@ -186,7 +180,6 @@ mcp_assert( true === mcp_call( 'get-document', array( 'pageId' => $link_draft_id
 mcp_assert( in_array( $link_draft_id, $nav_ids( $after_link_create['sections']['shared'] ), true ), '#30 live share link moves page to owner Shared before redemption' );
 mcp_assert( ! in_array( $link_draft_id, $nav_ids( $after_link_create['sections']['personal'] ), true ), '#30 live share link removes page from owner Personal before redemption' );
 
-// Reader redeems share link -> sees child in Shared with parent=0 and inaccessible ancestor hidden.
 wp_set_current_user( 3 );
 mcp_call( 'redeem-share-token', array( 'pageId' => $link_draft_id, 'type' => 'link', 'token' => $share_token ) );
 $reader_link_tree = mcp_call( 'get-tree' );
@@ -195,7 +188,6 @@ mcp_assert( isset( $reader_link_by_id[ $link_draft_id ] ), '#30 redeemed share l
 mcp_assert( 0 === (int) $reader_link_by_id[ $link_draft_id ]['parent'], '#30 inaccessible private ancestor stays hidden (parent=0)' );
 mcp_assert( ! str_contains( wp_json_encode( $reader_link_tree ), 'Private Parent Vault' ), '#30 private ancestor title never disclosed' );
 
-// Revoking the share link returns page to Personal for owner and removes it for reader.
 wp_set_current_user( 1 );
 mcp_call( 'revoke-share-link', array( 'pageId' => $link_draft_id, 'linkId' => $share_link_id ) );
 $after_link_revoke = mcp_call( 'get-tree' );
@@ -214,7 +206,6 @@ $with_indep = mcp_call( 'get-tree' );
 mcp_assert( in_array( $link_draft_id, $nav_ids( $with_indep['sections']['shared'] ), true ), 'Independent direct grant keeps draft in Shared even after a separate link is revoked or expires. #30 independent grant keeps page in owner Shared after link revoke');
 $nav_revoke( $link_draft_id, $indep_grant );
 
-// Expired link alone returns page to Personal.
 $exp_link = mcp_call( 'create-share-link', array( 'pageId' => $link_draft_id, 'level' => 'view', 'expiresInDays' => 1 ) );
 $exp_link_id = (string) ( $exp_link['link']['id'] ?? '' );
 $stored_links = wp_mem_sharing_get_links( $link_draft_id );
@@ -241,11 +232,9 @@ mcp_assert( $p1['pins'] === array( $handbook_id ), '#31 pin first page' );
 $p2 = mcp_call( 'pin-page', array( 'pageId' => $roadmap_id, 'pinned' => true ) );
 mcp_assert( $p2['pins'] === array( $handbook_id, $roadmap_id ), '#31 pin second page preserves order' );
 
-// Idempotent re-pinning does not duplicate.
 $p2_dup = mcp_call( 'pin-page', array( 'pageId' => $handbook_id, 'pinned' => true ) );
 mcp_assert( $p2_dup['pins'] === array( $handbook_id, $roadmap_id ), '#31 re-pinning does not duplicate' );
 
-// Unpin first page and verify idempotent second unpin.
 $p3 = mcp_call( 'pin-page', array( 'pageId' => $handbook_id, 'pinned' => false ) );
 mcp_assert( $p3['pins'] === array( $roadmap_id ), '#31 unpin removes only target page' );
 $p3_idem = mcp_call( 'pin-page', array( 'pageId' => $handbook_id, 'pinned' => false ) );
@@ -261,7 +250,6 @@ $rp2 = mcp_call( 'pin-page', array( 'pageId' => $budget_id, 'pinned' => true ) )
 $rp3 = mcp_call( 'pin-page', array( 'pageId' => $old_spec_id, 'pinned' => true ) );
 mcp_assert( $rp3['pins'] === array( $handbook_id, $budget_id, $old_spec_id ), 'Reader isolation + inaccessible & password-protected pin denial + trash/revoke cleanup. #31 reader pins isolated from admin');
 
-// Revoke budget grant and trash Old Spec -> both vanish from reader's pins.
 $nav_revoke( $budget_id, $budget_grant );
 wp_set_current_user( 1 );
 wp_trash_post( $old_spec_id );
@@ -271,7 +259,6 @@ $reader_pins_after = mcp_call( 'get-tree' );
 mcp_assert( $reader_pins_after['pins'] === array( $handbook_id ), '#31 trashed and revoked pages disappear from favorites' );
 mcp_assert( count( $reader_pins_after['pinItems'] ) === 1 && $reader_pins_after['pinItems'][0]['id'] === $handbook_id, '#31 pinItems matches reconciled pins' );
 
-// Admin pin remains untouched.
 wp_set_current_user( 1 );
 $admin_pins_check = mcp_call( 'get-tree' );
 mcp_assert( $admin_pins_check['pins'] === array( $roadmap_id ), '#31 admin pins isolated from reader' );
@@ -397,7 +384,6 @@ mcp_assert( $board_id === $resumed['id'] && $recent['hasShares'] && $resumed['ha
 $visible_drafts = mcp_call( 'search-workspace', array( 'q' => 'Board Deck' ) );
 mcp_assert( in_array( $board_id, $nav_ids( $visible_drafts['results'], 'pageId' ), true ) && ! in_array( $empty_draft, $nav_ids( $visible_drafts['results'], 'pageId' ), true ), '#446 inaccessible empty draft omitted' );
 
-// Share empty draft with reader -> appears as empty in both pages and recents, then vanishes on revoke.
 $empty_draft_grant = $nav_grant( $empty_draft, 3, 'view' );
 $reader_empty_visit = mcp_call( 'record-page-visit', array( 'pageId' => $empty_draft ) );
 mcp_assert( true === $reader_empty_visit['recents'][0]['isEmptyDraft'] && true === $reader_empty_visit['recents'][0]['hasShares'], '#453 granted empty draft exposes isEmptyDraft and hasShares' );
@@ -446,7 +432,6 @@ $dests_admin = mcp_call( 'list-capture-destinations' );
 mcp_assert( true === $dests_admin['canCreate'], '#33 admin can quick capture' );
 mcp_assert( in_array( $launch_db_id, $nav_ids( $dests_admin['databases'] ), true ), '#33 Q2 Launch listed as capture destination' );
 
-// Capture personal draft note.
 $cap_note = mcp_call(
 	'quick-capture',
 	array(
@@ -463,7 +448,6 @@ mcp_assert( get_current_user_id() === mcp_call( 'get-document', array( 'pageId' 
 $note_tree = mcp_call( 'get-tree', array( 'section' => 'personal' ) );
 mcp_assert( in_array( $cap_note['id'], $nav_ids( $note_tree['sections']['personal'] ), true ), '#33 default note is listed in Personal' );
 
-// Duplicate clientRequestId returns existing item without duplicating.
 $cap_note_dup = mcp_call(
 	'quick-capture',
 	array(
@@ -475,7 +459,6 @@ $cap_note_dup = mcp_call(
 );
 mcp_assert( $cap_note_dup['id'] === $cap_note['id'] && ! empty( $cap_note_dup['duplicate'] ), '#33 clientRequestId deduplicates retries' );
 
-// Capture dated task into Q2 Launch database.
 $cap_task = mcp_call(
 	'quick-capture',
 	array(
@@ -502,7 +485,6 @@ $cap_auto = mcp_call(
 );
 mcp_assert( 'Auto titled note' === $cap_auto['title'] && 'draft' === $cap_auto['status'], 'Capture text-only note (auto-derives title from first line). #33 text-only note derives title and stays draft');
 
-// Invalid quick-capture inputs and forbidden destinations rejected.
 mcp_denied( 'quick-capture', array( 'kind' => 'note' ), 400 );
 mcp_denied( 'quick-capture', array( 'kind' => 'note', 'title' => 'Bad note', 'databaseId' => $launch_db_id ), 400 );
 mcp_denied( 'quick-capture', array( 'kind' => 'note', 'title' => 'Bad due', 'dueDate' => '2026-06-15' ), 400 );
@@ -510,7 +492,6 @@ mcp_denied( 'quick-capture', array( 'kind' => 'task', 'title' => 'Bad date', 'du
 mcp_denied( 'quick-capture', array( 'kind' => 'task', 'title' => 'Not a DB', 'databaseId' => $handbook_id ), 403 );
 mcp_denied( 'quick-capture', array( 'kind' => 'note', 'title' => 'Missing parent', 'parentId' => 999999 ), 403 );
 
-// Reader cannot capture notes or tasks and sees canCreate=false with no destinations.
 wp_set_current_user( 3 );
 $dests_reader = mcp_call( 'list-capture-destinations' );
 mcp_assert( false === $dests_reader['canCreate'], '#33 reader cannot capture' );
@@ -600,7 +581,6 @@ $updated_post = get_post( $followup_note['id'] );
 mcp_assert( str_contains( $updated_post->post_content, 'Confirm room setup and schedule with Sam.' ), '#33 (#381) prior body content preserved' );
 mcp_assert( str_contains( $updated_post->post_content, 'Add slide deck link and arrival checklist for Sam.' ), '#33 (#381) new follow-up details appended' );
 
-// Duplicate clientRequestId retry must not append a second copy.
 $updated_dup = mcp_call(
 	'quick-capture',
 	array(
@@ -615,7 +595,6 @@ $updated_dup = mcp_call(
 mcp_assert( ! empty( $updated_dup['duplicate'] ), '#33 (#381) retry of update deduplicated by clientRequestId' );
 mcp_assert( 1 === substr_count( get_post( $followup_note['id'] )->post_content, 'Add slide deck link and arrival checklist for Sam.' ), '#33 (#381) retry did not append twice' );
 
-// Stale baseVersion is rejected with HTTP 409 without overwriting concurrent changes.
 mcp_denied(
 	'quick-capture',
 	array(
@@ -629,7 +608,6 @@ mcp_denied(
 );
 mcp_assert( ! str_contains( get_post( $followup_note['id'] )->post_content, 'Stale concurrent edit attempt.' ), '#33 (#381) 409 conflict leaves target untouched' );
 
-// Invalid update combinations rejected.
 mcp_denied(
 	'quick-capture',
 	array(
@@ -660,7 +638,6 @@ mcp_denied(
 	400
 );
 
-// Permission boundaries for page_writer and reader on matching & updating.
 wp_set_current_user( $writer_id );
 $matches_writer = mcp_call(
 	'find-capture-matches',
@@ -715,7 +692,6 @@ mcp_assert( '2026-07-10' === ( $owned_record['record']['fields']['due_date'] ?? 
 mcp_denied( 'quick-capture', array( 'kind' => 'note', 'title' => 'Note owner invalid', 'ownerId' => 2 ), 400 );
 mcp_denied( 'quick-capture', array( 'kind' => 'task', 'title' => 'Unknown owner', 'databaseId' => $launch_db_id, 'ownerId' => 999999 ), 400 );
 
-// page_writer sees workspace DB as readable-only (not editable) and cannot see private DB.
 wp_set_current_user( $writer_id );
 $dests_writer = mcp_call( 'list-capture-destinations' );
 mcp_assert( true === $dests_writer['canCreate'], '#33 (#386) page_writer can quick capture' );
@@ -725,11 +701,9 @@ mcp_assert( empty( $dests_writer['databases'] ), '#33 (#386) page_writer has no 
 mcp_assert( in_array( $launch_db_id, $nav_ids( $dests_writer['readableDatabases'] ?? array() ), true ), '#33 (#386) page_writer sees readable workspace DB for access request' );
 mcp_assert( ! in_array( $private_db_id, $nav_ids( $dests_writer['readableDatabases'] ?? array() ), true ), '#33 (#386) private DB hidden from readableDatabases' );
 
-// Denied access requests on private DB or non-DB post.
 mcp_denied( 'request-capture-access', array( 'databaseId' => $private_db_id, 'note' => 'Probe private DB' ), 403 );
 mcp_denied( 'request-capture-access', array( 'databaseId' => $handbook_id, 'note' => 'Not a DB' ), 403 );
 
-// Valid access request notifies admin in Inbox and mail, and deduplicates repeats.
 $mailbox_path = getenv( 'WP_MEM_E2E_STATE' ) . '/mail.jsonl';
 $mail_before  = is_file( $mailbox_path ) ? count( file( $mailbox_path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES ) ) : 0;
 $req_res      = mcp_call(
@@ -755,7 +729,6 @@ mcp_assert( count( $mail_after ) > $mail_before, '#33 (#386) access request sent
 $dests_writer_pending = mcp_call( 'list-capture-destinations' );
 mcp_assert( count( $dests_writer_pending['pendingRequests'] ?? array() ) >= 1, '#33 (#386) pending access request visible to requester' );
 
-// Admin sees access request in Inbox, can mark it read, and grants edit access.
 wp_set_current_user( 1 );
 $admin_inbox = mcp_call( 'get-inbox' );
 $req_inbox_item = null;
@@ -769,7 +742,6 @@ mcp_assert( null !== $req_inbox_item, '#33 (#386) admin receives access request 
 mcp_call( 'mark-inbox-read', array( 'id' => $req_inbox_item['id'], 'read' => true ) );
 $nav_grant( $launch_db_id, $writer_id, 'edit' );
 
-// After grant, page_writer sees Q2 Launch as editable, pending request clears, and task capture succeeds.
 wp_set_current_user( $writer_id );
 $dests_writer_granted = mcp_call( 'list-capture-destinations' );
 mcp_assert( in_array( $launch_db_id, $nav_ids( $dests_writer_granted['databases'] ), true ), '#33 (#386) granted DB moves into editable databases' );
@@ -790,7 +762,6 @@ $writer_task = mcp_call(
 );
 mcp_assert( $writer_task['databaseId'] === $launch_db_id && (int) $writer_task['ownerId'] === $writer_id, '#33 (#386) writer resumes task capture after grant' );
 
-// Writer can also request a new task database (without databaseId) and create a new task database directly.
 $general_req = mcp_call( 'request-capture-access', array( 'note' => 'Please set up a shared workshop task database.' ) );
 mcp_assert( true === ( $general_req['ok'] ?? false ) && 0 === (int) ( $general_req['request']['databaseId'] ?? -1 ), '#33 (#386) general task database request recorded' );
 mcp_assert( (int) ( $general_req['notifiedCount'] ?? 0 ) >= 1, '#33 (#386) general task database request notifies administrator' );
@@ -914,7 +885,6 @@ mcp_assert(
 	'#33 (#420) list-capture-destinations returns author private pendingDraft'
 );
 
-// Other accounts (admin manager and reader) cannot read writer private draft.
 wp_set_current_user( 1 );
 $admin_dests_420 = mcp_call( 'list-capture-destinations' );
 mcp_assert( array_key_exists( 'pendingDraft', $admin_dests_420 ) && null === $admin_dests_420['pendingDraft'], '#33 (#420) manager cannot read requester private pendingDraft' );
@@ -922,7 +892,6 @@ wp_set_current_user( 3 );
 $reader_dests_420 = mcp_call( 'list-capture-destinations' );
 mcp_assert( array_key_exists( 'pendingDraft', $reader_dests_420 ) && null === $reader_dests_420['pendingDraft'], '#33 (#420) reader cannot read requester private pendingDraft' );
 
-// Discard clears the private draft idempotently.
 wp_set_current_user( $writer_id );
 $discard_1 = mcp_call( 'discard-capture-draft' );
 mcp_assert( true === ( $discard_1['ok'] ?? false ) && true === ( $discard_1['discarded'] ?? false ), '#33 (#420) discard-capture-draft removes saved draft' );
@@ -971,11 +940,9 @@ $inbox_420_count_1 = count(
 mcp_assert( 1 === $inbox_420_count_1, '#33 (#420) manager inbox receives exactly one notification for first request' );
 mcp_assert( false === strpos( wp_json_encode( $admin_inbox_420_1 ), 'Inspect AV cables' ), '#33 (#420) manager inbox never leaks private task draft' );
 
-// Grant edit access then immediately revoke it without writer polling in between.
 $grant_420_1 = $nav_grant( $prep_420_id, $writer_id, 'edit' );
 $nav_revoke( $prep_420_id, $grant_420_1 );
 
-// After revocation: task capture is denied (403), no stale pending request resurfaces, and private draft survives.
 wp_set_current_user( $writer_id );
 mcp_denied(
 	'quick-capture',
@@ -1072,7 +1039,6 @@ $wpdb->update(
 clean_post_cache( $pub_mig_id );
 clean_post_cache( $editor_mig_id );
 
-// Approved public comment by editor on public page, plus private editorial note on public page, plus comment on private page.
 $pub_comment_id = wp_insert_comment(
 	array(
 		'comment_post_ID'  => $pub_mig_id,
@@ -1120,7 +1086,6 @@ $wpdb->update(
 );
 clean_post_cache( $mig_task['id'] );
 
-// Admin search finds page, private page, comment, editorial note, and database record.
 $pub_reply_id = wp_insert_comment(
 	array(
 		'comment_post_ID'  => $pub_mig_id,
@@ -1247,7 +1212,6 @@ $find_result_454 = static function ( array $response, string $typed_id ): ?array
 	return null;
 };
 
-// Record and comment results omit hasShares/visibility; public page carries visibility=public.
 mcp_assert( 'public' === ( $admin_by_id[ 'page:' . $pub_mig_id ]['visibility'] ?? null ), '#35 (#454) public page reports visibility=public' );
 mcp_assert( ! array_key_exists( 'hasShares', $admin_by_id[ 'record:' . $mig_task['id'] ] ) && ! array_key_exists( 'visibility', $admin_by_id[ 'record:' . $mig_task['id'] ] ), '#35 (#454) record search result omits hasShares and visibility' );
 mcp_assert( ! array_key_exists( 'hasShares', $admin_by_id[ 'comment:' . $pub_comment_id ] ) && ! array_key_exists( 'visibility', $admin_by_id[ 'comment:' . $pub_comment_id ] ), '#35 (#454) comment search result omits hasShares and visibility' );
@@ -1302,7 +1266,6 @@ mcp_assert(
 	'#35 (#454) search result never exposes collaborator identities, emails, grants, or share tokens'
 );
 
-// Revoking direct grant returns owner to hasShares=false and hides page from reader.
 $nav_revoke( $handoff_454_id, $grant_454 );
 wp_set_current_user( 1 );
 $owner_454_revoked = $find_result_454( mcp_call( 'search-workspace', array( 'q' => 'Workshop454' ) ), 'page:' . $handoff_454_id );
@@ -1334,7 +1297,6 @@ $owner_post_unlinked = $find_result_454( mcp_call( 'search-workspace', array( 'q
 mcp_assert( false === ( $owner_post_unlinked['hasShares'] ?? null ), '#35 (#454) revoking share link returns post search hasShares to false' );
 mcp_feature( 35 );
 
-// #36 Combined filters: author + date + type, then clear filters.
 wp_set_current_user( 1 );
 $comment_filtered = mcp_call(
 	'search-workspace',
@@ -1397,7 +1359,6 @@ $posts_search = mcp_call( 'search-workspace', array( 'type' => 'post' ) );
 mcp_assert( in_array( (int) $comment_only_uid, $nav_ids( $posts_search['authors'] ), true ), '#36 switching to post type preserves comment-only author' );
 mcp_assert( in_array( 2, $nav_ids( $posts_search['authors'] ), true ), '#36 switching to post type preserves page-only author (editor)' );
 
-// Pagination across 28 public matches plus 1 private match excluded from reader totals.
 $batch_public_ids = array();
 for ( $i = 1; $i <= 28; ++$i ) {
 	$batch_public_ids[] = $nav_page( sprintf( 'Batch36 Item %02d', $i ), '<p>Shared batch36match item.</p>' );
@@ -1436,7 +1397,6 @@ mcp_assert( 0 === $unconfigured_admin_mcp['total'] && $unconfigured_admin_mcp['r
 mcp_assert( ! in_array( 'browse-wiki', array_column( $unconfigured_admin_mcp['recovery']['suggestions'], 'id' ), true ), '#35 (#457) unconfigured wiki omits browse-wiki for admin' );
 mcp_assert( str_contains( $unconfigured_admin_mcp['recovery']['message'], 'Team Wiki is unavailable' ), '#35 (#457) unconfigured wiki explains unavailability' );
 
-// #418/#457 Configure a private wiki with one categorized policy: accessible to admin, hidden from reader until granted.
 $wiki_457_root_id   = $nav_page( 'Private Handbook Hub 457', '<p>Private hub.</p>', array( 'post_status' => 'private' ) );
 $wiki_457_policy_id = $nav_page( 'Private Policy 457', '<p>Private policy rules.</p>', array( 'post_status' => 'private', 'post_parent' => $wiki_457_root_id ) );
 update_post_meta( $wiki_457_policy_id, '_wp_mem_wiki_category', 'policy' );
@@ -1473,7 +1433,6 @@ $reader_empty_root_search = mcp_call( 'search-workspace', array( 'q' => 'wiki' )
 mcp_assert( ! in_array( 'browse-wiki', array_column( $reader_empty_root_search['recovery']['suggestions'], 'id' ), true ), 'Readable wiki root with zero readable categorized pages still omits browse-wiki. #35 (#457) readable wiki root with zero readable categorized pages still omits browse-wiki');
 mcp_assert( ! str_contains( wp_json_encode( $reader_empty_root_search ), 'Private Policy 457' ), '#35 (#457) readable root empty search never discloses ungranted child wiki title' );
 
-// Granting access to a categorized wiki page exposes browse-wiki once and allows get-wiki-index follow-up.
 wp_set_current_user( 1 );
 $wiki_457_policy_grant = $nav_grant( $wiki_457_policy_id, 3, 'view' );
 wp_set_current_user( 3 );
@@ -1486,7 +1445,6 @@ mcp_assert( ! str_contains( $reader_granted_wiki_mcp['recovery']['message'], 'Te
 $reader_wiki_index_followup = mcp_call( 'get-wiki-index' );
 mcp_assert( 1 === (int) ( $reader_wiki_index_followup['totalPages'] ?? 0 ) && ! str_contains( wp_json_encode( $reader_wiki_index_followup ), 'Executive Migration Plan' ), '#35 (#418/#457) reader follow-up get-wiki-index returns accessible wiki page without disclosing restricted titles' );
 
-// Revoking the page grant hides browse-wiki again while keeping the saved wiki root intact.
 wp_set_current_user( 1 );
 $nav_revoke( $wiki_457_policy_id, $wiki_457_policy_grant );
 wp_set_current_user( 3 );
@@ -1522,7 +1480,6 @@ mcp_call( 'set-wiki-root', array( 'rootPageId' => 0 ) );
 wp_trash_post( $wiki_457_policy_id );
 wp_trash_post( $wiki_457_root_id );
 
-// Denied access checks: unauthenticated caller and account without read capability are denied on search-workspace and get-wiki-index.
 wp_set_current_user( 0 );
 mcp_denied( 'search-workspace', array( 'q' => 'wiki' ) );
 mcp_denied( 'get-wiki-index' );
@@ -1549,7 +1506,6 @@ if ( function_exists( 'mcp_adapter_execute' ) ) {
 	mcp_assert( 403 === rest_do_request( $no_read_mcp_req )->get_status(), '#35 (#418) account without read capability is denied MCP adapter session initialization' );
 }
 
-// Reader cannot act on excluded creation or private document destinations via Abilities REST or MCP.
 wp_set_current_user( 3 );
 mcp_denied( 'create-document', array( 'title' => 'Unauthorized from empty wiki search' ), 403 );
 mcp_denied( 'get-document', array( 'pageId' => $priv_mig_id ), 403 );
@@ -1598,11 +1554,9 @@ mcp_assert( ! in_array( $q2_trashed_id, $jump_ids, true ), '#37 trashed candidat
 mcp_assert( str_contains( $jump['matches'][0]['workspaceUrl'], '#/read/' . $q2_retro_id ), '#37 match includes usable workspaceUrl' );
 mcp_assert( 'wp-mem/get-document' === $jump['openAbility'], '#37 exposes openAbility reference' );
 
-// Exact match outranks prefix match.
 $exact_jump = mcp_call( 'jump-to-page', array( 'query' => 'Q2 Launch Plan' ) );
 mcp_assert( $exact_jump['matches'][0]['pageId'] === $q2_plan_id, '#37 exact title match ranks first' );
 
-// Child of inaccessible private parent must not disclose parent title in context; password-protected page excluded.
 wp_set_current_user( 1 );
 $hidden_parent_child = $nav_page( 'Q2 Launch Public Child', '<p>Visible child.</p>', array( 'post_parent' => $q2_budget_id ) );
 wp_set_current_user( 3 );
@@ -1611,11 +1565,9 @@ mcp_assert( 1 === $child_jump['total'] && '' === $child_jump['matches'][0]['cont
 $pw_jump = mcp_call( 'jump-to-page', array( 'query' => 'Protected Spec' ) );
 mcp_assert( 0 === $pw_jump['total'], '#37 password-protected page excluded from reader title jump' );
 
-// Confirm jump-to-page did NOT mutate recents.
 $recents_after_jump = mcp_call( 'get-tree' )['recents'];
 mcp_assert( $nav_ids( $recents_after_jump ) === $nav_ids( $recents_before_jump ), '#37 jump-to-page does not record a visit' );
 
-// Blank query rejected.
 mcp_denied( 'jump-to-page', array( 'query' => '   ' ), 400 );
 mcp_feature( 37 );
 
@@ -1667,7 +1619,6 @@ mcp_call(
 	)
 );
 
-// Admin index shows 3 total, 2 verified, 1 needs_review; searchable by query & status.
 $wiki_admin = mcp_call( 'get-wiki-index' );
 mcp_assert( 3 === $wiki_admin['totalPages'], '#38 admin sees 3 total wiki pages' );
 mcp_assert( 2 === $wiki_admin['countsByStatus']['verified'], '#38 admin sees 2 verified' );
@@ -1677,7 +1628,6 @@ $wiki_search = mcp_call( 'get-wiki-index', array( 'query' => 'MFA', 'category' =
 mcp_assert( 1 === $wiki_search['totalPages'], '#38 wiki search filters by note, category, and status' );
 mcp_assert( $wiki_search['sections']['policies'][0]['id'] === $wiki_policy_id, '#38 wiki search returns Security Policy' );
 
-// Reader sees ONLY the 2 readable pages (1 verified, 1 needs_review), never private Compensation Policy or its count.
 wp_set_current_user( 3 );
 $wiki_reader = mcp_call( 'get-wiki-index' );
 mcp_assert( 2 === $wiki_reader['totalPages'], '#38 restricted page excluded from reader totalPages' );
@@ -1687,7 +1637,6 @@ mcp_assert( false === stripos( wp_json_encode( $wiki_reader ), 'Compensation Pol
 mcp_assert( false === $wiki_reader['sections']['guides'][0]['canReview'], '#38 reader has canReview=false' );
 mcp_assert( null === $wiki_reader['sections']['guides'][0]['editUrl'], '#38 reader editUrl is null' );
 
-// Reader denied wiki root config and page reviews.
 mcp_denied( 'set-wiki-root', array( 'rootPageId' => $wiki_root_id ), 403 );
 mcp_denied( 'review-wiki-page', array( 'pageId' => $wiki_guide_id, 'status' => 'verified' ), 403 );
 
@@ -1704,7 +1653,6 @@ mcp_assert( ! in_array( 'browse-wiki', array_column( $hidden_root_empty_search['
 $handbooks = mcp_call( 'search-workspace', array( 'q' => 'Team Handbook' ) );
 mcp_assert( in_array( $handbook_id, $nav_ids( $handbooks['results'], 'pageId' ), true ), '#437 reader can search beyond the empty wiki' );
 
-// Restore public wiki root, then verify password-protected wiki page exclusion for reader.
 wp_set_current_user( 1 );
 mcp_assert( $priv_root_id === mcp_call( 'get-wiki-index' )['rootPageId'], '#437 discovery leaves the saved root intact' );
 mcp_call( 'set-wiki-root', array( 'rootPageId' => $wiki_root_id ) );
@@ -1726,7 +1674,6 @@ $wiki_reader_pw = mcp_call( 'get-wiki-index' );
 mcp_assert( 2 === $wiki_reader_pw['totalPages'] && 1 === $wiki_reader_pw['countsByStatus']['verified'], '#38 password-protected wiki page excluded from reader index and counts' );
 mcp_assert( false === stripos( wp_json_encode( $wiki_reader_pw ), 'Protected Wiki Decision' ), '#38 password-protected wiki title not disclosed to reader' );
 
-// Uncategorize via empty string and verify removal; invalid root and review inputs rejected.
 wp_set_current_user( 1 );
 $uncat = mcp_call( 'review-wiki-page', array( 'pageId' => $wiki_pw_id, 'status' => 'needs_review', 'category' => '' ) );
 mcp_assert( null === $uncat['page']['wikiCategory'] && 3 === $uncat['index']['totalPages'], '#38 empty category removes page from wiki index' );
@@ -1735,7 +1682,6 @@ mcp_denied( 'set-wiki-root', array( 'rootPageId' => 999999 ), 403 );
 $cleared_root = mcp_call( 'set-wiki-root', array( 'rootPageId' => 0 ) );
 mcp_assert( 0 === $cleared_root['index']['rootPageId'] && null === $cleared_root['index']['rootTitle'], '#38 set-wiki-root 0 clears wiki root' );
 
-// Restore public wiki root for clean state.
 mcp_call( 'set-wiki-root', array( 'rootPageId' => $wiki_root_id ) );
 
 // updates counts consistently, denies reader review writes, and hides again on revocation.
@@ -1811,7 +1757,6 @@ try {
 	$editor_entry_cfg = wp_mem_entry_build_config();
 	mcp_assert( true === $editor_entry_cfg['canEditPages'] && false === $editor_entry_cfg['canCreate'], 'Editor without creation rights: entry config exposes canEditPages=true, canCreate=false. #38/#415 entry config splits canEditPages=true and canCreate=false for editor-only role');
 
-	// Ability set-wiki-root succeeds for a readable root and matches get-wiki-index and direct GET /wiki/index.
 	$editor_set_ability = mcp_call( 'set-wiki-root', array( 'rootPageId' => $wiki_alt_root_id ) );
 	mcp_assert( true === $editor_set_ability['ok'] && $wiki_alt_root_id === $editor_set_ability['index']['rootPageId'], '#38/#415 editor-only role saves readable wiki root via set-wiki-root' );
 	$editor_get_ability = mcp_call( 'get-wiki-index' );
@@ -1819,12 +1764,10 @@ try {
 	mcp_assert( $wiki_alt_root_id === $editor_get_ability['rootPageId'] && 1 === $editor_get_ability['totalPages'], '#38/#415 get-wiki-index reflects root saved by editor-only role' );
 	mcp_assert( is_array( $editor_get_direct ) && $wiki_alt_root_id === (int) $editor_get_direct['rootPageId'] && 1 === (int) $editor_get_direct['totalPages'], '#38/#415 direct GET /wiki/index matches get-wiki-index for editor-only role' );
 
-	// Direct POST /wiki/root also succeeds for a readable root, then switch back to alt root via ability.
 	$editor_set_direct = wp_mem_mcp_request( 'POST', '/wiki/root', array( 'root_page_id' => $wiki_root_id ) );
 	mcp_assert( is_array( $editor_set_direct ) && true === ( $editor_set_direct['ok'] ?? false ) && $wiki_root_id === (int) ( $editor_set_direct['index']['rootPageId'] ?? 0 ), '#38/#415 editor-only role saves readable wiki root via direct POST /wiki/root' );
 	mcp_call( 'set-wiki-root', array( 'rootPageId' => $wiki_alt_root_id ) );
 
-	// Editor-only role is denied setting an inaccessible private or password-protected root; previous root stays intact.
 	foreach ( array( $priv_root_id, $pw_root_id ) as $inaccessible_root_id ) {
 		mcp_denied( 'set-wiki-root', array( 'rootPageId' => $inaccessible_root_id ), 403 );
 		$direct_denied = wp_mem_mcp_request( 'POST', '/wiki/root', array( 'root_page_id' => $inaccessible_root_id ) );
@@ -1836,7 +1779,6 @@ try {
 	$creator_entry_cfg = wp_mem_entry_build_config();
 	mcp_assert( false === $creator_entry_cfg['canEditPages'] && true === $creator_entry_cfg['canCreate'], 'Creator without edit_pages: entry config exposes canCreate=true, canEditPages=false. #38/#415 entry config splits canEditPages=false and canCreate=true for creator-only role');
 
-	// Denied on set-wiki-root and direct POST /wiki/root for readable root, clear (0), and inaccessible root.
 	foreach ( array( $wiki_root_id, 0, $priv_root_id, $pw_root_id ) as $attempted_root_id ) {
 		mcp_denied( 'set-wiki-root', array( 'rootPageId' => $attempted_root_id ), 403 );
 		$direct_creator_denied = wp_mem_mcp_request( 'POST', '/wiki/root', array( 'root_page_id' => $attempted_root_id ) );
@@ -1885,7 +1827,6 @@ $secret_child_id    = $nav_page( 'Exec Board Brief 498', '<p>Granted child under
 update_post_meta( $support_guide_id, '_wp_mem_wiki_category', 'guide' );
 update_post_meta( $eng_guide_id, '_wp_mem_wiki_category', 'guide' );
 
-// Shared interface: get_readable_homes() lists readable homes for admin, hides private home from reader.
 $admin_homes = WP_Mem_Feature_38_Wiki::get_readable_homes( 1 );
 $admin_home_ids = array_column( $admin_homes, 'id' );
 mcp_assert(
@@ -1958,7 +1899,6 @@ wp_set_current_user( 1 );
 mcp_assert( 'secret-board-minutes' === get_post_meta( $writer_draft, '_wp_mem_wiki_category', true ) && 'verified' === get_post_meta( $writer_draft, '_wp_mem_wiki_review_status', true ), '#38 (#498) denied section updates do not change the page' );
 wp_delete_post( $writer_draft, true );
 
-// Reject duplicate, empty, overly long, and reserved section names; reject non-wiki-home target.
 mcp_denied( 'manage-wiki-sections', array( 'rootPageId' => $support_home_id, 'action' => 'add', 'label' => 'troubleshooting' ), 409 );
 mcp_denied( 'manage-wiki-sections', array( 'rootPageId' => $support_home_id, 'action' => 'add', 'label' => '   ' ), 400 );
 mcp_denied( 'manage-wiki-sections', array( 'rootPageId' => $support_home_id, 'action' => 'add', 'label' => str_repeat( 'a', 81 ) ), 400 );
@@ -2056,7 +1996,6 @@ $assign_unrev = mcp_call(
 );
 mcp_assert( 'faqs' === $assign_unrev['page']['section'] && null === $assign_unrev['page']['reviewStatus'] && null === $assign_unrev['page']['reviewedBy'], 'Assign custom section to unreviewed page -> stays unreviewed (never counts as verification!). #38/#498 assigning section to unreviewed page never marks it reviewed');
 
-// Also assign private page under Support to FAQs to test permission-filtered counts.
 mcp_call(
 	'set-wiki-page-section',
 	array(
@@ -2066,10 +2005,8 @@ mcp_call(
 	)
 );
 
-// Reject assigning a Support custom section to an Engineering page.
 mcp_denied( 'set-wiki-page-section', array( 'pageId' => $eng_guide_id, 'section' => 'troubleshooting' ), 400 );
 
-// Dynamic filtering on get-wiki-index by custom section, uncategorized, and query matching custom section label; reject conflicting filters.
 $filter_faqs = mcp_call( 'get-wiki-index', array( 'rootPageId' => $support_home_id, 'section' => 'faqs' ) );
 mcp_assert( 2 === $filter_faqs['totalPages'] && 2 === count( $filter_faqs['sections']['faqs'] ), '#38/#498 admin sees both public and private FAQs when filtering by custom section' );
 $filter_by_label = mcp_call( 'get-wiki-index', array( 'rootPageId' => $support_home_id, 'query' => 'Troubleshooting' ) );
@@ -2095,14 +2032,12 @@ mcp_assert( ! str_contains( wp_json_encode( $reader_secret_index ), 'Secret Boar
 $reader_secret_child_doc = mcp_call( 'get-document', array( 'pageId' => $secret_child_id ) );
 mcp_assert( ! str_contains( wp_json_encode( $reader_secret_child_doc ), 'Secret Board Minutes' ), '#38/#498 direct grant on child page does not leak hidden wiki home section name' );
 
-// Reader denied writes to manage-wiki-sections and set-wiki-page-section via Abilities REST and MCP.
 mcp_denied( 'manage-wiki-sections', array( 'rootPageId' => $support_home_id, 'action' => 'add', 'label' => 'Reader Section' ), 403 );
 mcp_denied( 'manage-wiki-sections', array( 'rootPageId' => $support_home_id, 'action' => 'rename', 'sectionKey' => 'faqs', 'label' => 'Hacked' ), 403 );
 mcp_denied( 'manage-wiki-sections', array( 'rootPageId' => $support_home_id, 'action' => 'remove', 'sectionKey' => 'faqs' ), 403 );
 mcp_denied( 'set-wiki-page-section', array( 'pageId' => $support_guide_id, 'section' => 'faqs' ), 403 );
 mcp_denied( 'set-wiki-page-section', array( 'pageId' => $support_guide_id, 'section' => '' ), 403 );
 
-// Unauthenticated caller denied writes.
 wp_set_current_user( 0 );
 mcp_denied( 'manage-wiki-sections', array( 'rootPageId' => $support_home_id, 'action' => 'add', 'label' => 'Anon' ) );
 mcp_denied( 'set-wiki-page-section', array( 'pageId' => $support_guide_id, 'section' => 'faqs' ) );
@@ -2144,7 +2079,6 @@ mcp_assert(
 		&& empty( $support_after_move['sections']['guides'] ),
 	'Cross-wiki move with renamed key: move Release Guide (guides=\'Guides\' in Engineering) into Support (guides=\'How-Tos\') -> cleared instead of filing under How-Tos!. #38/#498 page moved to wiki where same key was renamed becomes uncategorized');
 
-// Clear section explicitly via set-wiki-page-section with empty string.
 $cleared_sec = mcp_call( 'set-wiki-page-section', array( 'pageId' => $support_private_id, 'section' => '', 'rootPageId' => $support_home_id ) );
 mcp_assert( null === $cleared_sec['page']['section'] && null === $cleared_sec['page']['wikiCategory'], '#38/#498 empty section clears assignment' );
 
@@ -2198,7 +2132,6 @@ mcp_call(
 	)
 );
 
-// Shared interface WP_Mem_Feature_38_Wiki::get_readable_homes() returns only readable homes.
 $admin_homes = WP_Mem_Feature_38_Wiki::get_readable_homes( 1 );
 $admin_home_ids = array_column( $admin_homes, 'id' );
 mcp_assert( in_array( $wiki_497_home_id, $admin_home_ids, true ) && in_array( $wiki_497_priv_home, $admin_home_ids, true ), 'Admin reviews Maya\'s guide so owner (Maya) and reviewer (admin) are distinct. #38/#497 admin get_readable_homes() includes readable explicit homes');
@@ -2206,7 +2139,6 @@ $reader_homes = WP_Mem_Feature_38_Wiki::get_readable_homes( 3 );
 $reader_home_ids = array_column( $reader_homes, 'id' );
 mcp_assert( in_array( $wiki_497_home_id, $reader_home_ids, true ) && ! in_array( $wiki_497_priv_home, $reader_home_ids, true ), '#38/#497 reader get_readable_homes() excludes private wiki home' );
 
-// Opted-in home includes uncategorized section and all 4 readable members for admin, matching direct REST.
 $w497_all_mcp  = mcp_call(
 	'get-wiki-index',
 	array(
@@ -2238,7 +2170,6 @@ mcp_assert( $w497_all_mcp['items'][0]['id'] === $w497_uncat_id && $w497_all_mcp[
 mcp_assert( $w497_all_mcp['items'][1]['ownerId'] === $wiki_497_author_id && 'Maya Author' === $w497_all_mcp['items'][1]['ownerName'] && 1 === $w497_all_mcp['items'][1]['reviewedBy'], '#38/#497 owner (post_author) and reviewer stay distinct' );
 mcp_assert( array_column( $w497_all_mcp['items'], 'id' ) === array_column( $w497_all_rest['items'], 'id' ) && $w497_all_mcp['pagination'] === $w497_all_rest['pagination'], '#38/#497 Abilities/MCP and direct REST return identical paged items' );
 
-// Page 2 and descending sort.
 $w497_page2 = mcp_call(
 	'get-wiki-index',
 	array(
@@ -2351,7 +2282,6 @@ mcp_assert( 1 === $w497_support_idx['totalPages'] && $w497_support_idx['items'][
 mcp_assert( 'troubleshooting' === $w497_support_idx['items'][0]['section'] && 'Troubleshooting' === $w497_support_idx['items'][0]['sectionLabel'] && null === $w497_support_idx['items'][0]['wikiCategory'], '#38/#497 custom section exposes key, label, and null legacy wikiCategory' );
 mcp_assert( array_column( $w497_support_idx['sectionDefinitions'], 'key' ) === array( 'troubleshooting', 'faqs' ), '#38/#497 sectionDefinitions reflects #498 _wp_mem_wiki_sections data model' );
 
-// Reject invalid or foreign section assignment in direct REST review endpoint while preserving valid custom/legacy writes.
 $invalid_sec_res = wp_mem_mcp_request(
 	'POST',
 	'/wiki/pages/' . $w497_support_page . '/review',
@@ -2387,14 +2317,12 @@ mcp_assert( 1 === preg_match( '/<option\s+value="troubleshooting"[^>]*selected/i
 
 $saved_post = $_POST;
 try {
-	// Missing wp_mem_wiki_category field on an unrelated save preserves existing custom section.
 	$_POST = array(
 		'wp_mem_wiki_meta_box_nonce' => wp_create_nonce( 'wp_mem_wiki_meta_box' ),
 	);
 	WP_Mem_Feature_38_Wiki::save_meta_box( $w497_support_page, get_post( $w497_support_page ) );
 	mcp_assert( 'troubleshooting' === get_post_meta( $w497_support_page, '_wp_mem_wiki_category', true ) && $w497_support_home === (int) get_post_meta( $w497_support_page, '_wp_mem_wiki_section_home', true ), '#38/#497 missing-field meta box save preserves custom section' );
 
-	// Intentional clearing when allowed removes section assignment.
 	$_POST = array(
 		'wp_mem_wiki_meta_box_nonce' => wp_create_nonce( 'wp_mem_wiki_meta_box' ),
 		'wp_mem_wiki_category'          => '',
@@ -2404,7 +2332,6 @@ try {
 	WP_Mem_Feature_38_Wiki::save_meta_box( $w497_support_page, get_post( $w497_support_page ) );
 	mcp_assert( '' === get_post_meta( $w497_support_page, '_wp_mem_wiki_category', true ) && 0 === (int) get_post_meta( $w497_support_page, '_wp_mem_wiki_section_home', true ) && ! metadata_exists( 'post', $w497_support_page, '_wp_mem_wiki_section_home' ), '#38/#497 intentional meta box clear removes section assignment' );
 
-	// Re-assign custom section via meta box save.
 	$_POST = array(
 		'wp_mem_wiki_meta_box_nonce' => wp_create_nonce( 'wp_mem_wiki_meta_box' ),
 		'wp_mem_wiki_category'          => 'troubleshooting',
@@ -2491,13 +2418,11 @@ try {
 	) as $blocked_case ) {
 		$bid = $blocked_case['id'];
 
-		// Review-only update via Abilities REST / local MCP succeeds, preserves hidden meta, and withholds section key/label.
 		$rev_only = mcp_call( 'review-wiki-page', array( 'pageId' => $bid, 'status' => 'verified', 'note' => 'Checked copy' ) );
 		mcp_assert( 'verified' === $rev_only['page']['reviewStatus'] && null === $rev_only['page']['section'] && null === $rev_only['page']['sectionLabel'] && null === $rev_only['page']['wikiCategory'], '#38/#497 review-only response withholds hidden section key and label' );
 		mcp_assert( false === stripos( wp_json_encode( $rev_only['page'] ), $blocked_case['probe'] ) && false === stripos( wp_json_encode( $rev_only['page'] ), $blocked_case['secret_label'] ), '#38/#497 review response never leaks hidden handbook section identifiers or labels' );
 		mcp_assert( $blocked_case['expected_meta'] === get_post_meta( $bid, '_wp_mem_wiki_category', true ) && $blocked_case['expected_home'] === (int) get_post_meta( $bid, '_wp_mem_wiki_section_home', true ), '#38/#497 review-only update preserves hidden section meta' );
 
-		// Attempting to clear or change section via Abilities REST/MCP is denied (403).
 		mcp_denied( 'review-wiki-page', array( 'pageId' => $bid, 'status' => 'verified', 'category' => '' ), 403 );
 		mcp_denied( 'review-wiki-page', array( 'pageId' => $bid, 'status' => 'verified', 'category' => 'guide' ), 403 );
 
@@ -2521,13 +2446,11 @@ try {
 		WP_Mem_Feature_38_Wiki::save_meta_box( $bid, get_post( $bid ) );
 		mcp_assert( $blocked_case['expected_meta'] === get_post_meta( $bid, '_wp_mem_wiki_category', true ) && $blocked_case['expected_home'] === (int) get_post_meta( $bid, '_wp_mem_wiki_section_home', true ), '#38/#497 blocked editor cannot clear hidden section via meta box POST' );
 
-		// Pages list column withholds hidden section label behind restricted home or restricted intermediate ancestor.
 		ob_start();
 		WP_Mem_Feature_38_Wiki::render_pages_column( 'wp_mem_wiki_review', $bid );
 		$col_out = (string) ob_get_clean();
 		mcp_assert( false === stripos( $col_out, $blocked_case['secret_label'] ) && false === stripos( $col_out, $blocked_case['probe'] ), '#38/#497 Pages list column withholds hidden section behind restricted home or intermediate ancestor' );
 
-		// Core GET /wp/v2/pages/{id}?context=edit withholds raw _wp_mem_wiki_category and _wp_mem_wiki_section_home.
 		$core_get_req = new WP_REST_Request( 'GET', '/wp/v2/pages/' . $bid );
 		$core_get_req->set_param( 'context', 'edit' );
 		$core_get_res  = rest_do_request( $core_get_req );
@@ -2547,7 +2470,6 @@ try {
 		mcp_assert( ! array_key_exists( '_wp_mem_wiki_category', $core_put_meta ) && ! array_key_exists( '_wp_mem_wiki_section_home', $core_put_meta ), '#38/#497 core REST update response still withholds hidden section meta' );
 		mcp_assert( $blocked_case['expected_meta'] === get_post_meta( $bid, '_wp_mem_wiki_category', true ) && $blocked_case['expected_home'] === (int) get_post_meta( $bid, '_wp_mem_wiki_section_home', true ), '#38/#497 ordinary core REST title save preserves hidden section assignment' );
 
-		// Direct core REST meta writes to _wp_mem_wiki_category remain forbidden (403) behind restricted home/ancestor.
 		foreach ( array( '', 'guide', $blocked_case['probe'] ) as $meta_attempt ) {
 			$meta_write_req = new WP_REST_Request( 'POST', '/wp/v2/pages/' . $bid );
 			$meta_write_req->set_param( 'meta', array( '_wp_mem_wiki_category' => $meta_attempt ) );
@@ -2602,7 +2524,6 @@ mcp_assert( null === $doc_under_hidden_folder['wiki'] || ( false === ( $doc_unde
 wp_set_current_user( 1 );
 $nav_revoke( $w497_granted_under_hidden, $g_hidden_home_child );
 $nav_revoke( $w497_granted_under_folder, $g_hidden_folder_child );
-// Temporarily leave only Support Handbook 497 as the single readable explicit home while setting site root to private.
 delete_post_meta( $wiki_497_home_id, '_wp_mem_wiki_home' );
 delete_post_meta( $w497_nested_home, '_wp_mem_wiki_home' );
 mcp_call( 'set-wiki-root', array( 'rootPageId' => $wiki_497_priv_home ) );
@@ -2639,7 +2560,6 @@ mcp_assert( in_array( 'undo', $editor_cmd_ids, true ), '#17 editor sees undo sho
 $sidebar_lookup = mcp_call( 'get-command-guide', array( 'query' => 'sidebar' ) );
 mcp_assert( 1 === $sidebar_lookup['total'] && 'toggle-sidebar' === $sidebar_lookup['commands'][0]['id'] && str_contains( $sidebar_lookup['commands'][0]['description'], 'embedded editor' ), '#17 toggle-sidebar command documents embedded editor routing' );
 
-// Look up a shortcut by query ("Ctrl+S" / "undo") and verify operational equivalents.
 $undo_lookup = mcp_call( 'get-command-guide', array( 'query' => 'undo' ) );
 mcp_assert( 1 === $undo_lookup['total'] && 'undo' === $undo_lookup['commands'][0]['id'], '#17 editor can look up undo shortcut' );
 mcp_assert( in_array( 'wp-mem/restore-revision', $undo_lookup['commands'][0]['abilities'], true ), '#17 undo maps to revision restore ability' );
@@ -2648,7 +2568,6 @@ $search_lookup = mcp_call( 'get-command-guide', array( 'query' => '⌘K', 'platf
 mcp_assert( $search_lookup['total'] >= 1, '#17 lookup by Mac shortcut key works' );
 mcp_assert( in_array( 'wp-mem/search-workspace', $search_lookup['commands'][0]['registeredAbilities'], true ), '#17 navigation shortcut reports live registered ability' );
 
-// Reader excludes unauthorized creation/editing/formatting/saving/undo commands.
 wp_set_current_user( 3 );
 $reader_cmds = mcp_call( 'get-command-guide' );
 $reader_cmd_ids = array_column( $reader_cmds['commands'], 'id' );
@@ -2710,7 +2629,6 @@ $missing_help = mcp_call( 'get-workspace-help', array( 'query' => 'billing' ) );
 mcp_assert( wp_mem_version() === $missing_help['pluginVersion'], '#39 empty search results keep the plugin version' );
 mcp_assert( 0 === $missing_help['total'] && empty( $missing_help['topics'] ), '#39 unmatched help query returns empty list' );
 
-// Reader receives tailored read-only help guidance without New page / Import / Quick capture shortcut / Share / Discuss on view-only pages.
 wp_set_current_user( 3 );
 $shared_help = mcp_call( 'get-workspace-help', array( 'query' => 'shared' ) );
 mcp_assert( wp_mem_version() === $shared_help['pluginVersion'], '#39 readers can check the version in filtered help' );
@@ -2744,7 +2662,6 @@ mcp_assert( ! in_array( 'Open Quick capture (note or task)', $reader_key_labels,
 mcp_assert( in_array( 'Toggle workspace sidebar (works in the embedded editor too)', $reader_key_labels, true ), '#17 workspace help documents embedded editor sidebar shortcut' );
 mcp_assert( in_array( 'wp-mem/get-command-guide', $reader_help_keys['topics'][0]['registeredAbilities'], true ), '#39 shortcuts topic references live get-command-guide ability' );
 
-// Reader on a view-only page omits Import, Share, and Discuss instructions, and is denied private pageId.
 wp_set_current_user( 1 );
 $view_only_page_id = $nav_page( 'View Only Handbook', '<p>Read-only policy.</p>', array( 'post_status' => 'draft', 'comment_status' => 'closed' ) );
 $view_only_grant   = $nav_grant( $view_only_page_id, 3, 'view' );
@@ -2758,7 +2675,6 @@ mcp_assert( array( 'wp-mem/list-wiki-homes', 'wp-mem/get-wiki-index', 'wp-mem/ge
 mcp_denied( 'get-workspace-help', array( 'pageId' => $secret_id ), 403 );
 $nav_revoke( $view_only_page_id, $view_only_grant );
 
-// Reader with explicit comment grant on a page sees Discuss guidance while Share remains omitted.
 wp_set_current_user( 1 );
 mcp_denied( 'grant-page-access', array( 'pageId' => $view_only_page_id, 'userId' => 3, 'level' => 'comment' ), 409 );
 mcp_call( 'set-discussion-settings', array( 'pageId' => $view_only_page_id, 'commentsOpen' => true ) );
@@ -2780,7 +2696,6 @@ $help_priv_rec   = mcp_call( 'create-record', array( 'databaseId' => $help_priv_
 $help_priv_rec_id = (int) $help_priv_rec['record']['id'];
 $help_post_id    = $nav_page( 'Help Public Post', '<p>Post body.</p>', array( 'post_type' => 'post', 'comment_status' => 'closed' ) );
 
-// Owner (admin) on editable database: Share allowed without Discuss or header Edit.
 $admin_db_help   = mcp_call( 'get-workspace-help', array( 'pageId' => $help_ws_db_id ) );
 $admin_db_topics = array_column( $admin_db_help['topics'], null, 'id' );
 mcp_assert( 'database' === $admin_db_help['objectType'] && true === $admin_db_help['permissions']['canEditCurrent'] && false === $admin_db_help['permissions']['canDiscussCurrent'] && true === $admin_db_help['permissions']['canShareCurrent'], '#416 — Screen- and permission-aware editing guidance across database, record, post, page, and read-only contexts. #416 owner database permissions match visible Share/edit controls without Discuss');
@@ -2799,11 +2714,9 @@ mcp_assert( $editor_db_topics['editing']['abilities'] === $editor_db_topics['edi
 mcp_assert( ! in_array( 'wp-mem/update-document', $editor_db_topics['editing']['abilities'], true ) && ! in_array( 'wp-mem/insert-block', $editor_db_topics['editing']['abilities'], true ), '#416 database help excludes page block-editor write abilities' );
 mcp_assert( ! in_array( 'wp-mem/get-page-sharing', $editor_db_topics['sharing']['abilities'], true ) && ! in_array( 'wp-mem/get-discussions', $editor_db_topics['sharing']['abilities'], true ), '#416 non-owner database sharing excludes restricted Share and absent discussions' );
 
-// Searching database editing steps via query matches editing topic.
 $db_step_search = mcp_call( 'get-workspace-help', array( 'pageId' => $help_ws_db_id, 'query' => 'open an editable record' ) );
 mcp_assert( 1 === $db_step_search['total'] && 'editing' === $db_step_search['topics'][0]['id'], '#416 searching database editing step phrase returns editing topic' );
 
-// Editor on editable record, post, and page.
 $editor_rec_help  = mcp_call( 'get-workspace-help', array( 'pageId' => $help_ws_rec_id, 'topic' => 'editing' ) );
 $editor_rec_steps = implode( ' ', $editor_rec_help['topics'][0]['steps'] );
 mcp_assert( 'record' === $editor_rec_help['objectType'] && true === $editor_rec_help['permissions']['canEditCurrent'], '#416 record pageId resolves editable record context' );
@@ -2816,7 +2729,6 @@ mcp_assert( 'post' === $editor_post_help['objectType'] && str_contains( implode(
 $editor_page_help = mcp_call( 'get-workspace-help', array( 'pageId' => $view_only_page_id, 'topic' => 'editing' ) );
 mcp_assert( 'page' === $editor_page_help['objectType'] && str_contains( implode( ' ', $editor_page_help['topics'][0]['steps'] ), 'Choose Edit in the page header to update this page in the block editor.' ), '#416 editable page help matches page Edit header button' );
 
-// Reader on read-only database, record, and post: view-only guidance, no restricted write abilities, private DB/record denied.
 wp_set_current_user( 3 );
 $reader_db_help   = mcp_call( 'get-workspace-help', array( 'pageId' => $help_ws_db_id ) );
 $reader_db_topics = array_column( $reader_db_help['topics'], null, 'id' );
@@ -2842,7 +2754,6 @@ mcp_assert( ! in_array( 'wp-mem/update-document', $reader_post_help['topics'][0]
 mcp_denied( 'get-workspace-help', array( 'pageId' => $help_priv_db_id ), 403 );
 mcp_denied( 'get-workspace-help', array( 'pageId' => $help_priv_rec_id ), 403 );
 
-// Scoped database edit grant unlocks database/record editing guidance for reader without exposing Share, New page, or restore-revision.
 $db_edit_grant = $nav_grant( $help_ws_db_id, 3, 'edit' );
 $scoped_db_help  = mcp_call( 'get-workspace-help', array( 'pageId' => $help_ws_db_id, 'topic' => 'editing' ) );
 $scoped_db_steps = implode( ' ', $scoped_db_help['topics'][0]['steps'] );
@@ -2913,10 +2824,8 @@ mcp_assert(
 	'#31 (#414) database record fixtures created'
 );
 
-// Databases themselves are not document favorites.
 mcp_denied( 'pin-page', array( 'pageId' => $fav_db_id, 'pinned' => true ), 403 );
 
-// Admin pins ordinary page then private record; duplicate pin preserves order.
 $admin_pin_page = mcp_call( 'pin-page', array( 'pageId' => $fav_page_414, 'pinned' => true ) );
 $admin_pin_rec  = mcp_call( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ) );
 $admin_pin_dup  = mcp_call( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ) );
@@ -2946,7 +2855,6 @@ mcp_assert(
 	'#31 (#414) pinned database records stay out of the page tree'
 );
 
-// Reader denied writes when missing database access, record access, or both.
 wp_set_current_user( 3 );
 mcp_denied( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ), 403 );
 mcp_denied( 'pin-page', array( 'pageId' => $fav_shared_rec_id, 'pinned' => true ), 403 );
@@ -2960,7 +2868,6 @@ $reader_rec_grant_414 = $nav_grant( $fav_priv_rec_id, 3, 'view' );
 wp_set_current_user( 3 );
 mcp_denied( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ), 403 );
 
-// Restore database grant so Reader has both database and record access.
 $reader_db_grant_414 = $nav_grant( $fav_db_id, 3, 'view' );
 wp_set_current_user( 3 );
 $record_visit_496 = mcp_call( 'record-page-visit', array( 'pageId' => $fav_priv_rec_id ) );
@@ -2998,7 +2905,6 @@ mcp_assert(
 	'#31 (#414) reader records stay out of page tree'
 );
 
-// Trashing a pinned record removes it without affecting remaining pins.
 wp_set_current_user( 1 );
 wp_trash_post( $fav_trash_rec_id );
 wp_set_current_user( 3 );
@@ -3006,7 +2912,6 @@ $reader_after_trash = mcp_call( 'get-tree' );
 mcp_assert( ! in_array( $fav_trash_rec_id, $reader_after_trash['pins'], true ), '#31 (#414) trashed record disappears from favorites' );
 mcp_assert( ! str_contains( wp_json_encode( $reader_after_trash ), 'Disposable Row 414' ), '#31 (#414) trashed record title never leaks' );
 
-// Revocation path 1: revoke record grant only (keep database grant).
 $nav_revoke( $fav_priv_rec_id, $reader_rec_grant_414 );
 wp_set_current_user( 3 );
 $reader_after_rec_revoke_mcp  = mcp_call( 'get-tree' );
@@ -3033,7 +2938,6 @@ mcp_assert( ! in_array( $fav_priv_rec_id, $reader_after_rec_restore['pins'], tru
 mcp_call( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ) );
 mcp_assert( in_array( $fav_priv_rec_id, mcp_call( 'get-tree' )['pins'], true ), '#31 (#414) reader can re-pin record after grant restoration' );
 
-// Revocation path 2: revoke database grant only (keep direct record grant).
 mcp_call( 'record-page-visit', array( 'pageId' => $fav_priv_rec_id ) );
 $nav_revoke( $fav_db_id, $reader_db_grant_414 );
 wp_set_current_user( 3 );
@@ -3058,7 +2962,6 @@ mcp_assert( in_array( $fav_page_414, $reader_after_db_revoke_mcp['pins'], true )
 mcp_denied( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ), 403 );
 mcp_denied( 'pin-page', array( 'pageId' => $fav_shared_rec_id, 'pinned' => true ), 403 );
 
-// Admin's pin remains intact; restoring database grant does not expose admin's pins.
 wp_set_current_user( 1 );
 mcp_assert( in_array( $fav_priv_rec_id, mcp_call( 'get-tree' )['pins'], true ), '#31 (#414) admin pin isolated from reader database revocation' );
 $reader_db_grant_414 = $nav_grant( $fav_db_id, 3, 'view' );
@@ -3070,7 +2973,6 @@ mcp_assert(
 	'#31 (#414) restored database grant does not expose admin pins or resurrect removed pins'
 );
 
-// Unpinning a record removes only the actor's pin and leaves the underlying record intact.
 wp_set_current_user( 1 );
 $admin_unpin = mcp_call( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => false ) );
 mcp_assert( ! in_array( $fav_priv_rec_id, $admin_unpin['pins'], true ), '#31 (#414) admin unpin removes record from pin-page response' );
@@ -3086,7 +2988,6 @@ wp_set_current_user( 1 );
 $saved_legacy_root_496 = (int) get_option( 'wp_mem_wiki_root_page_id', 0 );
 mcp_call( 'set-wiki-root', array( 'rootPageId' => 0 ) );
 
-// 1. With no configured wiki and no explicit homes, all four surfaces omit wiki destinations.
 $empty_tree_admin  = mcp_call( 'get-tree' );
 $empty_index_admin = mcp_call( 'get-wiki-index' );
 $empty_help_admin  = mcp_call( 'get-workspace-help', array( 'topic' => 'wiki' ) );
@@ -3109,7 +3010,6 @@ $blank_home_496 = $nav_page( 'Blank Draft Handbook 496', '<!-- wp:paragraph --><
 mcp_call( 'set-wiki-home', array( 'pageId' => $blank_home_496, 'enabled' => true ) );
 mcp_assert( array() === mcp_call( 'get-tree' )['wikiHomes'], 'A blank explicit wiki home without readable children is distinguished from an authored home and omitted. #38 (#496) blank explicit wiki home with no children is omitted');
 
-// 3. One authored explicit handbook appears identically across get-tree, get-wiki-index, get-workspace-help, and search recovery.
 $handbook_a_496 = $nav_page( 'Engineering Handbook 496', '<p>Welcome to engineering practices.</p>' );
 mcp_call( 'set-wiki-home', array( 'pageId' => $handbook_a_496, 'enabled' => true ) );
 
@@ -3150,7 +3050,6 @@ mcp_assert( $reader_one_tree['wikiHomes'] === $reader_one_index['wikiHomes'] && 
 foreach ( array( $reader_one_tree, $reader_one_index, $reader_one_help, $reader_one_srch ) as $payload_496 ) {
 	mcp_assert( ! str_contains( wp_json_encode( $payload_496 ), 'Executive Handbook 496' ), '#38 (#496) restricted handbook title never leaks to reader' );
 }
-// Reader pins the readable handbook via pin-page and is denied pinning the private handbook.
 $reader_pin_a = mcp_call( 'pin-page', array( 'pageId' => $handbook_a_496, 'pinned' => true ) );
 mcp_assert( in_array( $handbook_a_496, $reader_pin_a['pins'], true ), '#31 (#496) reader can pin readable handbook via pin-page' );
 mcp_denied( 'pin-page', array( 'pageId' => $handbook_b_496, 'pinned' => true ), 403 );
@@ -3164,7 +3063,6 @@ $reader_granted_map  = array_column( $reader_granted_tree['wikiHomes'], 'title',
 mcp_assert( 2 === count( $reader_granted_map ) && 'Renamed Executive Handbook 496' === ( $reader_granted_map[ $handbook_b_496 ] ?? '' ), 'Grant, rename, revocation, trash, restoration, and undo all stay in sync without leaks. #29 (#496) grant and rename immediately reflect in reader wikiHomes');
 mcp_call( 'pin-page', array( 'pageId' => $handbook_b_496, 'pinned' => true ) );
 
-// Revoking grant removes private handbook from wikiHomes, pins, Help, and search recovery.
 wp_set_current_user( 1 );
 $nav_revoke( $handbook_b_496, $grant_b_496 );
 wp_set_current_user( 3 );
@@ -3174,7 +3072,6 @@ mcp_assert( ! in_array( $handbook_b_496, $reader_revoked_tree['pins'], true ) &&
 mcp_assert( ! str_contains( wp_json_encode( $reader_revoked_tree ), 'Renamed Executive Handbook 496' ), '#38 (#496) revoked handbook title suppressed after revocation' );
 mcp_denied( 'pin-page', array( 'pageId' => $handbook_b_496, 'pinned' => true ), 403 );
 
-// Trash and restore Handbook A, then undo wiki home meta.
 wp_set_current_user( 1 );
 wp_trash_post( $handbook_a_496 );
 wp_set_current_user( 3 );
@@ -3193,7 +3090,6 @@ wp_set_current_user( 3 );
 mcp_assert( array() === mcp_call( 'get-tree' )['wikiHomes'], '#29 (#496) undoing wiki home removes shortcut while keeping page readable' );
 mcp_assert( $handbook_a_496 === (int) mcp_call( 'get-document', array( 'pageId' => $handbook_a_496 ) )['id'], '#38 (#496) undoing wiki home leaves underlying page readable' );
 
-// Cleanup #496 fixtures and restore prior legacy root.
 wp_set_current_user( 1 );
 wp_trash_post( $blank_home_496 );
 wp_trash_post( $handbook_a_496 );

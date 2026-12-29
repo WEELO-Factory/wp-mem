@@ -1,13 +1,4 @@
 <?php
-/**
- * #352 — Workspace administration through WordPress Abilities REST and MCP Adapter.
- *
- * Covers discovery, separate capability enforcement (manage_options, list_users,
- * create_users, delete_users), safe member field selection, pagination, member
- * lifecycle safety guards, personal override preservation and denied access.
- *
- * @package wp-mem
- */
 
 defined( 'ABSPATH' ) || exit;
 
@@ -21,7 +12,6 @@ $expected_slugs = array(
 	'remove-workspace-member',
 );
 
-// 1. Discovery and metadata verification as owner (admin, user 1).
 wp_set_current_user( 1 );
 foreach ( $expected_slugs as $slug ) {
 	$ability = wp_get_ability( 'wp-mem/' . $slug );
@@ -79,7 +69,6 @@ mcp_assert( 'workspace' === get_user_option( WP_MEM_MODE_OPTION, 1 ) && 'workspa
 $shared_save = wp_mem_settings_update_default_mode( 'native' );
 mcp_assert( ! empty( $shared_save['ok'] ) && 'workspace' === get_user_option( WP_MEM_MODE_OPTION, 1 ) && 'workspace' === get_user_option( WP_MEM_MODE_OPTION, 2 ), 'Settings → wp-mem save helper must preserve owner and other personal overrides' );
 
-// Reject invalid setting values without mutating stored options.
 mcp_denied( 'update-workspace-settings', array(), 400 );
 mcp_denied( 'update-workspace-settings', array( 'defaultMode' => 'invalid' ), 400 );
 mcp_denied( 'update-workspace-settings', array( 'siteTitle' => '   ' ), 400 );
@@ -87,7 +76,6 @@ mcp_denied( 'update-workspace-settings', array( 'defaultRole' => 'administrator'
 mcp_denied( 'update-workspace-settings', array( 'defaultRole' => 'nonexistent_role' ), 400 );
 mcp_assert( 'native' === wp_mem_default_admin_mode() && 'Team Admin Hub' === get_option( 'blogname' ), 'Failed updates must leave settings unchanged' );
 
-// 3. Member listing, search, role filtering, pagination and safe field selection.
 $page1 = mcp_call( 'list-workspace-members', array( 'page' => 1, 'perPage' => 2 ) );
 mcp_assert( $page1['total'] >= 3 && 2 === count( $page1['items'] ) && $page1['totalPages'] >= 2, 'Pagination must return exact page slices' );
 $page2 = mcp_call( 'list-workspace-members', array( 'page' => 2, 'perPage' => 2 ) );
@@ -117,12 +105,10 @@ mcp_assert( true === $added['notificationSent'], 'Welcome email flag should be t
 $encoded_added = wp_json_encode( $added );
 mcp_assert( false === strpos( $encoded_added, 'user_pass' ) && false === strpos( $encoded_added, 'user_activation_key' ), 'Add response leaked credentials' );
 
-// Duplicate login/email and caller-supplied role must be rejected.
 mcp_denied( 'add-workspace-member', array( 'login' => 'mcpfixture352', 'email' => 'other352@example.test' ), 409 );
 mcp_denied( 'add-workspace-member', array( 'login' => 'other352', 'email' => 'mcpfixture352@example.test' ), 409 );
 mcp_denied( 'add-workspace-member', array( 'login' => 'badrole352', 'email' => 'badrole352@example.test', 'role' => 'administrator' ), 400 );
 
-// Self-removal and missing target must be rejected.
 mcp_denied( 'remove-workspace-member', array( 'userId' => 1 ), 400 );
 mcp_denied( 'remove-workspace-member', array( 'userId' => 999999 ), 404 );
 
@@ -188,7 +174,6 @@ mcp_denied( 'get-workspace-settings', array(), 403 );
 mcp_denied( 'update-workspace-settings', array( 'defaultMode' => 'native' ), 403 );
 mcp_denied( 'list-workspace-members', array(), 403 );
 mcp_denied( 'add-workspace-member', array( 'login' => 'nope3', 'email' => 'nope3@example.test' ), 403 );
-// Remove-only role still cannot delete a user with authored content (409) or self (400).
 mcp_denied( 'remove-workspace-member', array( 'userId' => $remove_user_id ), 400 );
 mcp_denied( 'remove-workspace-member', array( 'userId' => $author_id ), 409 );
 

@@ -1,10 +1,4 @@
 <?php
-/**
- * Integration tests for workspace ownership transfer abilities (#359 / Notion 072)
- * through WordPress Abilities REST and the official WordPress MCP Adapter.
- *
- * @package wp-mem
- */
 
 defined( 'ABSPATH' ) || exit;
 
@@ -205,7 +199,6 @@ $unrelated_cpt_id = wp_insert_post(
 );
 mcp_assert( is_int( $unrelated_cpt_id ) && $unrelated_cpt_id > 0, 'Created unrelated CPT item' );
 
-// Seed another author's page that must remain untouched.
 wp_set_current_user( $other_author_id );
 $other_page_id = wp_insert_post(
 	wp_slash(
@@ -221,7 +214,6 @@ $other_page_id = wp_insert_post(
 );
 mcp_assert( is_int( $other_page_id ) && $other_page_id > 0, 'Created unaffected author page' );
 
-// Confirm successor cannot edit departing member's private work before transfer.
 wp_set_current_user( $successor_id );
 mcp_assert( ! current_user_can( 'edit_post', $parent_page_id ), 'Successor cannot edit departing private page before transfer' );
 mcp_assert( ! current_user_can( 'edit_post', $db_id ), 'Successor cannot edit departing private database before transfer' );
@@ -271,7 +263,6 @@ if ( function_exists( 'mcp_adapter_tool' ) ) {
 	}
 }
 
-// Validation rejections: identical users, missing user, ineligible targets.
 mcp_denied( 'preview-ownership-transfer', array( 'fromUserId' => $departing_id, 'toUserId' => $departing_id ), 400 );
 mcp_denied( 'preview-ownership-transfer', array( 'fromUserId' => $departing_id, 'toUserId' => 999999 ), 404 );
 mcp_denied( 'preview-ownership-transfer', array( 'fromUserId' => 999999, 'toUserId' => $successor_id ), 404 );
@@ -306,7 +297,6 @@ mcp_assert( false === $preview['removalBlockers']['canRemoveDirectly'] && true =
 mcp_assert( true === $preview['canConfirm'], 'Preview allows confirmation' );
 mcp_assert( is_string( $preview['previewToken'] ) && '' !== $preview['previewToken'], 'Preview returned token' );
 
-// Unconfirmed request rejected without modifying posts.
 mcp_denied(
 	'transfer-ownership',
 	array(
@@ -389,7 +379,6 @@ mcp_assert( '' !== (string) $partial['retryPreviewToken'], 'Retry preview token 
 mcp_assert( (int) get_post_field( 'post_author', $child_page_id ) === $departing_id, 'Failed child page still belongs to departing user' );
 mcp_assert( (int) get_post_field( 'post_author', $parent_page_id ) === $successor_id, 'Transferred parent page already belongs to successor' );
 
-// Safe retry using retryPreviewToken transfers only the remaining failed item.
 $retried = mcp_call(
 	'transfer-ownership',
 	array(
@@ -435,7 +424,6 @@ mcp_assert(
 mcp_assert( false !== stripos( (string) ( $remove_blocked_data['message'] ?? '' ), 'Attribute all content to' ), 'Blocked removal message points to WordPress core reassignment' );
 mcp_denied( 'remove-workspace-member', array( 'userId' => $departing_id ), 409 );
 
-// Non-owner is denied remove-workspace-member too.
 wp_set_current_user( 2 );
 mcp_denied( 'remove-workspace-member', array( 'userId' => $departing_id ), 403 );
 wp_set_current_user( 1 );
@@ -457,13 +445,11 @@ mcp_assert( $db_id === (int) get_post_meta( $record_id, '_wp_mem_db', true ), 'R
 mcp_assert( 'In progress' === ( (array) get_post_meta( $record_id, '_wp_mem_fields', true ) )['status'], 'Record kept typed field values' );
 mcp_assert( wp_mem_sharing_can( $parent_page_id, 'read', 3 ), 'Existing legitimate sharing grant for subscriber preserved' );
 
-// Exclusions and other authors untouched; departing user account still exists.
 mcp_assert( (int) get_post_field( 'post_author', $unassociated_media_id ) === $departing_id, 'Unassociated media untouched' );
 mcp_assert( (int) get_post_field( 'post_author', $unrelated_cpt_id ) === $departing_id, 'Unrelated CPT untouched' );
 mcp_assert( (int) get_post_field( 'post_author', $other_page_id ) === $other_author_id, 'Other author page untouched' );
 mcp_assert( get_userdata( $departing_id ) instanceof WP_User, 'Departing user account was not deleted' );
 
-// Successor can now manage and edit all transferred private work.
 wp_set_current_user( $successor_id );
 mcp_assert( current_user_can( 'edit_post', $parent_page_id ), 'Successor can edit transferred private parent page' );
 mcp_assert( current_user_can( 'edit_post', $child_page_id ), 'Successor can edit transferred private child page' );

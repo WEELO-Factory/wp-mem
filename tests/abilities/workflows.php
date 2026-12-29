@@ -1,5 +1,4 @@
 <?php
-/** Follow the same cross-feature workflows a connected client would use. */
 defined( 'ABSPATH' ) || exit;
 
 $commands = mcp_call( 'get-command-guide' )['commands'];

@@ -6,6 +6,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 const phpExtractor = join(repoRoot, 'scripts', 'php-comments.php');
+const xmlExtractor = join(repoRoot, 'scripts', 'xml-comments.php');
 const baselinePath = join(repoRoot, 'tests', 'support', 'comment-baseline.json');
 const requireFromDataviews = createRequire(join(repoRoot, 'scripts', 'dataviews', 'package.json'));
 
@@ -21,7 +22,7 @@ export const BUILT_BUNDLES = new Set([
 
 const SKIP_DIR_NAMES = new Set(['.git', 'node_modules', 'vendor']);
 const JS_EXTENSIONS = new Set(['.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.mts', '.cts']);
-const SCAN_EXTENSIONS = new Set(['.css', '.php', ...JS_EXTENSIONS]);
+const SCAN_EXTENSIONS = new Set(['.css', '.php', '.xml', ...JS_EXTENSIONS]);
 
 const TYPECHECK_TAG =
     /@(?:param|return|returns|var|throws|template|extends|implements|property(?:-read|-write)?|method|mixin|phpstan-[\w-]+|psalm-[\w-]+|type|typedef|callback|enum|satisfies|import|overload|this|augments)\b/;
@@ -62,7 +63,9 @@ function walk(root, directory, files) {
         const rel = relative(root, full).replaceAll('\\', '/');
         if (BUILT_BUNDLES.has(rel)) continue;
         const ext = extname(entry.name);
-        if (SCAN_EXTENSIONS.has(ext) || entry.name.endsWith('.d.ts')) files.push(full);
+        if (SCAN_EXTENSIONS.has(ext) || entry.name.endsWith('.d.ts') || entry.name.endsWith('.xml.dist')) {
+            files.push(full);
+        }
     }
 }
 
@@ -196,6 +199,24 @@ export function extractPhpComments(files) {
 }
 
 /**
+ * @param {string[]} files
+ * @returns {Record<string, Array<{ line: number, text: string, kind?: string }>>}
+ */
+export function extractXmlComments(files) {
+    if (files.length === 0) return {};
+    const result = spawnSync('php', [xmlExtractor], {
+        cwd: repoRoot,
+        encoding: 'utf8',
+        input: `${files.join('\n')}\n`,
+        maxBuffer: 32 * 1024 * 1024,
+    });
+    if (result.status !== 0) {
+        throw new Error(result.stderr || result.stdout || 'XML comment extraction failed');
+    }
+    return JSON.parse(result.stdout);
+}
+
+/**
  * @param {string} text
  * @returns {string}
  */
@@ -204,6 +225,8 @@ export function commentBody(text) {
         .replace(/^\/\*\*?/, '')
         .replace(/\*\/$/, '')
         .replace(/^\/\//, '')
+        .replace(/^<!--/, '')
+        .replace(/-->$/, '')
         .replace(/^\s*\* ?/gm, '')
         .trim();
 }
@@ -287,6 +310,13 @@ export function isAllowedComment(text, context = {}) {
         return biomeSuppressionHasReason(text);
     }
     if (isConcise(text) && SECURITY_REASONING.test(body)) return true;
+    if (
+        context.language === 'xml' &&
+        isConcise(text) &&
+        /\b(?:exclude(?:-pattern)?|exclusion|dedicated)\b/i.test(body)
+    ) {
+        return true;
+    }
     return false;
 }
 
@@ -300,6 +330,7 @@ export function languageFor(file, root = repoRoot) {
     const ext = extname(rel);
     if (ext === '.php') return 'php';
     if (ext === '.css') return 'css';
+    if (ext === '.xml' || rel.endsWith('.xml.dist')) return 'xml';
     return 'js';
 }
 
@@ -333,10 +364,13 @@ export function classifyComments(file, language, comments) {
  * @param {Record<string, Array<{ line: number, text: string, kind?: string }>>} [phpComments]
  * @returns {Promise<Array<{ line: number, text: string, kind?: string }>>}
  */
-export async function extractCommentsFromFile(file, root = repoRoot, phpComments = {}) {
+export async function extractCommentsFromFile(file, root = repoRoot, phpComments = {}, xmlComments = {}) {
     const language = languageFor(file, root);
     if (language === 'php') {
         return phpComments[file] || phpComments[relative(root, file)] || [];
+    }
+    if (language === 'xml') {
+        return xmlComments[file] || xmlComments[relative(root, file)] || [];
     }
     const source = readFileSync(file, 'utf8');
     if (language === 'css') return extractCssComments(source);
@@ -350,7 +384,9 @@ export async function extractCommentsFromFile(file, root = repoRoot, phpComments
 export async function scanRepositoryComments(root = repoRoot) {
     const files = listScanFiles(root);
     const phpFiles = files.filter((file) => file.endsWith('.php'));
+    const xmlFiles = files.filter((file) => file.endsWith('.xml') || file.endsWith('.xml.dist'));
     const phpComments = extractPhpComments(phpFiles);
+    const xmlComments = extractXmlComments(xmlFiles);
     /** @type {Record<string, number>} */
     const counts = {};
     /** @type {Record<string, Array<{ line: number, text: string }>>} */
@@ -360,7 +396,7 @@ export async function scanRepositoryComments(root = repoRoot) {
     for (const file of files) {
         const rel = relative(root, file).replaceAll('\\', '/');
         const language = languageFor(file, root);
-        const comments = await extractCommentsFromFile(file, root, phpComments);
+        const comments = await extractCommentsFromFile(file, root, phpComments, xmlComments);
         const classified = classifyComments(rel, language, comments);
         suppressions.push(...classified.suppressions);
         lineCitations.push(...classified.lineCitations);
@@ -434,4 +470,4 @@ export function formatBaseline(counts) {
     return `${JSON.stringify(ordered, null, 4)}\n`;
 }
 
-export { baselinePath, phpExtractor, repoRoot };
+export { baselinePath, phpExtractor, repoRoot, xmlExtractor };

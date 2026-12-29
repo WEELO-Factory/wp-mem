@@ -12,10 +12,6 @@ import {
 
 const backupPhp = fileURLToPath(new URL('../includes/backup.php', import.meta.url));
 
-/**
- * Run an isolated PHP scenario against includes/backup.php using an in-memory
- * WordPress test harness with real ZipArchive and disposable temp directories.
- */
 function runBackupPhp(scenario, payload = {}) {
     const script = String.raw`
         $backupFile = $argv[1];
@@ -1283,7 +1279,6 @@ test('#360 round-trips nested documents, custom metadata, database schema, recor
     assert.deepEqual(result.updatedLegacySection, ['guide', '']);
     assert.equal(result.updatedOriginRemapped, true);
 
-    // Duplicate handling verification.
     assert.equal(result.skipCounts.pages, 3);
     assert.equal(result.skipCounts.databases, 2);
     assert.equal(result.skipCounts.records, 2);

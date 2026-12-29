@@ -499,7 +499,6 @@ test('#38 (#499) controlled clock evaluates effective review status before, at, 
     assert.equal(res.verified.reviewExpiresAtInput, '2026-06-01T12:00');
     assert.equal(res.verified.siteTimezone, 'America/New_York');
 
-    // Before expiry: both pages verified.
     assert.deepEqual(res.beforeIndex.countsByStatus, { verified: 2, needs_review: 0 });
     assert.equal(res.beforeCtx.reviewStatus, 'verified');
     assert.equal(res.beforeCtx.reviewExpired, false);

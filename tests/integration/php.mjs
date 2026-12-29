@@ -1,4 +1,3 @@
-// Run the WordPress-hook PHP integration checks against the pinned WordPress distribution.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

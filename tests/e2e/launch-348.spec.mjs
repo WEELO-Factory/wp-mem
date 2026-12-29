@@ -17,7 +17,6 @@ test('#348 signs in to the private workspace by username and by email after a fa
         await visitor.goto('/');
         await expect(visitor).toHaveURL(/\/wp-login\.php/);
 
-        // Retry with valid username reaches the workspace and shows the discoverable recovery link.
         await fillFreshLogin(visitor, 'reader');
         await visitor.click('#wp-submit');
         await expect(visitor.locator('#wm-sidebar')).toBeVisible();
@@ -25,7 +24,6 @@ test('#348 signs in to the private workspace by username and by email after a fa
         await expect(menu.getByRole('menuitem', { name: 'Reset password' })).toHaveAttribute('href', /action=lostpassword/);
         await expect(visitor.locator('#wm-tree')).not.toContainText('Admin only brief');
 
-        // Log out and sign in by email address.
         await menu.getByRole('menuitem', { name: 'Log out' }).click();
         await expect(visitor).toHaveURL(/\/wp-login\.php/);
 
@@ -72,7 +70,6 @@ test('#348 preserves a scoped invitation across logged-out sign-in and failed re
         await expect(visitor.locator('#login_error')).toBeVisible();
         await expect(visitor.locator('#loginform input[name="redirect_to"]')).toHaveValue(/wp_mem_invite=/);
 
-        // Retry with valid email credentials lands in the workspace and redeems the scoped page.
         await fillFreshLogin(visitor, 'reader@example.test');
         await visitor.click('#wp-submit');
         await expect(visitor.locator('#wm-sidebar')).toBeVisible();
@@ -86,7 +83,6 @@ test('#348 recovers access through WordPress mail, invalidates the previous pass
     await visitor.goto('/');
     await expect(visitor).toHaveURL(/\/wp-login\.php/);
 
-    // Follow the discoverable recovery action from wp-login.php.
     const lostLink = visitor.locator('a.wp-login-lost-password');
     await expect(lostLink).toBeVisible();
     await lostLink.click();
@@ -113,7 +109,6 @@ test('#348 recovers access through WordPress mail, invalidates the previous pass
     await visitor.click('#wp-submit');
     await expect(visitor.locator('.message.reset-pass')).toContainText(/password has been reset/i);
 
-    // Follow the post-reset Log in link.
     await visitor.locator('.message.reset-pass a', { hasText: 'Log in' }).click();
     await expect(visitor).toHaveURL(/\/wp-login\.php$/);
 
@@ -121,7 +116,6 @@ test('#348 recovers access through WordPress mail, invalidates the previous pass
     await visitor.click('#wp-submit');
     await expect(visitor.locator('#login_error')).toBeVisible();
 
-    // Sign in with the new password and return to the workspace.
     await fillFreshLogin(visitor, 'reader', newPassword);
     await visitor.click('#wp-submit');
     await expect(visitor.locator('#wm-sidebar')).toBeVisible();
@@ -136,7 +130,6 @@ test('#348 recovers access through WordPress mail, invalidates the previous pass
 });
 
 test('#348 discovers and runs sign-in and recovery abilities over Abilities REST with permission boundaries', async ({ site }) => {
-    // Discovery includes both #348 abilities.
     const catalog = await site.api('GET', '/wp-abilities/v1/abilities', { category: 'wp-mem', per_page: 100 });
     const names = catalog.map((item) => item.name);
     expect(names).toContain('wp-mem/get-sign-in-options');
@@ -189,7 +182,6 @@ test('#348 discovers and runs sign-in and recovery abilities over Abilities REST
         });
         expect(otherReset.status()).toBe(403);
 
-        // Logged-out visitor is denied access to ability execution.
         const anon = await site.visitor();
         const anonRun = await anon.request.get('/', {
             params: { rest_route: abilityRoute('get-sign-in-options') },

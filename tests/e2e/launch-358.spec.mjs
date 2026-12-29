@@ -33,7 +33,6 @@ test('#358 revoking one accepted page from guest inventory removes it on refresh
         expires_in_days: 7,
     });
 
-    // Reader accepts both invitations in their existing browser session.
     const reader = await site.login('reader');
     await reader.goto(invB.url);
     await expect(reader.locator('article h1')).toHaveText('Client Beta');
@@ -42,7 +41,6 @@ test('#358 revoking one accepted page from guest inventory removes it on refresh
     await expect(sidebarPanel(reader, 'Shared')).toContainText('Client Alpha');
     await expect(sidebarPanel(reader, 'Shared')).toContainText('Client Beta');
 
-    // Owner opens Guests inventory and revokes ONLY Client Alpha.
     await site.open(page, 'home');
     await openGuests(page);
     const guestCard = page.locator('[data-guest-key="user:3"]');
@@ -63,7 +61,6 @@ test('#358 revoking one accepted page from guest inventory removes it on refresh
         await expect(reader.locator('#wm-content')).toContainText(/not available|permission|failed/i);
         await expect(sidebarPanel(reader, 'Shared')).not.toContainText('Client Alpha');
 
-        // Second page (Client Beta) remains visible and usable in the guest's session.
         await expect(sidebarPanel(reader, 'Shared')).toContainText('Client Beta');
         await sidebarPanel(reader, 'Shared').getByRole('button', { name: 'Client Beta', exact: true }).click();
         await expect(reader.locator('article h1')).toHaveText('Client Beta');
@@ -102,7 +99,6 @@ test('#358 cancelling a pending invite stops its link and removing all access cl
     const pendingToken = new URL(invPending.url).searchParams.get('wp_mem_invite');
     expect(pendingToken).toBeTruthy();
 
-    // Reader redeems only Active Proposal.
     const reader = await site.login('reader');
     await reader.goto(invActive.url);
     await expect(reader.locator('article h1')).toHaveText('Active Proposal');
@@ -119,19 +115,16 @@ test('#358 cancelling a pending invite stops its link and removing all access cl
         await expect(guestCard).toContainText('Second Pending');
         expect(await page.locator('[data-wm-view="guests"]').innerHTML()).not.toContain(pendingToken);
 
-        // Cancel the pending invitation on Pending Proposal.
         const pendingRow = guestCard.locator('[data-entry-id^="invite:' + pendingPage + ':"]');
         await expect(pendingRow).toContainText('Pending');
         await pendingRow.getByRole('button', { name: /Cancel invite/ }).click();
         await expect(pendingRow).toContainText('Ended (revoked)');
 
-        // Guest attempts to open the cancelled invite URL -> rejected.
         await reader.goto(invPending.url);
         await expect(reader.locator('#wm-sidebar')).toBeVisible();
         await expect(reader.locator('.wm-notifications')).toContainText(/revoked|invalid/i);
         await expect(reader.locator('#wm-content')).not.toContainText('Pending proposal text.');
 
-        // Owner removes all remaining access for reader via the confirmation dialog.
         await guestCard.getByRole('button', { name: 'Remove all access', exact: true }).click();
         confirmModal = page.getByRole('dialog', { name: /Remove all access/i });
         await expect(confirmModal).toBeVisible();
@@ -178,7 +171,6 @@ test('#358 non-owner cannot list or revoke guest access while authorized owner a
         await expect(reader.locator('#wm-content .components-notice.is-error')).toBeVisible();
         await expect(reader.locator('#wm-content')).not.toContainText('Owner Vault');
 
-        // Reader's REST Abilities calls are denied with 403.
         const readerNonce = await (await reader.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
         const deniedList = await reader.request.get('/', {
             headers: { 'X-WP-Nonce': readerNonce },
@@ -297,12 +289,10 @@ test('#358 guest inventory lists and revokes mixed page and database access acro
         await expect(activeDbRow).toContainText('Database · Can edit · Invited · Active');
         await expect(pendingDbRow).toContainText('Database · Can view · Invited · Pending');
 
-        // Clicking the database item in the guest inventory routes to #/database/{id}.
         await activeDbRow.getByRole('button', { name: 'Mixed358 Active DB', exact: true }).click();
         await expect(page).toHaveURL(new RegExp(`#/database/${activeDb.id}$`));
         await expect(page.getByRole('heading', { name: 'Mixed358 Active DB', level: 1 })).toBeVisible();
 
-        // Return to Guests inventory and revoke ONLY the active database grant.
         await openGuests(page);
         guestCard2 = page.locator('[data-guest-key]').filter({ hasText: guestEmail });
         const activeDbRow2 = guestCard2.locator('[data-entry-id^="grant:' + activeDb.id + ':"]');
@@ -331,7 +321,6 @@ test('#358 guest inventory lists and revokes mixed page and database access acro
         await expect(page.locator('.wm-notifications')).toContainText(/Removed remaining access/i);
         await expect(guestCard2.getByRole('button', { name: 'Remove all access', exact: true })).toHaveCount(0);
 
-        // Verify guest loses the remaining page, cannot redeem pending DB invite, and retains their WP account/session.
         await guest.reload();
         await expect(guest.locator('#wm-content')).not.toContainText('Mixed358 page content.');
         await expect(guest.locator('#wm-content')).toContainText(/not available|permission|failed/i);

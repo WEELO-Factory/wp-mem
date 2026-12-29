@@ -42,7 +42,6 @@ test('#356 administrator reviews a member, changes their role in the UI, and dem
     await site.open(reader, `read/${sharedId}`);
     await expect(reader.locator('#wm-content h1')).toHaveText('Shared Handbook');
 
-    // Administrator reviews members in the UI and promotes reader from Subscriber to Editor.
     await site.open(page, 'home');
     await (await openAccountMenu(page)).getByRole('menuitem', { name: 'Roles & access', exact: true }).click();
     await expect(page.locator('[data-wm-section="my-role"]')).toContainText('Owner (Administrator)');
@@ -54,7 +53,6 @@ test('#356 administrator reviews a member, changes their role in the UI, and dem
     await readerCard.getByRole('button', { name: 'Save role' }).click();
     await expect(page.locator('.wm-notifications')).toContainText('Updated reader to Editor');
 
-    // Persisted after reload for both administrator and the promoted member.
     await page.reload();
     await expect(page.locator('#wm-sidebar')).toBeVisible();
     await expect(page.locator('[data-wm-member-id="3"]')).toContainText('Member · Editor');
@@ -91,7 +89,6 @@ test('#356 ordinary member sees own capabilities only and direct requests cannot
     await expect(reader.locator('[data-wm-section="role-definitions"]')).toContainText('Administrator');
     await expect(reader.locator('[data-wm-section="member-roles"]')).toHaveCount(0);
 
-    // Direct requests to admin-only member list and role change routes are denied.
     const listAttempt = await rawRest(reader, 'GET', '/wp-mem/v1/roles/members');
     expect(listAttempt.status()).toBe(403);
     const listBody = await listAttempt.text();
@@ -104,7 +101,6 @@ test('#356 ordinary member sees own capabilities only and direct requests cannot
     const demoteAdmin = await rawRest(reader, 'POST', '/wp-mem/v1/roles/members/1', { role: 'subscriber' });
     expect(demoteAdmin.status()).toBe(403);
 
-    // Confirm stored roles remain completely unchanged.
     const members = await site.api('GET', '/wp-mem/v1/roles/members');
     const byId = Object.fromEntries(members.members.map((m) => [m.id, m]));
     expect(byId[1].primaryRole).toBe('administrator');
@@ -121,7 +117,6 @@ test('#356 protects the last workspace owner in the UI and across direct request
     await expect(adminCard).toContainText('Last workspace owner');
     await expect(adminCard.getByRole('button', { name: 'Save role' })).toBeDisabled();
 
-    // Direct wp-mem REST, core /wp/v2/users role demotion, and user deletion are all blocked.
     const demoteViaPlugin = await rawRest(page, 'POST', '/wp-mem/v1/roles/members/1', { role: 'editor' });
     expect(demoteViaPlugin.status()).toBe(409);
 
@@ -154,7 +149,6 @@ test('#356 enforces connected user permissions through WordPress Abilities REST 
     page,
     site,
 }) => {
-    // Discover abilities through WordPress Abilities REST.
     const discovered = [];
     for (let pageNum = 1; pageNum <= 10; pageNum++) {
         const res = await rawRest(page, 'GET', '/wp-abilities/v1/abilities', {
@@ -172,7 +166,6 @@ test('#356 enforces connected user permissions through WordPress Abilities REST 
     expect(discovered).toContain('wp-mem/list-member-roles');
     expect(discovered).toContain('wp-mem/change-member-role');
 
-    // Admin updates reader to custom role page_writer via Abilities REST and sees it persisted in UI.
     const updated = await site.post(abilityRoute('change-member-role'), {
         input: { userId: 3, role: 'page_writer' },
     });
@@ -203,7 +196,6 @@ test('#356 enforces connected user permissions through WordPress Abilities REST 
         });
         expect(deniedChange.status()).toBe(403);
 
-        // Confirm role stayed page_writer.
         const afterList = await site.api('GET', abilityRoute('list-member-roles'));
         const readerAfter = afterList.members.find((m) => m.id === 3);
         expect(readerAfter.primaryRole).toBe('page_writer');
@@ -261,7 +253,6 @@ test('#356 finds and manages a member beyond 50 accounts with DataViews server p
         await expect(memberSection).toBeVisible();
         await expect(memberSection.locator(`[data-wm-member-id="${seeded.lateId}"]`)).toHaveCount(0);
 
-        // DataViews pagination advances to page 2 from the server.
         const nextPageBtn = memberSection.getByRole('button', { name: /Next page|Next/i });
         await expect(nextPageBtn).toBeVisible();
         await nextPageBtn.click();

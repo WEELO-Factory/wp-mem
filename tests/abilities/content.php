@@ -276,7 +276,6 @@
 		)
 	);
 
-	// Grant Subscriber (ID 3) an explicit wp-mem page-scoped edit grant on $guest_page_id.
 	wp_mem_sharing_save_grants(
 		$guest_page_id,
 		array(
@@ -293,7 +292,6 @@
 
 	wp_set_current_user( 3 );
 	mcp_denied( 'attach-file', array( 'pageId' => $attach_page_id, 'attachmentId' => $uploaded_pdf['id'] ), 403 );
-	// Subscriber cannot upload new media (lacks upload_files).
 	mcp_denied( 'upload-media', array( 'filename' => 'reader.pdf', 'contentBase64' => $pdf_b64 ), 403 );
 	mcp_denied(
 		'attach-file',
@@ -865,18 +863,15 @@
 
 	$c_on = mcp_call( 'set-contrast', array( 'enabled' => true ) );
 	mcp_assert( true === $c_on['enabled'] && 'high-contrast' === $c_on['mode'], 'Admin enables high-contrast mode' );
-	// Idempotent repeat call must also succeed cleanly.
 	$c_on_again = mcp_call( 'set-contrast', array( 'enabled' => true ) );
 	mcp_assert( true === $c_on_again['enabled'], 'set-contrast is idempotent when already enabled' );
 	mcp_assert( true === mcp_call( 'get-contrast' )['enabled'], 'Persisted high-contrast state reads back as true' );
 	mcp_assert( true === wp_mem_feature_18_is_high_contrast_enabled( 1 ), 'Feature 18 helper reflects enabled state for user 1' );
 
-	// Another user (Editor ID 2) remains completely unaffected.
 	wp_set_current_user( 2 );
 	$editor_contrast = mcp_call( 'get-contrast' );
 	mcp_assert( false === $editor_contrast['enabled'] && 'standard' === $editor_contrast['mode'], 'Editor account stays in standard mode' );
 
-	// Subscriber (ID 3) can independently enable contrast for their own account.
 	wp_set_current_user( 3 );
 	$sub_on = mcp_call( 'set-contrast', array( 'enabled' => true ) );
 	mcp_assert( true === $sub_on['enabled'], 'Subscriber enables their own high-contrast preference' );
@@ -994,7 +989,6 @@
 	mcp_assert( str_contains( $early_post->post_content, 'Original Brief' ), 'Page 1 contains v1 template defaults' );
 	mcp_assert( ! str_contains( $early_post->post_content, '<!-- wp:block' ), 'Page 1 does not contain a synced wp:block reference' );
 
-	// Update template defaults to v2.
 	$brief_v2_markup = "<!-- wp:heading -->\n<h2 class=\"wp-block-heading\">Revised Brief</h2>\n<!-- /wp:heading -->\n\n"
 		. "<!-- wp:paragraph -->\n<p>Updated Q4 summary prompt.</p>\n<!-- /wp:paragraph -->";
 	$tpl_v2 = mcp_call(
@@ -1172,7 +1166,6 @@
 	preg_match( '/\bid="(wp-block-file--media-[^"]+)"/', $pdf_content_b, $fid_b );
 	mcp_assert( ! empty( $fid_a[1] ) && ! empty( $fid_b[1] ) && $fid_a[1] !== $fid_b[1], '#19 applied PDF File blocks get distinct element IDs' );
 
-	// Applying the grouped Gutenberg PDF pattern also succeeds cleanly.
 	$grouped_applied = mcp_call(
 		'apply-page-template',
 		array(
@@ -1192,7 +1185,6 @@
 	);
 	mcp_assert( $author_pdf_tpl['id'] > 0 && ! str_contains( $author_pdf_tpl['content'], '<object' ) && str_contains( $author_pdf_tpl['content'], $pdf_item['url'] ), 'Author (without unfiltered_html) creating a template from the public PDF source gets the safe core/file download-link equivalent. #19 user without unfiltered_html gets safe core/file download equivalent');
 
-	// Subscriber is still denied creating or applying the PDF template.
 	wp_set_current_user( 3 );
 	mcp_denied( 'create-page-template', array( 'title' => 'Sub PDF', 'sourcePageId' => $pdf_template_source_id ), 403 );
 	mcp_denied( 'apply-page-template', array( 'templateId' => $pdf_tpl['id'], 'title' => 'Sub PDF Copy' ), 403 );
@@ -1209,7 +1201,6 @@
 	);
 	wp_trash_post( $trashed_pdf['id'] );
 
-	// Trashed PDF attachment -> 403.
 	mcp_denied(
 		'create-page-template',
 		array(
@@ -1223,7 +1214,6 @@
 		403
 	);
 
-	// Author referencing Admin's private PDF attachment -> 403.
 	wp_set_current_user( $author_id );
 	mcp_denied(
 		'create-page-template',
@@ -1239,7 +1229,6 @@
 	);
 
 	wp_set_current_user( 1 );
-	// Missing attachment id on object embed.
 	mcp_denied(
 		'create-page-template',
 		array(

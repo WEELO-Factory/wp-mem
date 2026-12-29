@@ -30,6 +30,7 @@ const NON_ROADMAP_UNIT_FILES = new Set([
     'blue-finch-formal.test.mjs',
     'comment-hygiene.test.mjs',
     'comment-line-refs.test.mjs',
+    'comment-xml.test.mjs',
     'deploy.test.mjs',
     'e2e-coverage.test.mjs',
     'formal-live-editing.test.mjs',
@@ -341,4 +342,5 @@ test('#539 scan excludes built admin bundles', () => {
     }
     assert.equal(files.includes('src/admin/wiki.mjs'), true);
     assert.equal(files.includes('assets/admin/appearance.css'), true);
+    assert.equal(files.includes('phpcs.xml.dist'), true);
 });

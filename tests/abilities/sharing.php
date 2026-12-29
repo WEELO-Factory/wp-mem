@@ -1,10 +1,4 @@
 <?php
-/**
- * Integration tests for wp-mem sharing, invitation, grant, live editing,
- * presence, revision sync, and invite email abilities (#59–62, #69).
- *
- * @package wp-mem
- */
 
 $make_page = static function ( string $title, string $content, string $status = 'private', array $extra = array() ): int {
 	$args = array_merge(
@@ -58,18 +52,15 @@ wp_set_current_user( 1 );
 $link_page_id    = $make_page( 'Quarterly Forecast', $block( 'Confidential Q4 forecast numbers.' ), 'private' );
 $sibling_page_id = $make_page( 'Secret Sibling Page', $block( 'Do not disclose sibling data.' ), 'private' );
 
-// Logged-out user cannot inspect or list sharing state.
 wp_set_current_user( 0 );
 mcp_denied( 'get-page-sharing', array( 'pageId' => $link_page_id ), 401 );
 mcp_denied( 'list-shared-pages', array(), 401 );
 
-// Subscriber without a grant is denied access to a private page.
 wp_set_current_user( 3 );
 mcp_denied( 'get-page-sharing', array( 'pageId' => $link_page_id ), 403 );
 $shared_before = mcp_call( 'list-shared-pages' );
 mcp_assert( empty( $shared_before['pages'] ), 'Reader starts with no shared pages' );
 
-// Admin inspects page sharing and creates a view-only link.
 wp_set_current_user( 1 );
 $admin_state = mcp_call( 'get-page-sharing', array( 'pageId' => $link_page_id ) );
 mcp_assert( true === $admin_state['access']['share'], 'Admin has share permission' );
@@ -95,12 +86,10 @@ $inspect_after_link = mcp_call( 'get-page-sharing', array( 'pageId' => $link_pag
 mcp_assert( 1 === count( $inspect_after_link['links'] ), 'One active share link listed' );
 mcp_assert( false === strpos( wp_json_encode( $inspect_after_link ), $view_token ), 'Inspection response never discloses raw share token' );
 
-// Reader fails to redeem link without pageId or against wrong pageId.
 wp_set_current_user( 3 );
 mcp_denied( 'redeem-share-token', array( 'type' => 'link', 'token' => $view_token ), 400 );
 mcp_denied( 'redeem-share-token', array( 'type' => 'link', 'token' => $view_token, 'pageId' => $sibling_page_id ), 403 );
 
-// Reader redeems view link on target page.
 $redeem_view = mcp_call(
 	'redeem-share-token',
 	array(
@@ -179,7 +168,6 @@ mcp_denied( 'redeem-share-token', array( 'type' => 'link', 'token' => $view_toke
 $shared_after_revoke = mcp_call( 'list-shared-pages' );
 mcp_assert( empty( $shared_after_revoke['pages'] ), 'Revoked link page removed from list-shared-pages' );
 
-// Expired share link cannot be redeemed and is excluded from active links.
 wp_set_current_user( 1 );
 $exp_link_res = mcp_call(
 	'create-share-link',
@@ -226,7 +214,6 @@ mcp_assert( false === $closed_admin_state['access']['comment'], 'access.comment 
 mcp_assert( array( 'view', 'edit' ) === $closed_admin_state['resharing']['allowedGrantLevels'], 'allowedGrantLevels omits comment while discussion is closed' );
 mcp_assert( true === $closed_admin_state['resharing']['canEnableComments'], 'Owner sees canEnableComments=true' );
 
-// Issuing a comment link without enabling comments fails 409 and never opens comments silently.
 $closed_link_err = mcp_denied( 'create-share-link', array( 'pageId' => $fresh_closed_link_page, 'level' => 'comment' ), 409 );
 mcp_assert( 'wp_mem_comments_closed' === ( $closed_link_err['code'] ?? '' ), 'Closed discussion link creation returns wp_mem_comments_closed' );
 mcp_assert( ! comments_open( $fresh_closed_link_page ), 'Rejected comment link leaves discussion closed' );
@@ -246,7 +233,6 @@ wp_set_current_user( 2 );
 $view_del_err = mcp_denied( 'create-share-link', array( 'pageId' => $fresh_closed_link_page, 'level' => 'comment' ), 403 );
 mcp_assert( 'wp_mem_resharing_level_exceeded' === ( $view_del_err['code'] ?? '' ), 'Safe disclosure: unauthorized reader and view-capped delegate receive 403 (never 409 discussion conflict). View-capped delegate gets level error before discussion check');
 
-// Comment-capped delegate cannot override closed discussion with enableComments=true.
 wp_set_current_user( 1 );
 mcp_call(
 	'set-resharing-policy',
@@ -291,7 +277,6 @@ mcp_assert( comments_open( $fresh_closed_link_page ) && ! comments_open( $unrela
 $fresh_comment_token = $extract_token( $enabled_comment_link['url'], 'wp_mem_share' );
 $fresh_comment_id    = $enabled_comment_link['link']['id'];
 
-// Reader redeems comment link, verifies effective comment access, and posts a comment without edit rights.
 wp_set_current_user( 3 );
 $redeemed_fresh = mcp_call( 'redeem-share-token', array( 'type' => 'link', 'token' => $fresh_comment_token, 'pageId' => $fresh_closed_link_page ) );
 mcp_assert( 'comment' === $redeemed_fresh['level'] && true === $redeemed_fresh['access']['comment'] && false === $redeemed_fresh['access']['edit'], 'Redeemed comment link reflects effective comment access' );
@@ -534,11 +519,9 @@ mcp_assert( false !== strpos( $public_mail['message'], 'Public Launch Brief' ), 
 mcp_assert( false !== strpos( $public_mail['message'], 'wp_mem_invite=' ), 'Public invite email contains invite URL' );
 mcp_feature( 69 );
 
-// Wrong account (editor@example.test) cannot redeem invitation issued to reader@example.test.
 wp_set_current_user( 2 );
 mcp_denied( 'redeem-share-token', array( 'type' => 'invite', 'token' => $invite_token ), 403 );
 
-// Invited user redeems without passing pageId (uses invite hash index), idempotently.
 wp_set_current_user( 3 );
 $redeem_invite = mcp_call( 'redeem-share-token', array( 'type' => 'invite', 'token' => $invite_token ) );
 mcp_assert( true === $redeem_invite['redeemed'], 'Invited collaborator redeemed invitation' );
@@ -546,11 +529,9 @@ mcp_assert( $invite_page_id === $redeem_invite['pageId'], 'Invite redemption res
 mcp_assert( 'view' === $redeem_invite['level'], 'Invite granted view level' );
 mcp_assert( true === $redeem_invite['access']['read'] && false === $redeem_invite['access']['edit'], 'Exact view access enforced' );
 
-// Re-redeeming by same user is idempotent and does not duplicate grants.
 $redeem_again = mcp_call( 'redeem-share-token', array( 'type' => 'invite', 'token' => $invite_token ) );
 mcp_assert( true === $redeem_again['redeemed'], 'Repeated invite redemption by same user succeeds idempotently' );
 
-// Confirm strict single-page scope: neither sibling nor child private page is accessible.
 mcp_denied( 'get-page-sharing', array( 'pageId' => $sibling_page_id ), 403 );
 mcp_denied( 'get-page-sharing', array( 'pageId' => $child_page_id ), 403 );
 $reader_shared = mcp_call( 'list-shared-pages' );
@@ -592,7 +573,6 @@ mcp_assert( 'comment' === $downgraded['grants'][0]['level'], 'Grant downgraded t
 $presence_after_downgrade = mcp_call( 'get-page-presence', array( 'pageId' => $invite_page_id ) );
 mcp_assert( empty( $presence_after_downgrade['participants'] ), 'Downgrading from edit immediately purges presence' );
 
-// Revoking the invitation revokes its redeemed grant and blocks re-redemption.
 $revoked_invite = mcp_call( 'revoke-page-invite', array( 'pageId' => $invite_page_id, 'inviteId' => $invite_id ) );
 mcp_assert( true === $revoked_invite['revoked'], 'Invitation revoked' );
 mcp_assert( empty( $revoked_invite['invites'] ), 'Revoked invitation removed from active list' );
@@ -602,7 +582,6 @@ wp_set_current_user( 3 );
 mcp_denied( 'get-page-sharing', array( 'pageId' => $invite_page_id ), 403 );
 mcp_denied( 'redeem-share-token', array( 'type' => 'invite', 'token' => $invite_token ), 403 );
 
-// Direct grant creation, validation, upsert, and revocation.
 wp_set_current_user( 1 );
 mcp_denied( 'grant-page-access', array( 'pageId' => $invite_page_id, 'level' => 'view' ), 400 );
 mcp_denied(
@@ -646,7 +625,6 @@ $direct_update = mcp_call(
 mcp_assert( 1 === count( $direct_update['grants'] ) && 'edit' === $direct_update['grants'][0]['level'], 'Direct grant updated in place by userId' );
 $direct_grant_id = $direct_update['grants'][0]['id'];
 
-// Edit guest still cannot manage grants.
 wp_set_current_user( 3 );
 mcp_denied( 'update-page-grant', array( 'pageId' => $invite_page_id, 'grantId' => $direct_grant_id, 'level' => 'view' ), 403 );
 mcp_denied( 'revoke-page-grant', array( 'pageId' => $invite_page_id, 'grantId' => $direct_grant_id ), 403 );
@@ -697,7 +675,6 @@ mcp_assert( count( $read_mail() ) === $mail_before_blocked_invite, 'Rejected com
 mcp_assert( ! comments_open( $fresh_invite_page ), 'Rejected comment invite preserves closed discussion' );
 mcp_denied( 'grant-page-access', array( 'pageId' => $fresh_invite_page, 'userId' => 3, 'level' => 'comment' ), 409 );
 
-// Owner explicitly enables comments when issuing the invitation.
 $enabled_invite = mcp_call(
 	'create-page-invite',
 	array(
@@ -743,7 +720,6 @@ $live_page_id = $make_page(
 	'publish'
 );
 
-// Non-editor cannot read or write live sessions or revision sync.
 wp_set_current_user( 3 );
 mcp_denied( 'get-live-session', array( 'pageId' => $live_page_id ), 403 );
 mcp_denied( 'get-page-sync', array( 'pageId' => $live_page_id ), 403 );
@@ -757,7 +733,6 @@ mcp_denied(
 	403
 );
 
-// Admin and Editor both fetch the initial live snapshot at the same version.
 wp_set_current_user( 1 );
 $admin_snap = mcp_call( 'get-live-session', array( 'pageId' => $live_page_id ) );
 mcp_assert( 64 === strlen( $admin_snap['version'] ), 'Live snapshot returns SHA-256 version' );
@@ -771,7 +746,6 @@ wp_set_current_user( 2 );
 $editor_snap = mcp_call( 'get-live-session', array( 'pageId' => $live_page_id ) );
 mcp_assert( $v0 === $editor_snap['version'], 'Both editors start on the same version' );
 
-// Admin edits block 1.
 wp_set_current_user( 1 );
 mcp_call( 'review-wiki-page', array( 'pageId' => $live_page_id, 'status' => 'verified' ) );
 $admin_edit = mcp_call(
@@ -790,7 +764,6 @@ mcp_assert( 'content_changed' === mcp_call( 'get-document', array( 'pageId' => $
 mcp_assert( $v0 !== $admin_edit['version'], 'Live version advances after save' );
 $v1 = $admin_edit['version'];
 
-// Retrying the same operation key does not duplicate or overwrite edits.
 $admin_retry = mcp_call(
 	'apply-live-edits',
 	array(
@@ -806,7 +779,6 @@ mcp_assert( true === $admin_retry['accepted'], 'Retried operation key acknowledg
 mcp_assert( $v1 === $admin_retry['version'], 'Retry leaves version unchanged' );
 mcp_assert( 'Agenda item one — finalized by admin' === $admin_retry['blocks'][0]['text'], 'Retry does not duplicate or alter saved text' );
 
-// Editor submits against stale version v0 -> signaled via accepted=false with fresh snapshot.
 wp_set_current_user( 2 );
 $editor_stale = mcp_call(
 	'apply-live-edits',
@@ -823,7 +795,6 @@ mcp_assert( false === $editor_stale['accepted'], 'Stale live edit is signaled wi
 mcp_assert( $v1 === $editor_stale['version'], 'Stale response returns current server version' );
 mcp_assert( 'Agenda item one — finalized by admin' === $editor_stale['blocks'][0]['text'], 'Stale response preserves admin contribution' );
 
-// Editor retries with refreshed version v1 -> both contributions preserved and persisted.
 $editor_fresh = mcp_call(
 	'apply-live-edits',
 	array(
@@ -842,7 +813,6 @@ $persisted_live = get_post( $live_page_id );
 mcp_assert( false !== strpos( $persisted_live->post_content, 'Agenda item one — finalized by admin' ), 'Admin live edit persisted in database' );
 mcp_assert( false !== strpos( $persisted_live->post_content, 'Action items list — owned by editor' ), 'Editor live edit persisted in database' );
 
-// Stale/missing block ID returns 409, invalid operation key returns 400.
 mcp_denied(
 	'apply-live-edits',
 	array(
@@ -959,7 +929,6 @@ mcp_assert( 'Table' === $rich_snap['unsupportedBlocks'][0]['label'] && 'Divider'
 mcp_assert( $rich_snap['revision'] >= 1, 'Live snapshot returns collaborative revision number' );
 mcp_assert( isset( $rich_snap['nativeCollab']['active'], $rich_snap['lock']['locked'] ), 'Live snapshot includes nativeCollab and lock state' );
 
-// Grant user 3 (subscriber lacking unfiltered_html) temporary edit access on this private rich page.
 $rich_grant    = mcp_call(
 	'grant-page-access',
 	array(
@@ -970,7 +939,6 @@ $rich_grant    = mcp_call(
 );
 $rich_grant_id = $rich_grant['grants'][0]['id'];
 
-// Admin edits around bold/link formatting and List item 1.
 $rich_admin = mcp_call(
 	'apply-live-edits',
 	array(
@@ -1027,7 +995,6 @@ $rich_sync = mcp_call( 'get-page-sync', array( 'pageId' => $rich_page_id ) );
 mcp_assert( $rich_guest['revision'] === $rich_sync['revision'], 'Live snapshot revision agrees with get-page-sync revision' );
 mcp_assert( $rich_saved_post->post_content === $rich_sync['content'], 'get-page-sync content matches saved structured blocks' );
 
-// Downgrading guest from edit to view immediately revokes live editing and sync access.
 wp_set_current_user( 1 );
 mcp_call(
 	'update-page-grant',
@@ -1105,13 +1072,11 @@ mcp_feature( 61 );
 wp_set_current_user( 1 );
 $presence_page_id = $make_page( 'Architecture RFC', $block( 'System overview paragraph.' ), 'publish' );
 
-// Non-editor cannot inspect, join, or leave presence.
 wp_set_current_user( 3 );
 mcp_denied( 'get-page-presence', array( 'pageId' => $presence_page_id ), 403 );
 mcp_denied( 'heartbeat-page-presence', array( 'pageId' => $presence_page_id, 'mode' => 'editing' ), 403 );
 mcp_denied( 'leave-page-presence', array( 'pageId' => $presence_page_id ), 403 );
 
-// Reject invalid / spoofed cursor or identity inputs.
 wp_set_current_user( 2 );
 mcp_denied(
 	'heartbeat-page-presence',
@@ -1138,7 +1103,6 @@ mcp_denied(
 	400
 );
 
-// Editor joins presence with bounded cursor metadata.
 $editor_hb = mcp_call(
 	'heartbeat-page-presence',
 	array(
@@ -1156,7 +1120,6 @@ mcp_assert( 2 === $editor_hb['participants'][0]['userId'], 'Presence identity bo
 mcp_assert( 'editing' === $editor_hb['participants'][0]['mode'], 'Presence mode recorded as editing' );
 mcp_assert( 15 === $editor_hb['participants'][0]['selection']['end'], 'Presence selection range persisted' );
 
-// Editor updates block cursor in place on the same session while staying in editing mode.
 $editor_moved = mcp_call(
 	'heartbeat-page-presence',
 	array(
@@ -1191,17 +1154,14 @@ $admin_entry = array_values( array_filter( $admin_hb['participants'], static fn(
 mcp_assert( 1 === count( $admin_entry ) && 'viewing' === $admin_entry[0]['mode'], 'Admin stays in viewing mode' );
 mcp_assert( '' === $admin_entry[0]['blockId'] && '' === $admin_entry[0]['blockLabel'] && null === $admin_entry[0]['selection'], 'Viewing presence clears stale block cursor and selection' );
 
-// Page sharing summary reflects the same presence roster and active collaborator count.
 $sharing_presence = mcp_call( 'get-page-sharing', array( 'pageId' => $presence_page_id ) );
 mcp_assert( 2 === (int) $sharing_presence['counts']['activeCollaborators'], 'Page sharing summary counts both active collaborators' );
 mcp_assert( 2 === count( $sharing_presence['presence'] ), 'Page sharing summary includes both presence entries' );
 
-// Separate page has an isolated presence roster.
 $other_presence_page_id = $make_page( 'Unrelated Spec', $block( 'Separate page body.' ), 'publish' );
 $other_roster           = mcp_call( 'get-page-presence', array( 'pageId' => $other_presence_page_id ) );
 mcp_assert( empty( $other_roster['participants'] ), 'Presence from another page does not leak into unrelated pages' );
 
-// Admin cannot spoof or evict editor's presence session via MCP or direct REST.
 mcp_denied(
 	'heartbeat-page-presence',
 	array(
@@ -1225,7 +1185,6 @@ mcp_denied(
 	403
 );
 
-// Editor transitions from editing back to viewing; stale cursor clears while session stays active.
 wp_set_current_user( 2 );
 $editor_viewing = mcp_call(
 	'heartbeat-page-presence',
@@ -1239,7 +1198,6 @@ $editor_view_entry = array_values( array_filter( $editor_viewing['participants']
 mcp_assert( 1 === count( $editor_view_entry ) && 'viewing' === $editor_view_entry[0]['mode'], 'Editor transitioned from editing to viewing in place' );
 mcp_assert( '' === $editor_view_entry[0]['blockId'] && '' === $editor_view_entry[0]['blockLabel'] && null === $editor_view_entry[0]['selection'], 'Returning to viewing clears previous editing cursor' );
 
-// Editor leaves their session; admin observes roster drop to 1.
 $left = mcp_call(
 	'leave-page-presence',
 	array(
@@ -1254,7 +1212,6 @@ $roster_after_leave = mcp_call( 'get-page-presence', array( 'pageId' => $presenc
 mcp_assert( 1 === count( $roster_after_leave['participants'] ), 'Roster dropped to 1 after editor left' );
 mcp_assert( 1 === $roster_after_leave['participants'][0]['userId'], 'Only admin remains in presence roster' );
 
-// Stale presence sessions expire according to WP_MEM_SHARING_PRESENCE_TTL while active peers remain.
 wp_set_current_user( 2 );
 $editor_rejoin = mcp_call(
 	'heartbeat-page-presence',

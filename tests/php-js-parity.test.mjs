@@ -477,7 +477,6 @@ test('#471 help topics match identically between PHP get-workspace-help and JS b
         assert.deepStrictEqual(phpTopics, jsTopics, `Help topic parity mismatch for case: ${c.label}`);
     }
 
-    // Also verify create/edit screen modes directly across shared.php and commands.mjs.
     const editorModeCases = [
         {
             label: 'create page mode',
@@ -633,7 +632,6 @@ test('#471 route regexes, return-hash sanitization, saved view IDs, and calendar
     }
 
     const hashMatrix = [
-        // Valid workspace routes
         '#/home',
         '#/read/42',
         '#/edit/9',
@@ -650,14 +648,12 @@ test('#471 route regexes, return-hash sanitization, saved view IDs, and calendar
         '#/database/4?month=2027-01',
         '#/database/4/view_calendar?month=2026-12',
         '#/database/4/view_calendar?month=0001-01',
-        // Valid document anchors
         '#section-1',
         '#block-b-a1b2c3d4e5',
         '#heading_2.1',
         '#section%202',
         '#a:b',
         '#' + 'a'.repeat(128),
-        // Invalid workspace routes and unsafe payloads
         '',
         'home',
         '#',
@@ -714,7 +710,6 @@ test('#471 route regexes, return-hash sanitization, saved view IDs, and calendar
             `Return hash sanitization mismatch between features/18.php and src/content/18.mjs for ${JSON.stringify(raw)}`
         );
 
-        // Verify workspace `#/...` hashes accepted by PHP also parse cleanly in src/admin/boot.mjs.
         if (phpHashes[i].startsWith('#/')) {
             const parsed = parseRoute(phpHashes[i]);
             if (phpHashes[i] !== '#/home') {

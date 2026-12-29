@@ -1,17 +1,10 @@
 <?php
-/**
- * Integration tests for wp-mem database MCP abilities (roadmap #4, #40–42, #54–57).
- *
- * @package wp-mem
- */
 
 defined( 'ABSPATH' ) || exit;
 
-// Verify private post-type defaults for databases and records.
 mcp_assert( ! is_post_type_viewable( 'wp_mem_db' ), 'Databases must use a non-public post type.' );
 mcp_assert( ! is_post_type_viewable( 'wp_mem_record' ), 'Database records must use a non-public post type.' );
 
-// Anonymous callers are denied across database operations.
 wp_set_current_user( 0 );
 mcp_denied( 'list-databases', array(), 401 );
 mcp_denied( 'create-database', array( 'title' => 'Anon DB' ), 401 );
@@ -38,7 +31,6 @@ mcp_assert( 1 === (int) $projects_db['schemaVersion'], 'New database schemaVersi
 mcp_assert( 'view_board' === $projects_db['defaultViewId'], 'Initial layout preference did not select board default view.' );
 mcp_assert( str_contains( (string) $projects_db['link'], '#/database/' . $projects_id ), 'Database link must point to standalone workspace route.' );
 
-// Create a private database that subscribers must never see.
 $secret_db = mcp_call( 'create-database', array( 'title' => 'Executive Vault' ) )['database'];
 $secret_db_id = (int) $secret_db['id'];
 mcp_assert( 'private' === get_post_status( $secret_db_id ), 'Creation must persist private status by default.' );
@@ -235,7 +227,6 @@ $ordinary_page_id = wp_insert_post(
 $ctx_page = mcp_call( 'get-record-context', array( 'recordId' => $ordinary_page_id ) );
 mcp_assert( false === $ctx_page['isRecord'], 'Ordinary page must return isRecord=false.' );
 
-// Mismatched databaseId is denied on both get-record and update-record.
 mcp_denied( 'get-record', array( 'databaseId' => $beta_id, 'recordId' => $alpha_rec_id ), 403 );
 mcp_denied(
 	'update-record',
@@ -277,7 +268,6 @@ if ( function_exists( 'wp_mem_sharing_save_grants' ) ) {
 	mcp_assert( 'Edited by explicitly granted guest' === $guest_edited['fields']['notes'], 'An explicitly permitted guest (subscriber with a page-scoped edit sharing grant) can update the record without edit_pages. Explicitly granted guest must be able to edit record.');
 	mcp_assert( 3 === (int) $guest_edited['lastEditor']['id'], 'Guest edit must record subscriber as lastEditor.' );
 
-	// Revoke guest grant and verify subscriber is denied again.
 	wp_set_current_user( 1 );
 	wp_mem_sharing_save_grants( $alpha_rec_id, array() );
 	wp_set_current_user( 3 );
@@ -319,7 +309,6 @@ $next_schema[] = array(
 	'default' => false,
 );
 
-// Schema updates require schemaVersion.
 mcp_denied(
 	'update-database',
 	array(
@@ -600,7 +589,6 @@ $handoff = mcp_call(
 $handoff_id = (int) $handoff['id'];
 mcp_assert( array( $pub_project_id, $secret_project_id ) === $handoff['fields']['project'], 'Admin link failed to save both targets.' );
 
-// Reject linking a record from a different database.
 mcp_denied(
 	'update-record',
 	array(
@@ -658,7 +646,6 @@ if ( function_exists( 'wp_mem_sharing_save_grants' ) ) {
 	);
 
 	wp_set_current_user( 3 );
-	// Limited collaborator cannot link the private target directly by ID.
 	mcp_denied(
 		'update-record',
 		array(
@@ -733,7 +720,6 @@ if ( function_exists( 'wp_mem_sharing_save_grants' ) ) {
 	$handoff = $after_rename;
 }
 
-// Admin removes the relation cleanly.
 wp_set_current_user( 1 );
 $rel_tpl_id = (string) mcp_call(
 	'create-database-template',
@@ -862,7 +848,6 @@ if ( function_exists( 'wp_mem_sharing_save_grants' ) ) {
 		)
 	);
 	wp_set_current_user( 3 );
-	// Non-relation edit on Draft Spec succeeds.
 	$spec_guest_note = mcp_call(
 		'update-record',
 		array(
@@ -1041,7 +1026,6 @@ $second_spec_after_unlink  = mcp_call( 'get-record', array( 'databaseId' => $wor
 mcp_assert( array() === $spec_after_reverse_unlink['fields']['program'], 'Project-side unlink left stale link on Draft Spec.' );
 mcp_assert( array( $gemini_id ) === $second_spec_after_unlink['fields']['program'], 'Project-side unlink disturbed unrelated Second Spec.' );
 
-// Unlinking from the task side removes the reverse link on Gemini.
 mcp_call(
 	'update-record',
 	array(
@@ -1131,7 +1115,6 @@ $bug_tpl_id = (string) $bug_tpl['id'];
 mcp_assert( '' !== $bug_tpl_id && $bugs_id === (int) $bug_tpl['dbId'], 'create-database-template must return template ID and dbId.' );
 mcp_assert( 'In progress' === $bug_tpl['fields']['status'], 'Template default fields did not save.' );
 
-// Reject invalid template defaults.
 mcp_denied(
 	'create-database-template',
 	array(
@@ -1406,7 +1389,6 @@ $other_tpl_id = (string) mcp_call(
 	)
 )['template']['id'];
 
-// Blank record does not inherit template defaults or body.
 $blank_rec = mcp_call(
 	'create-record',
 	array(
@@ -1445,7 +1427,6 @@ mcp_assert( 'Review' === $overridden_body_rec['fields']['status'], 'Explicit non
 mcp_assert( str_contains( (string) $overridden_body_rec['content'], 'Custom incident write-up.' ), 'Explicit content must override template body.' );
 mcp_assert( ! str_contains( (string) $overridden_body_rec['content'], 'Root cause summary' ), 'Template body should be replaced by explicit content.' );
 
-// Template belonging to another database is rejected without creating a record.
 mcp_denied(
 	'create-record',
 	array(

@@ -12,9 +12,6 @@ async function focusEmptyParagraph(canvas) {
     }
 }
 
-/**
- * Select an exact substring inside a RichText element inside the Gutenberg canvas.
- */
 async function selectTextIn(locator, phrase) {
     await locator.click();
     await locator.evaluate((el, target) => {
@@ -192,15 +189,12 @@ test('#6.2 applies bold, italic, highlight, link and inline code in one paragrap
 
     const toolbar = page.locator('.block-editor-block-toolbar');
 
-    // Bold "Review"
     await selectTextIn(paragraph, 'Review');
     await toolbar.getByRole('button', { name: 'Bold' }).click();
 
-    // Italic "launch brief"
     await selectTextIn(paragraph, 'launch brief');
     await toolbar.getByRole('button', { name: 'Italic' }).click();
 
-    // Highlight "urgent risks"
     await selectTextIn(paragraph, 'urgent risks');
     await toolbar.getByRole('button', { name: 'More', exact: true }).click();
     await page
@@ -211,7 +205,6 @@ test('#6.2 applies bold, italic, highlight, link and inline code in one paragrap
     await page.locator('.components-popover .components-circular-option-picker__option').first().click();
     await page.keyboard.press('Escape');
 
-    // Link "Design Hub"
     await selectTextIn(paragraph, 'Design Hub');
     await toolbar.getByRole('button', { name: 'Link' }).click();
     const urlInput = page
@@ -221,7 +214,6 @@ test('#6.2 applies bold, italic, highlight, link and inline code in one paragrap
     await urlInput.fill(url);
     await page.keyboard.press('Enter');
 
-    // Inline code "wp eval"
     await selectTextIn(paragraph, 'wp eval');
     await toolbar.getByRole('button', { name: 'More', exact: true }).click();
     await page
@@ -272,7 +264,6 @@ test('#7.1 inserts a quote and a checklist from the keyboard slash menu and pres
     await page.keyboard.press('End');
     await page.keyboard.press('Enter');
 
-    // Insert Quote via slash command.
     await page.keyboard.type('/quo');
     const quoteOption = page.getByRole('option', { name: /Quote/i }).first();
     await expect(quoteOption).toBeVisible();
@@ -312,7 +303,6 @@ test('#7.2 dismisses the slash menu with Escape and ignores mid-sentence slashes
     await page.keyboard.press('End');
     await page.keyboard.press('Enter');
 
-    // Open slash menu, then cancel with Escape.
     await page.keyboard.type('/cal');
     const calloutOption = page.getByRole('option', { name: /Callout/i }).first();
     await expect(calloutOption).toBeVisible();
@@ -371,17 +361,14 @@ test('#12.1 moves a multi-block selection together and persists the new order', 
     const canvas = await site.editor(page, id);
     await expect(canvas.getByText('Goals section')).toBeVisible();
 
-    // Select the heading, two paragraphs and the entire list together.
     await multiSelectListViewRange(page, 1, 4);
     await expect(canvas.locator('.is-multi-selected')).toHaveCount(4);
 
-    // Move the entire selected range down past "Next steps".
     const toolbar = page.locator('.block-editor-block-toolbar');
     await toolbar.getByRole('button', { name: 'Move down' }).click();
 
     await saveEditor(page);
 
-    // Verify persisted block order in wp-mem workspace reader.
     await site.open(page, `read/${id}`);
     const blocks = page.locator('.wm-doc-body > p, .wm-doc-body > h2, .wm-doc-body > ul');
     await expect(blocks).toHaveText([
@@ -415,7 +402,6 @@ test('#13.1 #13.2 pastes into a Code block in Gutenberg preserving indentation, 
     expect(await codeInput.innerText()).toBe(snippet);
     await saveEditor(page);
 
-    // Verify in wp-mem workspace reader.
     await site.open(page, `read/${id}`);
     const readerCode = page.locator('.wm-doc-body pre.wp-block-code code');
     await expect(readerCode).toBeVisible();
@@ -435,7 +421,6 @@ test('#13.1 #13.2 pastes into a Code block in Gutenberg preserving indentation, 
     await plain.locator('textarea').focus();
     await plain.keyboard.press('ControlOrMeta+v');
     await expect(plain.locator('textarea')).toHaveValue(snippet);
-    // Verify on the public WordPress frontend as a visitor.
     const frontPage = await visitPublicPage(site, id);
     const frontCode = frontPage.locator('pre.wp-block-code code');
     await expect(frontCode).toBeVisible();
@@ -462,7 +447,6 @@ test('#14.1 #14.2 inserts a row and deletes a column in an existing Table block 
     const table = canvas.locator('figure.wp-block-table table');
     await expect(table).toBeVisible();
 
-    // Insert a row after the Starter row.
     await table.locator('tbody tr').nth(0).locator('td').nth(0).click();
     await page.locator('.block-editor-block-toolbar').getByRole('button', { name: 'Edit table' }).click();
     await page.getByRole('menuitem', { name: 'Insert row after' }).click();
@@ -483,7 +467,6 @@ test('#14.1 #14.2 inserts a row and deletes a column in an existing Table block 
     await change(table.locator('tbody tr').nth(2).locator('td').first(), 'Delete row');
     await change(table.locator('thead th').nth(0), 'Insert column after');
     await expect(table.locator('thead th')).toHaveCount(4);
-    // Delete the middle "Storage" column.
     await table.locator('thead th').nth(1).click();
     await page.locator('.block-editor-block-toolbar').getByRole('button', { name: 'Edit table' }).click();
     await page.getByRole('menuitem', { name: 'Delete column' }).click();

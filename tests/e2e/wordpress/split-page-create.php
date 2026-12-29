@@ -1,5 +1,4 @@
 <?php
-// Opt-in test fixture only: split page creation from edit_pages for a single disposable test.
 defined( 'ABSPATH' ) || exit;
 $state = getenv( 'WP_MEM_E2E_STATE' );
 if ( ! $state || ! is_file( $state . '/split-page-create' ) ) {

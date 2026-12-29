@@ -155,7 +155,6 @@ test('#357 invalid, wrong-page, revoked and expired invitations are rejected', (
 test('#357 duplicate redemption is idempotent only while the original grant stays active and rejects replay otherwise', () => {
     const accepted = { ...baseInvite, status: 'accepted', accepted_by: 17, accepted_at: 1_700_000_200 };
 
-    // Anonymous replay cannot re-open onboarding.
     const anonReplay = callPhp('wp_mem_guest_evaluate_invite', {
         invite: accepted,
         now: 1_700_000_500,
@@ -169,7 +168,6 @@ test('#357 duplicate redemption is idempotent only while the original grant stay
     assert.equal(anonReplay.allowed, false);
     assert.equal(anonReplay.code, 'wp_mem_invite_used');
 
-    // Another signed-in user cannot replay.
     const otherReplay = callPhp('wp_mem_guest_evaluate_invite', {
         invite: accepted,
         now: 1_700_000_500,
@@ -183,7 +181,6 @@ test('#357 duplicate redemption is idempotent only while the original grant stay
     assert.equal(otherReplay.allowed, false);
     assert.equal(otherReplay.code, 'wp_mem_invite_used');
 
-    // Accepting user cannot replay after their grant was revoked.
     const revokedGrantReplay = callPhp('wp_mem_guest_evaluate_invite', {
         invite: accepted,
         now: 1_700_000_500,
@@ -197,7 +194,6 @@ test('#357 duplicate redemption is idempotent only while the original grant stay
     assert.equal(revokedGrantReplay.allowed, false);
     assert.equal(revokedGrantReplay.code, 'wp_mem_invite_revoked');
 
-    // Same user with active grant gets an idempotent confirmation without duplicate grants.
     const idempotent = callPhp('wp_mem_guest_evaluate_invite', {
         invite: accepted,
         now: 1_700_000_500,
@@ -257,7 +253,6 @@ test('#357 page-scoped guest policy isolates nested pages, files, databases, rec
             ...overrides,
         });
 
-    // Granted page allows read and comment, never edit or share.
     assert.equal(check({ requestedAction: 'read' }), true);
     assert.equal(check({ requestedAction: 'comment' }), true);
     assert.equal(check({ requestedAction: 'edit' }), false);
@@ -273,7 +268,6 @@ test('#357 page-scoped guest policy isolates nested pages, files, databases, rec
     assert.equal(check({ resourceType: 'attachment', resourceId: 91, parentId: 44, requestedAction: 'read' }), false);
     assert.equal(check({ resourceType: 'attachment', resourceId: 92, parentId: 0, requestedAction: 'read' }), false);
 
-    // Databases, records, and member administration are always denied for scoped guests.
     assert.equal(check({ resourceType: 'wp_mem_db', resourceId: 50 }), false);
     assert.equal(check({ resourceType: 'wp_mem_record', resourceId: 51 }), false);
     assert.equal(check({ resourceType: 'users', resourceId: 0, requestedAction: 'read' }), false);
@@ -315,7 +309,6 @@ test('#357 shared scoped object resolver supports pages and databases and reject
     assert.ok(supported.includes('wp_mem_record'));
     assert.ok(supported.includes('wp_mem_db'));
 
-    // Target type + status validation.
     assert.equal(callPhp('wp_mem_guest_is_supported_target', 'page', 'private'), true);
     assert.equal(callPhp('wp_mem_guest_is_supported_target', 'wp_mem_db', 'private'), true);
     assert.equal(callPhp('wp_mem_guest_is_supported_target', 'wp_mem_db', 'publish'), true);
@@ -325,7 +318,6 @@ test('#357 shared scoped object resolver supports pages and databases and reject
     assert.equal(callPhp('wp_mem_guest_is_supported_target', 'attachment', 'inherit'), false);
     assert.equal(callPhp('wp_mem_guest_is_supported_target', 'revision', 'inherit'), false);
 
-    // Target route & level descriptions.
     assert.equal(callPhp('wp_mem_guest_target_route', 'wp_mem_db', 77), '#/database/77');
     assert.equal(callPhp('wp_mem_guest_target_route', 'page', 42), '#/read/42');
     assert.equal(callPhp('wp_mem_guest_level_description', 'view', 'wp_mem_db'), 'View one shared database');

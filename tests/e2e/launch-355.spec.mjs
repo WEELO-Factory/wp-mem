@@ -34,7 +34,6 @@ test('#355 restricting a private page blocks sharing while preserving reading, c
     await test.step('Owner grants reader view-only access; page stays on default owner_only resharing policy.', async () => {
         await site.post(`/wp-mem/v1/sharing/pages/${pageId}/grants`, { user_id: 3, level: 'view' });
 
-        // Reader can read the page, sees resharing is restricted, has no Share button, and fails direct calls.
         reader = await site.login('reader');
         await site.open(reader, 'read/' + pageId);
         await expect(reader.locator('.wm-doc-body')).toContainText('Confidential Q4 board strategy.');
@@ -62,7 +61,6 @@ test('#355 restricting a private page blocks sharing while preserving reading, c
         expect((await restCall(editor, 'POST', `/wp-mem/v1/sharing/pages/${pageId}/grants`, { user_id: 3, level: 'comment' })).status).toBe(403);
         expect((await restCall(editor, 'POST', `/wp-mem/v1/sharing/pages/${pageId}/resharing-policy`, { mode: 'editors', editorMaxLevel: 'edit' })).status).toBe(403);
 
-        // Core editor posts a comment through the workspace UI.
         await editor.locator('#wm-page-actions').getByRole('button', { name: /^Discuss/ }).click();
         const discuss = editor.getByRole('dialog', { name: 'Discuss' });
         await expect(discuss).toBeVisible();
@@ -94,7 +92,6 @@ test('#355 allowing and withdrawing resharing enforces grant limits across open 
 
         await site.post(`/wp-mem/v1/sharing/pages/${pageB}/resharing-policy`, { mode: 'editors', editorMaxLevel: 'view' });
 
-        // Editor opens page A: sees limit status, can open Share dialog, sees only Can view and no policy controls.
         editor = await site.login('editor');
         await site.open(editor, 'read/' + pageA);
         await expect(editor.locator('.wm-resharing-status')).toContainText('You can share up to Can view');
@@ -103,11 +100,9 @@ test('#355 allowing and withdrawing resharing enforces grant limits across open 
         await expect(editorDialog.getByLabel('Who can reshare')).toHaveCount(0);
         await expect(editorDialog.getByLabel('Access', { exact: true }).locator('option')).toHaveText(['Can view']);
 
-        // Direct attempt by delegate to grant stronger level or change policy fails immediately.
         expect((await restCall(editor, 'POST', `/wp-mem/v1/sharing/pages/${pageA}/links`, { level: 'edit' })).status).toBe(403);
         expect((await restCall(editor, 'POST', `/wp-mem/v1/sharing/pages/${pageA}/resharing-policy`, { mode: 'editors', editorMaxLevel: 'edit' })).status).toBe(403);
 
-        // Delegate creates a view link in the UI; recipient redeems and receives view-only access.
         await editorDialog.getByLabel('Link label (optional)').fill('Delegate brief link');
         await editorDialog.getByRole('button', { name: 'Create link', exact: true }).click();
         const viewUrl = await editorDialog.getByLabel('Copy this link before closing').inputValue();
@@ -153,7 +148,6 @@ test('#355 WordPress Abilities REST enforces resharing policy for owner, delegat
     const editor = await site.login('editor');
     const reader = await site.login('reader');
 
-    // Discovery exposes both resharing policy abilities under wp-mem.
     const catalog = [];
     for (let p = 1; p <= 10; p++) {
         const res = await restCall(page, 'GET', '/wp-abilities/v1/abilities', { category: 'wp-mem', per_page: 25, page: p });
@@ -165,7 +159,6 @@ test('#355 WordPress Abilities REST enforces resharing policy for owner, delegat
     expect(catalog).toContain('wp-mem/get-resharing-policy');
     expect(catalog).toContain('wp-mem/set-resharing-policy');
 
-    // Restricted editor is denied create-share-link and set-resharing-policy via Abilities REST.
     const deniedLink = await restCall(editor, 'POST', '/wp-abilities/v1/abilities/wp-mem/create-share-link/run', {
         input: { pageId, level: 'view' },
     });
@@ -176,7 +169,6 @@ test('#355 WordPress Abilities REST enforces resharing policy for owner, delegat
     });
     expect(deniedPolicy.status).toBe(403);
 
-    // Owner enables editors mode capped at comment via set-resharing-policy ability.
     const allowedPolicy = await restCall(page, 'POST', '/wp-abilities/v1/abilities/wp-mem/set-resharing-policy/run', {
         input: { pageId, mode: 'editors', editorMaxLevel: 'comment' },
     });
@@ -184,7 +176,6 @@ test('#355 WordPress Abilities REST enforces resharing policy for owner, delegat
     expect(allowedPolicy.body.mode).toBe('editors');
     expect(allowedPolicy.body.editorMaxLevel).toBe('comment');
 
-    // Editor inspects policy, creates a comment grant for reader, and is denied edit grant.
     const editorPolicy = await restCall(editor, 'GET', '/wp-abilities/v1/abilities/wp-mem/get-resharing-policy/run?input[pageId]=' + pageId);
     expect(editorPolicy.status).toBe(200);
     expect(editorPolicy.body.canShare).toBe(true);
@@ -202,13 +193,11 @@ test('#355 WordPress Abilities REST enforces resharing policy for owner, delegat
     });
     expect(tooStrong.status).toBe(403);
 
-    // Reader sees comment access and canShare=false via get-resharing-policy.
     const readerPolicy = await restCall(reader, 'GET', '/wp-abilities/v1/abilities/wp-mem/get-resharing-policy/run?input[pageId]=' + pageId);
     expect(readerPolicy.status).toBe(200);
     expect(readerPolicy.body.canShare).toBe(false);
     expect(readerPolicy.body.allowedGrantLevels).toEqual([]);
 
-    // Owner withdraws resharing; editor is denied immediately.
     const withdrawn = await restCall(page, 'POST', '/wp-abilities/v1/abilities/wp-mem/set-resharing-policy/run', {
         input: { pageId, mode: 'owner_only' },
     });
@@ -229,7 +218,6 @@ test('#355 lowering a delegate ceiling updates Share actions immediately, explai
         { status: 'private', comment_status: 'open' }
     );
 
-    // Owner delegates resharing to editor (user 2) with maxLevel = comment.
     await site.open(page, 'read/' + pageId);
     const ownerShare = await openShareDialog(page);
     await ownerShare.getByLabel('Who can reshare').selectOption('delegates');
@@ -255,12 +243,10 @@ test('#355 lowering a delegate ceiling updates Share actions immediately, explai
         await expect(editorShare).toContainText('Delegate view link · view');
         await editorShare.getByRole('button', { name: 'Close' }).click();
 
-        // Capture the comment grant ID for direct REST & Abilities checks.
         const adminSharing = await site.api('GET', `/wp-mem/v1/sharing/pages/${pageId}`);
         commentGrant = adminSharing.grants.find((g) => g.userId === 3);
         expect(commentGrant?.level).toBe('comment');
 
-        // Owner reduces editor's maximum from Comment down to View.
         await ownerShare.getByLabel('Eligible editor').selectOption('2');
         await ownerShare.getByLabel('Maximum access delegate can grant').selectOption('view');
         await ownerShare.getByRole('button', { name: 'Allow resharing', exact: true }).click();
@@ -305,12 +291,10 @@ test('#355 lowering a delegate ceiling updates Share actions immediately, explai
             ).status
         ).toBe(403);
 
-        // Reader's pre-existing comment grant remains preserved until the owner explicitly changes or revokes it.
         const reader = await site.login('reader');
         await site.open(reader, 'read/' + pageId);
         await expect(reader.locator('#wm-page-actions .wm-access-level')).toHaveText('Comment');
 
-        // Owner reopens Share, downgrades reader's comment grant to view, and revokes it cleanly.
         await ownerShare.getByRole('button', { name: 'Close' }).click();
         const ownerRefreshed = await openShareDialog(page);
         await expect(ownerRefreshed).toContainText('reader · comment');

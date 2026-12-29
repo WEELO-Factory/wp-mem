@@ -173,7 +173,6 @@ test('#472 openLiveSession buffers response received while composing mid-request
         await session.ready;
         assert.equal(latest.blocks[0].text, 'Plan');
 
-        // Edit b1 and kick off POST #1 (held in flight).
         session.edit('b1', 'Team Plan');
         const syncPromise = env.ticks.shift()();
         assert.equal(postCount, 1);
@@ -183,7 +182,6 @@ test('#472 openLiveSession buffers response received while composing mid-request
         session.edit('b1', 'Team Plan!');
         const rendersBeforeResolve = renderCalls;
 
-        // Server reply for POST #1 (accepted=true) arrives mid-composition.
         holdPostResolve();
         await syncPromise;
 
@@ -258,7 +256,6 @@ test('#472 openLiveSession reflects remote revert when server content hash retur
         });
         await session.ready;
 
-        // Client 1 changes 'Draft' -> 'Edited'; server commits it, reply drops.
         session.edit('b1', 'Edited');
         await env.ticks.shift()();
         assert.equal(content, 'Edited');
@@ -266,7 +263,6 @@ test('#472 openLiveSession reflects remote revert when server content hash retur
 
         content = 'Draft';
 
-        // Client 1 retries its pending op and gets { version: 'hash:Draft', blocks: ['Draft'], accepted: true }.
         await env.ticks.shift()();
         assert.equal(latest.blocks[0].text, 'Draft', 'Client 2 intentionally reverts \'Edited\' -> \'Draft\' (hash returns to hash:Draft === snapshot.version!).');
         assert.equal(session.dirty(), false);

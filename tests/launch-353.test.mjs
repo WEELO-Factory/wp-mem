@@ -31,7 +31,6 @@ function runPhp(code, payload = {}) {
 }
 
 test('#353 JS and PHP four-level action matrix enforces read, comment, edit and manage boundaries', () => {
-	// JS effective levels and action matrix.
 	assert.equal(effectiveAccessLevel(null), 'none');
 	assert.equal(effectiveAccessLevel({ read: false, comment: true, edit: true, manage: true }), 'none');
 	assert.equal(effectiveAccessLevel({ read: true, comment: false, edit: false, manage: false }), 'read');
@@ -75,7 +74,6 @@ test('#353 JS and PHP four-level action matrix enforces read, comment, edit and 
 	assert.equal(canPerformAction(manager, 'manage'), true);
 	assert.deepEqual(pageControls(manager), { discuss: true, edit: true, share: true, presence: true });
 
-	// PHP normalization and grant satisfaction matrix.
 	const matrix = runPhp(`
 		$levels = ['view', 'read', 'comment', 'edit', 'manage', 'share', 'admin', ''];
 		$out = [

@@ -66,7 +66,6 @@ test('#361 owner downloads a complete offline workspace archive with nested page
 		'<!-- wp:paragraph --><p>Top-level handbook page for offline exit.</p><!-- /wp:paragraph -->'
 	);
 
-	// Upload two distinct PNG files with the exact same filename "diagram.png".
 	const upload1 = await uploadMedia(page, {
 		name: 'diagram.png',
 		mimeType: 'image/png',
@@ -122,7 +121,6 @@ test('#361 owner downloads a complete offline workspace archive with nested page
 	});
 	const taskRecId = taskRec.record?.id ?? taskRec.id;
 
-	// Trigger portable export through the workspace sidebar UI.
 	const exportBtn = (await openAccountMenu(page)).getByRole('menuitem', { name: 'Export workspace', exact: true });
 	await expect(exportBtn).toBeVisible();
 	await exportBtn.click();
@@ -194,7 +192,6 @@ test('#361 owner downloads a complete offline workspace archive with nested page
 test('#361 non-owner member cannot see export controls, initiate an export, or retrieve an owner export', async ({
 	site,
 }) => {
-	// Owner creates a staged export.
 	const created = await site.post('/wp-mem/v1/workspace-export', {
 		includeDrafts: true,
 		includePrivate: true,
@@ -357,7 +354,6 @@ test('#361 opens exported archive offline in Chromium with canonical private tit
 	const liveNestedDoc = await site.api('GET', `/wp-mem/v1/document/${nestedPrivateId}`);
 	expect(liveNestedDoc.title, 'Read authorized REST title to compare directly against unpacked offline HTML & manifest.').toBe('Private Ops Plan');
 
-	// Generate and download portable export through the UI.
 	await (await openAccountMenu(page)).getByRole('menuitem', { name: 'Export workspace', exact: true }).click();
 	const exportDialog = page.getByRole('dialog', { name: 'Export workspace' });
 	await expect(exportDialog).toBeVisible();

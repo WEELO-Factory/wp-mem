@@ -1,10 +1,4 @@
 <?php
-/**
- * Integration tests for recoverable workspace snapshots and operator restore (#360)
- * through WordPress Abilities REST and the WordPress MCP Adapter.
- *
- * @package wp-mem
- */
 
 defined( 'ABSPATH' ) || exit;
 
@@ -21,7 +15,6 @@ $restore_ability = wp_get_ability( 'wp-mem/restore-workspace-backup' );
 mcp_assert( null !== $restore_ability, 'restore-workspace-backup must be registered.' );
 mcp_assert( true === ( $restore_ability->get_meta_item( 'annotations' )['destructive'] ?? false ), 'restore-workspace-backup must be marked destructive.' );
 
-// 1. Populate a realistic workspace as Administrator (user 1).
 wp_set_current_user( 1 );
 $editor_user = get_user_by( 'login', 'editor' );
 $reader_user = get_user_by( 'login', 'reader' );
@@ -61,7 +54,6 @@ mcp_assert( wp_mem_media_is_private_stored( $priv_att_id ), '#562 fixture privat
 mcp_call( 'insert-media', array( 'pageId' => $child_id, 'kind' => 'image', 'attachmentId' => $priv_att_id, 'caption' => 'Private diagram' ) );
 mcp_call( 'insert-page-reference', array( 'pageId' => $parent_id, 'targetPageId' => $child_id, 'kind' => 'page-link', 'label' => 'Private Runbook 360' ) );
 
-// Grant reader access ONLY to shared_id (child_id stays strictly private to admin/editor).
 mcp_call( 'grant-page-access', array( 'pageId' => $shared_id, 'userId' => (int) $reader_user->ID, 'level' => 'view' ) );
 // Create a share link so we can confirm its secret token is excluded from the backup.
 $share_link = mcp_call( 'create-share-link', array( 'pageId' => $shared_id, 'level' => 'view' ) );
@@ -130,7 +122,6 @@ wp_update_post(
 );
 update_option( 'wp_mem_default_admin_mode', 'native' );
 
-// 2. Inspect backup status and create a versioned private snapshot.
 $status = mcp_call( 'get-backup-status' );
 mcp_assert( 1 === (int) $status['schemaVersion'], 'Preserve custom first-column label and a database grant for existing user reader, while keeping a second private DB ungranted. Embed internal workspace page + database links AND an external link on parent_id so cross-site remapping & external preservation are verified. Expected schemaVersion 1.');
 mcp_assert( true === $status['storageProtected'], 'Private backup storage must live outside webroot.' );
@@ -148,7 +139,6 @@ mcp_assert( true === $created['storageProtected'], 'Created snapshot must use pr
 mcp_assert( ! empty( $created['archiveBase64'] ) && ! empty( $created['snapshotId'] ), 'Snapshot must return ID and base64 archive.' );
 mcp_assert( $created['counts']['attachments'] >= 1 && $created['counts']['grants'] >= 1, 'Snapshot must count attachments and grants.' );
 
-// Confirm no backup .zip was written anywhere inside ABSPATH or uploads.
 $uploads_base = wp_upload_dir()['basedir'];
 $leaked_files = glob( $uploads_base . '/*wp-mem-snapshot*.zip' );
 mcp_assert( empty( $leaked_files ), 'No downloadable snapshot may exist in uploads.' );
@@ -180,7 +170,6 @@ try {
 	@unlink( $tmp_check );
 }
 
-// 3. Reject corrupted archive & unsupported schema version BEFORE any writes.
 $corrupt_bytes        = $archive_bytes;
 $corrupt_bytes[ strlen( $corrupt_bytes ) - 10 ] = chr( ord( $corrupt_bytes[ strlen( $corrupt_bytes ) - 10 ] ) ^ 0xFF );
 mcp_denied( 'validate-workspace-backup', array( 'archiveBase64' => base64_encode( $corrupt_bytes ) ), 400 );
@@ -219,7 +208,6 @@ mcp_assert(
 	'Reject portable workspace export (#361) with explicit format mismatch guidance BEFORE writes. Portable export rejected by Backup & restore must explain the format mismatch.');
 mcp_call( 'delete-workspace-export', array( 'exportId' => (string) $portable_export['exportId'] ) );
 
-// Restore without valid confirmation token must be rejected before writes.
 mcp_denied(
 	'restore-workspace-backup',
 	array(
@@ -544,7 +532,6 @@ foreach ( array( (int) $editor_user->ID, (int) $reader_user->ID ) as $non_admin_
 	mcp_denied( 'delete-workspace-backup', array( 'snapshotId' => $created['snapshotId'] ), 403 );
 }
 
-// 8. Delete the privately stored snapshot as admin and verify cleanup.
 wp_set_current_user( 1 );
 $deleted = mcp_call( 'delete-workspace-backup', array( 'snapshotId' => $created['snapshotId'] ) );
 mcp_assert( true === $deleted['deleted'] && true === $deleted['fileRemoved'], 'Verify non-administrators (editor and reader) are denied on ALL 5 backup abilities through REST and MCP. Deleting stored snapshot must remove its private file.');

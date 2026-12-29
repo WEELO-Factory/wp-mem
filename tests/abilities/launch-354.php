@@ -11,7 +11,6 @@
 
 defined( 'ABSPATH' ) || exit;
 
-// Verify ability registration, feature metadata, and schemas.
 foreach ( array( 'get-initial-access-policy', 'set-initial-access-policy', 'clear-initial-access-policy', 'preview-initial-access', 'create-document' ) as $slug ) {
 	$ability = wp_get_ability( 'wp-mem/' . $slug );
 	mcp_assert( null !== $ability, "#354 Missing ability wp-mem/$slug" );
@@ -118,7 +117,6 @@ mcp_assert( 3 === (int) $set_a['preview']['grants'][0]['userId'] && 'view' === $
 wp_set_current_user( 3 );
 mcp_denied( 'get-document', array( 'pageId' => $default_child_id ), 403 );
 
-// Preview before creation (inherited vs explicit private override).
 wp_set_current_user( 1 );
 $preview_inherit = mcp_call( 'preview-initial-access', array( 'parentId' => $parent_a_id ) );
 mcp_assert( true === $preview_inherit['applied'] && 'members' === $preview_inherit['effectiveAudience'], 'Earlier child created BEFORE policy was set must remain untouched!. #354 preview should show members policy');
@@ -148,7 +146,6 @@ mcp_assert( 'Launch 354 Shared Child 1' === $reader_child_1['title'] && false ==
 mcp_denied( 'update-document', array( 'pageId' => $child_1_id, 'title' => 'Edited by viewer' ), 403 );
 mcp_denied( 'get-document', array( 'pageId' => $parent_a_id ), 403 );
 
-// Outsider and anonymous cannot read Child 1.
 wp_set_current_user( $outsider_id );
 mcp_denied( 'get-document', array( 'pageId' => $child_1_id ), 403 );
 wp_set_current_user( 0 );
@@ -180,7 +177,6 @@ $private_exception_id = (int) $private_exception['id'];
 wp_set_current_user( 3 );
 mcp_denied( 'get-document', array( 'pageId' => $private_exception_id ), 403 );
 
-// Contradictory or invalid initialAccess inputs fail cleanly without mutating.
 wp_set_current_user( 1 );
 mcp_denied(
 	'create-document',
@@ -221,7 +217,6 @@ wp_set_current_user( 1 );
 $parent_b = mcp_call( 'create-document', array( 'title' => 'Launch 354 Parent B', 'status' => 'private' ) );
 $parent_b_id = (int) $parent_b['id'];
 
-// Grant reader 'edit' and outsider 'view' (then revoke outsider!), plus create a share link and invite on Parent B.
 mcp_call( 'grant-page-access', array( 'pageId' => $parent_b_id, 'userId' => 3, 'level' => 'edit' ) );
 $outsider_grant_res = mcp_call( 'grant-page-access', array( 'pageId' => $parent_b_id, 'userId' => $outsider_id, 'level' => 'view' ) );
 $outsider_grant_id  = '';
@@ -260,7 +255,6 @@ $child_b_sharing = mcp_call( 'get-page-sharing', array( 'pageId' => $child_b_id 
 mcp_assert( empty( $child_b_sharing['links'] ) && empty( $child_b_sharing['invites'] ), '#354 child must never inherit parent share links or invitation tokens' );
 mcp_assert( 1 === count( $child_b_sharing['grants'] ) && 3 === (int) $child_b_sharing['grants'][0]['userId'] && 'comment' === $child_b_sharing['grants'][0]['level'], '#354 child should have capped comment grant for reader only' );
 
-// Reader can read and comment on Child B, cannot edit or share; outsider cannot read or redeem parent's link on Child B.
 wp_set_current_user( 3 );
 $reader_b_sharing = mcp_call( 'get-page-sharing', array( 'pageId' => $child_b_id ) );
 mcp_assert( true === $reader_b_sharing['access']['read'] && true === $reader_b_sharing['access']['comment'] && false === $reader_b_sharing['access']['edit'] && false === $reader_b_sharing['access']['share'], '#354 reader should get exact comment level on Child B' );
@@ -336,21 +330,18 @@ mcp_denied( 'clear-initial-access-policy', array( 'pageId' => $parent_b_id ), 40
 mcp_denied( 'get-initial-access-policy', array( 'pageId' => $parent_b_id ), 403 );
 mcp_denied( 'preview-initial-access', array( 'parentId' => $parent_b_id ), 403 );
 
-// Outsider denied everywhere.
 wp_set_current_user( $outsider_id );
 mcp_denied( 'get-initial-access-policy', array( 'pageId' => $parent_b_id ), 403 );
 mcp_denied( 'set-initial-access-policy', array( 'pageId' => $parent_b_id, 'audience' => 'private' ), 403 );
 mcp_denied( 'clear-initial-access-policy', array( 'pageId' => $parent_b_id ), 403 );
 mcp_denied( 'preview-initial-access', array( 'parentId' => $parent_b_id ), 403 );
 
-// Unauthenticated denied everywhere.
 wp_set_current_user( 0 );
 mcp_denied( 'get-initial-access-policy', array( 'pageId' => $parent_b_id ) );
 mcp_denied( 'set-initial-access-policy', array( 'pageId' => $parent_b_id, 'audience' => 'private' ) );
 mcp_denied( 'clear-initial-access-policy', array( 'pageId' => $parent_b_id ) );
 mcp_denied( 'preview-initial-access', array( 'parentId' => 0 ) );
 
-// Invalid audience, grants, and parent types rejected cleanly without mutating Parent B's existing policy.
 wp_set_current_user( 1 );
 $blog_post = mcp_call( 'create-document', array( 'postType' => 'post', 'title' => 'Launch 354 Not a Page' ) );
 mcp_denied( 'set-initial-access-policy', array( 'pageId' => (int) $blog_post['id'], 'audience' => 'private' ), 403 );
@@ -377,7 +368,6 @@ mcp_denied(
 	400
 );
 
-// Confirm Parent B's policy survived all rejected attempts intact.
 $after_errors = mcp_call( 'get-initial-access-policy', array( 'pageId' => $parent_b_id ) );
 mcp_assert(
 	true === $after_errors['configured'] && 'parent_collaborators' === $after_errors['policy']['audience'],

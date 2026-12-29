@@ -15,10 +15,8 @@
 	<!-- PHP 8.1+ compatibility accounting for WordPress core polyfills. -->
 	<rule ref="PHPCompatibilityWP"/>
 
-	<!-- WordPress security sniffs: escaping, nonces, input validation/sanitization, safe redirects, menu slugs. -->
 	<rule ref="WordPress.Security"/>
 
-	<!-- Database prepared SQL and restricted DB API sniffs. -->
 	<rule ref="WordPress.DB.PreparedSQL"/>
 	<rule ref="WordPress.DB.PreparedSQLPlaceholders"/>
 	<rule ref="WordPress.DB.RestrictedClasses"/>
@@ -32,7 +30,6 @@
 		<exclude-pattern>includes/sharing-live.php</exclude-pattern>
 	</rule>
 
-	<!-- High-signal PHP and WordPress correctness/safety sniffs. -->
 	<rule ref="WordPress.PHP.DevelopmentFunctions"/>
 	<rule ref="WordPress.PHP.DiscouragedPHPFunctions"/>
 	<rule ref="WordPress.PHP.DontExtract"/>

@@ -2014,7 +2014,6 @@ check(
     },
 );
 
-// #49 Regression checks: person group labels, multi-sort order & direction changes, and ownership
 check(
     49,
     'renderDatabaseView',
@@ -2102,7 +2101,6 @@ check(
     { ok: false, error: 'forbidden' },
 );
 
-// #50 Regression checks: true, false, multi-value status, missing data and denied relation targets
 const BOOL_REL_SCHEMA = Object.freeze({
     approved: 'boolean',
     status: 'status',
@@ -2173,7 +2171,6 @@ check(
     { ok: true, records: [] },
 );
 
-// #51 Regression checks: ownership enforcement, deletion preserving private presets, and stale fields
 check(
     51,
     'saveQuickFilterPreset',
@@ -2294,7 +2291,6 @@ check(
     { activePresetId: 'preset-mixed-stale', records: [PRESET_RECORDS[2]] },
 );
 
-// #53 Regression checks: visible relation & person labels, renamed related records, and revoked access
 const LABEL_SEARCH_SCHEMA = Object.freeze({
     title: 'text',
     project: 'relation',

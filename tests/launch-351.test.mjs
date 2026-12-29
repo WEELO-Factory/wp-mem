@@ -16,10 +16,6 @@ import {
 const notificationsPhp = fileURLToPath(new URL('../includes/notifications.php', import.meta.url));
 const sharingPhp = fileURLToPath(new URL('../includes/sharing.php', import.meta.url));
 
-/**
- * Run a self-contained PHP harness exercising the real includes/notifications.php
- * and includes/sharing.php notification functions with lightweight WP stubs.
- */
 function runPhpScenario(scenario) {
     const code = `
         define('ABSPATH', dirname($argv[1]) . '/');
@@ -277,7 +273,6 @@ test('#351 channel and event matrix, missing defaults, and legacy reply settings
         replies: { inbox: false, email: false },
     }, 'Site-wide email suppression turns off effective email delivery without losing saved user choices.');
 
-    // UI helper mutates immutably.
     const next = setNotificationChannel(defaultNotificationPreferences(), 'mentions', 'email', false);
     assert.equal(next.mentions.email, false);
     assert.equal(next.replies.email, true);
@@ -368,7 +363,6 @@ test('#351 mention and reply overlap honors each enabled channel without droppin
         ]
     );
 
-    // Deduplication prevents a duplicate inbox entry on replay of the same eventKey.
     const replay = planDiscussionDelivery({
         page: { id: 10, status: 'publish', allowedUserIds: [1, 2], editorUserIds: [1] },
         actorId: 1,
@@ -502,22 +496,18 @@ test('#351 PHP dispatcher enforces per-user matrix, overlap, site suppression, l
         ],
     });
 
-    // Persisted as site-scoped (is_global === false).
     assert.equal(result.siteScoped['3:2:wp_mem_notification_preferences'], false, 'Even if reader disables all discussion emails, invitations still deliver. Event 4: duplicate eventId for event 3 -> deduplicated in inbox. Event 3: overlap (both mention and reply) to reader (2) on private doc -> both channels fire once, redacted! Event 2: reply-only to reader (2) & legacy (3). Event 1: mention-only to reader (user 2) & legacy (user 3) & actor self (1) & revoked (4). Legacy updates only mentions.inbox, preserving replies.email = false. Reader sets opposite channels on blog 3. Reader has different choices on blog 2 that must NOT leak into blog 3. Legacy user opted out of reply emails previously on blog 3.');
     assert.equal(result.payloads['2'].siteId, 3);
     assert.deepEqual(result.payloads['2'].preferences, {
         mentions: { inbox: true, email: false },
         replies: { inbox: false, email: true },
     });
-    // Legacy opt-out preserved across partial update.
     assert.deepEqual(result.payloads['3'].preferences, {
         mentions: { inbox: false, email: true },
         replies: { inbox: true, email: false },
     });
 
-    // Admin never receives self-notifications.
     assert.equal(result.inbox['1'].length, 0);
-    // Revoked user receives nothing.
     assert.equal(result.inbox['4'].length, 0);
 
     assert.equal(result.inbox['2'].length, 2, 'Reader inbox: Event 1 (mention) + Event 3 (mention, redacted, deduplicated against Event 4). NO Event 2 (reply).');
@@ -1073,22 +1063,16 @@ test('#351 (#419) 0.0.9 saved reply channels inherit into pageOwner across parti
     assert.equal(edgeCases.sitePayloads['1:2'].preferences.replies.email, true);
     assert.equal(edgeCases.sitePayloads['1:2'].pageOwner.inbox, false);
     assert.equal(edgeCases.sitePayloads['1:2'].pageOwner.email, false);
-    // Blog 2 for user 2 remains a fresh account.
     assert.equal(edgeCases.sitePayloads['2:2'].pageOwner.inbox, true);
     assert.equal(edgeCases.sitePayloads['2:2'].pageOwner.email, true);
-    // User 3 explicit pageOwner.inbox=true kept inherited pageOwner.email=true.
     assert.equal(edgeCases.sitePayloads['1:3'].pageOwner.inbox, true);
     assert.equal(edgeCases.sitePayloads['1:3'].pageOwner.email, true);
-    // User 4 partial stored pageOwner inherited missing inbox=false while keeping explicit email=true.
     assert.equal(edgeCases.sitePayloads['1:4'].pageOwner.inbox, false);
     assert.equal(edgeCases.sitePayloads['1:4'].pageOwner.email, true);
-    // Fresh user 5 kept fresh pageOwner defaults despite saving replies=false on a replyEmails=0 site.
     assert.equal(edgeCases.sitePayloads['1:5'].pageOwner.inbox, true);
     assert.equal(edgeCases.sitePayloads['1:5'].pageOwner.email, true);
-    // Revoked user 6 received zero inbox alerts and zero emails.
     assert.equal(edgeCases.inbox['6'].length, 0);
     assert.equal(edgeCases.mails.filter((m) => m.to === 'revoked6@example.test').length, 0);
-    // User 3 top-level mention delivered 1 mention inbox and 0 emails (no pageOwner/reply fallback).
     assert.equal(edgeCases.inbox['3'].length, 1);
     assert.equal(edgeCases.inbox['3'][0].kind, 'mention');
     assert.equal(edgeCases.mails.filter((m) => m.to === 'partial@example.test').length, 0);

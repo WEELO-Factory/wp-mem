@@ -1254,7 +1254,6 @@ check(
     },
 );
 
-// #15 – Protected private media storage, delivery, sharing, revocation, and public reuse policy (PHP)
 checkMediaPhp(
     15,
     'wp_mem_media_evaluate_policy',

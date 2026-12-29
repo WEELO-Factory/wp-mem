@@ -91,7 +91,6 @@ export async function runWikiInventoryScenario({ page, site, server, readerUser,
         ownedTab = mayaWiki.getByRole('tab', { name: 'Pages I own', exact: true });
         await expect(homeTab).toHaveAttribute('aria-selected', 'true');
 
-        // Keyboard ArrowRight moves from Home -> All pages.
         await homeTab.focus();
         await homeTab.press('ArrowRight');
         await expect(allPagesTab).toHaveAttribute('aria-selected', 'true');
@@ -108,7 +107,6 @@ export async function runWikiInventoryScenario({ page, site, server, readerUser,
         await expect(runbookRow.locator('[data-wp-mem-wiki-cell="reviewer"]')).toHaveText('admin');
         await expect(runbookRow.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Needs review');
 
-        // Switch to Pages I own + Needs review.
         await ownedTab.click();
         await expect(ownedTab).toHaveAttribute('aria-selected', 'true');
         const ownedInventory = mayaWiki.locator('[data-wp-mem-wiki-inventory="owned"]');
@@ -120,7 +118,6 @@ export async function runWikiInventoryScenario({ page, site, server, readerUser,
         await expect(ownedInventory).toContainText('Beta Runbook');
         await expect(ownedInventory).not.toContainText('Alpha Onboarding Notes');
 
-        // Open original WordPress page from row, mark verified, and return to the preserved filtered view.
         await ownedInventory.locator(`[data-wp-mem-wiki-open="${mayaGuideId}"]`).click();
         await expect(mayaPage).toHaveURL(new RegExp(`#/read/${mayaGuideId}$`));
         const mayaDocWiki = mayaPage.locator('[data-wp-mem-doc-wiki]');
@@ -184,7 +181,6 @@ export async function runWikiInventoryScenario({ page, site, server, readerUser,
         await expect(readerAll).toContainText('Solo Private Author');
         await expect(readerAll.locator('[data-wp-mem-wiki-action]')).toHaveCount(0);
 
-        // Filter by Owner = Solo Private Author via DataViews filter UI.
         await readerAll.getByRole('button', { name: /Add filter/i }).click();
         await readerPage.getByRole('menuitem', { name: 'Owner', exact: true }).click();
         await readerPage.getByRole('option', { name: 'Solo Private Author' }).click();
@@ -192,7 +188,6 @@ export async function runWikiInventoryScenario({ page, site, server, readerUser,
         await expect(readerAll).toContainText('Delta Solo Secret');
         await expect(readerAll).not.toContainText('Beta Runbook');
 
-        // Abilities REST matches visible reader results before revocation and denies review writes.
         const readerAbilityBefore = await restAsReader(
             readerPage,
             '/wp-abilities/v1/abilities/wp-mem/get-wiki-index/run',
@@ -291,11 +286,9 @@ export async function runWikiInventoryScenario({ page, site, server, readerUser,
         await clampedPage.reload();
         clampedWiki = clampedPage.locator('[data-wp-mem-wiki-index]');
         await expect(clampedWiki.locator('[data-wp-mem-wiki-inventory="all_pages"]')).toContainText('Beta Runbook');
-        // Client reconciles stale page=3 back to clamped server page=1 in browser history state.
         await expect
             .poll(() => clampedPage.evaluate(() => window.history.state?.wpMemWikiState?.page))
             .toBe(1);
-        // Opening a page and navigating back preserves the reconciled page=1.
         await clampedWiki.locator(`[data-wp-mem-wiki-open="${mayaGuideId}"]`).click();
         await expect(clampedPage).toHaveURL(new RegExp(`#/read/${mayaGuideId}$`));
         await clampedPage.goBack();
@@ -403,7 +396,6 @@ export async function runWikiInventoryScenario({ page, site, server, readerUser,
         expect('_wp_mem_wiki_section_home' in adminSupportEdit.meta).toBe(false);
         expect('_wp_mem_wiki_sections' in adminSupportEdit.meta).toBe(false);
 
-        // Ordinary page edit & save without touching Wiki section preserves 'faqs'.
         await supportCanvas.getByRole('textbox', { name: 'Add title' }).fill('Support FAQ 497 Edited');
         await saveWithMetaBoxes(page);
         await site.editor(page, supportDoc497);
@@ -417,7 +409,6 @@ export async function runWikiInventoryScenario({ page, site, server, readerUser,
         expect(faqAfterSave.items[0].id).toBe(supportDoc497);
         expect(faqAfterSave.items[0].title).toBe('Support FAQ 497 Edited');
 
-        // Intentional clear removes the section assignment cleanly.
         await page.locator('[data-wp-mem-wiki-metabox] #wp-mem-wiki-category').selectOption('');
         await saveWithMetaBoxes(page);
         const faqAfterClear = await site.api(
@@ -609,7 +600,6 @@ export async function runWikiInventoryScenario({ page, site, server, readerUser,
         expect('_wp_mem_wiki_category' in (scopedAfterSaveBody.meta || {})).toBe(false);
         expect('_wp_mem_wiki_section_home' in (scopedAfterSaveBody.meta || {})).toBe(false);
 
-        // Admin verifies both the persisted title and hidden custom section survived the scoped editor's save.
         const adminHiddenCheck = await site.api(
             'GET',
             '/wp-abilities/v1/abilities/wp-mem/get-wiki-index/run',

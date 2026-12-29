@@ -477,7 +477,6 @@ test('#45 RecordForm field descriptors keep static Edit controls and stable sign
     );
     assert.equal(formFieldsSignature(schema, people, record), refreshedSignature, 'Fresh object/array references from a background GET refresh must keep the exact same signature.');
 
-    // Actual schema, people, or record changes must invalidate the signature.
     assert.notEqual(
         formFieldsSignature(schema, people, record),
         formFieldsSignature(schema, [...people, { id: 2, name: 'editor' }], record)
