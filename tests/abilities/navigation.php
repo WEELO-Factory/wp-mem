@@ -72,7 +72,6 @@ mcp_denied( 'get-command-guide' );
 mcp_denied( 'get-workspace-help' );
 wp_set_current_user( 1 );
 
-// #29 — Sidebar tree & persisted per-user expanded branches + grant filtering
 $eng_id        = $nav_page( 'Engineering', '<p>Engineering root.</p>' );
 $api_guide_id  = $nav_page( 'API Guide', '<p>Endpoint reference.</p>', array( 'post_parent' => $eng_id ) );
 $ops_id        = $nav_page( 'Operations', '<p>Ops root.</p>' );
@@ -138,7 +137,6 @@ $cleared = mcp_call( 'set-tree-branch', array( 'expandedIds' => array() ) );
 mcp_assert( empty( $cleared['expanded'] ), '#29 expandedIds empty array clears expanded branches' );
 mcp_feature( 29 );
 
-// #30 — Personal vs Shared sidebar sections & transition on share/revoke
 $admin_draft_id  = $nav_page( 'Draft Memo', '<p>Admin private notes.</p>', array( 'post_status' => 'draft', 'post_author' => 1 ) );
 $editor_draft_id = $nav_page( 'Editor Scratchpad', '<p>Editor notes.</p>', array( 'post_status' => 'draft', 'post_author' => 2 ) );
 
@@ -232,7 +230,6 @@ mcp_assert( false === mcp_call( 'get-document', array( 'pageId' => $link_draft_i
 mcp_assert( in_array( $link_draft_id, $nav_ids( $after_expiry['sections']['personal'] ), true ), '#30 expired share link returns page to owner Personal' );
 mcp_feature( 30 );
 
-// #31 — Pin / unpin favorites, order, user isolation, trash & revoke cleanup
 $handbook_id = $nav_page( 'Team Handbook', '<p>Operating manual.</p>' );
 $roadmap_id  = $nav_page( 'Q2 Roadmap', '<p>Quarterly milestones.</p>' );
 $old_spec_id = $nav_page( 'Old Spec', '<p>Outdated spec.</p>' );
@@ -280,7 +277,6 @@ $admin_pins_check = mcp_call( 'get-tree' );
 mcp_assert( $admin_pins_check['pins'] === array( $roadmap_id ), '#31 admin pins isolated from reader' );
 mcp_feature( 31 );
 
-// #32 — Recently visited pages: order, deduplication, isolation, trash/revoke
 $board_title = 'Board Deck for the workshop on instructor questions, participant communications and operations follow-up before publication';
 $board_id    = $nav_page( $board_title, '<p>Board notes.</p>', array( 'post_status' => 'draft' ) );
 $temp_id     = $nav_page( 'Temporary Spec', '<p>Will be trashed.</p>' );
@@ -297,7 +293,6 @@ $v3 = mcp_call( 'record-page-visit', array( 'pageId' => $handbook_id ) );
 mcp_assert( $v3['lastPageId'] === $handbook_id, 'Revisit handbook -> moves back to top without duplicating, even when both visits share the same Unix second (B ID > A ID). #32 revisit updates lastPageId');
 mcp_assert( $nav_ids( $v3['recents'] ) === array( $handbook_id, $roadmap_id ), '#32 revisit deduplicates and promotes to front' );
 
-// Verify direct REST /tree/visit and MCP record-page-visit agree on same-second A, B, A ordering.
 $tie_a = $nav_page( 'Tie Visit A', '<p>First.</p>' );
 $tie_b = $nav_page( 'Tie Visit B', '<p>Second.</p>' );
 mcp_assert( $tie_b > $tie_a, '#32 second page has higher ID for tie-break regression' );
@@ -433,7 +428,6 @@ mcp_assert( $nav_ids( $reader_recents_after['recents'] ) === array( $handbook_id
 mcp_assert( 0 === $reader_recents_after['lastPageId'], '#32 revoked lastPageId cleared' );
 mcp_feature( 32 );
 
-// #33 — Quick capture destinations & note/task capture + reader denial
 wp_set_current_user( 1 );
 $empty_dests = mcp_call( 'list-capture-destinations' );
 mcp_assert( $empty_dests['canCreate'] && empty( $empty_dests['databases'] ), '#33 a creator can capture notes before setting up any task databases' );
@@ -1110,7 +1104,6 @@ $secret_comment_id = wp_insert_comment(
 	)
 );
 
-// Create a database record matching "migration".
 $mig_task = mcp_call(
 	'quick-capture',
 	array(
@@ -1575,7 +1568,6 @@ $no_wiki_recovery = wp_mem_commands_build_search_recovery(
 mcp_assert( ! in_array( 'browse-wiki', array_column( $no_wiki_recovery['suggestions'], 'id' ), true ), '#35 (#418) recovery helper omits browse-wiki when wiki destination is unavailable' );
 mcp_feature( 36 );
 
-// #37 — Title jump lookup: ordered candidates, no visit mutation, no hidden/trashed hits
 $q2_plan_id    = $nav_page( 'Q2 Launch Plan', '<p>Plan.</p>' );
 $q2_retro_id   = $nav_page( 'Q2 Launch Retrospective', '<p>Retro.</p>' );
 $q2_budget_id  = $nav_page( 'Q2 Launch Budget', '<p>Private budget.</p>', array( 'post_status' => 'private' ) );
@@ -1627,7 +1619,6 @@ mcp_assert( $nav_ids( $recents_after_jump ) === $nav_ids( $recents_before_jump )
 mcp_denied( 'jump-to-page', array( 'query' => '   ' ), 400 );
 mcp_feature( 37 );
 
-// #38 — Shared team wiki: root config, review status, search/filter, counts isolation
 wp_set_current_user( 1 );
 $wiki_root_id     = $nav_page( 'Engineering Wiki', '<p>Team knowledge hub.</p>' );
 $wiki_guide_id    = $nav_page( 'Deployment Guide', '<p>Deploy steps.</p>', array( 'post_parent' => $wiki_root_id ) );
@@ -2322,7 +2313,6 @@ wp_set_current_user( 3 );
 $reader_revoked = mcp_call( 'get-wiki-index', array( 'rootPageId' => $wiki_497_home_id, 'view' => 'all_pages', 'ownerId' => $wiki_497_author_id ) );
 mcp_assert( 1 === $reader_revoked['totalPages'] && ! in_array( $w497_priv_id, array_column( $reader_revoked['items'], 'id' ), true ), '#38/#497 revoked page disappears from rows, totals, and pagination under active filter' );
 
-// Verify restricted-only owner disappears completely from reader's owners facet list.
 wp_set_current_user( 1 );
 $wiki_497_solo_owner = wp_insert_user(
 	array(
@@ -2635,7 +2625,6 @@ foreach ( array( $w497_granted_under_folder, $w497_hidden_folder, $w497_granted_
 mcp_call( 'set-wiki-root', array( 'rootPageId' => $wiki_root_id ) );
 mcp_feature( 38 );
 
-// #17 — Permission-aware keyboard command & shortcut guide
 wp_set_current_user( 2 ); // Editor.
 $editor_cmds = mcp_call( 'get-command-guide', array( 'platform' => 'mac' ) );
 $editor_cmd_ids = array_column( $editor_cmds['commands'], 'id' );
@@ -2688,7 +2677,6 @@ $nav_revoke( $collab_page_id, $edit_grant );
 mcp_denied( 'get-command-guide', array( 'pageId' => $collab_page_id ), 403 );
 mcp_feature( 17 );
 
-// #39 — Searchable, role-aware in-product workspace help (aligned with buildHelpTopics)
 wp_set_current_user( 2 ); // Editor.
 $editor_help = mcp_call( 'get-workspace-help' );
 mcp_assert( wp_mem_version() === $editor_help['pluginVersion'], '#39 help reports the installed wp-mem version' );

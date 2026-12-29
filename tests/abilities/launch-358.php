@@ -186,7 +186,6 @@ mcp_assert( $full_inventory['counts']['active'] >= 4, 'Inventory includes active
 mcp_assert( $full_inventory['counts']['pending'] >= 1, 'Inventory includes pending invite on Page C' );
 mcp_assert( $full_inventory['counts']['ended'] >= 2, 'Inventory includes expired invite and writer-revoked grant' );
 
-// Verify pagination on list-guest-access.
 $paged_1 = mcp_call( 'list-guest-access', array( 'perPage' => 2, 'page' => 1 ) );
 $paged_2 = mcp_call( 'list-guest-access', array( 'perPage' => 2, 'page' => 2 ) );
 mcp_assert( 2 === count( $paged_1['items'] ) && true === $paged_1['pagination']['hasMore'], 'First inventory page respects perPage' );
@@ -243,7 +242,6 @@ mcp_denied( 'redeem-share-token', array( 'type' => 'invite', 'token' => $tok_a )
 $shared_mid = array_column( mcp_call( 'list-shared-pages' )['pages'], 'id' );
 mcp_assert( ! in_array( $page_a, $shared_mid, true ) && in_array( $page_b, $shared_mid, true ), 'Page A removed from shared index while Page B remains usable' );
 
-// Verify unrelated guest2 still has Page A.
 wp_set_current_user( $guest2_id );
 $guest2_shared = array_column( mcp_call( 'list-shared-pages' )['pages'], 'id' );
 mcp_assert( in_array( $page_a, $guest2_shared, true ), 'Unrelated guest retains access to Page A' );
@@ -268,7 +266,6 @@ mcp_denied( 'redeem-share-token', array( 'type' => 'invite', 'token' => $new_tok
 $preserved_user = get_userdata( 3 );
 mcp_assert( $preserved_user instanceof WP_User && in_array( 'subscriber', $preserved_user->roles, true ), 'WordPress account preserved after bulk revocation' );
 
-// Verify unrelated guest2 STILL has Page A after reader's bulk revoke.
 wp_set_current_user( $guest2_id );
 mcp_assert( in_array( $page_a, array_column( mcp_call( 'list-shared-pages' )['pages'], 'id' ), true ), 'Unrelated guest still unaffected after bulk revoke' );
 

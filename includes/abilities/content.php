@@ -2842,7 +2842,6 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 		)
 	);
 
-	// 4b. get-media (#15, #16)
 	wp_mem_mcp_register(
 		'get-media',
 		array( 15, 16 ),
@@ -3370,7 +3369,6 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 			$seen_ids        = array();
 			wp_mem_mcp_content_collect_block_ids( $template_blocks, $seen_ids );
 
-			// Case A: Apply into an existing editable workspace page.
 			if ( isset( $input['pageId'] ) ) {
 				$page = wp_mem_document_get_page( (int) $input['pageId'] );
 				if ( null === $page || ! wp_mem_document_can_edit( $page ) ) {
@@ -3408,7 +3406,6 @@ function wp_mem_mcp_content_template_payload( WP_Post $pattern, bool $include_co
 				);
 			}
 
-			// Case B: Instantiate a brand-new workspace page from the template.
 			$page_type = get_post_type_object( 'page' );
 			if ( ! $page_type || ! current_user_can( $page_type->cap->create_posts ) ) {
 				return new WP_Error(

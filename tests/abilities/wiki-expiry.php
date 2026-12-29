@@ -89,7 +89,6 @@ if ( function_exists( 'mcp_adapter_tool' ) ) {
 	);
 }
 
-// Create dedicated author (alice499) and reassignment target (dave499).
 $alice_id = wp_insert_user(
 	array(
 		'user_login'   => 'alice499',

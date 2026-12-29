@@ -63,7 +63,6 @@ async function transformBlockTo(page, currentBlockLabel, targetBlockLabel) {
     await menu.getByRole('menuitem', { name: new RegExp(`(?:^|\\s)${targetBlockLabel}$`) }).click();
 }
 
-// #4 – Create a page inside a collection
 
 test('#4 creates a record inside a database without affecting sibling databases', async ({ page, site }) => {
     const { database: sprintDb } = await site.post('/wp-mem/v1/databases', { title: 'Sprint Tasks' });
@@ -142,7 +141,6 @@ test('#4 creates a database record with open editor enabled and persists body co
     await expect(page.locator('#wm-content').getByRole('button', { name: 'Release Checklist', exact: true })).toBeVisible();
 });
 
-// #5 – Headings, lists, checklists, toggles, quotes, dividers and callouts
 
 test('#5 authors and persists headings, lists, toggles, quotes, dividers, checklists and callouts', async ({ page, site }) => {
     const seedContent = [
@@ -157,7 +155,6 @@ test('#5 authors and persists headings, lists, toggles, quotes, dividers, checkl
     const canvas = await site.editor(page, id);
     await expect(canvas.locator('h2[data-type="core/heading"]', { hasText: 'Weekly Sync' })).toBeVisible();
 
-    // Insert a Checklist block via the block inserter.
     const inserterToggle = page.getByRole('button', { name: 'Block Inserter', exact: true });
     await inserterToggle.click();
     const inserterSearch = page.getByRole('searchbox', { name: 'Search' });
@@ -188,7 +185,6 @@ test('#5 authors and persists headings, lists, toggles, quotes, dividers, checkl
 
     await saveEditor(page);
 
-    // Verify every block type in the wp-mem reading view.
     await site.open(page, `read/${id}`);
     const body = page.locator('.wm-doc-body');
     await expect(body.locator('h2')).toHaveText('Weekly Sync');
@@ -234,7 +230,6 @@ test('#5 toggles checklist items interactively in reading view and editor and pe
     await expect(summaryBox).not.toBeChecked();
     await expect(roadmapBox).toBeChecked();
 
-    // Toggle two items from the reading view and wait for each toggle POST to finish.
     const toggle1 = page.waitForResponse(
         (res) => decodeURIComponent(res.url()).includes('/wp-mem/v1/checklist/toggle') && res.status() === 200
     );
@@ -565,7 +560,6 @@ test('#5 preserves callout icons, custom colors, nested callout content, and che
     });
 });
 
-// #6 – Inline text styles, links and code
 
 test('#6 applies bold, italic, highlight, link and inline code in one paragraph and persists them', async ({ page, site }) => {
     const sentence = 'Review the launch brief, check urgent risks, open Design Hub, and run wp eval.';
@@ -823,7 +817,6 @@ test('#6 workspace reader strips backslash and protocol-relative hrefs while pre
     expect(deniedStatus).toBe(403);
 });
 
-// #7 – Insert blocks with a slash menu
 
 test('#7 inserts a quote and a checklist from the keyboard slash menu and preserves earlier blocks', async ({ page, site }) => {
     const id = await site.createPage(
@@ -837,7 +830,6 @@ test('#7 inserts a quote and a checklist from the keyboard slash menu and preser
     await page.keyboard.press('End');
     await page.keyboard.press('Enter');
 
-    // Insert Quote via slash command.
     await page.keyboard.type('/quote');
     const quoteOption = page.getByRole('option', { name: /Quote/i }).first();
     await expect(quoteOption).toBeVisible();
@@ -876,7 +868,6 @@ test('#7 dismisses the slash menu with Escape and ignores mid-sentence slashes',
     await page.keyboard.press('End');
     await page.keyboard.press('Enter');
 
-    // Open slash menu, then cancel with Escape.
     await page.keyboard.type('/cal');
     const calloutOption = page.getByRole('option', { name: /Callout/i }).first();
     await expect(calloutOption).toBeVisible();
@@ -900,7 +891,6 @@ test('#7 dismisses the slash menu with Escape and ignores mid-sentence slashes',
     });
 });
 
-// #8 – Type Markdown to format a block
 
 test('#8 transforms Markdown prefixes into heading, bullet list, numbered list and quote blocks', async ({ page, site }) => {
     const id = await site.createPage('Markdown Shortcuts', '<!-- wp:paragraph --><p></p><!-- /wp:paragraph -->');
@@ -1065,7 +1055,6 @@ test('#8 transforms task Markdown shortcuts with undo and matches task blocks in
     });
 });
 
-// #9 – Actions on individual blocks
 
 test('#9 duplicates, moves and deletes individual blocks from the block toolbar', async ({ page, site }) => {
     const content = [
@@ -1083,12 +1072,10 @@ test('#9 duplicates, moves and deletes individual blocks from the block toolbar'
     await menu.getByRole('menuitem', { name: /Duplicate/ }).click();
     await expect(canvas.locator('p[data-type="core/paragraph"]', { hasText: 'Launch day plan.' })).toHaveCount(2);
 
-    // Move the parent list block up above the duplicated paragraph.
     await canvas.locator('li', { hasText: 'QA signoff' }).click();
     await page.getByRole('button', { name: 'Select parent block: List' }).click();
     await page.locator('.block-editor-block-toolbar').getByRole('button', { name: 'Move up' }).click();
 
-    // Delete the temporary scratch paragraph.
     await canvas.locator('p[data-type="core/paragraph"]', { hasText: 'Temporary scratch note.' }).click();
     menu = await openBlockOptions(page);
     await menu.getByRole('menuitem', { name: /Delete/ }).click();
@@ -1118,7 +1105,6 @@ test('#9 copies a block from the block options menu and pastes it elsewhere in t
 
     const canvas = await site.editor(page, id);
 
-    // Select the parent List block and choose Copy from its Options menu.
     await canvas.locator('li', { hasText: 'QA signoff' }).click();
     await page.getByRole('button', { name: 'Select parent block: List' }).click();
     const menu = await openBlockOptions(page);
@@ -1142,7 +1128,6 @@ test('#9 copies a block from the block options menu and pastes it elsewhere in t
     await expect(body.locator('ul').nth(1).locator('li')).toHaveText(['QA signoff', 'Publish']);
 });
 
-// #10 – Convert one block type to another
 
 test('#10 converts a paragraph to a heading and back while preserving text and inline links', async ({ page, site }) => {
     const content =
@@ -1295,7 +1280,6 @@ test('#10 preserves quote citations, nested lists and ordered lists across block
 
         await saveEditor(page);
 
-        // Verify Callout (citation + nested paragraphs) and nested Checklist in workspace reader.
         await site.open(page, `read/${id}`);
         body = page.locator('.wm-doc-body');
         await expect(body.locator('aside.wp-mem-callout cite')).toHaveText('Team Handbook');
@@ -1326,7 +1310,6 @@ test('#10 preserves quote citations, nested lists and ordered lists across block
 
         await saveEditor(page);
 
-        // Verify round-tripped Quote and Ordered Nested List in workspace reader.
         await site.open(page, `read/${id}`);
         body = page.locator('.wm-doc-body');
         await expect(body.locator('blockquote cite')).toHaveText('Team Handbook');
@@ -1335,7 +1318,6 @@ test('#10 preserves quote citations, nested lists and ordered lists across block
     });
 });
 
-// #11 – Drag blocks into a new order
 
 test('#11 drags a block to a new position on the editor canvas and persists the order', async ({ page, site }) => {
     const content = [

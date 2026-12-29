@@ -75,9 +75,6 @@ function denyGuestAccess(pageId, reason) {
     };
 }
 
-/**
- * Resolve page capabilities for an outside collaborator role.
- */
 export function capabilitiesForGuestRole(role) {
     if (typeof role !== 'string' || !Object.hasOwn(GUEST_ROLE_CAPABILITIES, role)) {
         return null;

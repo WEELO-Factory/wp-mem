@@ -970,7 +970,6 @@ function wp_mem_guests_revoke_single( array $page, string $record_kind, string $
 	$is_expired    = 'pending' === $raw_status && $expires_at > 0 && $expires_at <= $now;
 	$is_revoked    = $revoked_at > 0 || 'revoked' === $raw_status;
 
-	// Check for any still-active grant redeemed from this invitation.
 	foreach ( $grants as &$grant ) {
 		if ( is_array( $grant ) && (string) ( $grant['invite_id'] ?? '' ) === $record_id && empty( $grant['revoked_at'] ) ) {
 			$g_exp = wp_mem_guests_absint( $grant['expires_at'] ?? 0 );
@@ -1474,7 +1473,6 @@ function wp_mem_guests_revoke_all( array $pages, array $target, callable $persis
 	);
 }
 
-// WordPress runtime integration (hooks, queries, persistence, REST routes)
 
 
 function wp_mem_guests_can_manage_page( int $page_id, int $user_id ): bool {

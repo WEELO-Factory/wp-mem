@@ -71,7 +71,6 @@ for (const suffix of ['', '-rtl']) {
     const { code } = await transform(css, { loader: 'css', minify: true });
     await writeFile(base + suffix + '.css', code);
 }
-// Shared helper bundles for classic scripts (window.wpMemHelpers) and ES script modules.
 await build({
     entryPoints: ['../../src/admin/helpers.mjs'],
     bundle: true,

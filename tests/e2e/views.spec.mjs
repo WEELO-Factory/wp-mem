@@ -99,7 +99,6 @@ test('#49 isolates private views per user while sharing shared views and deletin
 
     await openDatabase(page, site, db.id, 'Team Roadmap');
 
-    // Create a shared Gallery view.
     await openDbOption(page, 'New view');
     let dialog = page.getByRole('dialog', { name: 'New view' });
     await dialog.getByLabel('View name').fill('Gallery overview');
@@ -161,7 +160,6 @@ test('#49 formats owner group labels, preserves multi-sort rules, gates non-owne
 
     await openDatabase(page, site, db.id, 'Delivery Queue');
 
-    // Create a shared view grouped by Owner with Status ascending, then Priority descending.
     await openDbOption(page, 'New view');
     let dialog = page.getByRole('dialog', { name: 'New view' });
     await dialog.getByLabel('View name').fill('Owner multi-sort');
@@ -528,7 +526,6 @@ test('#51 saves current DataViews filters as a preset, edits, deletes, and prese
     await createRecord(site, db.id, 'High done', { status: 'Done', priority: 7 });
     await createRecord(site, db.id, 'Low ready', { status: 'To do', priority: 1 });
 
-    // Create a base view with a numeric cutoff (Priority >= 5).
     const baseView = await site.post(`/wp-mem/v1/databases/${db.id}/views`, {
         name: 'Priority Base',
         layout: 'table',
@@ -662,7 +659,6 @@ test('#52 creates views with distinct visible fields that persist independently 
     await expect(tableHeaders(page).filter({ hasText: 'Notes' })).toBeVisible();
     await expect(tableHeaders(page).filter({ hasText: 'Tags' })).toBeVisible();
 
-    // Create a compact Table view omitting Notes and Tags.
     await openDbOption(page, 'New view');
     const dialog = page.getByRole('dialog', { name: 'New view' });
     await dialog.getByLabel('View name').fill('Compact summary');
@@ -944,7 +940,6 @@ test('#54 adds a relation property and links records across two databases via th
     await settings.getByRole('button', { name: 'Save' }).click();
     await expect(settings).toBeHidden();
 
-    // Open the task record page and link it to Atlas Launch.
     await page.getByRole('button', { name: 'Finalize rollout', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Edit properties' })).toBeVisible();
     await page.getByRole('button', { name: 'Edit properties' }).click();
@@ -956,12 +951,10 @@ test('#54 adds a relation property and links records across two databases via th
     await editDialog.getByRole('button', { name: 'Save' }).click();
     await expect(editDialog).toBeHidden();
 
-    // Verify linked target title appears on the record page and persists after reload.
     await expect(page.locator('#wm-content')).toContainText('Atlas Launch');
     await site.open(page, `read/${rollout.id}`);
     await expect(page.locator('#wm-content')).toContainText('Atlas Launch');
 
-    // Verify it displays in the database table when Project is included in a view.
     await openDatabase(page, site, tasks.id, 'Tasks');
     await openDbOption(page, 'New view');
     const viewDialog = page.getByRole('dialog', { name: 'New view' });
@@ -1270,7 +1263,6 @@ test('#55 creates a reciprocal relation field and mirrors links on both database
     await expect(dialog).toBeHidden();
     await expect(page.locator('#wm-content')).toContainText('Apollo');
 
-    // Open Apollo in the related database and verify the reciprocal Tasks field shows Draft spec.
     await site.open(page, `read/${apollo.id}`);
     await expect(page.locator('#wm-content')).toContainText('Tasks');
     await expect(page.locator('#wm-content')).toContainText('Draft spec');
@@ -1452,7 +1444,6 @@ test('#55 disables unavailable reciprocal setup, rejects one-sided REST pairing 
         await expect(page.getByRole('link', { name: 'Open Draft API spec', exact: true })).toBeVisible();
         await expect(page.getByRole('link', { name: 'Open Write migration guide', exact: true })).toBeVisible();
 
-        // Open Draft API spec from Apollo and confirm Apollo is shown on the reverse side.
         await page.getByRole('link', { name: 'Open Draft API spec', exact: true }).click();
         await expect(page).toHaveURL(new RegExp(`#/read/${specOne.id}$`));
         await expect(page.getByRole('link', { name: 'Open Apollo Program', exact: true })).toBeVisible();
@@ -1713,7 +1704,6 @@ test('#56 reconciles removed properties, repairs templates in the UI, filters re
         await tplDialog.getByRole('button', { name: 'Save template' }).click();
         await expect(tplDialog).toBeHidden();
 
-        // Create two independent records from the repaired template.
         await page.getByRole('button', { name: 'New record' }).click();
         newDialog = page.getByRole('dialog', { name: 'New record' });
         await newDialog.getByLabel('Title').fill('Bug Alpha');
@@ -1794,7 +1784,6 @@ test('#57 creates a new record from a template with pre-filled properties and pa
     await expect(page.locator('.dataviews-view-table')).toContainText('API outage 2026-05');
     await expect(page.locator('.dataviews-view-table')).toContainText('Review');
 
-    // Open the newly created record page to verify template body and merged properties.
     await page.getByRole('button', { name: 'API outage 2026-05', exact: true }).click();
     await expect(page.locator('#wm-content')).toContainText('Root cause summary goes here.');
     await expect(page.locator('#wm-content')).toContainText('Postmortem required');
@@ -1855,7 +1844,6 @@ test('#58 paginates a large database view with deterministic ordering and no dup
 
     await openDatabase(page, site, db.id, 'Large Backlog');
 
-    // Create a saved Table view with deterministic Priority ascending sort and 10 per page.
     await openDbOption(page, 'New view');
     const dialog = page.getByRole('dialog', { name: 'New view' });
     await dialog.getByLabel('View name').fill('Sorted 10 per page');
@@ -1973,7 +1961,6 @@ test('#49 sorts a saved view by a relation field consistently in the workspace a
 
     await openDatabase(page, site, tasks.id, 'Relation Sort Tasks');
 
-    // Create a saved view sorted by the relation field descending via the UI.
     await openDbOption(page, 'New view');
     const dialog = page.getByRole('dialog', { name: 'New view' });
     await dialog.getByLabel('View name').fill('By Project Desc');

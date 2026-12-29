@@ -203,7 +203,6 @@ function runTransferPhp(snippet, payload = {}) {
     return JSON.parse(out);
 }
 
-// #70 – Notion ZIP importer
 check(
     70,
     'importNotionZip',
@@ -1527,7 +1526,6 @@ test('#70 (#566) WordPress ZIP importer slashes titles and content so backslashe
     assert.ok(record.content.includes('C:\\notes\\row-file.txt'), 'Record companion Markdown backslashes must survive');
 });
 
-// #71 – Markdown and plain-text file import
 check(
     71,
     'importDocumentFile',
@@ -1596,7 +1594,6 @@ check(
     { title: null, format: null, editable: false, blocks: [], error: 'Unsupported file format .pdf' },
 );
 
-// #72 – CSV import with column mapping and typed fields
 check(
     72,
     'importCsvDatabase',
@@ -1674,7 +1671,6 @@ check(
     },
 );
 
-// #73 – Markdown and HTML downloads for individual pages
 check(
     73,
     'exportPage',
@@ -1795,7 +1791,6 @@ check(
     { fileName: null, mimeType: null, content: null, error: 'Unsupported export format pdf' },
 );
 
-// #74 – CSV export for a database or filtered view
 const customerIssues = {
     name: 'Customer Issues',
     columns: ['Title', 'Owner', 'Status', 'Notes'],
@@ -1902,7 +1897,6 @@ check(
     { fileName: 'secrets.csv', mimeType: 'text/csv; charset=utf-8', rowCount: 0, csv: 'Key,Owner\r\n' },
 );
 
-// #75 – Restore deleted pages from the trash
 check(
     75,
     'trashPage',
@@ -2161,7 +2155,6 @@ check(
     },
 );
 
-// #76 – Comparison and restoration of page revisions
 check(
     76,
     'comparePageRevisions',

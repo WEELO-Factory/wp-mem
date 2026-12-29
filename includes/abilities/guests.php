@@ -206,7 +206,6 @@ function wp_mem_mcp_guests_revoke_all_access( array $input ): array|WP_Error {
 	return wp_mem_mcp_request( 'POST', '/guests/revoke-all', $body );
 }
 
-// Review guest access inventory across all supported workspace objects the caller can manage.
 wp_mem_mcp_register(
 	'list-guest-access',
 	array( 358 ),
@@ -262,7 +261,6 @@ wp_mem_mcp_register(
 	)
 );
 
-// Scoped revocation of one pending invitation or one active grant on a single manageable object.
 wp_mem_mcp_register(
 	'revoke-guest-item',
 	array( 358 ),
@@ -302,7 +300,6 @@ wp_mem_mcp_register(
 	)
 );
 
-// Bulk removal of all remaining guest access across every supported object the caller can manage.
 wp_mem_mcp_register(
 	'revoke-guest-access',
 	array( 358 ),

@@ -174,9 +174,7 @@ export function exploreBFS<S>(config: {
     };
 }
 
-// ============================================================================
 // 1. Budget Ledger Model (`scripts/blue-finch/budget.ts`)
-// ============================================================================
 
 export type CostRow = {
     id: number;
@@ -598,9 +596,7 @@ export function checkBudgetLedgerModel(options: BudgetModelOptions = {}): CheckR
     });
 }
 
-// ============================================================================
 // 2. Lease Scheduler Model (`scripts/blue-finch/scheduler.ts`)
-// ============================================================================
 
 export type ShiftState =
     | 'active'
@@ -961,9 +957,7 @@ export function checkLeaseSchedulerModel(options: SchedulerModelOptions = {}): C
     });
 }
 
-// ============================================================================
 // 3. Crash-Resumable GitHub Issue-Filing Model (`scripts/blue-finch/runtime.ts`)
-// ============================================================================
 
 export type JobStage =
     | 'ready'
@@ -1551,9 +1545,7 @@ export function checkIssueFilingModel(options: FilingModelOptions = {}): CheckRe
     });
 }
 
-// ============================================================================
 // 4. Coupled End-to-End Blue Finch Protocol Model (budget + scheduler + runtime)
-// ============================================================================
 
 export type CoupledVisit = {
     id: number;
@@ -1873,9 +1865,7 @@ export function checkCoupledBlueFinchModel(): CheckResult<CoupledState> {
     });
 }
 
-// ============================================================================
 // 5. Microdollar / IEEE-754 USD Float Round-Trip Check (`status()`)
-// ============================================================================
 
 export function verifyFloatRoundTripBounds() {
     // Verify `Math.round((k / 1e6) * 1e6) === k` for every integer microdollar in [0, 5_000_000]

@@ -106,7 +106,6 @@ $denied_obj_id = wp_insert_post(
 );
 mcp_assert( $denied_obj_id > 0, 'Could not create excluded page fixture.' );
 
-// Create two related databases via existing wp-mem abilities.
 $projects_db = mcp_call(
 	'create-database',
 	array(
@@ -203,7 +202,6 @@ mcp_assert( ! str_contains( (string) $exported['filename'], '-incomplete' ), 'Co
 mcp_assert( ! empty( $exported['exportId'] ) && ! empty( $exported['archiveBase64'] ), 'Export must return exportId and base64 ZIP.' );
 mcp_assert( (int) ( $exported['counts']['excluded']['pages'] ?? 0 ) >= 1, 'Per-object excluded page count must be recorded.' );
 
-// Verify archive bytes, SHA-256, and offline unpacked contents.
 $zip_bytes = base64_decode( (string) $exported['archiveBase64'], true );
 mcp_assert( is_string( $zip_bytes ) && hash( 'sha256', $zip_bytes ) === $exported['sha256'], 'ZIP SHA-256 digest must match.' );
 

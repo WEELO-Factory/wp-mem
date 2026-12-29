@@ -4,7 +4,6 @@ import { casesFor } from './support/unit.mjs';
 
 const check = casesFor('navigation');
 
-// #29 – Persistent workspace sidebar
 check(
     29,
     'buildWorkspaceSidebar',
@@ -175,7 +174,6 @@ check(
     },
 );
 
-// #30 – Separate personal and shared sidebar sections
 check(
     30,
     'partitionSidebarSections',
@@ -254,7 +252,6 @@ check(
     },
 );
 
-// #31 – Personal page favorites in the sidebar
 const favoriteCandidates = [
     { id: 'page-handbook', title: 'Team Handbook', readers: ['alice', 'ben'], deleted: false },
     { id: 'page-roadmap', title: 'Q2 Roadmap', readers: ['alice', 'ben'], deleted: false },
@@ -479,7 +476,6 @@ check(
     ],
 );
 
-// #32 – Personal list of recently visited pages
 check(
     32,
     'recordPageVisit',
@@ -564,7 +560,6 @@ check(
     ],
 );
 
-// #33 – Quick capture for notes and project tasks
 check(
     33,
     'quickCaptureItem',
@@ -790,7 +785,6 @@ check(
     },
 );
 
-// #34 – Document-wide find with next and previous matches
 const searchableBlocks = [
     { id: 'b-1', type: 'heading', text: 'Release checklist' },
     { id: 'b-2', type: 'paragraph', text: 'Confirm the release notes and release date.' },
@@ -947,7 +941,6 @@ check(
     },
 );
 
-// #35 – Workspace search across pages, comments and records
 check(
     35,
     'searchWorkspace',
@@ -1116,7 +1109,6 @@ check(
     { query: 'payroll', totalCount: 0, results: [] },
 );
 
-// #36 – Workspace search filters by person, date and content type
 const filterCandidates = [
     {
         id: 'page-1',
@@ -1339,7 +1331,6 @@ check(
     },
 );
 
-// #37 – Keyboard navigation to a page by title
 check(
     37,
     'navigateCommandPalette',
@@ -1405,7 +1396,6 @@ check(
     { paletteOpen: false, activePageId: 'page-home', query: '', selectedPageId: null, matches: [] },
 );
 
-// #38 – Shared wiki with review status
 check(
     38,
     'buildWikiIndex',
@@ -2360,7 +2350,6 @@ check(
     },
 );
 
-// #39 – In-product help for editing, sharing and imports
 check(
     39,
     'resolveHelpGuidance',

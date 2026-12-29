@@ -198,7 +198,6 @@ mcp_assert( ! user_can( $guest_id, 'edit_pages' ) && ! user_can( $guest_id, 'lis
 $replay_onboard = wp_mem_guest_complete_onboarding( $invite_token, $shared_id, 'Replay Attacker', 'AnotherPass357!' );
 mcp_assert( is_wp_error( $replay_onboard ) && 'wp_mem_invite_used' === $replay_onboard->get_error_code(), 'Replayed onboarding invitation is rejected' );
 
-// Verify admin inspection sees accepted guest invite and #358-compatible grant records.
 wp_set_current_user( 1 );
 $inspected_accepted = mcp_call( 'inspect-page-invite', array( 'pageId' => $shared_id, 'inviteId' => $invite_id ) );
 mcp_assert( 'accepted' === $inspected_accepted['invite']['status'], 'Invite status updated to accepted' );

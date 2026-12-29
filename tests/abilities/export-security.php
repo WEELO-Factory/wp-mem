@@ -22,11 +22,9 @@ $parse_csv = static function ( string $csv ): array {
 	return $rows;
 };
 
-// =========================================================================
 // #543: Neutralize spreadsheet formula cells across database CSV export and
 // workspace export records.csv while preserving negative numbers and access
 // boundaries.
-// =========================================================================
 
 $workspace_db = mcp_call(
 	'create-database',
@@ -204,10 +202,8 @@ try {
 	mcp_call( 'delete-workspace-export', array( 'exportId' => $ws_export_id ) );
 }
 
-// =========================================================================
 // #559: Refuse workspace export staging when temp base resolves inside webroot
 // (e.g., WordPress get_temp_dir() falling back to wp-content/).
-// =========================================================================
 
 $staging_dir = wp_mem_workspace_export_temp_dir();
 mcp_assert( is_string( $staging_dir ) && wp_mem_is_outside_webroot( $staging_dir ), '#559 default workspace export staging dir is strictly outside webroot.' );

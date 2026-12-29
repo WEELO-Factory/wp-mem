@@ -730,7 +730,6 @@ test('#471 route regexes, return-hash sanitization, saved view IDs, and calendar
         }
     }
 
-    // Verify savedView ID validation parity across includes/databases.php and src/admin/boot.mjs.
     const viewIdMatrix = [
         'view_board',
         'view-Ab3_9',
@@ -775,7 +774,6 @@ test('#471 route regexes, return-hash sanitization, saved view IDs, and calendar
         assert.equal(phpViewIds[i].link, expectedLink, `Saved view link mismatch for ${JSON.stringify(id)}`);
     }
 
-    // Verify calendar month validation parity across PHP shared regex, boot.mjs, and databases.mjs.
     const monthMatrix = [
         '2027-01',
         '2026-12',

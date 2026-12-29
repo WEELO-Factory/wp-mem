@@ -52,9 +52,6 @@ function denyAccess(pageId, reason) {
     };
 }
 
-/**
- * Resolve page capabilities for a share-link access level.
- */
 export function capabilitiesForShareLinkLevel(level) {
     if (typeof level !== 'string' || !Object.hasOwn(SHARE_LINK_CAPABILITIES, level)) {
         return null;

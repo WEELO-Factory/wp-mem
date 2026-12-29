@@ -1223,7 +1223,6 @@ function wp_mem_document_get_related_pages( mixed $post, array $children = array
 		return true;
 	};
 
-	// Incoming backlinks (pages that cite this page).
 	$readable_hubs = array();
 	if ( function_exists( 'wp_mem_feature_26_get_visible_backlinks' ) ) {
 		foreach ( wp_mem_feature_26_get_visible_backlinks( $self_id ) as $bl ) {
@@ -1235,7 +1234,6 @@ function wp_mem_document_get_related_pages( mixed $post, array $children = array
 		}
 	}
 
-	// Outgoing page references from this page.
 	$outgoing = get_post_meta( $self_id, '_wp_mem_outgoing_links', true );
 	if ( ( ! is_array( $outgoing ) || empty( $outgoing ) ) && function_exists( 'wp_mem_feature_26_extract_target_page_ids' ) ) {
 		$outgoing = wp_mem_feature_26_extract_target_page_ids( (string) $post->post_content, $self_id );

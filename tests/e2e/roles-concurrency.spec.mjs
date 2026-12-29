@@ -85,7 +85,6 @@ test('#553 concurrent owner demotions in the workspace UI preserve one owner and
     try {
         peerSession = await loginOnUrl(browser, peer.url, 'editor');
 
-        // Open Roles & access on both independent PHP server processes.
         await site.open(page, 'roles');
         await expect(page.locator('[data-wm-section="member-roles"]')).toContainText('Workspace owners on this site: 2');
 
@@ -95,7 +94,6 @@ test('#553 concurrent owner demotions in the workspace UI preserve one owner and
             'Workspace owners on this site: 2'
         );
 
-        // Select Editor on owner 1 in page A and on owner 2 in page B.
         const cardA = page.locator('[data-wm-member-id="1"]');
         const cardB = peerSession.page.locator('[data-wm-member-id="2"]');
         await cardA.getByLabel('Role for admin').selectOption('editor');

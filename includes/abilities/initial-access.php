@@ -190,7 +190,6 @@ function wp_mem_mcp_initial_access_can_preview( array $input ): bool|WP_Error {
 	return true;
 }
 
-// Inspect a parent page's configured initial-access policy and effective preview.
 wp_mem_mcp_register(
 	'get-initial-access-policy',
 	array( 354 ),
@@ -206,7 +205,6 @@ wp_mem_mcp_register(
 	wp_mem_mcp_initial_access_page_output_schema()
 );
 
-// Set or update a parent page's initial-access policy for future child pages.
 wp_mem_mcp_register(
 	'set-initial-access-policy',
 	array( 354 ),
@@ -253,7 +251,6 @@ wp_mem_mcp_register(
 	wp_mem_mcp_initial_access_page_output_schema()
 );
 
-// Clear a parent page's initial-access policy.
 wp_mem_mcp_register(
 	'clear-initial-access-policy',
 	array( 354 ),
@@ -269,7 +266,6 @@ wp_mem_mcp_register(
 	wp_mem_mcp_initial_access_page_output_schema()
 );
 
-// Preview effective initial access before creating a new page at a target location.
 wp_mem_mcp_register(
 	'preview-initial-access',
 	array( 354 ),

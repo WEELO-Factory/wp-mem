@@ -843,7 +843,6 @@ wp_mem_mcp_register(
 	)
 );
 
-// Post a public comment or threaded reply (with typed mentions, inbox notifications, and email alerts).
 wp_mem_mcp_register(
 	'add-comment',
 	array( 63, 66, 67, 69 ),
@@ -1062,7 +1061,6 @@ wp_mem_mcp_register(
 	)
 );
 
-// Suggest permitted people, pages, and normalized dates for @mentions.
 wp_mem_mcp_register(
 	'suggest-mentions',
 	array( 66 ),
@@ -1281,7 +1279,6 @@ wp_mem_mcp_register(
 	)
 );
 
-// Insert a typed person, page, or date inline mention into a workspace page block.
 wp_mem_mcp_register(
 	'insert-page-mention',
 	array( 66 ),
@@ -1496,7 +1493,6 @@ wp_mem_mcp_register(
 	)
 );
 
-// Read resolved inline mentions and rendered HTML for a workspace page.
 wp_mem_mcp_register(
 	'get-page-mentions',
 	array( 66 ),
@@ -1531,7 +1527,6 @@ wp_mem_mcp_register(
 	)
 );
 
-// Read the authenticated user's workspace inbox.
 wp_mem_mcp_register(
 	'get-inbox',
 	array( 67, 68 ),
@@ -1593,7 +1588,6 @@ wp_mem_mcp_register(
 	wp_mem_mcp_discussions_inbox_output_properties()
 );
 
-// Mark one or all readable inbox items as read or unread.
 wp_mem_mcp_register(
 	'mark-inbox-read',
 	array( 68 ),

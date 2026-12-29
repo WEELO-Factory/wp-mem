@@ -74,9 +74,6 @@ $revoke_page_grant = static function ( int $page_id, string $grant_id ): void {
 	mcp_assert( ! $res->is_error(), 'Failed to revoke page grant fixture.' );
 };
 
-// =========================================================================
-// #63 — Discuss a page in comments, threaded replies, and open/close settings
-// =========================================================================
 wp_set_current_user( 1 );
 $launch_page = $create_page( 'Product Launch Plan', 'Key milestones for launch week.' );
 $other_page  = $create_page( 'Other Reference Page', 'Unrelated page for cross-page checks.' );
@@ -394,9 +391,7 @@ wp_set_current_user( 1 );
 
 mcp_feature( 63 );
 
-// =========================================================================
 // #64 — Anchored private editorial notes, replies, orphan detection & privacy
-// =========================================================================
 wp_set_current_user( 1 );
 $revenue_page = $create_page( 'Annual Revenue Report', 'Revenue grew 42 percent year over year in the autumn quarter.' );
 
@@ -547,9 +542,6 @@ mcp_denied( 'add-note', array( 'pageId' => $revenue_page, 'content' => 'Bad anch
 mcp_denied( 'reply-note', array( 'pageId' => $revenue_page, 'noteId' => '../bad', 'content' => 'Traversal' ), 400 );
 mcp_feature( 64 );
 
-// =========================================================================
-// #65 — Resolve and reopen discussion threads
-// =========================================================================
 wp_set_current_user( 1 );
 $resolved_res = mcp_call(
 	'set-note-status',
@@ -688,9 +680,6 @@ wp_set_current_user( 3 );
 mcp_denied( 'set-note-status', array( 'pageId' => $revenue_page, 'noteId' => $note_id, 'status' => 'resolved' ), 403 );
 mcp_feature( 65 );
 
-// =========================================================================
-// #66 — Mention people, pages, and dates in page blocks AND discussions
-// =========================================================================
 wp_set_current_user( 1 );
 $public_target  = $create_page( 'Roadmap Q4', 'Quarterly roadmap targets.' );
 $private_target = $create_page( 'Executive Compensation Secret', 'Confidential pay figures.', array( 'post_status' => 'private' ) );
@@ -1022,9 +1011,7 @@ mcp_assert( 1 === count( $editor_bm_mails ) && false !== strpos( (string) $edito
 
 mcp_feature( 66 );
 
-// =========================================================================
 // #67 — Notify people about mentions and replies (dedup, no self, private note checks)
-// =========================================================================
 delete_user_option( 1, 'wp_mem_inbox' );
 delete_user_option( 2, 'wp_mem_inbox' );
 delete_user_option( 3, 'wp_mem_inbox' );
@@ -1186,9 +1173,6 @@ mcp_assert( null !== $legacy_item && ! isset( $legacy_item['scope'] ) && ! isset
 $revoke_page_grant( $downgrade_page, $downgrade_grant );
 mcp_feature( 67 );
 
-// =========================================================================
-// #68 — One inbox for updates (aggregation, read/unread, revocation, isolation)
-// =========================================================================
 delete_user_option( 2, 'wp_mem_inbox' );
 delete_user_option( 3, 'wp_mem_inbox' );
 
@@ -1589,16 +1573,12 @@ mcp_assert( false === strpos( $after_mid_revoke_json, 'Handoff Note 421 #13' ), 
 mcp_assert( false === strpos( $after_mid_revoke_json, 'Handoff Note 421 #01' ), '#68 (#421) revoked page #01 private title stays hidden.' );
 mcp_assert( false === strpos( $after_mid_revoke_json, 'Handoff Note 421 #02' ), '#68 (#421) downgraded view-only page #02 open editorial note stays hidden.' );
 
-// Verify unauthenticated caller is denied get-inbox.
 wp_set_current_user( 0 );
 mcp_denied( 'get-inbox', array(), 401 );
 wp_set_current_user( 1 );
 
 mcp_feature( 68 );
 
-// =========================================================================
-// #69 — Deliver important alerts by email (local interception verification)
-// =========================================================================
 $mails_67_plus = array_slice( $read_mail(), $mail_before_67 );
 
 $mention_email_editor = null;
