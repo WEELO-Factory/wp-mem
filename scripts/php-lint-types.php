@@ -13,6 +13,8 @@
 
 declare( strict_types=1 );
 
+require_once __DIR__ . '/php-cli-argv.php';
+
 if ( PHP_SAPI !== 'cli' ) {
 	fwrite( STDERR, "This script must be run from the command line.\n" );
 	exit( 1 );
@@ -391,7 +393,7 @@ function wp_mem_types_check_source( string $source, string $file ): array {
 	return $issues;
 }
 
-$args = array_slice( $argv, 1 );
+$args = array_slice( wp_mem_cli_argv(), 1 );
 if ( array() === $args ) {
 	$args = array( dirname( __DIR__ ) . '/includes' );
 }

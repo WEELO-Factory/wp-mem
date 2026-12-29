@@ -35,3 +35,25 @@ jobs:
         run: composer lint:phpcs
       - name: Run PHPStan Level 5 with WordPress stubs
         run: composer lint:phpstan
+
+  phpstan:
+    name: PHPStan (PHP ${{ matrix.php-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        php-version: ['8.4', '8.6']
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
+        with:
+          php-version: ${{ matrix.php-version }}
+          tools: composer:v2
+          coverage: none
+      - name: Install PHPCS, WordPress Coding Standards, and PHPStan
+        run: composer install --no-interaction --no-progress --prefer-dist
+      - name: Run PHPStan Level 5 with WordPress stubs
+        run: composer lint:phpstan

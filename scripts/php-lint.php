@@ -14,6 +14,8 @@
 
 declare( strict_types=1 );
 
+require_once __DIR__ . '/php-cli-argv.php';
+
 if ( PHP_SAPI !== 'cli' ) {
 	fwrite( STDERR, "This script must be run from the command line.\n" );
 	exit( 1 );
@@ -152,7 +154,7 @@ function wp_mem_lint_check_ignores( array $files ): array {
 	return $violations;
 }
 
-$args         = array_slice( $argv, 1 );
+$args         = array_slice( wp_mem_cli_argv(), 1 );
 $run_syntax   = false;
 $run_ignores  = false;
 $target_paths = array();

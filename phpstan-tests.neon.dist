@@ -13,5 +13,6 @@ parameters:
 		- tests/integration/transfer.php
 	scanFiles:
 		- wp-mem.php
+		- scripts/php-cli-argv.php
 	scanDirectories:
 		- includes
