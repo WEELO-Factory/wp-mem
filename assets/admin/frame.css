@@ -190,7 +190,11 @@ html, body.wp-mem-workspace { overscroll-behavior: none; }
 }
 #wm-content:has(.wm-editor) { display: flex; flex-direction: column; }
 #wm-content .wm-editor { display: block; width: 100%; flex: 1; min-height: 0; height: 100%; border: 0; }
-#wm-content .wm-initial-access-preview { flex: 0 0 auto; }
+#wm-content .wm-initial-access-preview {
+    flex: 0 0 auto;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
 #wm-content .wm-find {
     position: sticky;
     top: 0;
@@ -204,6 +208,29 @@ html, body.wp-mem-workspace { overscroll-behavior: none; }
     border-radius: 2px;
 }
 #wm-content .wm-doc-body { overflow-wrap: anywhere; }
+#wm-content .wm-doc-body .wp-block-table {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    max-width: 100%;
+}
+:where(#wm-content .wm-doc-body .wp-block-table:not(.aligncenter, .alignleft, .alignright)) {
+    margin-inline: 0;
+}
+#wm-content .wm-doc-body table:not(.wp-block-table table, [data-wp-mem-embed-db] table, .dataviews-view-table, .widefat) {
+    display: block;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    max-width: 100%;
+    border-collapse: collapse;
+}
+:where(#wm-content .wm-doc-body table:not(.wp-block-table table, [data-wp-mem-embed-db] table, .dataviews-view-table, .widefat)) :where(th, td) {
+    border: 1px solid var(--wpds-color-stroke-surface-neutral, currentColor);
+    padding: 0.5em;
+}
+#wm-content .wm-doc-body table:not([data-wp-mem-embed-db] table, .dataviews-view-table, .widefat) :is(th, td) {
+    overflow-wrap: break-word;
+    word-break: normal;
+}
 #wm-content .wm-doc-body :is(img, video) { max-width: 100%; height: auto; }
 #wm-content .wm-doc-body audio { max-width: 100%; }
 #wm-content .wm-doc-body .wp-block-file__embed { display: block; width: 100%; border: 0; margin-block-end: var(--wpds-dimension-gap-sm, 8px); }
@@ -337,4 +364,58 @@ html, body.wp-mem-workspace { overscroll-behavior: none; }
     outline: 2px solid var(--wp-admin-theme-color);
     outline-offset: 2px;
     border-radius: 2px;
+}
+@media (pointer: coarse), (max-width: 900px) {
+    #wm-content .wm-doc-body .wp-block-table table.has-fixed-layout {
+        table-layout: auto;
+    }
+    #wm-content .wm-doc-body table:not([data-wp-mem-embed-db] table, .dataviews-view-table, .widefat) :is(th, td) {
+        min-width: 6.5rem;
+    }
+    #wm-content .wm-doc-body .wm-code-block__bar {
+        flex-wrap: wrap;
+    }
+    #wm-content .wm-doc-body .wm-code-block__bar .components-button {
+        min-height: 36px;
+        height: auto;
+        padding-inline: 10px;
+    }
+    #wm-content .wm-wiki-bar {
+        margin-block-end: var(--wpds-dimension-gap-md, 12px);
+        max-width: 100%;
+    }
+    #wm-content .wm-wiki-bar .components-base-control,
+    #wm-content .wm-wiki-bar .components-input-control {
+        min-width: 0;
+        max-width: 100%;
+    }
+    #wm-content .wm-wiki-bar :is(input, select) {
+        max-width: 100%;
+        box-sizing: border-box;
+    }
+    #wm-content .wm-wiki-bar .components-button {
+        min-height: 36px;
+        height: auto;
+    }
+    #wm-content .wm-initial-access-preview .components-notice {
+        margin: 0;
+        padding: 6px 12px;
+    }
+    #wm-content .wm-initial-access-preview .components-notice__content {
+        margin: 0;
+    }
+}
+@media (max-width: 600px) {
+    #wm-content .wm-wiki-bar .components-base-control,
+    #wm-content .wm-wiki-bar .components-input-control {
+        flex: 1 1 100%;
+        width: 100%;
+    }
+}
+@media (max-height: 500px) {
+    #wm-content .wm-initial-access-preview .components-notice {
+        padding: 4px 10px;
+        font-size: 12px;
+        line-height: 1.3;
+    }
 }
