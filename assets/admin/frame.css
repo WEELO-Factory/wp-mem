@@ -96,7 +96,8 @@ html, body.wp-mem-workspace { overscroll-behavior: none; }
 /* The default modal margins can leave no room for navigation in landscape. */
 @media (max-height: 500px) {
     .wp-mem-ready .components-modal__frame:not(.is-full-screen) {
-        max-height: calc(100dvh - 16px);
+        max-height: calc(100dvh - max(16px, env(safe-area-inset-top, 0px)) - env(safe-area-inset-bottom, 0px));
+        margin-block-start: env(safe-area-inset-top, 0px);
     }
     .wp-mem-ready .components-modal__header {
         height: 52px;
@@ -118,7 +119,8 @@ html, body.wp-mem-workspace { overscroll-behavior: none; }
         overscroll-behavior: contain;
     }
     .wm-sidebar-modal.components-modal__frame {
-        max-height: calc(100dvh - 16px);
+        max-height: calc(100dvh - max(16px, env(safe-area-inset-top, 0px)) - env(safe-area-inset-bottom, 0px));
+        margin-block-start: env(safe-area-inset-top, 0px);
     }
     .wm-sidebar-modal .components-modal__content {
         padding-bottom: var(--wpds-dimension-gap-sm, 8px);
