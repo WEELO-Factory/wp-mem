@@ -538,7 +538,8 @@ function wp_mem_entry_resolve_shared_pretty_document( array $parsed_query_vars )
 
 function wp_mem_entry_frontend(): void {
 	if ( is_admin() || is_feed() || is_embed() || is_trackback() || is_robots() || is_favicon()
-		|| is_preview() || wp_doing_ajax() || wp_doing_cron() || ( defined( 'REST_REQUEST' ) && REST_REQUEST ) ) {
+		|| is_preview() || wp_doing_ajax() || wp_doing_cron() || ( defined( 'REST_REQUEST' ) && REST_REQUEST )
+		|| ( function_exists( 'wp_mem_pwa_is_manifest_request' ) && wp_mem_pwa_is_manifest_request() ) ) {
 		return;
 	}
 
