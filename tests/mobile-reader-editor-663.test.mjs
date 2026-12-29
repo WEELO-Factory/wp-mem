@@ -115,26 +115,40 @@ test('#663 frame and appearance CSS scroll reader tables horizontally without cr
     assert.match(blockTableRule[1], /overflow-x:\s*auto/);
     assert.match(blockTableRule[1], /-webkit-overflow-scrolling:\s*touch/);
     assert.match(blockTableRule[1], /max-width:\s*100%/);
+    assert.equal(blockTableRule[1].includes('margin-inline: 0'), false);
+    assert.match(
+        frameCss,
+        /:where\(#wm-content \.wm-doc-body \.wp-block-table:not\(\.aligncenter, \.alignleft, \.alignright\)\)\s*\{\s*margin-inline:\s*0;/,
+    );
 
-    const bareTableRule = frameCss.match(/#wm-content \.wm-doc-body > table[\s\S]*?\{([^{}]*)\}/);
-    assert.ok(bareTableRule, 'Expected bare table scroll rule in frame.css');
+    const bareTableRule = frameCss.match(
+        /#wm-content \.wm-doc-body table:not\(\.wp-block-table table, \[data-wp-mem-embed-db\] table, \.dataviews-view-table, \.widefat\)\s*\{([^{}]*)\}/,
+    );
+    assert.ok(bareTableRule, 'Expected bare table scroll rule excluding embedded databases in frame.css');
     assert.match(bareTableRule[1], /display:\s*block/);
     assert.match(bareTableRule[1], /overflow-x:\s*auto/);
     assert.match(bareTableRule[1], /max-width:\s*100%/);
 
     const cellWrapRule = frameCss.match(
-        /#wm-content \.wm-doc-body table:not\(\.dataviews-view-table\) :is\(th, td\)\s*\{([^{}]*)\}/,
+        /#wm-content \.wm-doc-body table:not\(\[data-wp-mem-embed-db\] table, \.dataviews-view-table, \.widefat\) :is\(th, td\)\s*\{([^{}]*)\}/,
     );
-    assert.ok(cellWrapRule, 'Expected table cell wrap rule in frame.css');
+    assert.ok(cellWrapRule, 'Expected table cell wrap rule excluding embedded databases in frame.css');
     assert.match(cellWrapRule[1], /overflow-wrap:\s*break-word/);
     assert.match(cellWrapRule[1], /word-break:\s*normal/);
 
     const mobileBlock = frameCss.match(/@media\s*\(pointer:\s*coarse\),\s*\(max-width:\s*900px\)\s*\{([\s\S]*?)\n\}/);
     assert.ok(mobileBlock, 'Expected mobile media block in frame.css');
     assert.match(mobileBlock[1], /table\.has-fixed-layout\s*\{[^}]*table-layout:\s*auto/);
+    assert.match(
+        mobileBlock[1],
+        /table:not\(\[data-wp-mem-embed-db\] table, \.dataviews-view-table, \.widefat\) :is\(th, td\)\s*\{[^}]*min-width:\s*6\.5rem/,
+    );
     assert.match(mobileBlock[1], /\.wm-code-block__bar \.components-button\s*\{[^}]*min-height:\s*36px/);
     assert.match(mobileBlock[1], /\.wm-wiki-bar\s*\{[^}]*max-width:\s*100%/);
     assert.match(mobileBlock[1], /\.wm-initial-access-preview \.components-notice/);
 
-    assert.match(appearanceCss, /\.wm-doc-body table:not\(\.dataviews-view-table\)/);
+    assert.match(
+        appearanceCss,
+        /\.wm-doc-body table:not\(\[data-wp-mem-embed-db\] table, \.dataviews-view-table, \.widefat\)/,
+    );
 });

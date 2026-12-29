@@ -151,21 +151,22 @@
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
     max-width: 100%;
+}
+:where(#wm-content .wm-doc-body .wp-block-table:not(.aligncenter, .alignleft, .alignright)) {
     margin-inline: 0;
 }
-#wm-content .wm-doc-body > table,
-#wm-content .wm-doc-body :is(div, section, details, blockquote, li):not(.wp-block-table, [data-wp-mem-embed-db], .dataviews-wrapper, .dataviews-view-table__wrapper) > table:not(.dataviews-view-table) {
+#wm-content .wm-doc-body table:not(.wp-block-table table, [data-wp-mem-embed-db] table, .dataviews-view-table, .widefat) {
     display: block;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
     max-width: 100%;
     border-collapse: collapse;
 }
-:where(#wm-content .wm-doc-body > table, #wm-content .wm-doc-body :is(div, section, details, blockquote, li):not(.wp-block-table, [data-wp-mem-embed-db], .dataviews-wrapper, .dataviews-view-table__wrapper) > table:not(.dataviews-view-table)) :where(th, td) {
+:where(#wm-content .wm-doc-body table:not(.wp-block-table table, [data-wp-mem-embed-db] table, .dataviews-view-table, .widefat)) :where(th, td) {
     border: 1px solid var(--wpds-color-stroke-surface-neutral, currentColor);
     padding: 0.5em;
 }
-#wm-content .wm-doc-body table:not(.dataviews-view-table) :is(th, td) {
+#wm-content .wm-doc-body table:not([data-wp-mem-embed-db] table, .dataviews-view-table, .widefat) :is(th, td) {
     overflow-wrap: break-word;
     word-break: normal;
 }
@@ -248,7 +249,7 @@
     #wm-content .wm-doc-body .wp-block-table table.has-fixed-layout {
         table-layout: auto;
     }
-    #wm-content .wm-doc-body table:not(.dataviews-view-table) :is(th, td) {
+    #wm-content .wm-doc-body table:not([data-wp-mem-embed-db] table, .dataviews-view-table, .widefat) :is(th, td) {
         min-width: 6.5rem;
     }
     #wm-content .wm-doc-body .wm-code-block__bar {
