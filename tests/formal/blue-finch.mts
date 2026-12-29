@@ -1140,7 +1140,7 @@ export function checkIssueFilingModel(options: FilingModelOptions = {}): CheckRe
     function transitions(s: FilingModelState): Step<FilingModelState>[] {
         const out: Step<FilingModelState>[] = [];
 
-        // `processQueue()` public-review gate (`runtime.ts:156`): hold `'ready'` jobs if `!canFile`.
+        // `processQueue()` public-review gate: hold `'ready'` jobs if `!canFile`.
         if (!s.canFile && s.jobs.some(j => j.stage === 'ready' && j.pc === 'idle')) {
             out.push({
                 action: 'holdPublicReview',
@@ -1153,7 +1153,7 @@ export function checkIssueFilingModel(options: FilingModelOptions = {}): CheckRe
             });
         }
 
-        // Per-job transitions in `file()` (`runtime.ts:89-108`) and `place()` (`runtime.ts:110-125`).
+        // Per-job transitions in `file()` and `place()`.
         for (let i = 0; i < s.jobs.length; i++) {
             const job = s.jobs[i];
             const visibleIssues = s.issues.filter(t => t.visibleInList);
@@ -1284,7 +1284,7 @@ export function checkIssueFilingModel(options: FilingModelOptions = {}): CheckRe
                 });
             }
 
-            // --- `place()` phase (`runtime.ts:110-125`) ---
+            // --- `place()` phase ---
             if (job.pc === 'idle' && (job.stage === 'created' || job.stage === 'placing') && job.issueNumber !== null) {
                 const ghIdx = s.issues.findIndex(t => t.number === job.issueNumber);
                 const gh = s.issues[ghIdx];
@@ -1570,7 +1570,6 @@ export type CoupledState = {
     clock: number; // 0 | 1 | 2
     pilotExhausted: boolean;
     dayPaused: [boolean, boolean];
-    // Cost entries: [day, reserved, actual | null, liveHandle]
     costs: { id: number; day: number; reserved: number; actual: number | null; live: boolean }[];
     visits: CoupledVisit[];
     jobStage: 'none' | 'ready' | 'creating' | 'created' | 'placing' | 'backlog';

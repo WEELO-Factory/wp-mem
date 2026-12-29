@@ -404,7 +404,7 @@ test('#359 rejects unconfirmed requests and changed previews without modifying a
             { op: 'confirm', from: 2, to: 3, token: '@lastPreview', confirm: false },
             // Mutate departing user's content after preview.
             { op: 'addPost', post: { ID: 41, post_author: 2, post_type: 'page', post_status: 'draft', post_title: 'Late Draft', post_parent: 0 } },
-            // Stale token rejected with 409 and returns updated preview.
+            // Preview again after the content change; the stale-token confirm runs below.
             { op: 'preview', from: 2, to: 3 },
         ],
     });
