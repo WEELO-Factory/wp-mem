@@ -296,7 +296,22 @@ test('#472 PHP live writer lock uses atomic CAS on expired locks, verifies owner
             }
             function is_wp_error($v) { return $v instanceof WP_Error; }
             function absint($v) { return abs((int) $v); }
-            function rest_ensure_response($v) { return $v; }
+            if (!class_exists('WP_REST_Response')) {
+            class WP_REST_Response implements ArrayAccess, JsonSerializable {
+                private $data;
+                public function __construct($data = null, $status = 200) { $this->data = $data; }
+                public function get_data() { return $this->data; }
+                public function jsonSerialize(): mixed { return $this->data; }
+                public function offsetExists($offset): bool { return is_array($this->data) && array_key_exists($offset, $this->data); }
+                public function offsetGet($offset): mixed { return $this->data[$offset]; }
+                public function offsetSet($offset, $value): void { $this->data[$offset] = $value; }
+                public function offsetUnset($offset): void { unset($this->data[$offset]); }
+            }
+        }
+        function rest_ensure_response($value) {
+            if ((class_exists('WP_Error') && $value instanceof WP_Error) || $value instanceof WP_REST_Response) { return $value; }
+            return new WP_REST_Response($value);
+        }
             function wp_slash($v) { return $v; }
             function wp_cache_delete($k, $g = '') {}
             function clean_post_cache($id) {}
@@ -316,7 +331,18 @@ test('#472 PHP live writer lock uses atomic CAS on expired locks, verifies owner
             function serialize_blocks($blocks) { return $blocks[0]['innerHTML']; }
 
             $GLOBALS['options_db'] = [];
-            $GLOBALS['post'] = (object) ['ID' => 9, 'post_type' => 'page', 'post_status' => 'private', 'post_content' => '<p>Start</p>'];
+            if (!class_exists('WP_Post')) {
+                class WP_Post {
+                    public $ID;
+                    public $post_type;
+                    public $post_status;
+                    public $post_content;
+                    public function __construct($props) {
+                        foreach ((array) $props as $key => $value) { $this->$key = $value; }
+                    }
+                }
+            }
+            $GLOBALS['post'] = new WP_Post(['ID' => 9, 'post_type' => 'page', 'post_status' => 'private', 'post_content' => '<p>Start</p>']);
             $GLOBALS['meta'] = [];
             $GLOBALS['writes'] = 0;
 

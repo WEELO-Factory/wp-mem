@@ -9,13 +9,13 @@ if ( ! $fixture || ! current_user_can( 'manage_options' ) ) {
 delete_option( 'wp_mem_test_ids' );
 list( $legacy_db, $legacy_id, $ordinary ) = $fixture;
 
-function check_record( $condition, $why ) {
+function check_record( $condition, $why ): void {
 	if ( ! $condition ) {
 		throw new RuntimeException( $why );
 	}
 }
 
-function record_request( $method, $path, $data = array(), $expected = 200 ) {
+function record_request( $method, $path, array $data = array(), int $expected = 200 ) {
 	$request = new WP_REST_Request( $method, $path );
 	if ( 'GET' === $method ) {
 		$request->set_query_params( $data );

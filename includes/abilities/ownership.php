@@ -172,7 +172,6 @@ function wp_mem_mcp_ownership_removal_blockers_schema(): array {
  * Permission callback for ownership transfer abilities.
  *
  * @param array<string, mixed> $input Ability input.
- * @return bool
  */
 function wp_mem_mcp_ownership_can_transfer( array $input = array() ): bool {
 	return function_exists( 'wp_mem_ownership_actor_can_transfer' ) && wp_mem_ownership_actor_can_transfer();

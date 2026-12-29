@@ -20,7 +20,7 @@ if ( ! function_exists( 'wp_mem_feature_27_get_linkable_blocks' ) ) {
 	 *
 	 * @return array<string>
 	 */
-	function wp_mem_feature_27_get_linkable_blocks() {
+	function wp_mem_feature_27_get_linkable_blocks(): array {
 		$defaults = array(
 			'core/paragraph',
 			'core/heading',
@@ -44,10 +44,8 @@ if ( ! function_exists( 'wp_mem_feature_27_user_can_view_page' ) ) {
 	 * Verify whether a user has permission to view a page before resolving any block anchor.
 	 *
 	 * @param WP_Post|int $post    Page object or ID.
-	 * @param int|null    $user_id Optional user ID.
-	 * @return bool
 	 */
-	function wp_mem_feature_27_user_can_view_page( $post, $user_id = null ) {
+	function wp_mem_feature_27_user_can_view_page( mixed $post, ?int $user_id = null ): bool {
 		if ( function_exists( 'wp_mem_feature_26_user_can_view_page' ) ) {
 			return wp_mem_feature_26_user_can_view_page( $post, $user_id );
 		}
@@ -101,12 +99,8 @@ if ( ! function_exists( 'wp_mem_feature_27_user_can_view_page' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_feature_27_generate_block_id' ) ) {
-	/**
-	 * Generate a clean, persistent, HTML-safe block ID.
-	 *
-	 * @return string
-	 */
-	function wp_mem_feature_27_generate_block_id() {
+	
+	function wp_mem_feature_27_generate_block_id(): string {
 		try {
 			return 'b-' . bin2hex( random_bytes( 5 ) );
 		} catch ( Exception $e ) {
@@ -120,9 +114,8 @@ if ( ! function_exists( 'wp_mem_feature_27_resolve_block_anchor' ) ) {
 	 * Resolve a block's effective anchor, respecting manual HTML anchors first.
 	 *
 	 * @param array $attrs Block attributes.
-	 * @return string
 	 */
-	function wp_mem_feature_27_resolve_block_anchor( array $attrs ) {
+	function wp_mem_feature_27_resolve_block_anchor( array $attrs ): string {
 		if ( ! empty( $attrs['anchor'] ) && is_string( $attrs['anchor'] ) ) {
 			$manual = sanitize_html_class( trim( $attrs['anchor'] ) );
 			if ( '' !== $manual ) {
@@ -148,9 +141,8 @@ if ( ! function_exists( 'wp_mem_feature_27_assign_unique_block_ids' ) ) {
 	 * @param array $blocks          Parsed blocks.
 	 * @param array $linkable_blocks List of linkable block names.
 	 * @param array $seen_ids        Map of already seen block IDs within the post.
-	 * @return array
 	 */
-	function wp_mem_feature_27_assign_unique_block_ids( array $blocks, array $linkable_blocks, array &$seen_ids ) {
+	function wp_mem_feature_27_assign_unique_block_ids( array $blocks, array $linkable_blocks, array &$seen_ids ): array {
 		$updated = array();
 
 		foreach ( $blocks as $block ) {
@@ -199,9 +191,8 @@ if ( ! function_exists( 'wp_mem_feature_27_ensure_block_ids_on_save' ) ) {
 	 *
 	 * @param array $data    Slashed post data.
 	 * @param array $postarr Raw post data.
-	 * @return array
 	 */
-	function wp_mem_feature_27_ensure_block_ids_on_save( $data, $postarr ) {
+	function wp_mem_feature_27_ensure_block_ids_on_save( mixed $data, array $postarr ): mixed {
 		if ( ! is_array( $data ) || empty( $data['post_type'] ) || 'page' !== $data['post_type'] ) {
 			return $data;
 		}
@@ -235,9 +226,8 @@ if ( ! function_exists( 'wp_mem_feature_27_inject_block_anchor' ) ) {
 	 *
 	 * @param string $block_content Rendered block HTML.
 	 * @param array  $block         Parsed block data.
-	 * @return string
 	 */
-	function wp_mem_feature_27_inject_block_anchor( $block_content, $block ) {
+	function wp_mem_feature_27_inject_block_anchor( mixed $block_content, mixed $block ): mixed {
 		if ( ! is_string( $block_content ) || '' === trim( $block_content ) || ! is_array( $block ) ) {
 			return $block_content;
 		}
@@ -301,9 +291,8 @@ if ( ! function_exists( 'wp_mem_feature_27_flatten_blocks' ) ) {
 	 *
 	 * @param array $blocks Parsed blocks.
 	 * @param array $output Accumulator array.
-	 * @return void
 	 */
-	function wp_mem_feature_27_flatten_blocks( array $blocks, array &$output ) {
+	function wp_mem_feature_27_flatten_blocks( array $blocks, array &$output ): void {
 		foreach ( $blocks as $block ) {
 			if ( ! is_array( $block ) || empty( $block['blockName'] ) ) {
 				continue;
@@ -317,12 +306,8 @@ if ( ! function_exists( 'wp_mem_feature_27_flatten_blocks' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_feature_27_register_rest_routes' ) ) {
-	/**
-	 * Register REST endpoints for building and resolving permission-checked block deep links.
-	 *
-	 * @return void
-	 */
-	function wp_mem_feature_27_register_rest_routes() {
+	
+	function wp_mem_feature_27_register_rest_routes(): void {
 		register_rest_route(
 			'wp-mem/v1',
 			'/pages/(?P<id>\d+)/block-link',
@@ -333,7 +318,7 @@ if ( ! function_exists( 'wp_mem_feature_27_register_rest_routes' ) ) {
 				'args'                => array(
 					'id'       => array(
 						'required'          => true,
-						'validate_callback' => static function ( $param ) {
+						'validate_callback' => static function ( mixed $param ): mixed {
 							return is_numeric( $param ) && (int) $param > 0;
 						},
 						'sanitize_callback' => 'absint',
@@ -371,7 +356,7 @@ if ( ! function_exists( 'wp_mem_feature_27_find_page_id_from_href' ) ) {
 	 * @param string $href Deep link URL or relative path with optional fragment.
 	 * @return int Page ID or 0 if not found.
 	 */
-	function wp_mem_feature_27_find_page_id_from_href( $href ) {
+	function wp_mem_feature_27_find_page_id_from_href( string $href ): int {
 		$url = strtok( (string) $href, '#' );
 		if ( ! is_string( $url ) || '' === $url ) {
 			return 0;
@@ -410,10 +395,9 @@ if ( ! function_exists( 'wp_mem_feature_27_rest_resolve_permission' ) ) {
 	 * Permission callback for GET /wp-mem/v1/resolve-block-link.
 	 * Enforces page visibility and object capability checks before block lookup.
 	 *
-	 * @param WP_REST_Request $request REST request.
 	 * @return true|WP_Error
 	 */
-	function wp_mem_feature_27_rest_resolve_permission( WP_REST_Request $request ) {
+	function wp_mem_feature_27_rest_resolve_permission( WP_REST_Request $request ): bool|WP_Error {
 		if ( ! is_user_logged_in() ) {
 			return new WP_Error( 'wp_mem_forbidden', __( 'Sign in to resolve workspace links.', 'wp-mem' ), array( 'status' => 403 ) );
 		}
@@ -439,10 +423,9 @@ if ( ! function_exists( 'wp_mem_feature_27_rest_page_permission' ) ) {
 	/**
 	 * Permission callback for GET /wp-mem/v1/pages/{id}/block-link.
 	 *
-	 * @param WP_REST_Request $request REST request.
 	 * @return true|WP_Error
 	 */
-	function wp_mem_feature_27_rest_page_permission( WP_REST_Request $request ) {
+	function wp_mem_feature_27_rest_page_permission( WP_REST_Request $request ): bool|WP_Error {
 		$page_id = absint( $request['id'] );
 		if ( ! is_user_logged_in() || ! wp_mem_feature_27_user_can_view_page( $page_id, get_current_user_id() ) ) {
 			return new WP_Error(
@@ -457,13 +440,8 @@ if ( ! function_exists( 'wp_mem_feature_27_rest_page_permission' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_feature_27_rest_build_block_link' ) ) {
-	/**
-	 * Build a stable deep link for a specific block on a page.
-	 *
-	 * @param WP_REST_Request $request REST request.
-	 * @return WP_REST_Response|WP_Error
-	 */
-	function wp_mem_feature_27_rest_build_block_link( WP_REST_Request $request ) {
+	
+	function wp_mem_feature_27_rest_build_block_link( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 		$page     = get_post( absint( $request['id'] ) );
 		$block_id = sanitize_html_class( (string) $request['block_id'] );
 
@@ -498,13 +476,8 @@ if ( ! function_exists( 'wp_mem_feature_27_rest_build_block_link' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_feature_27_rest_resolve_block_link' ) ) {
-	/**
-	 * Resolve a deep-link URL to a block AFTER enforcing page permissions.
-	 *
-	 * @param WP_REST_Request $request REST request.
-	 * @return WP_REST_Response|WP_Error
-	 */
-	function wp_mem_feature_27_rest_resolve_block_link( WP_REST_Request $request ) {
+	
+	function wp_mem_feature_27_rest_resolve_block_link( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 		$href    = (string) $request['href'];
 		$hash    = wp_parse_url( $href, PHP_URL_FRAGMENT );
 		$page_id = wp_mem_feature_27_find_page_id_from_href( $href );
@@ -554,12 +527,8 @@ if ( ! function_exists( 'wp_mem_feature_27_rest_resolve_block_link' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_feature_27_enqueue_editor_assets' ) ) {
-	/**
-	 * Enqueue the block editor script adding the Copy link block menu action.
-	 *
-	 * @return void
-	 */
-	function wp_mem_feature_27_enqueue_editor_assets() {
+	
+	function wp_mem_feature_27_enqueue_editor_assets(): void {
 		if ( ! defined( 'WP_MEM_URL' ) || ! defined( 'WP_MEM_DIR' ) ) {
 			return;
 		}
@@ -588,12 +557,8 @@ if ( ! function_exists( 'wp_mem_feature_27_enqueue_editor_assets' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_feature_27_enqueue_frontend_assets' ) ) {
-	/**
-	 * Enqueue frontend fragment scroll helper on singular pages.
-	 *
-	 * @return void
-	 */
-	function wp_mem_feature_27_enqueue_frontend_assets() {
+	
+	function wp_mem_feature_27_enqueue_frontend_assets(): void {
 		if ( ! is_user_logged_in() || is_admin() || ! is_singular( 'page' ) ) {
 			return;
 		}

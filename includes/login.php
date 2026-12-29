@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  *
  * @return string[]
  */
-function wp_mem_login_secret_param_names() {
+function wp_mem_login_secret_param_names(): array {
 	return array(
 		'pwd',
 		'pass1',
@@ -44,7 +44,7 @@ function wp_mem_login_secret_param_names() {
  * @param array $input Raw query/input parameters.
  * @return array<string, string>
  */
-function wp_mem_login_invitation_params( array $input ) {
+function wp_mem_login_invitation_params( array $input ): array {
 	$token_key = '';
 	$token     = '';
 
@@ -86,7 +86,7 @@ function wp_mem_login_invitation_params( array $input ) {
  * @param array $input Raw query/input parameters.
  * @return array<string, string>
  */
-function wp_mem_login_discussion_params( array $input ) {
+function wp_mem_login_discussion_params( array $input ): array {
 	$raw_page = $input['wp_mem_page'] ?? '';
 	if ( is_int( $raw_page ) ) {
 		$raw_page = (string) $raw_page;
@@ -150,9 +150,8 @@ function wp_mem_login_discussion_params( array $input ) {
  *
  * @param array<string, string> $args Query parameters.
  * @param string                $url  Base URL.
- * @return string
  */
-function wp_mem_login_add_query_args( array $args, $url ) {
+function wp_mem_login_add_query_args( array $args, string $url ): string {
 	if ( empty( $args ) ) {
 		return (string) $url;
 	}
@@ -201,9 +200,8 @@ function wp_mem_login_add_query_args( array $args, $url ) {
  *
  * @param array  $params   Raw query/input parameters (e.g. $_GET).
  * @param string $home_url Optional workspace base URL override.
- * @return string
  */
-function wp_mem_login_workspace_destination( array $params = array(), $home_url = '' ) {
+function wp_mem_login_workspace_destination( array $params = array(), string $home_url = '' ): string {
 	if ( '' === $home_url ) {
 		$home_url = function_exists( 'wp_mem_entry_workspace_url' )
 			? wp_mem_entry_workspace_url()
@@ -233,7 +231,7 @@ function wp_mem_login_workspace_destination( array $params = array(), $home_url 
  * @param string $url Base URL.
  * @return array{scheme: string, host: string, port: int, path: string, origin: string}|null
  */
-function wp_mem_login_parse_base( $url ) {
+function wp_mem_login_parse_base( mixed $url ): ?array {
 	if ( ! is_string( $url ) || '' === trim( $url ) ) {
 		return null;
 	}
@@ -266,9 +264,8 @@ function wp_mem_login_parse_base( $url ) {
  * value so a supplied scheme never appears in an emitted URL.
  *
  * @param mixed $base Parsed base URL.
- * @return string
  */
-function wp_mem_login_origin( $base ) {
+function wp_mem_login_origin( mixed $base ): string {
 	if ( ! is_array( $base ) || ! isset( $base['origin'] ) || ! is_string( $base['origin'] ) || '' === $base['origin'] ) {
 		return '';
 	}
@@ -294,9 +291,8 @@ function wp_mem_login_origin( $base ) {
  *
  * @param array $parts Parsed candidate URL.
  * @param array $base  Parsed site base.
- * @return bool
  */
-function wp_mem_login_redirect_matches_origin( array $parts, array $base ) {
+function wp_mem_login_redirect_matches_origin( array $parts, array $base ): bool {
 	if ( empty( $parts['host'] ) ) {
 		return true;
 	}
@@ -325,9 +321,8 @@ function wp_mem_login_redirect_matches_origin( array $parts, array $base ) {
  *
  * @param string $candidate_path Candidate URL path.
  * @param string $prefix_path    Normalized prefix ending in `/`.
- * @return bool
  */
-function wp_mem_login_path_within_prefix( $candidate_path, $prefix_path ) {
+function wp_mem_login_path_within_prefix( string $candidate_path, string $prefix_path ): bool {
 	$candidate = '/' . ltrim( (string) $candidate_path, '/' );
 	$prefix    = '/' . ltrim( rtrim( (string) $prefix_path, '/' ), '/' );
 	if ( '/' === $prefix ) {
@@ -340,9 +335,8 @@ function wp_mem_login_path_within_prefix( $candidate_path, $prefix_path ) {
  * Check whether a URL path contains dot-segment traversal (`..` or `.`) or backslashes.
  *
  * @param string $path Candidate path.
- * @return bool
  */
-function wp_mem_login_has_path_traversal( $path ) {
+function wp_mem_login_has_path_traversal( string $path ): bool {
 	if ( str_contains( $path, '\\' ) ) {
 		return true;
 	}
@@ -363,9 +357,8 @@ function wp_mem_login_has_path_traversal( $path ) {
  *
  * @param array $query Parsed query parameters.
  * @param bool  $allow_invitation Whether wp_mem_invite/wp_mem_share are allowed.
- * @return bool
  */
-function wp_mem_login_query_has_forbidden_secrets( array $query, $allow_invitation ) {
+function wp_mem_login_query_has_forbidden_secrets( array $query, bool $allow_invitation ): bool {
 	$forbidden = array( 'pwd', 'pass1', 'pass2', 'password', 'key', 'rp_key' );
 	if ( ! $allow_invitation ) {
 		$forbidden[] = 'wp_mem_invite';
@@ -384,9 +377,8 @@ function wp_mem_login_query_has_forbidden_secrets( array $query, $allow_invitati
  *
  * @param string $url              Candidate URL.
  * @param bool   $allow_invitation Whether wp_mem_invite/wp_mem_share are permitted.
- * @return string
  */
-function wp_mem_login_strip_credentials( $url, $allow_invitation = false ) {
+function wp_mem_login_strip_credentials( mixed $url, bool $allow_invitation = false ): string {
 	if ( ! is_string( $url ) || '' === trim( $url ) ) {
 		return '';
 	}
@@ -427,7 +419,6 @@ function wp_mem_login_strip_credentials( $url, $allow_invitation = false ) {
  * and native wp-admin URLs, supporting subdirectory installs and optional
  * scoped invitation parameters.
  *
- * @param array $context {
  *     @type string $destination     Optional requested surface: 'default', 'workspace', or 'native'.
  *     @type string $redirect        Optional candidate local URL or path.
  *     @type string $homeUrl         Workspace root URL (defaults to home_url( '/' )).
@@ -439,7 +430,7 @@ function wp_mem_login_strip_credentials( $url, $allow_invitation = false ) {
  * }
  * @return array{url: string, surface: string, valid: bool, reason: string, hasInvitation: bool, invitationType: string, pageId: int}
  */
-function wp_mem_login_resolve_destination( array $context = array() ) {
+function wp_mem_login_resolve_destination( array $context = array() ): array {
 	$home_url = isset( $context['homeUrl'] ) && is_string( $context['homeUrl'] ) && '' !== $context['homeUrl']
 		? $context['homeUrl']
 		: ( function_exists( 'wp_mem_entry_workspace_url' )
@@ -469,7 +460,7 @@ function wp_mem_login_resolve_destination( array $context = array() ) {
 		: rtrim( $admin_url, '/' ) . '/index.php';
 	$fallback_url      = 'native' === $fallback_surface ? $native_default : $workspace_default;
 
-	$reject = static function ( $reason ) use ( $fallback_url, $fallback_surface ) {
+	$reject = static function ( mixed $reason ) use ( $fallback_url, $fallback_surface ): mixed {
 		return array(
 			'url'            => $fallback_url,
 			'surface'        => $fallback_surface,
@@ -545,7 +536,7 @@ function wp_mem_login_resolve_destination( array $context = array() ) {
 			return $reject( 'login_loop' );
 		}
 
-		$matches_origin = static function ( array $base ) use ( $parts ) {
+		$matches_origin = static function ( array $base ) use ( $parts ): mixed {
 			return wp_mem_login_redirect_matches_origin( $parts, $base );
 		};
 
@@ -672,7 +663,6 @@ function wp_mem_login_resolve_destination( array $context = array() ) {
  * Generate safe, credential-free login and recovery action URLs honoring
  * WordPress `login_url` and `lostpassword_url` filters and subdirectory installs.
  *
- * @param array $context {
  *     @type string        $destination     'default', 'workspace', or 'native'.
  *     @type string        $redirect        Optional candidate redirect URL.
  *     @type string        $homeUrl         Workspace root URL.
@@ -686,7 +676,7 @@ function wp_mem_login_resolve_destination( array $context = array() ) {
  * }
  * @return array{valid: bool, reason: string, destination: array, loginUrl: string, recoveryUrl: string, workspaceUrl: string, nativeUrl: string}
  */
-function wp_mem_login_build_actions( array $context = array() ) {
+function wp_mem_login_build_actions( array $context = array() ): array {
 	$allow_invitation = array_key_exists( 'allowInvitation', $context ) ? (bool) $context['allowInvitation'] : false;
 	$context['allowInvitation'] = $allow_invitation;
 
@@ -776,35 +766,15 @@ function wp_mem_login_build_actions( array $context = array() ) {
  * @param string $site_default        Site default mode ('workspace' or 'native').
  * @return string 'workspace' or 'native'.
  */
-function wp_mem_login_resolve_user_mode( $personal_preference, $site_default = 'workspace' ) {
+function wp_mem_login_resolve_user_mode( mixed $personal_preference, string $site_default = 'workspace' ): string {
 	if ( 'workspace' === $personal_preference || 'native' === $personal_preference ) {
 		return $personal_preference;
 	}
 	return 'native' === $site_default ? 'native' : 'workspace';
 }
 
-/**
- * Pure helper for the `login_redirect` filter.
- *
- * Keeps existing standalone login behavior (empty hidden field on GET; user's
- * workspace/native preference on POST) while strictly validating any explicit
- * `redirect_to` against local workspace and wp-admin URLs.
- *
- * @param array $args {
- *     @type string $destination        Current filtered destination.
- *     @type string $requested          Raw requested redirect_to.
- *     @type bool   $authenticated      Whether `$user` is an authenticated WP_User.
- *     @type bool   $canRead            Whether the authenticated user can read.
- *     @type string $userMode           User's effective mode ('workspace' or 'native').
- *     @type string $personalPreference Optional personal opening preference ('default', 'workspace', 'native').
- *     @type string $siteDefault        Optional site default mode ('workspace' or 'native').
- *     @type string $homeUrl            Workspace root URL.
- *     @type string $adminUrl           Native admin URL.
- *     @type string $siteUrl            Site URL.
- * }
- * @return string
- */
-function wp_mem_login_resolve_login_redirect( array $args ) {
+
+function wp_mem_login_resolve_login_redirect( array $args ): string {
 	$destination   = isset( $args['destination'] ) && is_string( $args['destination'] ) ? $args['destination'] : '';
 	$requested     = isset( $args['requested'] ) && is_string( $args['requested'] ) ? $args['requested'] : '';
 	$authenticated = ! empty( $args['authenticated'] );
@@ -878,26 +848,8 @@ function wp_mem_login_resolve_login_redirect( array $args ) {
 	return $resolved['url'];
 }
 
-/**
- * Pure helper for the `login_url` filter on recovery/reset confirmation screens.
- *
- * Preserves a valid explicit local return destination (including scoped
- * invitation context). When no explicit return destination is present, leaves
- * the core login URL untouched so signing in uses the same destination
- * resolution as ordinary sign-in (honoring Site default, wp-mem workspace, and
- * WordPress admin opening preferences).
- *
- * @param array $args {
- *     @type string $loginUrl          Filtered base login URL.
- *     @type string $redirect          Redirect argument passed directly to wp_login_url().
- *     @type string $requestedRedirect Optional explicit redirect_to carried by the current screen.
- *     @type string $homeUrl           Workspace root URL.
- *     @type string $adminUrl          Native admin URL.
- *     @type string $siteUrl           Site URL.
- * }
- * @return string
- */
-function wp_mem_login_resolve_screen_login_url( array $args ) {
+
+function wp_mem_login_resolve_screen_login_url( array $args ): string {
 	$login_url = isset( $args['loginUrl'] ) && is_string( $args['loginUrl'] ) ? $args['loginUrl'] : '';
 	$redirect  = isset( $args['redirect'] ) && is_string( $args['redirect'] ) ? $args['redirect'] : '';
 	if ( '' === $login_url || '' !== trim( $redirect ) ) {
@@ -931,24 +883,8 @@ function wp_mem_login_resolve_screen_login_url( array $args ) {
 	return wp_mem_login_add_query_args( array( 'redirect_to' => $resolved['url'] ), $login_url );
 }
 
-/**
- * Pure helper for the `lostpassword_redirect` filter.
- *
- * Wraps a valid local destination into `wp-login.php?checkemail=confirm&redirect_to=...`
- * so WordPress always shows the confirmation notice while preserving the safe
- * return target. Rejects off-site or malformed URLs by returning `''` (so core
- * defaults to `wp-login.php?checkemail=confirm`).
- *
- * @param array $args {
- *     @type string $requested Raw redirect_to passed to lostpassword.
- *     @type string $homeUrl   Workspace root URL.
- *     @type string $adminUrl  Native admin URL.
- *     @type string $siteUrl   Site URL.
- *     @type string $loginBase Base wp-login.php URL (optional).
- * }
- * @return string
- */
-function wp_mem_login_lostpassword_redirect_value( array $args ) {
+
+function wp_mem_login_lostpassword_redirect_value( array $args ): string {
 	$requested = isset( $args['requested'] ) && is_string( $args['requested'] ) ? trim( $args['requested'] ) : '';
 	if ( '' === $requested ) {
 		return '';
@@ -1010,9 +946,8 @@ function wp_mem_login_lostpassword_redirect_value( array $args ) {
  * Return the discoverable password recovery URL honoring WordPress `lostpassword_url` filters.
  *
  * @param string $redirect Optional validated local redirect target.
- * @return string
  */
-function wp_mem_login_recovery_url( $redirect = '' ) {
+function wp_mem_login_recovery_url( string $redirect = '' ): string {
 	if ( ! function_exists( 'wp_lostpassword_url' ) ) {
 		return '';
 	}
@@ -1027,9 +962,8 @@ function wp_mem_login_recovery_url( $redirect = '' ) {
  * @param string           $destination Current redirect destination.
  * @param string           $requested   Raw requested redirect_to parameter.
  * @param WP_User|WP_Error $user        Authenticated user or error object.
- * @return string
  */
-function wp_mem_login_filter_redirect( $destination, $requested, $user ) {
+function wp_mem_login_filter_redirect( mixed $destination, mixed $requested, mixed $user ): mixed {
 	$authenticated = $user instanceof WP_User && $user->ID > 0;
 	$can_read      = $authenticated && function_exists( 'user_can' ) && user_can( $user, 'read' );
 	$user_mode     = $authenticated && function_exists( 'wp_mem_switch_get_mode' )
@@ -1055,9 +989,8 @@ function wp_mem_login_filter_redirect( $destination, $requested, $user ) {
  * "Lost your password?" link so recovery stays tied to the workspace.
  *
  * @param string $html_link Default core HTML link.
- * @return string
  */
-function wp_mem_login_filter_lost_password_link( $html_link ) {
+function wp_mem_login_filter_lost_password_link( mixed $html_link ): mixed {
 	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only wp-login.php redirect_to hint validated by wp_mem_login_resolve_destination().
 	$raw = isset( $_REQUEST['redirect_to'] ) && is_string( $_REQUEST['redirect_to'] ) ? esc_url_raw( wp_unslash( $_REQUEST['redirect_to'] ) ) : '';
 	if ( ! function_exists( 'wp_lostpassword_url' ) || '' === trim( $raw ) ) {
@@ -1089,9 +1022,8 @@ function wp_mem_login_filter_lost_password_link( $html_link ) {
  * the core confirmation screen while preserving a safe local return target.
  *
  * @param string $lostpassword_redirect Raw redirect_to value.
- * @return string
  */
-function wp_mem_login_filter_lostpassword_redirect( $lostpassword_redirect ) {
+function wp_mem_login_filter_lostpassword_redirect( mixed $lostpassword_redirect ): mixed {
 	if ( ! is_string( $lostpassword_redirect ) || '' === trim( $lostpassword_redirect ) ) {
 		return '';
 	}
@@ -1109,10 +1041,8 @@ function wp_mem_login_filter_lostpassword_redirect( $lostpassword_redirect ) {
 /**
  * Sanitize `$_REQUEST['redirect_to']` before WordPress processes a lostpassword POST
  * so off-site URLs never trigger an unexpected redirect away from confirmation.
- *
- * @return void
  */
-function wp_mem_login_sanitize_lostpassword_request() {
+function wp_mem_login_sanitize_lostpassword_request(): void {
 	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Sanitizes wp-login.php lostpassword redirect_to before core processes the request.
 	if ( ! isset( $_REQUEST['redirect_to'] ) || ! is_string( $_REQUEST['redirect_to'] ) ) {
 		return;
@@ -1139,9 +1069,8 @@ function wp_mem_login_sanitize_lostpassword_request() {
  * can return them safely to the workspace.
  *
  * @param WP_User $user User whose password was reset.
- * @return void
  */
-function wp_mem_login_record_password_reset( $user ) {
+function wp_mem_login_record_password_reset( mixed $user ): void {
 	if ( $user instanceof WP_User && $user->ID > 0 ) {
 		$GLOBALS['wp_mem_login_reset_user_id'] = (int) $user->ID;
 	}
@@ -1158,9 +1087,8 @@ function wp_mem_login_record_password_reset( $user ) {
  * @param string $login_url    Filtered login URL.
  * @param string $redirect     Requested redirect argument passed to wp_login_url().
  * @param bool   $force_reauth Whether reauth was requested.
- * @return string
  */
-function wp_mem_login_filter_login_url( $login_url, $redirect, $force_reauth ) {
+function wp_mem_login_filter_login_url( mixed $login_url, string $redirect, bool $force_reauth ): mixed {
 	static $guard = false;
 	if ( $guard || '' !== (string) $redirect ) {
 		return $login_url;
@@ -1200,13 +1128,8 @@ function wp_mem_login_filter_login_url( $login_url, $redirect, $force_reauth ) {
 	return $url;
 }
 
-/**
- * Render a discoverable password recovery action inside the workspace's
- * server-rendered footer and the account menu.
- *
- * @return void
- */
-function wp_mem_login_render_recovery_link() {
+
+function wp_mem_login_render_recovery_link(): void {
 	if ( ! function_exists( 'current_user_can' ) || ! current_user_can( 'read' ) ) {
 		return;
 	}

@@ -11,13 +11,13 @@ if ( ! isset( $phase ) || ! is_string( $phase ) ) {
 	throw new RuntimeException( 'Missing activation phase.' );
 }
 
-function wp_mem_activation_check( $ok, $message ) {
+function wp_mem_activation_check( $ok, $message ): void {
 	if ( ! $ok ) {
 		throw new RuntimeException( $message );
 	}
 }
 
-function wp_mem_activation_fixture( $type, $status = 'publish', $extra = array() ) {
+function wp_mem_activation_fixture( $type, string $status = 'publish', array $extra = array() ) {
 	$id = wp_insert_post(
 		$extra + array(
 			'post_type'    => $type,
@@ -85,7 +85,7 @@ if ( 'activate' === $phase ) {
 		return str_starts_with( $sql, "UPDATE $wpdb->posts SET post_status = 'private'" ) ? '' : $sql;
 	};
 	$abort = static function () {
-		return static function ( $message, $title, $args ) {
+		return static function ( $message, $title, $args ): void {
 			throw new RuntimeException( $message, $args['response'] );
 		};
 	};

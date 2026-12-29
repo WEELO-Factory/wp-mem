@@ -405,7 +405,7 @@ mcp_assert( false === ( $limited['complete'] ?? true ) && true === ( $limited['l
 mcp_assert( in_array( 'maxFileBytes', (array) ( $limited['limits']['reached'] ?? array() ), true ), 'Size limit must report maxFileBytes.' );
 mcp_call( 'delete-workspace-export', array( 'exportId' => (string) $limited['exportId'] ) );
 
-$crash_hook = static function () {
+$crash_hook = static function (): void {
 	throw new RuntimeException( 'Simulated mid-export crash' );
 };
 add_action( 'wp_mem_workspace_export_before_finalize', $crash_hook );

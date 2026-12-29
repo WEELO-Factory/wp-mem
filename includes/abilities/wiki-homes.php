@@ -18,7 +18,7 @@ defined( 'ABSPATH' ) || exit;
  * @param array<string, mixed> $input Validated input.
  * @return true|WP_Error
  */
-function wp_mem_mcp_wiki_homes_can_set_home( array $input ) {
+function wp_mem_mcp_wiki_homes_can_set_home( array $input ): bool|WP_Error {
 	$page_id = isset( $input['pageId'] ) ? (int) $input['pageId'] : 0;
 	if ( $page_id <= 0
 		|| ! class_exists( 'WP_Mem_Feature_38_Wiki' )
@@ -39,7 +39,7 @@ function wp_mem_mcp_wiki_homes_can_set_home( array $input ) {
  *
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_wiki_homes_list() {
+function wp_mem_mcp_wiki_homes_list(): array|WP_Error {
 	$data = wp_mem_mcp_request( 'GET', '/wiki/homes' );
 	if ( is_wp_error( $data ) ) {
 		return $data;
@@ -79,7 +79,7 @@ function wp_mem_mcp_wiki_homes_list() {
  * @param array<string, mixed> $input Validated input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_wiki_homes_set_home( array $input ) {
+function wp_mem_mcp_wiki_homes_set_home( array $input ): array|WP_Error {
 	$page_id = (int) $input['pageId'];
 	$enabled = (bool) $input['enabled'];
 

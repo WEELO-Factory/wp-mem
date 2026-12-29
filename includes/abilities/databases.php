@@ -354,7 +354,6 @@ function wp_mem_mcp_databases_pagination_schema(): array {
  *
  * @param int    $db_id Database ID.
  * @param string $mode  read|edit|delete|create_record.
- * @return bool
  */
 function wp_mem_mcp_databases_permission_db( int $db_id, string $mode = 'read' ): bool {
 	$db = $db_id > 0 ? get_post( $db_id ) : null;
@@ -379,7 +378,6 @@ function wp_mem_mcp_databases_permission_db( int $db_id, string $mode = 'read' )
  * @param int    $db_id     Database ID.
  * @param int    $record_id Record post ID.
  * @param string $mode      read|edit.
- * @return bool
  */
 function wp_mem_mcp_databases_permission_record( int $db_id, int $record_id, string $mode = 'read' ): bool {
 	if ( ! wp_mem_mcp_databases_permission_db( $db_id, 'read' ) ) {
@@ -398,14 +396,8 @@ function wp_mem_mcp_databases_permission_record( int $db_id, int $record_id, str
 		: wp_mem_databases_can_read_post( $post );
 }
 
-/**
- * Dispatch an internal REST request to wp-mem's database endpoints.
- * Schema reciprocal capability checks, template reconciliation and object-level
- * relation filtering are enforced inside the shared wp-mem/v1 REST handlers.
- *
- * @return array|WP_Error
- */
-function wp_mem_mcp_databases_request( string $method, string $path, array $params = array() ) {
+
+function wp_mem_mcp_databases_request( string $method, string $path, array $params = array() ): array|WP_Error {
 	return wp_mem_mcp_request( $method, $path, $params );
 }
 
@@ -415,7 +407,7 @@ function wp_mem_mcp_databases_request( string $method, string $path, array $para
  * @param array<string, mixed> $input Validated input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_databases_create_database( array $input ) {
+function wp_mem_mcp_databases_create_database( array $input ): array|WP_Error {
 	$input['visibility'] ??= 'private';
 	return wp_mem_mcp_databases_request( 'POST', '/databases', $input );
 }
@@ -426,7 +418,7 @@ function wp_mem_mcp_databases_create_database( array $input ) {
  * @param array<string, mixed> $input Validated input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_databases_update_database( array $input ) {
+function wp_mem_mcp_databases_update_database( array $input ): array|WP_Error {
 	$db_id = (int) $input['databaseId'];
 	$body  = $input;
 	unset( $body['databaseId'] );
@@ -448,7 +440,7 @@ function wp_mem_mcp_databases_update_database( array $input ) {
  * @param array<string, mixed> $input Validated input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_databases_create_record( array $input ) {
+function wp_mem_mcp_databases_create_record( array $input ): array|WP_Error {
 	$db_id = (int) $input['databaseId'];
 	$body  = $input;
 	unset( $body['databaseId'] );
@@ -463,7 +455,7 @@ function wp_mem_mcp_databases_create_record( array $input ) {
  * @param array<string, mixed> $input Validated input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_databases_update_record( array $input ) {
+function wp_mem_mcp_databases_update_record( array $input ): array|WP_Error {
 	$db_id     = (int) $input['databaseId'];
 	$record_id = (int) $input['recordId'];
 	$body      = $input;
@@ -486,7 +478,7 @@ function wp_mem_mcp_databases_update_record( array $input ) {
  * @param array<string, mixed> $input Validated input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_databases_list_relation_options( array $input ) {
+function wp_mem_mcp_databases_list_relation_options( array $input ): array|WP_Error {
 	$db_id = (int) $input['databaseId'];
 	$query = array();
 	if ( isset( $input['search'] ) && '' !== (string) $input['search'] ) {
@@ -502,7 +494,7 @@ function wp_mem_mcp_databases_list_relation_options( array $input ) {
  * @param array<string, mixed> $input Validated input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_databases_list_templates( array $input ) {
+function wp_mem_mcp_databases_list_templates( array $input ): array|WP_Error {
 	return wp_mem_mcp_databases_request( 'GET', '/databases/' . (int) $input['databaseId'] . '/templates' );
 }
 
@@ -512,7 +504,7 @@ function wp_mem_mcp_databases_list_templates( array $input ) {
  * @param array<string, mixed> $input Validated input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_databases_create_template( array $input ) {
+function wp_mem_mcp_databases_create_template( array $input ): array|WP_Error {
 	$db_id = (int) $input['databaseId'];
 	$body  = $input;
 	unset( $body['databaseId'] );
@@ -526,7 +518,7 @@ function wp_mem_mcp_databases_create_template( array $input ) {
  * @param array<string, mixed> $input Validated input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_databases_update_template( array $input ) {
+function wp_mem_mcp_databases_update_template( array $input ): array|WP_Error {
 	$db_id       = (int) $input['databaseId'];
 	$template_id = (string) $input['templateId'];
 
@@ -561,7 +553,7 @@ function wp_mem_mcp_databases_update_template( array $input ) {
  * @param array<string, mixed> $input Validated input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_databases_delete_template( array $input ) {
+function wp_mem_mcp_databases_delete_template( array $input ): array|WP_Error {
 	$db_id       = (int) $input['databaseId'];
 	$template_id = (string) $input['templateId'];
 
@@ -624,9 +616,8 @@ wp_mem_mcp_register(
  * Permission check for reading a database, enforcing private view ownership when viewId is provided (#42).
  *
  * @param array<string, mixed> $input Ability input.
- * @return bool|WP_Error
  */
-function wp_mem_mcp_databases_can_read_database_view( array $input ) {
+function wp_mem_mcp_databases_can_read_database_view( array $input ): bool|WP_Error {
 	$db_id = (int) ( $input['databaseId'] ?? 0 );
 	if ( ! wp_mem_mcp_databases_permission_db( $db_id, 'read' ) ) {
 		return false;
@@ -656,7 +647,7 @@ function wp_mem_mcp_databases_can_read_database_view( array $input ) {
  * @param array<string, mixed> $input Validated input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_databases_get_database( array $input ) {
+function wp_mem_mcp_databases_get_database( array $input ): array|WP_Error {
 	$db_id   = (int) $input['databaseId'];
 	$view_id = trim( (string) ( $input['viewId'] ?? '' ) );
 	$params  = array();

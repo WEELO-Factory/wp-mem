@@ -131,7 +131,7 @@ function wp_mem_mcp_initial_access_page_output_schema(): array {
  * @param array<string, mixed> $input Validated ability input.
  * @return true|WP_Error
  */
-function wp_mem_mcp_initial_access_can_inspect( array $input ) {
+function wp_mem_mcp_initial_access_can_inspect( array $input ): bool|WP_Error {
 	$page_id = isset( $input['pageId'] ) ? (int) $input['pageId'] : 0;
 	if ( ! function_exists( 'wp_mem_initial_access_can_inspect' ) || ! wp_mem_initial_access_can_inspect( $page_id ) ) {
 		return new WP_Error(
@@ -149,7 +149,7 @@ function wp_mem_mcp_initial_access_can_inspect( array $input ) {
  * @param array<string, mixed> $input Validated ability input.
  * @return true|WP_Error
  */
-function wp_mem_mcp_initial_access_can_manage( array $input ) {
+function wp_mem_mcp_initial_access_can_manage( array $input ): bool|WP_Error {
 	$page_id = isset( $input['pageId'] ) ? (int) $input['pageId'] : 0;
 	if ( ! function_exists( 'wp_mem_initial_access_can_manage' ) || ! wp_mem_initial_access_can_manage( $page_id ) ) {
 		return new WP_Error(
@@ -167,7 +167,7 @@ function wp_mem_mcp_initial_access_can_manage( array $input ) {
  * @param array<string, mixed> $input Validated ability input.
  * @return true|WP_Error
  */
-function wp_mem_mcp_initial_access_can_preview( array $input ) {
+function wp_mem_mcp_initial_access_can_preview( array $input ): bool|WP_Error {
 	$user_id = (int) get_current_user_id();
 	if ( ! function_exists( 'wp_mem_initial_access_can_create_pages' ) || ! wp_mem_initial_access_can_create_pages( $user_id ) ) {
 		return new WP_Error(
@@ -237,7 +237,7 @@ wp_mem_mcp_register(
 		),
 	),
 	array( 'pageId', 'audience' ),
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		$payload = array(
 			'audience' => (string) $input['audience'],
 		);
@@ -288,7 +288,7 @@ wp_mem_mcp_register(
 		),
 	),
 	array(),
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		$params = array(
 			'parentId' => isset( $input['parentId'] ) ? (int) $input['parentId'] : 0,
 		);

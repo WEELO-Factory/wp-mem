@@ -21,12 +21,8 @@ if ( ! function_exists( 'wp_mem_lock_acquire' ) && is_file( __DIR__ . '/locks.ph
 add_action( 'init', 'wp_mem_databases_register_types_and_block' );
 add_action( 'rest_api_init', 'wp_mem_databases_register_rest_routes' );
 
-/**
- * Register the wp_mem_db custom post type, record meta, and embedded database block.
- *
- * @return void
- */
-function wp_mem_databases_register_types_and_block() {
+
+function wp_mem_databases_register_types_and_block(): void {
 	register_post_type(
 		'wp_mem_db',
 		array(
@@ -119,11 +115,8 @@ function wp_mem_databases_register_types_and_block() {
  * Auth callback for database record post meta.
  *
  * @param bool   $allowed  Whether allowed.
- * @param string $meta_key Meta key.
- * @param int    $post_id  Post ID.
- * @return bool
  */
-function wp_mem_databases_meta_auth_callback( $allowed, $meta_key, $post_id ) {
+function wp_mem_databases_meta_auth_callback( bool $allowed, string $meta_key, int $post_id ): bool {
 	$post = get_post( (int) $post_id );
 	return wp_mem_databases_can_edit_post( $post );
 }
@@ -131,11 +124,9 @@ function wp_mem_databases_meta_auth_callback( $allowed, $meta_key, $post_id ) {
 /**
  * Check optional sharing grant helper (#86) if installed.
  *
- * @param int    $post_id Post ID.
  * @param string $level   read|comment|edit.
- * @return bool
  */
-function wp_mem_databases_sharing_allows( $post_id, $level = 'read' ) {
+function wp_mem_databases_sharing_allows( int $post_id, string $level = 'read' ): bool {
 	return function_exists( 'wp_mem_sharing_can' ) && (bool) wp_mem_sharing_can( (int) $post_id, $level );
 }
 
@@ -144,9 +135,8 @@ function wp_mem_databases_sharing_allows( $post_id, $level = 'read' ) {
  * Enforces post type, status, password protection, core caps and sharing grants.
  *
  * @param WP_Post|int|null $post Post object or ID.
- * @return bool
  */
-function wp_mem_databases_can_read_post( $post ) {
+function wp_mem_databases_can_read_post( mixed $post ): bool {
 	if ( is_numeric( $post ) ) {
 		$post = get_post( (int) $post );
 	}
@@ -198,9 +188,8 @@ function wp_mem_databases_can_read_post( $post ) {
  * Check whether the current user may edit a wp_mem_db or page post.
  *
  * @param WP_Post|int|null $post Post object or ID.
- * @return bool
  */
-function wp_mem_databases_can_edit_post( $post ) {
+function wp_mem_databases_can_edit_post( mixed $post ): bool {
 	if ( is_numeric( $post ) ) {
 		$post = get_post( (int) $post );
 	}
@@ -232,12 +221,8 @@ function wp_mem_databases_can_edit_post( $post ) {
 		|| wp_mem_databases_sharing_allows( $post->ID, 'edit' );
 }
 
-/**
- * Check whether current user can create new databases.
- *
- * @return bool
- */
-function wp_mem_databases_can_create_db() {
+
+function wp_mem_databases_can_create_db(): bool {
 	return is_user_logged_in() && current_user_can( 'edit_pages' );
 }
 
@@ -245,16 +230,15 @@ function wp_mem_databases_can_create_db() {
  * Check whether current user can create a record inside a database.
  *
  * @param WP_Post $db_post Database post.
- * @return bool
  */
-function wp_mem_databases_can_create_record( $db_post ) {
+function wp_mem_databases_can_create_record( WP_Post $db_post ): bool {
 	if ( ! wp_mem_databases_can_read_post( $db_post ) ) {
 		return false;
 	}
 	return wp_mem_databases_can_edit_post( $db_post );
 }
 
-/** Shared by the REST routes and their Abilities API wrappers. */
+
 function wp_mem_databases_creation_visibility_schema( string $default ): array {
 	return array(
 		'type'        => 'string',
@@ -264,20 +248,16 @@ function wp_mem_databases_creation_visibility_schema( string $default ): array {
 	);
 }
 
-/** Both non-public post types map publishing to the core page capability. */
-function wp_mem_databases_creation_status( $visibility ): string {
+
+function wp_mem_databases_creation_status( mixed $visibility ): string {
 	if ( ! current_user_can( 'publish_pages' ) ) {
 		return 'draft';
 	}
 	return 'workspace' === $visibility ? 'publish' : 'private';
 }
 
-/**
- * Base REST permission callback requiring an authenticated WordPress user with read cap.
- *
- * @return bool|WP_Error
- */
-function wp_mem_databases_rest_auth() {
+
+function wp_mem_databases_rest_auth(): bool|WP_Error {
 	if ( ! is_user_logged_in() || ! current_user_can( 'read' ) ) {
 		return new WP_Error(
 			'wp_mem_unauthorized',
@@ -293,7 +273,7 @@ function wp_mem_databases_rest_auth() {
  *
  * @return array<string, string[]>
  */
-function wp_mem_databases_operators_by_type() {
+function wp_mem_databases_operators_by_type(): array {
 	return array(
 		'text'     => array( 'eq', 'neq', 'contains', 'not_contains', 'is_empty', 'is_not_empty' ),
 		'boolean'  => array( 'eq', 'neq', 'is_empty', 'is_not_empty' ),
@@ -311,7 +291,7 @@ function wp_mem_databases_operators_by_type() {
  *
  * @return string[]
  */
-function wp_mem_databases_allowed_field_types() {
+function wp_mem_databases_allowed_field_types(): array {
 	return array( 'text', 'number', 'date', 'boolean', 'person', 'status', 'tags', 'relation' );
 }
 
@@ -320,7 +300,7 @@ function wp_mem_databases_allowed_field_types() {
  *
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_databases_default_schema() {
+function wp_mem_databases_default_schema(): array {
 	return array(
 		array(
 			'id'      => 'status',
@@ -374,7 +354,7 @@ function wp_mem_databases_default_schema() {
  * @param int                              $owner_id Creator user ID.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_databases_default_views( $schema, $owner_id ) {
+function wp_mem_databases_default_views( array $schema, int $owner_id ): array {
 	$visible = array();
 	$has_status = false;
 	$has_date   = false;
@@ -475,7 +455,7 @@ function wp_mem_databases_default_views( $schema, $owner_id ) {
  * @param int                              $owner_id Creator user ID.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_databases_default_presets( $schema, $owner_id = 0 ) {
+function wp_mem_databases_default_presets( array $schema, int $owner_id = 0 ): array {
 	$by_id   = wp_mem_databases_schema_map( $schema );
 	$presets = array();
 
@@ -503,13 +483,8 @@ function wp_mem_databases_default_presets( $schema, $owner_id = 0 ) {
 	return $presets;
 }
 
-/**
- * Sanitize a field/view/preset/template identifier.
- *
- * @param string $raw Raw ID.
- * @return string
- */
-function wp_mem_databases_sanitize_id( $raw ) {
+
+function wp_mem_databases_sanitize_id( string $raw ): string {
 	$id = strtolower( trim( (string) $raw ) );
 	$id = preg_replace( '/[^a-z0-9_-]+/', '_', $id );
 	$id = trim( (string) $id, '_' );
@@ -520,9 +495,8 @@ function wp_mem_databases_sanitize_id( $raw ) {
  * Check whether a saved view identifier is safe for workspace URL routes and REST paths.
  *
  * @param mixed $view_id Raw view identifier.
- * @return bool
  */
-function wp_mem_databases_is_safe_view_id( $view_id ) {
+function wp_mem_databases_is_safe_view_id( mixed $view_id ): bool {
 	return is_string( $view_id ) && 1 === preg_match( wp_mem_shared_route_regex( 'savedView' ), $view_id );
 }
 
@@ -531,9 +505,8 @@ function wp_mem_databases_is_safe_view_id( $view_id ) {
  *
  * @param int    $db_id   Database post ID.
  * @param string $view_id Optional saved view identifier.
- * @return string
  */
-function wp_mem_databases_view_link( $db_id, $view_id = '' ) {
+function wp_mem_databases_view_link( int $db_id, string $view_id = '' ): string {
 	$base = wp_mem_entry_workspace_url() . '#/database/' . (int) $db_id;
 	return wp_mem_databases_is_safe_view_id( $view_id ) ? $base . '/' . $view_id : $base;
 }
@@ -546,7 +519,7 @@ function wp_mem_databases_view_link( $db_id, $view_id = '' ) {
  * @param array<int, array<string, mixed>> $schema  Database schema.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_databases_normalize_filter_rules( $filters, $schema ) {
+function wp_mem_databases_normalize_filter_rules( mixed $filters, array $schema ): array {
 	if ( ! is_array( $filters ) ) {
 		return array();
 	}
@@ -594,7 +567,7 @@ function wp_mem_databases_normalize_filter_rules( $filters, $schema ) {
  * @param array<int, array<string, mixed>> $schema Database schema.
  * @return array<string, mixed>
  */
-function wp_mem_databases_format_view( $view, $db_id, $schema ) {
+function wp_mem_databases_format_view( array $view, int $db_id, array $schema ): array {
 	$view['filters']         = wp_mem_databases_normalize_filter_rules( $view['filters'] ?? array(), $schema );
 	$view['effectiveLayout'] = wp_mem_databases_resolve_layout( $view['layout'] ?? 'table', $schema );
 	$view['link']            = wp_mem_databases_view_link( (int) $db_id, (string) ( $view['id'] ?? '' ) );
@@ -609,7 +582,7 @@ function wp_mem_databases_format_view( $view, $db_id, $schema ) {
  * @param array<int, array<string, mixed>> $schema Database schema.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_databases_format_views( $views, $db_id, $schema ) {
+function wp_mem_databases_format_views( array $views, int $db_id, array $schema ): array {
 	return array_map(
 		static fn( $view ) => wp_mem_databases_format_view( $view, $db_id, $schema ),
 		$views
@@ -622,7 +595,7 @@ function wp_mem_databases_format_views( $views, $db_id, $schema ) {
  * @param int $db_id Database post ID.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_databases_get_schema( $db_id ) {
+function wp_mem_databases_get_schema( int $db_id ): array {
 	$schema = get_post_meta( (int) $db_id, '_wp_mem_db_schema', true );
 	if ( ! is_array( $schema ) ) {
 		return wp_mem_databases_default_schema();
@@ -636,7 +609,7 @@ function wp_mem_databases_get_schema( $db_id ) {
  * @param array<int, array<string, mixed>> $schema Schema list.
  * @return array<string, array<string, mixed>>
  */
-function wp_mem_databases_schema_map( $schema ) {
+function wp_mem_databases_schema_map( array $schema ): array {
 	$map = array();
 	foreach ( $schema as $field ) {
 		if ( is_array( $field ) && ! empty( $field['id'] ) ) {
@@ -652,7 +625,7 @@ function wp_mem_databases_schema_map( $schema ) {
  * @param array<int, mixed> $raw_fields Raw fields input.
  * @return array<int, array<string, mixed>>|WP_Error
  */
-function wp_mem_databases_validate_schema( $raw_fields ) {
+function wp_mem_databases_validate_schema( mixed $raw_fields ): array|WP_Error {
 	if ( ! is_array( $raw_fields ) ) {
 		return new WP_Error( 'invalid_schema', __( 'Fields must be a list.', 'wp-mem' ), array( 'status' => 422 ) );
 	}
@@ -741,7 +714,7 @@ function wp_mem_databases_validate_schema( $raw_fields ) {
  * @param mixed $layout Raw layout override.
  * @return string '' | 'table' | 'list' | 'grid' | 'board' | 'calendar'
  */
-function wp_mem_databases_normalize_embed_layout( $layout ) {
+function wp_mem_databases_normalize_embed_layout( mixed $layout ): string {
 	return wp_mem_shared_normalize_layout( $layout );
 }
 
@@ -750,9 +723,8 @@ function wp_mem_databases_normalize_embed_layout( $layout ) {
  *
  * @param mixed $raw     Raw perPage attribute.
  * @param int   $default Fallback page size when absent or non-numeric.
- * @return int
  */
-function wp_mem_databases_normalize_embed_per_page( $raw, $default = 25 ) {
+function wp_mem_databases_normalize_embed_per_page( mixed $raw, int $default = 25 ): int {
 	$fallback = max( 1, min( 100, (int) $default ) );
 	if ( null === $raw || '' === $raw || is_bool( $raw ) || ! is_numeric( $raw ) ) {
 		return $fallback;
@@ -770,7 +742,7 @@ function wp_mem_databases_normalize_embed_per_page( $raw, $default = 25 ) {
  * @param array<string, mixed> $attributes Raw block attributes.
  * @return array{databaseId: int, viewId: string, layout: string, perPage: int}
  */
-function wp_mem_databases_normalize_embed_attributes( $attributes ) {
+function wp_mem_databases_normalize_embed_attributes( mixed $attributes ): array {
 	$attrs = is_array( $attributes ) ? $attributes : array();
 	return array(
 		'databaseId' => max( 0, (int) ( $attrs['databaseId'] ?? 0 ) ),
@@ -789,7 +761,7 @@ function wp_mem_databases_normalize_embed_attributes( $attributes ) {
  * @param string                           $view_id Requested view identifier (empty selects default).
  * @return array<string, mixed>|null|WP_Error Null when empty, matched view array when accessible, or WP_Error.
  */
-function wp_mem_databases_resolve_requested_view( $db_id, $schema, $view_id ) {
+function wp_mem_databases_resolve_requested_view( int $db_id, array $schema, string $view_id ): array|null|WP_Error {
 	$view_id = trim( (string) $view_id );
 	if ( '' === $view_id ) {
 		return null;
@@ -830,7 +802,7 @@ function wp_mem_databases_resolve_requested_view( $db_id, $schema, $view_id ) {
  * @param string                           $preset_id Requested preset identifier (empty means none).
  * @return array<string, mixed>|null|WP_Error Null when empty, formatted preset array when accessible, or WP_Error.
  */
-function wp_mem_databases_resolve_requested_preset( $db_id, $schema, $preset_id ) {
+function wp_mem_databases_resolve_requested_preset( int $db_id, array $schema, string $preset_id ): array|null|WP_Error {
 	$preset_id = trim( (string) $preset_id );
 	if ( '' === $preset_id ) {
 		return null;
@@ -866,9 +838,8 @@ function wp_mem_databases_resolve_requested_preset( $db_id, $schema, $preset_id 
  * Parse a REST or query boolean flag without treating string "false" or "0" as true.
  *
  * @param mixed $value Raw boolean value.
- * @return bool
  */
-function wp_mem_databases_parse_bool_flag( $value ) {
+function wp_mem_databases_parse_bool_flag( mixed $value ): bool {
 	if ( function_exists( 'rest_sanitize_boolean' ) ) {
 		return (bool) rest_sanitize_boolean( $value );
 	}
@@ -886,9 +857,8 @@ function wp_mem_databases_parse_bool_flag( $value ) {
  *
  * @param string                           $layout Requested layout.
  * @param array<int, array<string, mixed>> $schema Database schema.
- * @return string
  */
-function wp_mem_databases_resolve_layout( $layout, $schema ) {
+function wp_mem_databases_resolve_layout( mixed $layout, array $schema ): string {
 	$types = array();
 	foreach ( $schema as $field ) {
 		if ( ! empty( $field['type'] ) ) {
@@ -896,16 +866,15 @@ function wp_mem_databases_resolve_layout( $layout, $schema ) {
 		}
 	}
 
-	return wp_mem_shared_resolve_layout( $layout, $types );
+	return wp_mem_shared_resolve_layout( (string) $layout, $types );
 }
 
 /**
  * Validate a strict YYYY-MM-DD calendar date.
  *
  * @param string $value Date string.
- * @return bool
  */
-function wp_mem_databases_is_valid_date( $value ) {
+function wp_mem_databases_is_valid_date( mixed $value ): bool {
 	if ( ! is_string( $value ) || ! preg_match( '/^(\d{4})-(\d{2})-(\d{2})$/', $value, $matches ) ) {
 		return false;
 	}
@@ -920,9 +889,8 @@ function wp_mem_databases_is_valid_date( $value ) {
  *
  * @param mixed $value             Raw scalar value.
  * @param bool  $preserve_newlines Whether to preserve line breaks.
- * @return string
  */
-function wp_mem_databases_sanitize_text_value( $value, $preserve_newlines = true ) {
+function wp_mem_databases_sanitize_text_value( mixed $value, bool $preserve_newlines = true ): string {
 	if ( ! is_scalar( $value ) ) {
 		return '';
 	}
@@ -946,9 +914,8 @@ function wp_mem_databases_sanitize_text_value( $value, $preserve_newlines = true
  *
  * @param array<string, mixed> $postarr Unslashed post array.
  * @param bool                 $update  Whether calling wp_update_post() (true) or wp_insert_post() (false).
- * @return int|WP_Error
  */
-function wp_mem_databases_save_record_post( array $postarr, $update = false ) {
+function wp_mem_databases_save_record_post( array $postarr, bool $update = false ): int|WP_Error {
 	$had_title_kses = function_exists( 'has_filter' ) && false !== has_filter( 'title_save_pre', 'wp_filter_kses' );
 	if ( $had_title_kses ) {
 		remove_filter( 'title_save_pre', 'wp_filter_kses' );
@@ -971,7 +938,7 @@ function wp_mem_databases_save_record_post( array $postarr, $update = false ) {
  * @param array<int, array<string, mixed>> $schema Database schema.
  * @return string Schema field ID or empty string when title is stored only in post_title.
  */
-function wp_mem_databases_resolve_title_field_id( $db_id, $schema ) {
+function wp_mem_databases_resolve_title_field_id( int $db_id, array $schema ): string {
 	$title_field_id = (string) get_post_meta( (int) $db_id, '_wp_mem_title_field_id', true );
 	$schema_map     = wp_mem_databases_schema_map( $schema );
 	if ( '' !== $title_field_id && isset( $schema_map[ $title_field_id ] ) ) {
@@ -988,10 +955,9 @@ function wp_mem_databases_resolve_title_field_id( $db_id, $schema ) {
  * Validate and normalize a single field value against its schema definition.
  *
  * @param array<string, mixed> $field Field definition.
- * @param mixed                $value Raw value.
  * @return array{ok: bool, value: mixed, error: string}
  */
-function wp_mem_databases_validate_field_value( $field, $value ) {
+function wp_mem_databases_validate_field_value( array $field, mixed $value ): array {
 	$type = (string) ( $field['type'] ?? 'text' );
 
 	$is_empty = ( null === $value || '' === $value || ( in_array( $type, array( 'tags', 'relation' ), true ) && is_array( $value ) && empty( $value ) ) );
@@ -1145,7 +1111,7 @@ function wp_mem_databases_validate_field_value( $field, $value ) {
  * @param array<int, array<string, mixed>> $schema   Database schema.
  * @return array{ok: bool, values: array<string, mixed>, errors: array<string, string>}
  */
-function wp_mem_databases_validate_fields_payload( $incoming, $schema ) {
+function wp_mem_databases_validate_fields_payload( mixed $incoming, array $schema ): array {
 	$map    = wp_mem_databases_schema_map( $schema );
 	$values = array();
 	$errors = array();
@@ -1185,7 +1151,7 @@ function wp_mem_databases_validate_fields_payload( $incoming, $schema ) {
  * @param array<int, array<string, mixed>> $schema      Database schema.
  * @return array<int, array<string, mixed>>|WP_Error
  */
-function wp_mem_databases_validate_filters( $raw_filters, $schema ) {
+function wp_mem_databases_validate_filters( mixed $raw_filters, array $schema ): array|WP_Error {
 	if ( ! is_array( $raw_filters ) ) {
 		return array();
 	}
@@ -1282,7 +1248,7 @@ function wp_mem_databases_validate_filters( $raw_filters, $schema ) {
  * @param array<int, array<string, mixed>> $schema   Database schema.
  * @return array<int, array<string, string>>|WP_Error
  */
-function wp_mem_databases_validate_sort( $raw_sort, $schema ) {
+function wp_mem_databases_validate_sort( mixed $raw_sort, array $schema ): array|WP_Error {
 	if ( is_array( $raw_sort ) && count( $raw_sort ) > 12 ) {
 		return new WP_Error( 'invalid_sort', __( 'Choose at most 12 sort fields.', 'wp-mem' ), array( 'status' => 422 ) );
 	}
@@ -1324,7 +1290,7 @@ function wp_mem_databases_validate_sort( $raw_sort, $schema ) {
  * @param array<int, array<string, mixed>> $schema Database schema.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_databases_get_all_views( $db_id, $schema ) {
+function wp_mem_databases_get_all_views( int $db_id, array $schema ): array {
 	$views = get_post_meta( (int) $db_id, '_wp_mem_db_views', true );
 	if ( ! is_array( $views ) || empty( $views ) ) {
 		$db_post = get_post( (int) $db_id );
@@ -1340,7 +1306,7 @@ function wp_mem_databases_get_all_views( $db_id, $schema ) {
  * @param array<int, array<string, mixed>> $views All views.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_databases_visible_views_for_user( $views ) {
+function wp_mem_databases_visible_views_for_user( array $views ): array {
 	$uid     = get_current_user_id();
 	$visible = array();
 	foreach ( $views as $view ) {
@@ -1353,7 +1319,7 @@ function wp_mem_databases_visible_views_for_user( $views ) {
 	return $visible;
 }
 
-function wp_mem_databases_shared_view_ids( $views ) {
+function wp_mem_databases_shared_view_ids( array $views ): mixed {
 	$shared = array_filter( $views, static fn( $view ) => 'private' !== ( $view['visibility'] ?? 'shared' ) );
 	return array_column( $shared, 'id' );
 }
@@ -1363,7 +1329,6 @@ function wp_mem_databases_shared_view_ids( $views ) {
  *
  * @param int    $db_id      Database post ID.
  * @param string $collection Collection key ('views', 'presets', or 'templates').
- * @return string
  */
 function wp_mem_databases_collection_lock_name( int $db_id, string $collection ): string {
 	return 'wp_mem_db_' . $collection . '_lock_' . absint( $db_id );
@@ -1373,9 +1338,8 @@ function wp_mem_databases_collection_lock_name( int $db_id, string $collection )
  * Build the HTTP 409 conflict error when another writer holds a collection lock.
  *
  * @param string $collection Collection key ('views', 'presets', or 'templates').
- * @return WP_Error
  */
-function wp_mem_databases_collection_busy_error( string $collection ) {
+function wp_mem_databases_collection_busy_error( string $collection ): WP_Error {
 	if ( 'presets' === $collection ) {
 		return new WP_Error(
 			'wp_mem_preset_busy',
@@ -1401,7 +1365,6 @@ function wp_mem_databases_collection_busy_error( string $collection ) {
  * Flush in-request post and post-meta object caches so locked writes read fresh storage.
  *
  * @param int $db_id Database post ID.
- * @return void
  */
 function wp_mem_databases_refresh_post_cache( int $db_id ): void {
 	$db_id = absint( $db_id );
@@ -1417,7 +1380,6 @@ function wp_mem_databases_refresh_post_cache( int $db_id ): void {
  *
  * @param string                           $prefix ID prefix (e.g. 'view_', 'preset_', 'tpl_').
  * @param array<int, array<string, mixed>> $items  Current collection items.
- * @return string
  */
 function wp_mem_databases_unique_collection_id( string $prefix, array $items ): string {
 	$existing = array();
@@ -1450,9 +1412,8 @@ function wp_mem_databases_unique_collection_id( string $prefix, array $items ): 
  * @param int      $db_id      Database post ID.
  * @param string   $collection Collection key ('views', 'presets', or 'templates').
  * @param callable $callback   Mutation callback receiving a $verify_lock closure.
- * @return mixed
  */
-function wp_mem_databases_with_collection_lock( int $db_id, string $collection, callable $callback ) {
+function wp_mem_databases_with_collection_lock( int $db_id, string $collection, callable $callback ): mixed {
 	$db_id = absint( $db_id );
 	$lock  = wp_mem_databases_collection_lock_name( $db_id, $collection );
 
@@ -1490,7 +1451,7 @@ function wp_mem_databases_with_collection_lock( int $db_id, string $collection, 
 
 	try {
 		wp_mem_databases_refresh_post_cache( $db_id );
-		$verify_lock = static function () use ( &$handle, $collection ) {
+		$verify_lock = static function () use ( &$handle, $collection ): mixed {
 			$renewed = wp_mem_lock_renew( $handle );
 			if ( false === $renewed ) {
 				return wp_mem_databases_collection_busy_error( $collection );
@@ -1513,7 +1474,7 @@ function wp_mem_databases_with_collection_lock( int $db_id, string $collection, 
  * @param string                   $action   'update' or 'delete'.
  * @return true|WP_Error
  */
-function wp_mem_databases_can_mutate_view( $db, array $existing, $params = null, string $action = 'update' ) {
+function wp_mem_databases_can_mutate_view( WP_Post $db, array $existing, mixed $params = null, string $action = 'update' ): bool|WP_Error {
 	$is_priv = 'private' === (string) ( $existing['visibility'] ?? 'shared' );
 	$uid     = get_current_user_id();
 
@@ -1553,7 +1514,7 @@ function wp_mem_databases_can_mutate_view( $db, array $existing, $params = null,
  * @param string                    $action   'update' or 'delete'.
  * @return true|WP_Error
  */
-function wp_mem_databases_can_mutate_preset( $db, array $existing, $params = null, string $action = 'update' ) {
+function wp_mem_databases_can_mutate_preset( WP_Post $db, array $existing, mixed $params = null, string $action = 'update' ): bool|WP_Error {
 	$is_priv  = 'private' === (string) ( $existing['visibility'] ?? 'shared' );
 	$owner_id = (int) ( $existing['ownerId'] ?? 0 );
 	$uid      = get_current_user_id();
@@ -1586,7 +1547,7 @@ function wp_mem_databases_can_mutate_preset( $db, array $existing, $params = nul
 }
 
 /** A private view cannot serve as the database-wide default. */
-function wp_mem_databases_save_views( $db_id, $views ) {
+function wp_mem_databases_save_views( int $db_id, array $views ): mixed {
 	$shared = wp_mem_databases_shared_view_ids( $views );
 	if ( ! $shared ) {
 		return new WP_Error( 'wp_mem_last_view', __( 'A database must retain at least one shared view.', 'wp-mem' ), array( 'status' => 422 ) );
@@ -1604,7 +1565,7 @@ function wp_mem_databases_save_views( $db_id, $views ) {
  * @param int $db_id Database ID.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_databases_get_all_presets( $db_id ) {
+function wp_mem_databases_get_all_presets( int $db_id ): array {
 	$presets = get_post_meta( (int) $db_id, '_wp_mem_db_presets', true );
 	return is_array( $presets ) ? array_values( $presets ) : array();
 }
@@ -1615,7 +1576,7 @@ function wp_mem_databases_get_all_presets( $db_id ) {
  * @param array<int, array<string, mixed>> $presets All presets.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_databases_visible_presets_for_user( $presets ) {
+function wp_mem_databases_visible_presets_for_user( array $presets ): array {
 	$uid     = get_current_user_id();
 	$visible = array();
 	foreach ( $presets as $preset ) {
@@ -1638,7 +1599,7 @@ function wp_mem_databases_visible_presets_for_user( $presets ) {
  * @param array<int, array<string, mixed>> $schema Database schema.
  * @return array<string, mixed>
  */
-function wp_mem_databases_format_preset( $preset, $schema ) {
+function wp_mem_databases_format_preset( array $preset, array $schema ): array {
 	return array(
 		'id'         => (string) ( $preset['id'] ?? '' ),
 		'name'       => (string) ( $preset['name'] ?? '' ),
@@ -1653,9 +1614,8 @@ function wp_mem_databases_format_preset( $preset, $schema ) {
  *
  * @param int $target_id Candidate target record ID.
  * @param int $target_db Expected target database ID (0 to allow any valid database record).
- * @return bool
  */
-function wp_mem_databases_is_readable_relation_target( $target_id, $target_db = 0 ) {
+function wp_mem_databases_is_readable_relation_target( int $target_id, int $target_db = 0 ): bool {
 	$tid   = (int) $target_id;
 	$tpost = $tid > 0 ? get_post( $tid ) : null;
 	if ( ! ( $tpost instanceof WP_Post ) || ! in_array( $tpost->post_type, array( 'page', 'wp_mem_record' ), true ) ) {
@@ -1674,7 +1634,7 @@ function wp_mem_databases_is_readable_relation_target( $target_id, $target_db = 
  * @param int   $target_db Target database ID.
  * @return int[]
  */
-function wp_mem_databases_filter_readable_relation_ids( $raw_ids, $target_db = 0 ) {
+function wp_mem_databases_filter_readable_relation_ids( mixed $raw_ids, int $target_db = 0 ): array {
 	if ( ! is_array( $raw_ids ) ) {
 		return array();
 	}
@@ -1697,7 +1657,7 @@ function wp_mem_databases_filter_readable_relation_ids( $raw_ids, $target_db = 0
  * @param int   $target_db     Target database ID.
  * @return int[]
  */
-function wp_mem_databases_merge_relation_ids( $existing_ids, $submitted_ids, $target_db = 0 ) {
+function wp_mem_databases_merge_relation_ids( mixed $existing_ids, mixed $submitted_ids, int $target_db = 0 ): array {
 	$existing  = is_array( $existing_ids ) ? array_values( array_unique( array_filter( array_map( 'intval', $existing_ids ) ) ) ) : array();
 	$submitted = is_array( $submitted_ids ) ? array_values( array_unique( array_filter( array_map( 'intval', $submitted_ids ) ) ) ) : array();
 	$preserved = array();
@@ -1736,7 +1696,7 @@ function wp_mem_databases_merge_relation_ids( $existing_ids, $submitted_ids, $ta
  * @param bool                             $filter_access Whether to filter relation targets for the current reader.
  * @return array<string, mixed>
  */
-function wp_mem_databases_reconcile_template_fields( $raw_fields, $schema, $filter_access = true ) {
+function wp_mem_databases_reconcile_template_fields( mixed $raw_fields, array $schema, bool $filter_access = true ): array {
 	if ( ! is_array( $raw_fields ) ) {
 		return array();
 	}
@@ -1823,7 +1783,7 @@ function wp_mem_databases_reconcile_template_fields( $raw_fields, $schema, $filt
  * @param array<int, array<string, mixed>> $schema Current database schema.
  * @return array<string, mixed>
  */
-function wp_mem_databases_format_template( $tpl, $db_id, $schema ) {
+function wp_mem_databases_format_template( array $tpl, int $db_id, array $schema ): array {
 	return array(
 		'id'          => (string) ( $tpl['id'] ?? '' ),
 		'dbId'        => (int) ( $tpl['dbId'] ?? $db_id ),
@@ -1840,7 +1800,7 @@ function wp_mem_databases_format_template( $tpl, $db_id, $schema ) {
  * @param int $db_id Database ID.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_databases_get_presets( $db_id ) {
+function wp_mem_databases_get_presets( int $db_id ): array {
 	$schema  = wp_mem_databases_get_schema( (int) $db_id );
 	$visible = wp_mem_databases_visible_presets_for_user( wp_mem_databases_get_all_presets( $db_id ) );
 	return array_map(
@@ -1857,7 +1817,7 @@ function wp_mem_databases_get_presets( $db_id ) {
  * @param array<int, array<string, mixed>> $schema    Current database schema.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_databases_format_templates( $db_id, $templates, $schema ) {
+function wp_mem_databases_format_templates( int $db_id, array $templates, array $schema ): array {
 	$formatted = array();
 	foreach ( $templates as $tpl ) {
 		if ( is_array( $tpl ) ) {
@@ -1873,7 +1833,7 @@ function wp_mem_databases_format_templates( $db_id, $templates, $schema ) {
  * @param array<int, array<string, mixed>> $schema Raw schema.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_databases_format_schema_for_reader( $schema ) {
+function wp_mem_databases_format_schema_for_reader( array $schema ): array {
 	$formatted = array();
 	foreach ( $schema as $field ) {
 		if ( is_array( $field ) && 'relation' === ( $field['type'] ?? '' ) && is_array( $field['default'] ?? null ) ) {
@@ -1896,7 +1856,7 @@ function wp_mem_databases_format_schema_for_reader( $schema ) {
  * @param mixed $raw Raw input value.
  * @return int|null Positive integer token, or null when missing/invalid.
  */
-function wp_mem_databases_parse_version_token( $raw ) {
+function wp_mem_databases_parse_version_token( mixed $raw ): ?int {
 	if ( is_int( $raw ) ) {
 		return $raw >= 1 ? $raw : null;
 	}
@@ -1918,7 +1878,7 @@ function wp_mem_databases_parse_version_token( $raw ) {
  * @param string               $invalid_message Error message when present but malformed.
  * @return int|WP_Error Validated positive integer token or 422 WP_Error.
  */
-function wp_mem_databases_require_version_token( array $params, $key, $missing_code, $missing_message, $invalid_code, $invalid_message ) {
+function wp_mem_databases_require_version_token( array $params, string $key, string $missing_code, string $missing_message, string $invalid_code, string $invalid_message ): int|WP_Error {
 	if ( ! array_key_exists( $key, $params ) || null === $params[ $key ] || '' === $params[ $key ] ) {
 		return new WP_Error( $missing_code, $missing_message, array( 'status' => 422 ) );
 	}
@@ -1933,9 +1893,8 @@ function wp_mem_databases_require_version_token( array $params, $key, $missing_c
  * Build the canonical option lock key for a database schema.
  *
  * @param int $db_id Database post ID.
- * @return string
  */
-function wp_mem_databases_schema_lock_key( $db_id ) {
+function wp_mem_databases_schema_lock_key( int $db_id ): string {
 	return 'wp_mem_db_schema_lock_' . (int) $db_id;
 }
 
@@ -1950,7 +1909,7 @@ function wp_mem_databases_schema_lock_key( $db_id ) {
  * @param int   $ttl    Lease TTL in seconds.
  * @return array<int, array<string, mixed>>|false Acquired lock handles keyed by DB ID, or false if busy.
  */
-function wp_mem_databases_lock_schemas( array $db_ids, $ttl = 60 ) {
+function wp_mem_databases_lock_schemas( array $db_ids, int $ttl = 60 ): array|bool {
 	if ( ! function_exists( 'wp_mem_lock_acquire' ) ) {
 		return false;
 	}
@@ -1980,9 +1939,8 @@ function wp_mem_databases_lock_schemas( array $db_ids, $ttl = 60 ) {
  * Confirm this request still owns every held database schema lock handle.
  *
  * @param array<int, array<string, mixed>> $locks Lock handles keyed by DB ID.
- * @return bool
  */
-function wp_mem_databases_owns_schema_locks( array $locks ) {
+function wp_mem_databases_owns_schema_locks( array $locks ): bool {
 	if ( ! function_exists( 'wp_mem_lock_owns' ) ) {
 		return false;
 	}
@@ -1998,9 +1956,8 @@ function wp_mem_databases_owns_schema_locks( array $locks ) {
  * Release previously acquired database schema lock handles in reverse order.
  *
  * @param array<int, array<string, mixed>> $locks Lock handles from wp_mem_databases_lock_schemas().
- * @return void
  */
-function wp_mem_databases_unlock_schemas( array $locks ) {
+function wp_mem_databases_unlock_schemas( array $locks ): void {
 	if ( ! function_exists( 'wp_mem_lock_release' ) ) {
 		return;
 	}
@@ -2017,7 +1974,7 @@ function wp_mem_databases_unlock_schemas( array $locks ) {
  * @param int                              $source_db_id     Source database ID, or 0 on creation.
  * @return int[]|WP_Error Sorted target database IDs needing locks, or permission/validation WP_Error.
  */
-function wp_mem_databases_collect_reciprocal_lock_ids( array $validated_schema, $source_db_id = 0 ) {
+function wp_mem_databases_collect_reciprocal_lock_ids( array $validated_schema, int $source_db_id = 0 ): array|WP_Error {
 	$target_ids   = array();
 	$source_db_id = (int) $source_db_id;
 
@@ -2085,7 +2042,7 @@ function wp_mem_databases_collect_reciprocal_lock_ids( array $validated_schema, 
  * @param int $target_db Target database ID.
  * @return array{original: array<int, array<string, mixed>>, next: array<int, array<string, mixed>>, map: array<string, array<string, mixed>>, version: int}|WP_Error
  */
-function wp_mem_databases_snapshot_target_schema( $target_db ) {
+function wp_mem_databases_snapshot_target_schema( int $target_db ): array|WP_Error {
 	$target_db = (int) $target_db;
 	if ( function_exists( 'wp_cache_delete' ) ) {
 		wp_cache_delete( $target_db, 'post_meta' );
@@ -2122,9 +2079,8 @@ function wp_mem_databases_snapshot_target_schema( $target_db ) {
  *
  * @param array<int, array<string, mixed>> $target_updates Planned target mutations.
  * @param array<int, array<string, mixed>> $locks          Currently held schema lock handles.
- * @return bool
  */
-function wp_mem_databases_target_updates_locked( array $target_updates, array $locks ) {
+function wp_mem_databases_target_updates_locked( array $target_updates, array $locks ): bool {
 	foreach ( $target_updates as $target_db => $update ) {
 		$target_db = (int) $target_db;
 		if ( ( $update['next'] ?? null ) === ( $update['original'] ?? null ) ) {
@@ -2147,7 +2103,7 @@ function wp_mem_databases_target_updates_locked( array $target_updates, array $l
  * @param array{ID: int, post_title: string, post_content: string} $prior_state Prior raw post fields.
  * @return bool True when the prior state was restored cleanly.
  */
-function wp_mem_databases_restore_post_fields( array $prior_state ) {
+function wp_mem_databases_restore_post_fields( array $prior_state ): bool {
 	$post_id = (int) $prior_state['ID'];
 	if ( $post_id <= 0 ) {
 		return false;
@@ -2162,7 +2118,7 @@ function wp_mem_databases_restore_post_fields( array $prior_state ) {
 	$suspend_kses   = function_exists( 'kses_remove_filters' ) && function_exists( 'kses_init_filters' )
 		&& ( ! function_exists( 'current_user_can' ) || ! current_user_can( 'unfiltered_html' ) );
 	$had_title_kses = ! $suspend_kses && function_exists( 'has_filter' ) && false !== has_filter( 'title_save_pre', 'wp_filter_kses' );
-	$allow_empty    = static fn() => false;
+	$allow_empty    = static fn( mixed $maybe_empty ): bool => false;
 
 	if ( $suspend_kses ) {
 		kses_remove_filters();
@@ -2202,7 +2158,7 @@ function wp_mem_databases_restore_post_fields( array $prior_state ) {
  * @param array<int, array<string, mixed>> $committed Commit entries returned by wp_mem_schema_commit().
  * @return bool True when every committed target rolled back cleanly.
  */
-function wp_mem_databases_rollback_reciprocal_commits( array $committed ) {
+function wp_mem_databases_rollback_reciprocal_commits( array $committed ): bool {
 	$all_ok = true;
 	foreach ( array_reverse( $committed ) as $entry ) {
 		if ( function_exists( 'wp_mem_schema_rollback_entry' ) ) {
@@ -2230,7 +2186,7 @@ function wp_mem_databases_rollback_reciprocal_commits( array $committed ) {
  * @param int                              $source_db_id     Existing source database ID, or 0 on creation.
  * @return array{schema: array<int, array<string, mixed>>, target_updates: array<int, array<string, mixed>>}|WP_Error
  */
-function wp_mem_databases_plan_reciprocal_schema( $validated_schema, $source_db_id = 0 ) {
+function wp_mem_databases_plan_reciprocal_schema( array $validated_schema, int $source_db_id = 0 ): array|WP_Error {
 	$planned_schema = $validated_schema;
 	$source_ids     = array_keys( wp_mem_databases_schema_map( $validated_schema ) );
 	$target_updates = array();
@@ -2408,11 +2364,11 @@ function wp_mem_databases_plan_reciprocal_schema( $validated_schema, $source_db_
  * @param array<int, array<string, mixed>> $committed_out  Optional output list of committed entries for caller-side rollback.
  * @return true|WP_Error
  */
-function wp_mem_databases_commit_reciprocal_schema( $target_updates, $source_db_id, &$committed_out = array() ) {
+function wp_mem_databases_commit_reciprocal_schema( array $target_updates, int $source_db_id, array &$committed_out = array() ): bool|WP_Error {
 	$committed     = array();
 	$committed_out = array();
 
-	$rollback_or_error = static function ( array $committed_entries, WP_Error $error ) {
+	$rollback_or_error = static function ( array $committed_entries, WP_Error $error ): mixed {
 		if ( ! empty( $committed_entries ) && ! wp_mem_databases_rollback_reciprocal_commits( $committed_entries ) ) {
 			return new WP_Error(
 				'wp_mem_reciprocal_rollback_failed',
@@ -2522,7 +2478,7 @@ function wp_mem_databases_commit_reciprocal_schema( $target_updates, $source_db_
  * @param int $db_id Database ID.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_databases_get_templates( $db_id ) {
+function wp_mem_databases_get_templates( int $db_id ): array {
 	$templates = get_post_meta( (int) $db_id, '_wp_mem_db_templates', true );
 	return is_array( $templates ) ? array_values( $templates ) : array();
 }
@@ -2533,10 +2489,8 @@ function wp_mem_databases_get_templates( $db_id ) {
  * @param array<string, mixed>                $record          Formatted record.
  * @param array<string, mixed>                $rule            Filter rule.
  * @param array<string, array<string, mixed>> $schema_map      Schema map.
- * @param int                                 $current_user_id Current user ID.
- * @return bool
  */
-function wp_mem_databases_matches_filter( $record, $rule, $schema_map, $current_user_id ) {
+function wp_mem_databases_matches_filter( array $record, array $rule, array $schema_map, int $current_user_id ): bool {
 	$field_id = (string) ( $rule['field'] ?? '' );
 	$op       = (string) ( $rule['op'] ?? '' );
 	$target   = $rule['value'] ?? '';
@@ -2700,7 +2654,7 @@ function wp_mem_databases_matches_filter( $record, $rule, $schema_map, $current_
  * @param bool                             $include_content Include raw/rendered content.
  * @return array<string, mixed>
  */
-function wp_mem_databases_format_record( $post, $db_id, $schema, $include_content = false ) {
+function wp_mem_databases_format_record( WP_Post $post, int $db_id, array $schema, bool $include_content = false ): array {
 	$raw_fields = get_post_meta( $post->ID, '_wp_mem_fields', true );
 	if ( ! is_array( $raw_fields ) ) {
 		$raw_fields = array();
@@ -2801,7 +2755,7 @@ function wp_mem_databases_format_record( $post, $db_id, $schema, $include_conten
  * @param bool    $with_counts Whether to count accessible records.
  * @return array<string, mixed>
  */
-function wp_mem_databases_format_database( $db_post, $with_counts = false ) {
+function wp_mem_databases_format_database( WP_Post $db_post, bool $with_counts = false ): array {
 	$schema       = wp_mem_databases_get_schema( $db_post->ID );
 	$all_views    = wp_mem_databases_get_all_views( $db_post->ID, $schema );
 	$views        = wp_mem_databases_visible_views_for_user( $all_views );
@@ -2849,7 +2803,7 @@ function wp_mem_databases_format_database( $db_post, $with_counts = false ) {
  * @param int $db_id Database ID.
  * @return WP_Post[]
  */
-function wp_mem_databases_query_accessible_record_posts( $db_id ) {
+function wp_mem_databases_query_accessible_record_posts( int $db_id ): array {
 	if ( wp_mem_index_ready( $db_id ) ) {
 		$matches = wp_mem_index_matches( $db_id, wp_mem_databases_get_schema( $db_id ), array(), array(), '', array( 'field' => '' ) );
 		if ( null !== $matches ) {
@@ -2887,7 +2841,7 @@ function wp_mem_databases_query_accessible_record_posts( $db_id ) {
  *
  * @return array<int, array{id: int, name: string}>
  */
-function wp_mem_databases_list_people() {
+function wp_mem_databases_list_people(): array {
 	// Never expose the site member directory to scoped guest accounts.
 	if ( function_exists( 'wp_mem_guest_is_scoped_guest' ) && wp_mem_guest_is_scoped_guest() ) {
 		$current = wp_get_current_user();
@@ -2928,7 +2882,7 @@ function wp_mem_databases_list_people() {
  * @param bool $export Return all matching records for server-side export.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_databases_execute_view_query( $db_post, $args = array(), $export = false ) {
+function wp_mem_databases_execute_view_query( WP_Post $db_post, array $args = array(), bool $export = false ): array|WP_Error {
 	$schema     = wp_mem_databases_get_schema( $db_post->ID );
 	$all_views  = wp_mem_databases_get_all_views( $db_post->ID, $schema );
 	$view_id    = trim( sanitize_text_field( (string) ( $args['viewId'] ?? '' ) ) );
@@ -3018,7 +2972,7 @@ function wp_mem_databases_execute_view_query( $db_post, $args = array(), $export
 	return array( 'activeView' => $active_view, 'records' => $records, 'pagination' => $pagination );
 }
 
-function wp_mem_record_matches( $record, $filters, $schema_map, $search ) {
+function wp_mem_record_matches( mixed $record, array $filters, array $schema_map, string $search ): mixed {
 	if ( '' !== $search ) {
 		$text = array( $record['title'], $record['searchText'] );
 		foreach ( $record['fields'] as $fid => $value ) {
@@ -3065,12 +3019,11 @@ function wp_mem_record_matches( $record, $filters, $schema_map, $search ) {
  * @param array<int, array<string, mixed>>    $records    Formatted records to sort in place.
  * @param array<int, array<string, string>>   $sort       Validated sort rules.
  * @param array<string, array<string, mixed>> $schema_map Schema map keyed by field ID.
- * @return void
  */
-function wp_mem_databases_sort_records( array &$records, array $sort, array $schema_map ) {
+function wp_mem_databases_sort_records( array &$records, array $sort, array $schema_map ): void {
 	usort(
 		$records,
-		static function ( $a, $b ) use ( $sort, $schema_map ) {
+		static function ( mixed $a, mixed $b ) use ( $sort, $schema_map ): mixed {
 			foreach ( $sort as $rule ) {
 				$field = $rule['field'];
 				$dir   = ( 'desc' === ( $rule['direction'] ?? 'asc' ) ) ? -1 : 1;
@@ -3114,8 +3067,8 @@ function wp_mem_databases_sort_records( array &$records, array $sort, array $sch
 	);
 }
 
-/** Preserve existing data access while upgrading, rebuilding or lacking CREATE TABLE. */
-function wp_mem_record_meta_matches( $db_id, $schema, $filters, $sort, $search, $window ) {
+
+function wp_mem_record_meta_matches( int $db_id, array $schema, array $filters, array $sort, string $search, array $window ): mixed {
 	$schema_map = wp_mem_databases_schema_map( $schema );
 	$matched = array();
 	foreach ( wp_mem_databases_query_accessible_record_posts( $db_id ) as $post ) {
@@ -3146,13 +3099,11 @@ function wp_mem_record_meta_matches( $db_id, $schema, $filters, $sort, $search, 
  * and when the database write fails. Checking whether the serialized value already matches
  * lets callers treat genuine storage failures as errors without false positives.
  *
- * @param int    $post_id  Post ID.
- * @param string $meta_key Meta key.
  * @param mixed  $value    Unslashed value to store.
  * @param bool   $slash    Whether to wp_slash() the value before writing.
  * @return bool True if the meta now holds `$value`, false if writing failed.
  */
-function wp_mem_databases_write_post_meta( $post_id, $meta_key, $value, $slash = false ) {
+function wp_mem_databases_write_post_meta( int $post_id, string $meta_key, mixed $value, bool $slash = false ): bool {
 	$had_meta = function_exists( 'metadata_exists' ) ? metadata_exists( 'post', $post_id, $meta_key ) : false;
 	if ( $had_meta ) {
 		$existing = get_post_meta( $post_id, $meta_key, true );
@@ -3167,14 +3118,11 @@ function wp_mem_databases_write_post_meta( $post_id, $meta_key, $value, $slash =
 /**
  * Restore a single post meta key to its previously snapshotted state during rollback.
  *
- * @param int    $post_id   Post ID.
- * @param string $meta_key  Meta key.
  * @param bool   $had_meta  Whether the key existed prior to the failed write.
  * @param mixed  $old_value Previous unslashed value when `$had_meta` is true.
  * @param bool   $slash     Whether to wp_slash() `$old_value` when restoring.
- * @return void
  */
-function wp_mem_databases_restore_post_meta( $post_id, $meta_key, $had_meta, $old_value, $slash = false ) {
+function wp_mem_databases_restore_post_meta( int $post_id, string $meta_key, bool $had_meta, mixed $old_value, bool $slash = false ): void {
 	if ( $had_meta ) {
 		update_post_meta( $post_id, $meta_key, $slash ? wp_slash( $old_value ) : $old_value );
 	} else {
@@ -3188,7 +3136,7 @@ function wp_mem_databases_restore_post_meta( $post_id, $meta_key, $had_meta, $ol
  * @param mixed $raw Raw stored field value.
  * @return int[]
  */
-function wp_mem_databases_normalize_relation_id_list( $raw ) {
+function wp_mem_databases_normalize_relation_id_list( mixed $raw ): array {
 	if ( ! is_array( $raw ) ) {
 		return array();
 	}
@@ -3212,7 +3160,7 @@ function wp_mem_databases_normalize_relation_id_list( $raw ) {
  * @param bool|callable $should_link True/false, or a zero-arg callable evaluated fresh on each attempt under lock.
  * @return bool True if the relation field now reflects `$should_link`, false on storage error.
  */
-function wp_mem_databases_adjust_relation_link_cas( $record_id, $field_id, $linked_id, $should_link ) {
+function wp_mem_databases_adjust_relation_link_cas( int $record_id, string $field_id, int $linked_id, bool|callable $should_link ): bool {
 	$record_id = (int) $record_id;
 	$linked_id = (int) $linked_id;
 	$field_id  = (string) $field_id;
@@ -3295,15 +3243,14 @@ function wp_mem_databases_adjust_relation_link_cas( $record_id, $field_id, $link
  * @param array<string, mixed>             $old_fields Source fields prior to the failed write.
  * @param array<string, mixed>             $new_fields Source fields attempted by the failed write.
  * @param array<int, array<string, mixed>> $schema     Source database schema.
- * @return void
  */
-function wp_mem_databases_repair_source_reciprocal_links( $record_id, array $old_fields, array $new_fields, array $schema ) {
+function wp_mem_databases_repair_source_reciprocal_links( int $record_id, array $old_fields, array $new_fields, array $schema ): void {
 	$record_id = (int) $record_id;
 	if ( $record_id <= 0 ) {
-		return;
+		return ;
 	}
 
-	$target_has_backlink = static function ( $tid, $reciprocal_id ) use ( $record_id ) {
+		$target_has_backlink = static function ( mixed $tid, mixed $reciprocal_id ) use ( $record_id ): mixed {
 		$tid = (int) $tid;
 		if ( $tid <= 0 ) {
 			return false;
@@ -3358,12 +3305,11 @@ function wp_mem_databases_repair_source_reciprocal_links( $record_id, array $old
  * @param int                              $source_id     Source record ID.
  * @param bool                             $source_exists Whether the source record still exists.
  * @param bool                             $undo_deltas   Whether to undo applied deltas directly rather than matching current source state.
- * @return void
  */
-function wp_mem_databases_rollback_reciprocal_targets( array $applied, $source_id = 0, $source_exists = true, $undo_deltas = false ) {
+function wp_mem_databases_rollback_reciprocal_targets( array $applied, int $source_id = 0, bool $source_exists = true, bool $undo_deltas = false ): void {
 	$source_id = (int) $source_id;
 
-	$read_source_state = static function () use ( $source_id, $source_exists ) {
+	$read_source_state = static function () use ( $source_id, $source_exists ): mixed {
 		if ( ! $source_exists || $source_id <= 0 ) {
 			return array(
 				'exists' => false,
@@ -3487,7 +3433,7 @@ function wp_mem_databases_rollback_reciprocal_targets( array $applied, $source_i
 					$tid,
 					$rfid,
 					$delta_src_id,
-					static function () use ( $read_source_state, $source_field, $tid ) {
+					static function () use ( $read_source_state, $source_field, $tid ): mixed {
 						$state = $read_source_state();
 						return $state['exists'] && '' !== $source_field
 							&& in_array( $tid, wp_mem_databases_normalize_relation_id_list( $state['fields'][ $source_field ] ?? array() ), true );
@@ -3509,7 +3455,7 @@ function wp_mem_databases_rollback_reciprocal_targets( array $applied, $source_i
  * @param array<int, array<string, mixed>>|null $applied_out    Optional output map of applied target snapshots.
  * @return true|WP_Error
  */
-function wp_mem_databases_sync_reciprocal_relations( $record_id, $old_fields, $new_fields, $schema, $defer_rollback = false, &$applied_out = null ) {
+function wp_mem_databases_sync_reciprocal_relations( int $record_id, array $old_fields, array $new_fields, array $schema, bool $defer_rollback = false, ?array &$applied_out = null ): bool|WP_Error {
 	$plan = array();
 
 	foreach ( $schema as $field ) {
@@ -3591,7 +3537,7 @@ function wp_mem_databases_sync_reciprocal_relations( $record_id, $old_fields, $n
 	$applied     = array();
 	$applied_out = array();
 
-	$fail_sync = static function ( WP_Error $error ) use ( &$applied, &$applied_out, $defer_rollback, $record_id ) {
+	$fail_sync = static function ( WP_Error $error ) use ( &$applied, &$applied_out, $defer_rollback, $record_id ): mixed {
 		if ( $defer_rollback ) {
 			$applied_out = $applied;
 		} else {
@@ -3770,12 +3716,8 @@ function wp_mem_databases_sync_reciprocal_relations( $record_id, $old_fields, $n
 	return true;
 }
 
-/**
- * Register all scoped wp-mem/v1 REST routes for databases.
- *
- * @return void
- */
-function wp_mem_databases_register_rest_routes() {
+
+function wp_mem_databases_register_rest_routes(): void {
 	$ns = 'wp-mem/v1';
 	// Older workspace clients omitted visibility. MCP always sends its own choice.
 	$creation_args = array( 'visibility' => wp_mem_databases_creation_visibility_schema( 'workspace' ) );
@@ -3990,9 +3932,8 @@ function wp_mem_databases_register_rest_routes() {
  *
  * @param int    $db_id Database ID.
  * @param string $mode  read|edit.
- * @return WP_Post|WP_Error
  */
-function wp_mem_databases_load_db_or_error( $db_id, $mode = 'read' ) {
+function wp_mem_databases_load_db_or_error( int $db_id, string $mode = 'read' ): WP_Post|WP_Error {
 	$db = get_post( (int) $db_id );
 	if ( ! ( $db instanceof WP_Post ) || 'wp_mem_db' !== $db->post_type || 'trash' === $db->post_status ) {
 		return new WP_Error( 'wp_mem_db_not_found', __( 'Database not found.', 'wp-mem' ), array( 'status' => 404 ) );
@@ -4007,12 +3948,8 @@ function wp_mem_databases_load_db_or_error( $db_id, $mode = 'read' ) {
 	return $db;
 }
 
-/**
- * GET /databases — List all accessible databases.
- *
- * @return WP_REST_Response
- */
-function wp_mem_databases_rest_list() {
+
+function wp_mem_databases_rest_list(): WP_REST_Response {
 	$posts = get_posts(
 		array(
 			'post_type'      => 'wp_mem_db',
@@ -4039,13 +3976,8 @@ function wp_mem_databases_rest_list() {
 	);
 }
 
-/**
- * POST /databases — Create a new database collection.
- *
- * @param WP_REST_Request $request Request.
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_databases_rest_create( WP_REST_Request $request ) {
+
+function wp_mem_databases_rest_create( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	if ( ! wp_mem_databases_can_create_db() ) {
 		return new WP_Error( 'wp_mem_db_forbidden', __( 'You do not have permission to create databases.', 'wp-mem' ), array( 'status' => 403 ) );
 	}
@@ -4157,22 +4089,15 @@ function wp_mem_databases_rest_create( WP_REST_Request $request ) {
 /**
  * Read a REST route URL parameter without letting JSON body fields shadow it.
  *
- * @param WP_REST_Request $request Request.
  * @param string          $key     Route parameter name.
- * @return mixed
  */
-function wp_mem_databases_route_param( WP_REST_Request $request, $key ) {
+function wp_mem_databases_route_param( WP_REST_Request $request, string $key ): mixed {
 	$url_params = $request->get_url_params();
 	return array_key_exists( $key, $url_params ) ? $url_params[ $key ] : $request[ $key ];
 }
 
-/**
- * GET /databases/{id} — Fetch database definition + queried records.
- *
- * @param WP_REST_Request $request Request.
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_databases_rest_get( WP_REST_Request $request ) {
+
+function wp_mem_databases_rest_get( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$db = wp_mem_databases_load_db_or_error( (int) wp_mem_databases_route_param( $request, 'id' ), 'read' );
 	if ( is_wp_error( $db ) ) {
 		return $db;
@@ -4237,13 +4162,8 @@ function wp_mem_databases_rest_get( WP_REST_Request $request ) {
 	);
 }
 
-/**
- * PATCH /databases/{id} — Update database metadata or schema.
- *
- * @param WP_REST_Request $request Request.
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_databases_rest_update( WP_REST_Request $request ) {
+
+function wp_mem_databases_rest_update( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$db = wp_mem_databases_load_db_or_error( (int) wp_mem_databases_route_param( $request, 'id' ), 'edit' );
 	if ( is_wp_error( $db ) ) {
 		return $db;
@@ -4514,13 +4434,8 @@ function wp_mem_databases_rest_update( WP_REST_Request $request ) {
 	);
 }
 
-/**
- * DELETE /databases/{id} — Trash a database (leaves record pages intact).
- *
- * @param WP_REST_Request $request Request.
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_databases_rest_delete( WP_REST_Request $request ) {
+
+function wp_mem_databases_rest_delete( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$db = wp_mem_databases_load_db_or_error( (int) wp_mem_databases_route_param( $request, 'id' ), 'edit' );
 	if ( is_wp_error( $db ) ) {
 		return $db;
@@ -4541,7 +4456,7 @@ function wp_mem_databases_rest_delete( WP_REST_Request $request ) {
  * @param array<string, mixed>|null        $existing Existing view for partial updates.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_databases_validate_view_payload( $params, $schema, $existing = null ) {
+function wp_mem_databases_validate_view_payload( array $params, array $schema, mixed $existing = null ): array|WP_Error {
 	$schema_map = wp_mem_databases_schema_map( $schema );
 	$base       = is_array( $existing ) ? $existing : array(
 		'id'            => 'view_' . wp_generate_password( 8, false, false ),
@@ -4640,13 +4555,8 @@ function wp_mem_databases_validate_view_payload( $params, $schema, $existing = n
 	return $base;
 }
 
-/**
- * POST /databases/{id}/views — Create a named view.
- *
- * @param WP_REST_Request $request Request.
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_databases_rest_create_view( WP_REST_Request $request ) {
+
+function wp_mem_databases_rest_create_view( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$db_id = (int) wp_mem_databases_route_param( $request, 'id' );
 	$db    = wp_mem_databases_load_db_or_error( $db_id, 'read' );
 	if ( is_wp_error( $db ) ) {
@@ -4664,7 +4574,7 @@ function wp_mem_databases_rest_create_view( WP_REST_Request $request ) {
 	return wp_mem_databases_with_collection_lock(
 		(int) $db->ID,
 		'views',
-		static function ( callable $verify_lock ) use ( $db_id, $params, $visibility ) {
+		static function ( callable $verify_lock ) use ( $db_id, $params, $visibility ): mixed {
 			$fresh_db = wp_mem_databases_load_db_or_error( $db_id, 'read' );
 			if ( is_wp_error( $fresh_db ) ) {
 				return $fresh_db;
@@ -4709,11 +4619,8 @@ function wp_mem_databases_rest_create_view( WP_REST_Request $request ) {
 
 /**
  * PATCH /databases/{id}/views/{viewId} — Update a single named view without altering others (#49, #52).
- *
- * @param WP_REST_Request $request Request.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_databases_rest_update_view( WP_REST_Request $request ) {
+function wp_mem_databases_rest_update_view( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$db_id = (int) wp_mem_databases_route_param( $request, 'id' );
 	$db    = wp_mem_databases_load_db_or_error( $db_id, 'read' );
 	if ( is_wp_error( $db ) ) {
@@ -4739,7 +4646,7 @@ function wp_mem_databases_rest_update_view( WP_REST_Request $request ) {
 	return wp_mem_databases_with_collection_lock(
 		(int) $db->ID,
 		'views',
-		static function ( callable $verify_lock ) use ( $db_id, $view_id, $params ) {
+		static function ( callable $verify_lock ) use ( $db_id, $view_id, $params ): mixed {
 			$fresh_db = wp_mem_databases_load_db_or_error( $db_id, 'read' );
 			if ( is_wp_error( $fresh_db ) ) {
 				return $fresh_db;
@@ -4802,13 +4709,8 @@ function wp_mem_databases_rest_update_view( WP_REST_Request $request ) {
 	);
 }
 
-/**
- * DELETE /databases/{id}/views/{viewId} — Remove a named view.
- *
- * @param WP_REST_Request $request Request.
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_databases_rest_delete_view( WP_REST_Request $request ) {
+
+function wp_mem_databases_rest_delete_view( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$db_id = (int) wp_mem_databases_route_param( $request, 'id' );
 	$db    = wp_mem_databases_load_db_or_error( $db_id, 'read' );
 	if ( is_wp_error( $db ) ) {
@@ -4832,7 +4734,7 @@ function wp_mem_databases_rest_delete_view( WP_REST_Request $request ) {
 	return wp_mem_databases_with_collection_lock(
 		(int) $db->ID,
 		'views',
-		static function ( callable $verify_lock ) use ( $db_id, $view_id ) {
+		static function ( callable $verify_lock ) use ( $db_id, $view_id ): mixed {
 			$fresh_db = wp_mem_databases_load_db_or_error( $db_id, 'read' );
 			if ( is_wp_error( $fresh_db ) ) {
 				return $fresh_db;
@@ -4884,13 +4786,8 @@ function wp_mem_databases_rest_delete_view( WP_REST_Request $request ) {
 	);
 }
 
-/**
- * POST /databases/{id}/presets — Save a quick filter preset (#51).
- *
- * @param WP_REST_Request $request Request.
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_databases_rest_create_preset( WP_REST_Request $request ) {
+
+function wp_mem_databases_rest_create_preset( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$db_id = (int) wp_mem_databases_route_param( $request, 'id' );
 	$db    = wp_mem_databases_load_db_or_error( $db_id, 'read' );
 	if ( is_wp_error( $db ) ) {
@@ -4916,7 +4813,7 @@ function wp_mem_databases_rest_create_preset( WP_REST_Request $request ) {
 	return wp_mem_databases_with_collection_lock(
 		(int) $db->ID,
 		'presets',
-		static function ( callable $verify_lock ) use ( $db_id, $params, $visibility, $name ) {
+		static function ( callable $verify_lock ) use ( $db_id, $params, $visibility, $name ): mixed {
 			$fresh_db = wp_mem_databases_load_db_or_error( $db_id, 'read' );
 			if ( is_wp_error( $fresh_db ) ) {
 				return $fresh_db;
@@ -4962,13 +4859,8 @@ function wp_mem_databases_rest_create_preset( WP_REST_Request $request ) {
 	);
 }
 
-/**
- * PATCH /databases/{id}/presets/{presetId} — Update a quick filter preset (#51).
- *
- * @param WP_REST_Request $request Request.
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_databases_rest_update_preset( WP_REST_Request $request ) {
+
+function wp_mem_databases_rest_update_preset( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$db_id = (int) wp_mem_databases_route_param( $request, 'id' );
 	$db    = wp_mem_databases_load_db_or_error( $db_id, 'read' );
 	if ( is_wp_error( $db ) ) {
@@ -4993,7 +4885,7 @@ function wp_mem_databases_rest_update_preset( WP_REST_Request $request ) {
 	return wp_mem_databases_with_collection_lock(
 		(int) $db->ID,
 		'presets',
-		static function ( callable $verify_lock ) use ( $db_id, $preset_id, $params ) {
+		static function ( callable $verify_lock ) use ( $db_id, $preset_id, $params ): mixed {
 			$fresh_db = wp_mem_databases_load_db_or_error( $db_id, 'read' );
 			if ( is_wp_error( $fresh_db ) ) {
 				return $fresh_db;
@@ -5083,13 +4975,8 @@ function wp_mem_databases_rest_update_preset( WP_REST_Request $request ) {
 	);
 }
 
-/**
- * DELETE /databases/{id}/presets/{presetId} — Delete a quick filter preset (#51).
- *
- * @param WP_REST_Request $request Request.
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_databases_rest_delete_preset( WP_REST_Request $request ) {
+
+function wp_mem_databases_rest_delete_preset( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$db_id = (int) wp_mem_databases_route_param( $request, 'id' );
 	$db    = wp_mem_databases_load_db_or_error( $db_id, 'read' );
 	if ( is_wp_error( $db ) ) {
@@ -5112,7 +4999,7 @@ function wp_mem_databases_rest_delete_preset( WP_REST_Request $request ) {
 	return wp_mem_databases_with_collection_lock(
 		(int) $db->ID,
 		'presets',
-		static function ( callable $verify_lock ) use ( $db_id, $preset_id ) {
+		static function ( callable $verify_lock ) use ( $db_id, $preset_id ): mixed {
 			$fresh_db = wp_mem_databases_load_db_or_error( $db_id, 'read' );
 			if ( is_wp_error( $fresh_db ) ) {
 				return $fresh_db;
@@ -5156,13 +5043,8 @@ function wp_mem_databases_rest_delete_preset( WP_REST_Request $request ) {
 	);
 }
 
-/**
- * GET /databases/{id}/templates — List reusable database entry templates with object-level filtering (#56).
- *
- * @param WP_REST_Request $request Request.
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_databases_rest_list_templates( WP_REST_Request $request ) {
+
+function wp_mem_databases_rest_list_templates( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$db = wp_mem_databases_load_db_or_error( (int) wp_mem_databases_route_param( $request, 'id' ), 'read' );
 	if ( is_wp_error( $db ) ) {
 		return $db;
@@ -5178,13 +5060,8 @@ function wp_mem_databases_rest_list_templates( WP_REST_Request $request ) {
 	);
 }
 
-/**
- * POST /databases/{id}/templates — Save a reusable database entry template (#56).
- *
- * @param WP_REST_Request $request Request.
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_databases_rest_create_template( WP_REST_Request $request ) {
+
+function wp_mem_databases_rest_create_template( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$db_id = (int) wp_mem_databases_route_param( $request, 'id' );
 	$db    = wp_mem_databases_load_db_or_error( $db_id, 'edit' );
 	if ( is_wp_error( $db ) ) {
@@ -5201,7 +5078,7 @@ function wp_mem_databases_rest_create_template( WP_REST_Request $request ) {
 	return wp_mem_databases_with_collection_lock(
 		(int) $db->ID,
 		'templates',
-		static function ( callable $verify_lock ) use ( $db_id, $params, $name ) {
+		static function ( callable $verify_lock ) use ( $db_id, $params, $name ): mixed {
 			$fresh_db = wp_mem_databases_load_db_or_error( $db_id, 'edit' );
 			if ( is_wp_error( $fresh_db ) ) {
 				return $fresh_db;
@@ -5254,16 +5131,8 @@ function wp_mem_databases_rest_create_template( WP_REST_Request $request ) {
 	);
 }
 
-/**
- * PATCH /databases/{id}/templates/{templateId} — Edit or repair an existing database entry template (#56).
- *
- * Reconciles defaults against the current schema, preserves unaffected body blocks when
- * content is omitted, and preserves hidden relation defaults outside the editor's read scope.
- *
- * @param WP_REST_Request $request Request.
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_databases_rest_update_template( WP_REST_Request $request ) {
+
+function wp_mem_databases_rest_update_template( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$db_id = (int) wp_mem_databases_route_param( $request, 'id' );
 	$db    = wp_mem_databases_load_db_or_error( $db_id, 'edit' );
 	if ( is_wp_error( $db ) ) {
@@ -5288,7 +5157,7 @@ function wp_mem_databases_rest_update_template( WP_REST_Request $request ) {
 	return wp_mem_databases_with_collection_lock(
 		(int) $db->ID,
 		'templates',
-		static function ( callable $verify_lock ) use ( $db_id, $tpl_id, $params ) {
+		static function ( callable $verify_lock ) use ( $db_id, $tpl_id, $params ): mixed {
 			$fresh_db = wp_mem_databases_load_db_or_error( $db_id, 'edit' );
 			if ( is_wp_error( $fresh_db ) ) {
 				return $fresh_db;
@@ -5395,13 +5264,8 @@ function wp_mem_databases_rest_update_template( WP_REST_Request $request ) {
 	);
 }
 
-/**
- * DELETE /databases/{id}/templates/{templateId} — Delete a database entry template.
- *
- * @param WP_REST_Request $request Request.
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_databases_rest_delete_template( WP_REST_Request $request ) {
+
+function wp_mem_databases_rest_delete_template( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$db_id = (int) wp_mem_databases_route_param( $request, 'id' );
 	$db    = wp_mem_databases_load_db_or_error( $db_id, 'edit' );
 	if ( is_wp_error( $db ) ) {
@@ -5413,7 +5277,7 @@ function wp_mem_databases_rest_delete_template( WP_REST_Request $request ) {
 	return wp_mem_databases_with_collection_lock(
 		(int) $db->ID,
 		'templates',
-		static function ( callable $verify_lock ) use ( $db_id, $tpl_id ) {
+		static function ( callable $verify_lock ) use ( $db_id, $tpl_id ): mixed {
 			$fresh_db = wp_mem_databases_load_db_or_error( $db_id, 'edit' );
 			if ( is_wp_error( $fresh_db ) ) {
 				return $fresh_db;
@@ -5422,7 +5286,7 @@ function wp_mem_databases_rest_delete_template( WP_REST_Request $request ) {
 			$templates = array_values(
 				array_filter(
 					wp_mem_databases_get_templates( $fresh_db->ID ),
-					static function ( $t ) use ( $tpl_id ) {
+					static function ( mixed $t ) use ( $tpl_id ): mixed {
 						return (string) ( $t['id'] ?? '' ) !== $tpl_id;
 					}
 				)
@@ -5445,13 +5309,8 @@ function wp_mem_databases_rest_delete_template( WP_REST_Request $request ) {
 	);
 }
 
-/**
- * POST /databases/{id}/records — Create a new record page inside the database (#4, #40, #41, #56, #57).
- *
- * @param WP_REST_Request $request Request.
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_databases_rest_create_record( WP_REST_Request $request ) {
+
+function wp_mem_databases_rest_create_record( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$db = wp_mem_databases_load_db_or_error( (int) wp_mem_databases_route_param( $request, 'id' ), 'read' );
 	if ( is_wp_error( $db ) ) {
 		return $db;
@@ -5624,7 +5483,7 @@ function wp_mem_databases_rest_create_record( WP_REST_Request $request ) {
  * @param array<int, array<string, mixed>> $schema     Schema.
  * @return true|WP_Error
  */
-function wp_mem_databases_check_reciprocal_permissions( $old_fields, $new_fields, $schema ) {
+function wp_mem_databases_check_reciprocal_permissions( array $old_fields, array $new_fields, array $schema ): bool|WP_Error {
 	foreach ( $schema as $field ) {
 		if ( 'relation' !== ( $field['type'] ?? '' ) || empty( $field['reciprocalFieldId'] ) ) {
 			continue;
@@ -5656,13 +5515,8 @@ function wp_mem_databases_check_reciprocal_permissions( $old_fields, $new_fields
 	return true;
 }
 
-/**
- * GET /databases/{id}/records/{recordId} — Fetch a single record.
- *
- * @param WP_REST_Request $request Request.
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_databases_rest_get_record( WP_REST_Request $request ) {
+
+function wp_mem_databases_rest_get_record( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$db = wp_mem_databases_load_db_or_error( (int) wp_mem_databases_route_param( $request, 'id' ), 'read' );
 	if ( is_wp_error( $db ) ) {
 		return $db;
@@ -5687,14 +5541,8 @@ function wp_mem_databases_rest_get_record( WP_REST_Request $request ) {
 	);
 }
 
-/**
- * PATCH /databases/{id}/records/{recordId} — Update record title, fields, and/or content (#40, #41, #45, #47, #48, #55).
- * Validates strictly before writing and preserves prior record on any error.
- *
- * @param WP_REST_Request $request Request.
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_databases_rest_update_record( WP_REST_Request $request ) {
+
+function wp_mem_databases_rest_update_record( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$db = wp_mem_databases_load_db_or_error( (int) wp_mem_databases_route_param( $request, 'id' ), 'read' );
 	if ( is_wp_error( $db ) ) {
 		return $db;
@@ -5735,7 +5583,7 @@ function wp_mem_databases_rest_update_record( WP_REST_Request $request ) {
 
 	$prior_record = wp_mem_databases_format_record( $post, $db->ID, $schema, false );
 
-	$build_revision_conflict = static function () use ( $record_id, $db, $schema, $prior_record ) {
+	$build_revision_conflict = static function () use ( $record_id, $db, $schema, $prior_record ): mixed {
 		if ( function_exists( 'clean_post_cache' ) ) {
 			clean_post_cache( $record_id );
 		}
@@ -5974,7 +5822,7 @@ function wp_mem_databases_rest_update_record( WP_REST_Request $request ) {
 		$had_modified_at,
 		$old_modified_at,
 		$next_revision
-	) {
+	): mixed {
 		$reverted = false;
 		$lock     = function_exists( 'wp_mem_record_lock' ) ? wp_mem_record_lock( $record_id ) : array( 'local' => true );
 		if ( false !== $lock ) {
@@ -6042,13 +5890,8 @@ function wp_mem_databases_rest_update_record( WP_REST_Request $request ) {
 	);
 }
 
-/**
- * GET /databases/{id}/relation-options — Search accessible records in target database (#54).
- *
- * @param WP_REST_Request $request Request.
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_databases_rest_relation_options( WP_REST_Request $request ) {
+
+function wp_mem_databases_rest_relation_options( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$db = wp_mem_databases_load_db_or_error( (int) wp_mem_databases_route_param( $request, 'id' ), 'read' );
 	if ( is_wp_error( $db ) ) {
 		return $db;
@@ -6072,13 +5915,8 @@ function wp_mem_databases_rest_relation_options( WP_REST_Request $request ) {
 	return rest_ensure_response( array( 'options' => $options ) );
 }
 
-/**
- * GET /records/{recordId}/context — Return database metadata if a page is a database record (#40).
- *
- * @param WP_REST_Request $request Request.
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_databases_rest_record_context( WP_REST_Request $request ) {
+
+function wp_mem_databases_rest_record_context( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$record_id = (int) wp_mem_databases_route_param( $request, 'recordId' );
 	$post      = get_post( $record_id );
 	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, array( 'page', 'wp_mem_record' ), true ) || ! wp_mem_databases_can_read_post( $post ) ) {
@@ -6156,16 +5994,8 @@ function wp_mem_databases_replace_embed_view_blocks( array $blocks, int $databas
 	return $blocks;
 }
 
-/**
- * PATCH /documents/{pageId}/embed — Update the saved view referenced by an embedded database block (#44).
- *
- * Requires edit access on the document, read access on the database, and a valid accessible replacement view.
- * Leaves surrounding document content and all other embed settings untouched.
- *
- * @param WP_REST_Request $request Request.
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_databases_rest_update_embed( WP_REST_Request $request ) {
+
+function wp_mem_databases_rest_update_embed( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id = (int) wp_mem_databases_route_param( $request, 'pageId' );
 	$page    = function_exists( 'wp_mem_document_get_page' ) ? wp_mem_document_get_page( $page_id ) : get_post( $page_id );
 	if ( ! ( $page instanceof WP_Post ) || ! function_exists( 'wp_mem_document_can_edit' ) || ! wp_mem_document_can_edit( $page ) ) {
@@ -6245,9 +6075,8 @@ function wp_mem_databases_rest_update_embed( WP_REST_Request $request ) {
  * Outputs escaped, permission-checked server HTML that hydrates in-place inside wp-mem.
  *
  * @param array<string, mixed> $attributes Block attributes.
- * @return string
  */
-function wp_mem_databases_render_block( $attributes ) {
+function wp_mem_databases_render_block( array $attributes ): string {
 	// A public document never publishes its linked workspace database.
 	if ( ! is_user_logged_in() ) {
 		return '';

@@ -10,7 +10,7 @@ const root = mkdtempSync(join(tmpdir(), 'wp-mem-integration-'));
 try {
     extract(WORDPRESS_ARCHIVE.url, WORDPRESS_ARCHIVE.checksum, root);
     const wordpress = join(root, 'wordpress');
-    for (const file of ['hooks.php', 'settings.php', 'transfer.php', 'live.php']) {
+    for (const file of ['hooks.php', 'settings.php', 'transfer.php', 'live.php', 'filter-null.php']) {
         execFileSync('php', [join(here, file), wordpress], { stdio: 'inherit' });
     }
 } finally {

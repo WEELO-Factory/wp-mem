@@ -11,7 +11,6 @@ require_once dirname( __DIR__ ) . '/shared.php';
  *
  * @param int $page_id Candidate post ID.
  * @param int $user_id Optional user ID (defaults to current user).
- * @return bool
  */
 function wp_mem_mcp_navigation_can_read_document( int $page_id, int $user_id = 0 ): bool {
 	$user_id = $user_id > 0 ? $user_id : (int) get_current_user_id();
@@ -328,7 +327,7 @@ function wp_mem_mcp_navigation_schema( string $kind ): array {
  * @param array<string, mixed> $input Validated input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_navigation_get_tree( array $input ) {
+function wp_mem_mcp_navigation_get_tree( array $input ): array|WP_Error {
 	$data = wp_mem_mcp_request( 'GET', '/tree' );
 	if ( is_wp_error( $data ) ) {
 		return $data;
@@ -415,9 +414,8 @@ function wp_mem_mcp_navigation_get_tree( array $input ) {
  * Permission callback for set-tree-branch.
  *
  * @param array<string, mixed> $input Validated input.
- * @return bool|WP_Error
  */
-function wp_mem_mcp_navigation_can_set_tree_branch( array $input ) {
+function wp_mem_mcp_navigation_can_set_tree_branch( array $input ): bool|WP_Error {
 	if ( isset( $input['pageId'] ) ) {
 		$page_id = (int) $input['pageId'];
 		$user_id = (int) get_current_user_id();
@@ -439,7 +437,7 @@ function wp_mem_mcp_navigation_can_set_tree_branch( array $input ) {
  * @param array<string, mixed> $input Validated input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_navigation_set_tree_branch( array $input ) {
+function wp_mem_mcp_navigation_set_tree_branch( array $input ): array|WP_Error {
 	$has_page = isset( $input['pageId'] );
 	$has_list = array_key_exists( 'expandedIds', $input );
 
@@ -493,7 +491,7 @@ function wp_mem_mcp_navigation_set_tree_branch( array $input ) {
  * @param array<string, mixed> $input Validated input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_navigation_record_visit( array $input ) {
+function wp_mem_mcp_navigation_record_visit( array $input ): array|WP_Error {
 	$page_id = (int) $input['pageId'];
 
 	return wp_mem_mcp_request( 'POST', '/tree/visit', array( 'pageId' => $page_id ) );
@@ -503,9 +501,8 @@ function wp_mem_mcp_navigation_record_visit( array $input ) {
  * Permission callback for quick-capture.
  *
  * @param array<string, mixed> $input Validated input.
- * @return bool|WP_Error
  */
-function wp_mem_mcp_navigation_can_capture( array $input ) {
+function wp_mem_mcp_navigation_can_capture( array $input ): bool|WP_Error {
 	if ( ! current_user_can( 'edit_pages' ) ) {
 		return new WP_Error(
 			'wp_mem_capture_forbidden',
@@ -555,9 +552,8 @@ function wp_mem_mcp_navigation_can_capture( array $input ) {
  * Permission callback for request-capture-access (#33, #386).
  *
  * @param array<string, mixed> $input Validated input.
- * @return bool|WP_Error
  */
-function wp_mem_mcp_navigation_can_request_capture_access( array $input ) {
+function wp_mem_mcp_navigation_can_request_capture_access( array $input ): bool|WP_Error {
 	if ( ! current_user_can( 'edit_pages' ) ) {
 		return new WP_Error(
 			'wp_mem_capture_forbidden',
@@ -587,7 +583,7 @@ function wp_mem_mcp_navigation_can_request_capture_access( array $input ) {
  * @param array<string, mixed> $input Validated input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_navigation_find_capture_matches( array $input ) {
+function wp_mem_mcp_navigation_find_capture_matches( array $input ): array|WP_Error {
 	$params = array();
 	if ( isset( $input['title'] ) ) {
 		$params['title'] = (string) $input['title'];
@@ -612,9 +608,8 @@ function wp_mem_mcp_navigation_find_capture_matches( array $input ) {
  * Permission callback for save-capture-draft (#33, #420).
  *
  * @param array<string, mixed> $input Validated input.
- * @return bool|WP_Error
  */
-function wp_mem_mcp_navigation_can_save_capture_draft( array $input ) {
+function wp_mem_mcp_navigation_can_save_capture_draft( array $input ): bool|WP_Error {
 	if ( ! current_user_can( 'edit_pages' ) ) {
 		return new WP_Error(
 			'wp_mem_capture_forbidden',
@@ -639,9 +634,8 @@ function wp_mem_mcp_navigation_can_save_capture_draft( array $input ) {
  * Permission callback for discard-capture-draft (#33, #420).
  *
  * @param array<string, mixed> $input Validated input.
- * @return bool|WP_Error
  */
-function wp_mem_mcp_navigation_can_discard_capture_draft( array $input ) {
+function wp_mem_mcp_navigation_can_discard_capture_draft( array $input ): bool|WP_Error {
 	unset( $input );
 	if ( ! current_user_can( 'edit_pages' ) ) {
 		return new WP_Error(
@@ -660,7 +654,7 @@ function wp_mem_mcp_navigation_can_discard_capture_draft( array $input ) {
  * @param array<string, mixed> $input Validated input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_navigation_save_capture_draft( array $input ) {
+function wp_mem_mcp_navigation_save_capture_draft( array $input ): array|WP_Error {
 	$payload = array();
 	if ( isset( $input['title'] ) ) {
 		$payload['title'] = (string) $input['title'];
@@ -687,7 +681,7 @@ function wp_mem_mcp_navigation_save_capture_draft( array $input ) {
  * @param array<string, mixed> $input Validated input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_navigation_request_capture_access( array $input ) {
+function wp_mem_mcp_navigation_request_capture_access( array $input ): array|WP_Error {
 	$payload = array();
 	if ( isset( $input['databaseId'] ) ) {
 		$payload['databaseId'] = (int) $input['databaseId'];
@@ -705,7 +699,7 @@ function wp_mem_mcp_navigation_request_capture_access( array $input ) {
  * @param array<string, mixed> $input Validated input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_navigation_quick_capture( array $input ) {
+function wp_mem_mcp_navigation_quick_capture( array $input ): array|WP_Error {
 	$kind         = isset( $input['kind'] ) ? (string) $input['kind'] : 'note';
 	$title        = isset( $input['title'] ) ? trim( (string) $input['title'] ) : '';
 	$text         = isset( $input['text'] ) ? trim( (string) $input['text'] ) : '';
@@ -830,7 +824,7 @@ function wp_mem_mcp_navigation_quick_capture( array $input ) {
  * @param array<string, mixed> $input Validated input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_navigation_search_workspace( array $input ) {
+function wp_mem_mcp_navigation_search_workspace( array $input ): array|WP_Error {
 	$params = array();
 
 	if ( isset( $input['q'] ) ) {
@@ -876,7 +870,7 @@ function wp_mem_mcp_navigation_search_workspace( array $input ) {
  * @param array<string, mixed> $input Validated input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_navigation_jump_to_page( array $input ) {
+function wp_mem_mcp_navigation_jump_to_page( array $input ): array|WP_Error {
 	$query = trim( (string) ( $input['query'] ?? '' ) );
 	if ( '' === $query ) {
 		return new WP_Error(
@@ -1027,7 +1021,7 @@ function wp_mem_mcp_navigation_jump_to_page( array $input ) {
  * @param array<string, mixed> $input Validated input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_navigation_get_wiki_index( array $input ) {
+function wp_mem_mcp_navigation_get_wiki_index( array $input ): array|WP_Error {
 	$section_arg  = isset( $input['section'] ) ? sanitize_key( (string) $input['section'] ) : '';
 	$category_arg = isset( $input['category'] ) ? sanitize_key( (string) $input['category'] ) : '';
 	if ( '' !== $section_arg && 'all' !== $section_arg && '' !== $category_arg && 'all' !== $category_arg ) {
@@ -1089,9 +1083,8 @@ function wp_mem_mcp_navigation_get_wiki_index( array $input ) {
  * Permission callback for set-wiki-root.
  *
  * @param array<string, mixed> $input Validated input.
- * @return bool|WP_Error
  */
-function wp_mem_mcp_navigation_can_set_wiki_root( array $input ) {
+function wp_mem_mcp_navigation_can_set_wiki_root( array $input ): bool|WP_Error {
 	if ( ! current_user_can( 'edit_pages' ) ) {
 		return new WP_Error(
 			'forbidden',
@@ -1123,7 +1116,7 @@ function wp_mem_mcp_navigation_can_set_wiki_root( array $input ) {
  * @param array<string, mixed> $input Validated input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_navigation_set_wiki_root( array $input ) {
+function wp_mem_mcp_navigation_set_wiki_root( array $input ): array|WP_Error {
 	$root_page_id = (int) $input['rootPageId'];
 	return wp_mem_mcp_request( 'POST', '/wiki/root', array( 'root_page_id' => $root_page_id ) );
 }
@@ -1132,9 +1125,8 @@ function wp_mem_mcp_navigation_set_wiki_root( array $input ) {
  * Permission callback for review-wiki-page and set-wiki-page-section.
  *
  * @param array<string, mixed> $input Validated input.
- * @return bool|WP_Error
  */
-function wp_mem_mcp_navigation_can_review_wiki_page( array $input ) {
+function wp_mem_mcp_navigation_can_review_wiki_page( array $input ): bool|WP_Error {
 	$page_id = isset( $input['pageId'] ) ? (int) $input['pageId'] : 0;
 	if ( $page_id <= 0
 		|| wp_mem_tree_is_record( $page_id )
@@ -1156,7 +1148,7 @@ function wp_mem_mcp_navigation_can_review_wiki_page( array $input ) {
  * @param array<string, mixed> $input Validated input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_navigation_review_wiki_page( array $input ) {
+function wp_mem_mcp_navigation_review_wiki_page( array $input ): array|WP_Error {
 	$page_id = (int) $input['pageId'];
 	$body    = array(
 		'status' => (string) $input['status'],
@@ -1194,7 +1186,7 @@ function wp_mem_mcp_navigation_review_wiki_page( array $input ) {
  * @param array<string, mixed> $input Validated input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_navigation_set_wiki_page_section( array $input ) {
+function wp_mem_mcp_navigation_set_wiki_page_section( array $input ): array|WP_Error {
 	$page_id = (int) $input['pageId'];
 	$body    = array(
 		'section' => isset( $input['section'] ) ? (string) $input['section'] : '',
@@ -1210,9 +1202,8 @@ function wp_mem_mcp_navigation_set_wiki_page_section( array $input ) {
  * Permission callback for manage-wiki-sections.
  *
  * @param array<string, mixed> $input Validated input.
- * @return bool|WP_Error
  */
-function wp_mem_mcp_navigation_can_manage_wiki_sections( array $input ) {
+function wp_mem_mcp_navigation_can_manage_wiki_sections( array $input ): bool|WP_Error {
 	$root_page_id = isset( $input['rootPageId'] ) ? (int) $input['rootPageId'] : 0;
 	if ( $root_page_id <= 0
 		|| ! current_user_can( 'edit_pages' )
@@ -1243,7 +1234,7 @@ function wp_mem_mcp_navigation_can_manage_wiki_sections( array $input ) {
  * @param array<string, mixed> $input Validated input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_navigation_manage_wiki_sections( array $input ) {
+function wp_mem_mcp_navigation_manage_wiki_sections( array $input ): array|WP_Error {
 	$body = array(
 		'root_page_id' => (int) $input['rootPageId'],
 		'action'       => (string) $input['action'],
@@ -1262,9 +1253,8 @@ function wp_mem_mcp_navigation_manage_wiki_sections( array $input ) {
  * Permission callback for get-command-guide (checks optional pageId readability).
  *
  * @param array<string, mixed> $input Validated input.
- * @return bool|WP_Error
  */
-function wp_mem_mcp_navigation_can_get_command_guide( array $input ) {
+function wp_mem_mcp_navigation_can_get_command_guide( array $input ): bool|WP_Error {
 	if ( isset( $input['pageId'] ) ) {
 		if ( ! wp_mem_mcp_navigation_can_read_document( (int) $input['pageId'] ) ) {
 			return new WP_Error(
@@ -1635,7 +1625,6 @@ function wp_mem_mcp_navigation_get_command_guide( array $input ): array {
  * Check whether the current user can read a workspace help target (page, post, record, or database).
  *
  * @param int $object_id Candidate workspace object ID.
- * @return bool
  */
 function wp_mem_mcp_navigation_can_read_help_target( int $object_id ): bool {
 	if ( $object_id <= 0 ) {
@@ -1658,9 +1647,8 @@ function wp_mem_mcp_navigation_can_read_help_target( int $object_id ): bool {
  * Permission callback for get-workspace-help (checks optional pageId readability across pages, posts, records, and databases).
  *
  * @param array<string, mixed> $input Validated input.
- * @return bool|WP_Error
  */
-function wp_mem_mcp_navigation_can_get_workspace_help( array $input ) {
+function wp_mem_mcp_navigation_can_get_workspace_help( array $input ): bool|WP_Error {
 	if ( isset( $input['pageId'] ) ) {
 		if ( ! wp_mem_mcp_navigation_can_read_help_target( (int) $input['pageId'] ) ) {
 			return new WP_Error(

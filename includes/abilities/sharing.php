@@ -6,7 +6,6 @@ defined( 'ABSPATH' ) || exit;
  * Reusable page-scoped permission callback backed by wp_mem_sharing_can().
  *
  * @param string $level Required sharing level: 'read', 'comment', 'edit', or 'share'.
- * @return callable
  */
 function wp_mem_mcp_sharing_can_callback( string $level ): callable {
 	return static function ( array $input ) use ( $level ): bool {
@@ -39,9 +38,8 @@ function wp_mem_mcp_sharing_opaque_id_schema( string $description ): array {
  *
  * @param mixed  $value Raw identifier value.
  * @param string $field Field name for error context.
- * @return string|WP_Error
  */
-function wp_mem_mcp_sharing_validate_opaque_id( $value, string $field ) {
+function wp_mem_mcp_sharing_validate_opaque_id( mixed $value, string $field ): string|WP_Error {
 	if ( ! is_string( $value ) || ! preg_match( '/^[a-zA-Z0-9_-]{1,64}$/D', $value ) ) {
 		return new WP_Error(
 			'wp_mem_invalid_id',
@@ -287,11 +285,10 @@ function wp_mem_mcp_sharing_live_output_properties(): array {
 /**
  * Verify that an existing presence session ID is not owned by a different user.
  *
- * @param int    $page_id    Page ID.
  * @param string $session_id Candidate session ID.
  * @return true|WP_Error
  */
-function wp_mem_mcp_sharing_check_presence_session_owner( int $page_id, string $session_id ) {
+function wp_mem_mcp_sharing_check_presence_session_owner( int $page_id, string $session_id ): bool|WP_Error {
 	$stored = get_transient( 'wp_mem_presence_' . $page_id );
 	if ( is_array( $stored ) && isset( $stored[ $session_id ] ) && is_array( $stored[ $session_id ] ) ) {
 		$owner_id = absint( $stored[ $session_id ]['userId'] ?? 0 );
@@ -312,7 +309,7 @@ function wp_mem_mcp_sharing_check_presence_session_owner( int $page_id, string $
  * @param array<string, mixed> $input Validated ability input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_sharing_create_link( array $input ) {
+function wp_mem_mcp_sharing_create_link( array $input ): array|WP_Error {
 	$body = array(
 		'level' => (string) $input['level'],
 	);
@@ -334,7 +331,7 @@ function wp_mem_mcp_sharing_create_link( array $input ) {
  * @param array<string, mixed> $input Validated ability input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_sharing_revoke_link( array $input ) {
+function wp_mem_mcp_sharing_revoke_link( array $input ): array|WP_Error {
 	$link_id = wp_mem_mcp_sharing_validate_opaque_id( $input['linkId'] ?? '', 'linkId' );
 	if ( is_wp_error( $link_id ) ) {
 		return $link_id;
@@ -348,7 +345,7 @@ function wp_mem_mcp_sharing_revoke_link( array $input ) {
  * @param array<string, mixed> $input Validated ability input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_sharing_create_invite( array $input ) {
+function wp_mem_mcp_sharing_create_invite( array $input ): array|WP_Error {
 	$body = array(
 		'email' => (string) $input['email'],
 		'level' => (string) $input['level'],
@@ -368,7 +365,7 @@ function wp_mem_mcp_sharing_create_invite( array $input ) {
  * @param array<string, mixed> $input Validated ability input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_sharing_inspect_invite( array $input ) {
+function wp_mem_mcp_sharing_inspect_invite( array $input ): array|WP_Error {
 	$invite_id = wp_mem_mcp_sharing_validate_opaque_id( $input['inviteId'] ?? '', 'inviteId' );
 	if ( is_wp_error( $invite_id ) ) {
 		return $invite_id;
@@ -382,7 +379,7 @@ function wp_mem_mcp_sharing_inspect_invite( array $input ) {
  * @param array<string, mixed> $input Validated ability input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_sharing_revoke_invite( array $input ) {
+function wp_mem_mcp_sharing_revoke_invite( array $input ): array|WP_Error {
 	$invite_id = wp_mem_mcp_sharing_validate_opaque_id( $input['inviteId'] ?? '', 'inviteId' );
 	if ( is_wp_error( $invite_id ) ) {
 		return $invite_id;
@@ -396,7 +393,7 @@ function wp_mem_mcp_sharing_revoke_invite( array $input ) {
  * @param array<string, mixed> $input Validated ability input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_sharing_create_grant( array $input ) {
+function wp_mem_mcp_sharing_create_grant( array $input ): array|WP_Error {
 	$has_user_id = isset( $input['userId'] );
 	$has_email   = isset( $input['email'] ) && '' !== trim( (string) $input['email'] );
 	if ( ! $has_user_id && ! $has_email ) {
@@ -440,7 +437,7 @@ function wp_mem_mcp_sharing_create_grant( array $input ) {
  * @param array<string, mixed> $input Validated ability input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_sharing_update_grant( array $input ) {
+function wp_mem_mcp_sharing_update_grant( array $input ): array|WP_Error {
 	$grant_id = wp_mem_mcp_sharing_validate_opaque_id( $input['grantId'] ?? '', 'grantId' );
 	if ( is_wp_error( $grant_id ) ) {
 		return $grant_id;
@@ -462,7 +459,7 @@ function wp_mem_mcp_sharing_update_grant( array $input ) {
  * @param array<string, mixed> $input Validated ability input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_sharing_revoke_grant( array $input ) {
+function wp_mem_mcp_sharing_revoke_grant( array $input ): array|WP_Error {
 	$grant_id = wp_mem_mcp_sharing_validate_opaque_id( $input['grantId'] ?? '', 'grantId' );
 	if ( is_wp_error( $grant_id ) ) {
 		return $grant_id;
@@ -476,7 +473,7 @@ function wp_mem_mcp_sharing_revoke_grant( array $input ) {
  * @param array<string, mixed> $input Validated ability input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_sharing_redeem( array $input ) {
+function wp_mem_mcp_sharing_redeem( array $input ): array|WP_Error {
 	$type  = (string) $input['type'];
 	$token = trim( (string) $input['token'] );
 	if ( 'link' === $type && empty( $input['pageId'] ) ) {
@@ -503,7 +500,7 @@ function wp_mem_mcp_sharing_redeem( array $input ) {
  * @param array<string, mixed> $input Validated ability input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_sharing_apply_live_edits( array $input ) {
+function wp_mem_mcp_sharing_apply_live_edits( array $input ): array|WP_Error {
 	$changes = $input['changes'] ?? null;
 	if ( ! is_array( $changes ) || empty( $changes ) ) {
 		return new WP_Error(
@@ -530,7 +527,7 @@ function wp_mem_mcp_sharing_apply_live_edits( array $input ) {
  * @param array<string, mixed> $input Validated ability input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_sharing_heartbeat_presence( array $input ) {
+function wp_mem_mcp_sharing_heartbeat_presence( array $input ): array|WP_Error {
 	$page_id = (int) $input['pageId'];
 	$body    = array();
 
@@ -580,7 +577,7 @@ function wp_mem_mcp_sharing_heartbeat_presence( array $input ) {
  * @param array<string, mixed> $input Validated ability input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_sharing_leave_presence( array $input ) {
+function wp_mem_mcp_sharing_leave_presence( array $input ): array|WP_Error {
 	$page_id = (int) $input['pageId'];
 	$body    = array();
 
@@ -606,7 +603,7 @@ function wp_mem_mcp_sharing_leave_presence( array $input ) {
  * @param array<string, mixed> $input Validated ability input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_sharing_save_sync( array $input ) {
+function wp_mem_mcp_sharing_save_sync( array $input ): array|WP_Error {
 	$page_id = (int) $input['pageId'];
 	$body    = array(
 		'base_revision' => (int) $input['baseRevision'],

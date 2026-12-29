@@ -24,9 +24,8 @@ if ( function_exists( 'add_action' ) ) {
  * Validate the format of an opaque, non-secret session handle.
  *
  * @param mixed $handle Candidate session handle.
- * @return bool
  */
-function wp_mem_sessions_is_valid_handle( $handle ): bool {
+function wp_mem_sessions_is_valid_handle( mixed $handle ): bool {
 	return is_string( $handle ) && 1 === preg_match( WP_MEM_SESSION_HANDLE_PATTERN, $handle );
 }
 
@@ -36,10 +35,8 @@ function wp_mem_sessions_is_valid_handle( $handle ): bool {
  * Uses a keyed HMAC bound to the user ID so raw tokens and SHA-256 verifiers are
  * never exposed and handles from one account cannot match sessions on another.
  *
- * @param int         $user_id  WordPress user ID.
  * @param string      $verifier Stored SHA-256 token verifier.
  * @param string|null $secret   Optional HMAC secret override for isolated tests.
- * @return string
  */
 function wp_mem_sessions_handle( int $user_id, string $verifier, ?string $secret = null ): string {
 	if ( null === $secret || '' === $secret ) {
@@ -56,7 +53,7 @@ function wp_mem_sessions_handle( int $user_id, string $verifier, ?string $secret
  * @param mixed $ip Candidate IP address.
  * @return string Valid IP address or empty string.
  */
-function wp_mem_sessions_sanitize_ip( $ip ): string {
+function wp_mem_sessions_sanitize_ip( mixed $ip ): string {
 	if ( ! is_string( $ip ) ) {
 		return '';
 	}
@@ -76,7 +73,7 @@ function wp_mem_sessions_sanitize_ip( $ip ): string {
  * @param mixed $user_agent Raw user-agent value from session metadata.
  * @return array{label: string, browser: string, platform: string, deviceType: string}
  */
-function wp_mem_sessions_parse_device( $user_agent ): array {
+function wp_mem_sessions_parse_device( mixed $user_agent ): array {
 	if ( ! is_string( $user_agent ) ) {
 		return array(
 			'label'      => 'Unknown device',
@@ -350,7 +347,7 @@ function wp_mem_sessions_build_list(
 function wp_mem_sessions_apply_revoke(
 	int $user_id,
 	array $raw_sessions,
-	$session_id,
+	mixed $session_id,
 	string $current_token = '',
 	?int $now = null,
 	?string $secret = null,
@@ -473,7 +470,7 @@ function wp_mem_sessions_apply_revoke_others(
 	int $user_id,
 	array $raw_sessions,
 	string $current_token = '',
-	$keep_session_id = null,
+	mixed $keep_session_id = null,
 	?int $now = null,
 	?string $secret = null,
 	bool $current_cookie_valid = true
@@ -601,13 +598,7 @@ function wp_mem_sessions_apply_revoke_others(
 	);
 }
 
-/**
- * Shared permission check for session management UI, REST routes, and abilities.
- *
- * Strictly scoped to the authenticated caller's own account.
- *
- * @return bool
- */
+
 function wp_mem_sessions_can_manage_own_sessions(): bool {
 	return function_exists( 'is_user_logged_in' )
 		&& function_exists( 'current_user_can' )
@@ -616,12 +607,8 @@ function wp_mem_sessions_can_manage_own_sessions(): bool {
 		&& (int) get_current_user_id() > 0;
 }
 
-/**
- * REST permission callback for own-account session management.
- *
- * @return bool|WP_Error
- */
-function wp_mem_sessions_rest_can_manage() {
+
+function wp_mem_sessions_rest_can_manage(): bool|WP_Error {
 	if ( ! wp_mem_sessions_can_manage_own_sessions() ) {
 		return new WP_Error(
 			'wp_mem_unauthorized',
@@ -674,7 +661,7 @@ function wp_mem_sessions_current_browser_token( int $user_id ): array {
  * @param int $user_id Authenticated user ID.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_sessions_load_raw( int $user_id ) {
+function wp_mem_sessions_load_raw( int $user_id ): array|WP_Error {
 	if ( $user_id <= 0 ) {
 		return new WP_Error(
 			'wp_mem_unauthorized',
@@ -702,10 +689,8 @@ function wp_mem_sessions_load_raw( int $user_id ) {
  * Core's destroy methods don't report write failures. Use the same user meta
  * with a previous-value check so a simultaneous logout cannot be undone.
  * Keep an empty list after the final logout to make that write conditional too.
- *
- * @return array|WP_Error
  */
-function wp_mem_sessions_commit_change( int $user_id, array $raw, array $result ) {
+function wp_mem_sessions_commit_change( int $user_id, array $raw, array $result ): array|WP_Error {
 	if ( empty( $result['ok'] ) ) {
 		return new WP_Error( $result['errorCode'], $result['message'], array( 'status' => $result['httpStatus'] ) );
 	}
@@ -716,7 +701,7 @@ function wp_mem_sessions_commit_change( int $user_id, array $raw, array $result 
 	// update_user_meta() falls back to adding a row, even with a previous
 	// value, if a concurrent logout has removed the entire row. Block that
 	// fallback for this account and key only during the conditional update.
-	$prevent_insert = static fn( $check, $id, $key ) => $user_id === $id && 'session_tokens' === $key ? false : $check;
+	$prevent_insert = static fn( mixed $check, mixed $id, mixed $key ): mixed => $user_id === $id && 'session_tokens' === $key ? false : $check;
 	add_filter( 'add_user_metadata', $prevent_insert, 10, 3 );
 	try {
 		$saved = update_user_meta( $user_id, 'session_tokens', wp_slash( $result['nextSessions'] ), $raw );
@@ -738,11 +723,7 @@ function wp_mem_sessions_commit_change( int $user_id, array $raw, array $result 
 	return $result['response'];
 }
 
-/**
- * Clear auth cookies for an HTTP browser request whose current session just ended.
- *
- * @return void
- */
+
 function wp_mem_sessions_clear_browser_cookies(): void {
 	if ( 'cli' !== PHP_SAPI && ! headers_sent() && function_exists( 'wp_clear_auth_cookie' ) ) {
 		wp_clear_auth_cookie();
@@ -754,7 +735,7 @@ function wp_mem_sessions_clear_browser_cookies(): void {
  *
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_sessions_list_for_current_user() {
+function wp_mem_sessions_list_for_current_user(): array|WP_Error {
 	if ( ! wp_mem_sessions_can_manage_own_sessions() ) {
 		return wp_mem_sessions_rest_can_manage();
 	}
@@ -775,7 +756,7 @@ function wp_mem_sessions_list_for_current_user() {
  * @param mixed $session_id Non-secret session handle.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_sessions_revoke_for_current_user( $session_id ) {
+function wp_mem_sessions_revoke_for_current_user( mixed $session_id ): array|WP_Error {
 	if ( ! wp_mem_sessions_can_manage_own_sessions() ) {
 		return wp_mem_sessions_rest_can_manage();
 	}
@@ -798,7 +779,7 @@ function wp_mem_sessions_revoke_for_current_user( $session_id ) {
  * @param mixed $keep_session_id Optional non-secret handle to keep.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_sessions_revoke_others_for_current_user( $keep_session_id = null ) {
+function wp_mem_sessions_revoke_others_for_current_user( mixed $keep_session_id = null ): array|WP_Error {
 	if ( ! wp_mem_sessions_can_manage_own_sessions() ) {
 		return wp_mem_sessions_rest_can_manage();
 	}
@@ -823,11 +804,7 @@ function wp_mem_sessions_revoke_others_for_current_user( $keep_session_id = null
 	return wp_mem_sessions_commit_change( $user_id, $raw, $result );
 }
 
-/**
- * Register own-account session management REST routes under /wp-mem/v1.
- *
- * @return void
- */
+
 function wp_mem_sessions_register_routes(): void {
 	register_rest_route(
 		'wp-mem/v1',
@@ -860,23 +837,14 @@ function wp_mem_sessions_register_routes(): void {
 	);
 }
 
-/**
- * REST handler for GET /wp-mem/v1/sessions.
- *
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_sessions_rest_list() {
+
+function wp_mem_sessions_rest_list(): WP_REST_Response|WP_Error {
 	$result = wp_mem_sessions_list_for_current_user();
 	return is_wp_error( $result ) ? $result : rest_ensure_response( $result );
 }
 
-/**
- * REST handler for POST /wp-mem/v1/sessions/revoke.
- *
- * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_sessions_rest_revoke( WP_REST_Request $request ) {
+
+function wp_mem_sessions_rest_revoke( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$params = $request->get_json_params();
 	if ( ! is_array( $params ) ) {
 		$params = $request->get_params();
@@ -886,13 +854,8 @@ function wp_mem_sessions_rest_revoke( WP_REST_Request $request ) {
 	return is_wp_error( $result ) ? $result : rest_ensure_response( $result );
 }
 
-/**
- * REST handler for POST /wp-mem/v1/sessions/revoke-others.
- *
- * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_sessions_rest_revoke_others( WP_REST_Request $request ) {
+
+function wp_mem_sessions_rest_revoke_others( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$params = $request->get_json_params();
 	if ( ! is_array( $params ) ) {
 		$params = $request->get_params();

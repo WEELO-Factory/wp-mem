@@ -59,7 +59,7 @@ defined( 'ABSPATH' ) || exit;
 		'read',
 		array(),
 		array(),
-		static function () {
+		static function (): mixed {
 			return wp_mem_mcp_request( 'GET', '/account' );
 		},
 		$can_manage_self,
@@ -78,7 +78,7 @@ defined( 'ABSPATH' ) || exit;
 			'appearance'        => $appearance,
 		),
 		array(),
-		static function ( array $input ) {
+		static function ( array $input ): mixed {
 			return wp_mem_mcp_request( 'POST', '/account', $input );
 		},
 		$can_manage_self,

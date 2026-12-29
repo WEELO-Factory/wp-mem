@@ -283,7 +283,13 @@ test('#357 page-scoped guest policy isolates nested pages, files, databases, rec
 test('#357 invitation details are visible only to managers and the still-authorized inviter', () => {
     const result = execFileSync('php', ['-r', `
         define('ABSPATH', dirname($argv[1]) . '/');
-        function get_post($id) { return (object) ['post_author' => 1]; }
+        class WP_Post {
+            public $post_author = 1;
+            public function __construct($props = []) {
+                foreach ((array) $props as $key => $value) { $this->$key = $value; }
+            }
+        }
+        function get_post($id) { return new WP_Post((object) ['ID' => $id, 'post_author' => 1, 'post_type' => 'page', 'post_status' => 'publish']); }
         function user_can($id, $cap) { return $id === 4 && $cap === 'manage_options'; }
         function wp_mem_sharing_can($page, $level, $id) { return $page === 11 && $level === 'share' && $id !== 5; }
         function wp_mem_sharing_get_invites($id) {

@@ -21,7 +21,7 @@ foreach ( wp_get_abilities() as $name => $registered ) {
 	}
 }
 
-function mcp_assert( $condition, string $message ) {
+function mcp_assert( $condition, string $message ): void {
 	global $report;
 	++$report['assertions'];
 	if ( ! $condition ) {
@@ -38,7 +38,7 @@ function mcp_feature_ids(): array {
 	return $ids;
 }
 
-function mcp_feature( int $id ) {
+function mcp_feature( int $id ): void {
 	global $report;
 	mcp_assert( in_array( $id, mcp_feature_ids(), true ), "Unknown roadmap feature #$id" );
 	$report['features'][] = $id;
@@ -90,7 +90,7 @@ function mcp_denied( string $slug, array $input = array(), int $expected_status 
 	return $data;
 }
 
-function mcp_run_suite( $file ) {
+function mcp_run_suite( $file ): void {
 	require $file;
 }
 

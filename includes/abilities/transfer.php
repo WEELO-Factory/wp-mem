@@ -56,7 +56,7 @@ function wp_mem_mcp_transfer_column_types_schema( string $description ): array {
  *
  * @return array{filename:string,kind:string}|WP_Error
  */
-function wp_mem_mcp_transfer_validate_filename( string $raw ) {
+function wp_mem_mcp_transfer_validate_filename( string $raw ): array|WP_Error {
 	$trimmed = trim( $raw );
 	if (
 		'' === $trimmed ||
@@ -103,7 +103,7 @@ function wp_mem_mcp_transfer_validate_filename( string $raw ) {
  *
  * @return array{kind:string,filename:string,text:?string,bytes:?string}|WP_Error
  */
-function wp_mem_mcp_transfer_prepare_upload( array $input ) {
+function wp_mem_mcp_transfer_prepare_upload( array $input ): array|WP_Error {
 	$file_info = wp_mem_mcp_transfer_validate_filename( (string) ( $input['filename'] ?? '' ) );
 	if ( is_wp_error( $file_info ) ) {
 		return $file_info;
@@ -247,7 +247,7 @@ function wp_mem_mcp_transfer_prepare_upload( array $input ) {
  * @param array<string,mixed>                                           $requested_types Caller overrides.
  * @return array{headers:string[],rows:array[],effective:array<string,string>}|WP_Error
  */
-function wp_mem_mcp_transfer_validate_csv_types( array $prepared, array $requested_types ) {
+function wp_mem_mcp_transfer_validate_csv_types( array $prepared, array $requested_types ): array|WP_Error {
 	$raw  = null !== $prepared['text'] ? $prepared['text'] : (string) $prepared['bytes'];
 	$text = wp_mem_transfer_validate_utf8_text( $raw );
 	if ( is_wp_error( $text ) ) {
@@ -305,9 +305,8 @@ function wp_mem_mcp_transfer_validate_csv_types( array $prepared, array $request
  * @param string                                                        $path         REST suffix.
  * @param array{kind:string,filename:string,text:?string,bytes:?string} $prepared     Prepared upload.
  * @param array<string,mixed>                                           $extra_params Additional body params.
- * @return array|WP_Error
  */
-function wp_mem_mcp_transfer_dispatch_upload( string $path, array $prepared, array $extra_params = array() ) {
+function wp_mem_mcp_transfer_dispatch_upload( string $path, array $prepared, array $extra_params = array() ): array|WP_Error {
 	if ( null !== $prepared['text'] ) {
 		$params = $extra_params + array(
 			'filename' => $prepared['filename'],
@@ -392,10 +391,8 @@ function wp_mem_mcp_transfer_can_import_target( array $input ): bool {
 	return true;
 }
 
-/**
- * Execute dry-run preview for Notion ZIP, Markdown, plain text, or CSV.
- */
-function wp_mem_mcp_transfer_preview_import( array $input ) {
+
+function wp_mem_mcp_transfer_preview_import( array $input ): mixed {
 	$prepared = wp_mem_mcp_transfer_prepare_upload( $input );
 	if ( is_wp_error( $prepared ) ) {
 		return $prepared;
@@ -420,10 +417,8 @@ function wp_mem_mcp_transfer_preview_import( array $input ) {
 	return wp_mem_mcp_transfer_dispatch_upload( '/transfer/preview', $prepared, $extra );
 }
 
-/**
- * Execute bounded import for Notion ZIP, Markdown, plain text, or CSV.
- */
-function wp_mem_mcp_transfer_import_content( array $input ) {
+
+function wp_mem_mcp_transfer_import_content( array $input ): mixed {
 	$prepared = wp_mem_mcp_transfer_prepare_upload( $input );
 	if ( is_wp_error( $prepared ) ) {
 		return $prepared;
@@ -473,10 +468,8 @@ function wp_mem_mcp_transfer_can_read_page_input( array $input ): bool {
 	return wp_mem_transfer_can_read_page( (int) ( $input['pageId'] ?? 0 ) );
 }
 
-/**
- * Execute single-page Markdown or standalone HTML export.
- */
-function wp_mem_mcp_transfer_export_page( array $input ) {
+
+function wp_mem_mcp_transfer_export_page( array $input ): mixed {
 	$page_id = (int) $input['pageId'];
 	$format  = sanitize_key( (string) ( $input['format'] ?? '' ) );
 
@@ -529,10 +522,8 @@ function wp_mem_mcp_transfer_default_view_id( int $db_id ): string {
 	return ! empty( $visible_views[0]['id'] ) ? (string) $visible_views[0]['id'] : '';
 }
 
-/**
- * Execute full or filtered database CSV export across all pages of results.
- */
-function wp_mem_mcp_transfer_export_database( array $input ) {
+
+function wp_mem_mcp_transfer_export_database( array $input ): mixed {
 	$db_id = (int) $input['databaseId'];
 	$query = array();
 
@@ -602,10 +593,8 @@ function wp_mem_mcp_transfer_can_edit_revisions( array $input ): bool {
 		&& current_user_can( 'edit_post', $page_id );
 }
 
-/**
- * Execute revision comparison between an earlier revision and either the current page or another revision.
- */
-function wp_mem_mcp_transfer_compare_revisions( array $input ) {
+
+function wp_mem_mcp_transfer_compare_revisions( array $input ): mixed {
 	$page_id = (int) $input['pageId'];
 	$params  = array(
 		'from' => (string) (int) $input['fromRevisionId'],

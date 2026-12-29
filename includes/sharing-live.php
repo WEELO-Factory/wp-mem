@@ -22,7 +22,7 @@ if ( ! function_exists( 'wp_mem_lock_acquire' ) ) {
  *
  * @return array<string, string>
  */
-function wp_mem_live_inline_format_labels() {
+function wp_mem_live_inline_format_labels(): array {
 	return array(
 		'strong' => 'bold',
 		'b'      => 'bold',
@@ -53,7 +53,7 @@ function wp_mem_live_inline_format_labels() {
  * @param string $text Input text.
  * @return array<int, string>
  */
-function wp_mem_live_chars( $text ) {
+function wp_mem_live_chars( string $text ): array {
 	$text = (string) $text;
 	if ( '' === $text ) {
 		return array();
@@ -67,9 +67,8 @@ function wp_mem_live_chars( $text ) {
  *
  * @param string $text             Plain user text.
  * @param bool   $convert_newlines Whether to serialize line breaks as <br>.
- * @return string
  */
-function wp_mem_live_escape_text( $text, $convert_newlines = true ) {
+function wp_mem_live_escape_text( string $text, bool $convert_newlines = true ): string {
 	$normalized = str_replace( array( "\r\n", "\r" ), "\n", (string) $text );
 	$escaped    = htmlspecialchars( $normalized, ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8' );
 	$escaped    = str_replace( array( '[', ']' ), array( '&#91;', '&#93;' ), $escaped );
@@ -86,7 +85,7 @@ function wp_mem_live_escape_text( $text, $convert_newlines = true ) {
  * @param int    $start Byte index of '<'.
  * @return int Byte index of '>', or -1 if malformed.
  */
-function wp_mem_live_scan_tag_end( $html, $start ) {
+function wp_mem_live_scan_tag_end( string $html, int $start ): int {
 	$len   = strlen( $html );
 	$quote = '';
 	for ( $i = $start + 1; $i < $len; ++$i ) {
@@ -120,7 +119,7 @@ function wp_mem_live_scan_tag_end( $html, $start ) {
  * @param string $html Inline HTML fragment.
  * @return array<string, mixed>
  */
-function wp_mem_live_parse_inline_html( $html ) {
+function wp_mem_live_parse_inline_html( string $html ): array {
 	$html          = (string) $html;
 	$format_labels = wp_mem_live_inline_format_labels();
 	$text          = '';
@@ -241,7 +240,7 @@ function wp_mem_live_parse_inline_html( $html ) {
  * @param int    $base_offset Code-point offset of $before in the full string.
  * @return array<int, array{index: int, length: int, text: string}>
  */
-function wp_mem_live_trim_char_diff( $before, $after, $base_offset ) {
+function wp_mem_live_trim_char_diff( string $before, string $after, int $base_offset ): array {
 	if ( $before === $after ) {
 		return array();
 	}
@@ -281,7 +280,7 @@ function wp_mem_live_trim_char_diff( $before, $after, $base_offset ) {
  * @param string $after  Updated decoded text.
  * @return array<int, array{index: int, length: int, text: string}>
  */
-function wp_mem_live_diff_text( $before, $after ) {
+function wp_mem_live_diff_text( string $before, string $after ): array {
 	$before = str_replace( array( "\r\n", "\r" ), "\n", (string) $before );
 	$after  = str_replace( array( "\r\n", "\r" ), "\n", (string) $after );
 	if ( $before === $after ) {
@@ -403,7 +402,7 @@ function wp_mem_live_diff_text( $before, $after ) {
  * @param array{index: int, length: int, text: string} $edit Edit in current code-point coordinates.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_live_transform_spans( $spans, $current_chars, $edit ) {
+function wp_mem_live_transform_spans( array $spans, array $current_chars, array $edit ): array {
 	$op_start  = $edit['index'];
 	$del_len   = $edit['length'];
 	$op_end    = $op_start + $del_len;
@@ -484,9 +483,8 @@ function wp_mem_live_transform_spans( $spans, $current_chars, $edit ) {
  * @param array<int, string>               $chars            Code-point array of updated text.
  * @param array<int, array<string, mixed>> $spans            Transformed spans.
  * @param bool                             $convert_newlines Whether to render \n as <br>.
- * @return string
  */
-function wp_mem_live_serialize_inline_spans( $chars, $spans, $convert_newlines = true ) {
+function wp_mem_live_serialize_inline_spans( array $chars, array $spans, bool $convert_newlines = true ): string {
 	$total = count( $chars );
 	$clean = array();
 	foreach ( $spans as $span ) {
@@ -501,7 +499,7 @@ function wp_mem_live_serialize_inline_spans( $chars, $spans, $convert_newlines =
 
 	usort(
 		$clean,
-		static function ( $a, $b ) {
+		static function ( mixed $a, mixed $b ): mixed {
 			if ( $a['start'] !== $b['start'] ) {
 				return $a['start'] <=> $b['start'];
 			}
@@ -545,7 +543,7 @@ function wp_mem_live_serialize_inline_spans( $chars, $spans, $convert_newlines =
 		$stack[]                            = $node_idx;
 	}
 
-	$render = static function ( $node_idx ) use ( &$render, &$nodes, &$chars, $convert_newlines ) {
+	$render = static function ( mixed $node_idx ) use ( &$render, &$nodes, &$chars, $convert_newlines ): mixed {
 		$node   = $nodes[ $node_idx ];
 		$out    = '';
 		$cursor = $node['start'];
@@ -576,7 +574,7 @@ function wp_mem_live_serialize_inline_spans( $chars, $spans, $convert_newlines =
  * @param bool                 $convert_newlines Whether to serialize line breaks as <br>.
  * @return string Updated inline HTML fragment.
  */
-function wp_mem_live_apply_inline_text( $parsed, $next_text, $convert_newlines = true ) {
+function wp_mem_live_apply_inline_text( array $parsed, string $next_text, bool $convert_newlines = true ): string {
 	$next_text = str_replace( array( "\r\n", "\r" ), "\n", (string) $next_text );
 	$ops       = wp_mem_live_diff_text( $parsed['text'], $next_text );
 	$chars     = wp_mem_live_chars( $parsed['text'] );
@@ -612,7 +610,7 @@ function wp_mem_live_apply_inline_text( $parsed, $next_text, $convert_newlines =
  * @param string               $label     Optional override label.
  * @return array{index: int, blockName: string, label: string, reason: string}
  */
-function wp_mem_live_describe_unsupported_block( $block, $top_index, $reason = '', $label = '' ) {
+function wp_mem_live_describe_unsupported_block( array $block, int $top_index, string $reason = '', string $label = '' ): array {
 	$name = is_string( $block['blockName'] ?? null ) && '' !== $block['blockName']
 		? $block['blockName']
 		: 'core/freeform';
@@ -657,9 +655,8 @@ function wp_mem_live_describe_unsupported_block( $block, $top_index, $reason = '
  * Rebuild a parsed block's innerHTML by concatenating string chunks of innerContent.
  *
  * @param array<string, mixed> $block Block passed by reference.
- * @return void
  */
-function wp_mem_live_rebuild_inner_html( &$block ) {
+function wp_mem_live_rebuild_inner_html( array &$block ): void {
 	$html = '';
 	foreach ( (array) ( $block['innerContent'] ?? array() ) as $chunk ) {
 		if ( is_string( $chunk ) ) {
@@ -674,9 +671,8 @@ function wp_mem_live_rebuild_inner_html( &$block ) {
  *
  * @param string              $candidate Proposed ID.
  * @param array<string, bool> $seen_ids  Allocated ID map.
- * @return string
  */
-function wp_mem_live_allocate_id( $candidate, &$seen_ids ) {
+function wp_mem_live_allocate_id( string $candidate, array &$seen_ids ): string {
 	$id = (string) $candidate;
 	if ( ! isset( $seen_ids[ $id ] ) ) {
 		$seen_ids[ $id ] = true;
@@ -704,28 +700,27 @@ function wp_mem_live_allocate_id( $candidate, &$seen_ids ) {
  * @param array<int, array<string, mixed>> $unsupported  Output unsupported blocks.
  * @param array<string, string>            $changes      Remaining client updates (consumed by unset).
  * @param array<string, bool>              $seen_ids     Unique ID tracker.
- * @return void
  */
 function wp_mem_live_walk_block(
-	&$block,
-	$top_index,
-	$base_key,
-	$label_prefix,
-	$list_depth,
-	&$rows,
-	&$unsupported,
-	&$changes,
-	&$seen_ids
-) {
+	array &$block,
+	int $top_index,
+	string $base_key,
+	string $label_prefix,
+	int $list_depth,
+	array &$rows,
+	array &$unsupported,
+	array &$changes,
+	array &$seen_ids
+): void {
 	$name       = is_string( $block['blockName'] ?? null ) ? $block['blockName'] : '';
 	$inner_html = (string) ( $block['innerHTML'] ?? '' );
 	$has_inner  = ! empty( $block['innerBlocks'] ) && is_array( $block['innerBlocks'] );
 
 	if ( '' === $name && '' === trim( $inner_html ) ) {
-		return;
+		return ;
 	}
 
-	$make_label = static function ( $label ) use ( $label_prefix ) {
+	$make_label = static function ( mixed $label ) use ( $label_prefix ): mixed {
 		return '' !== $label_prefix ? $label_prefix . ' · ' . $label : $label;
 	};
 
@@ -737,7 +732,7 @@ function wp_mem_live_walk_block(
 			$parsed = wp_mem_live_parse_inline_html( $parts[3] );
 			if ( ! $parsed['supported'] ) {
 				$unsupported[] = wp_mem_live_describe_unsupported_block( $block, $top_index, $parsed['reason'], $make_label( $label ) );
-				return;
+				return ;
 			}
 			$id   = wp_mem_live_allocate_id( $base_key, $seen_ids );
 			$text = $parsed['text'];
@@ -759,10 +754,10 @@ function wp_mem_live_walk_block(
 				'formatted' => ! empty( $parsed['formats'] ),
 				'formats'   => $parsed['formats'] ?? array(),
 			);
-			return;
+			return ;
 		}
 		$unsupported[] = wp_mem_live_describe_unsupported_block( $block, $top_index );
-		return;
+		return ;
 	}
 
 	// Lists (modern core/list-item innerBlocks including nested lists, plus legacy <ul>/<ol> lists).
@@ -863,7 +858,7 @@ function wp_mem_live_walk_block(
 				}
 			}
 			unset( $child );
-			return;
+			return ;
 		}
 
 		// Legacy core/list without innerBlocks: <ul><li>...</li></ul>.
@@ -876,7 +871,7 @@ function wp_mem_live_walk_block(
 					__( 'Nested legacy lists stay unchanged here. Open the block editor to edit them.', 'wp-mem' ),
 					$make_label( $ordered ? 'Numbered list' : 'List' )
 				);
-				return;
+				return ;
 			}
 			$matched = preg_match_all( '~(<li(?:\s[^>]*)?>)(.*?)(</li>)~is', $body, $li_matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE );
 			if ( $matched > 0 ) {
@@ -904,7 +899,7 @@ function wp_mem_live_walk_block(
 				$trailing = substr( $body, $cursor );
 				if ( ! $valid_body || '' !== trim( $trailing ) ) {
 					$unsupported[] = wp_mem_live_describe_unsupported_block( $block, $top_index, '', $make_label( $ordered ? 'Numbered list' : 'List' ) );
-					return;
+					return ;
 				}
 
 				foreach ( $segments as $ci => $seg ) {
@@ -941,19 +936,19 @@ function wp_mem_live_walk_block(
 					$block['innerHTML']    = $list_m[1] . $rebuilt . $trailing . $list_m[4];
 					$block['innerContent'] = array( $block['innerHTML'] );
 				}
-				return;
+				return ;
 			}
 		}
 
 		$unsupported[] = wp_mem_live_describe_unsupported_block( $block, $top_index, '', $make_label( $ordered ? 'Numbered list' : 'List' ) );
-		return;
+		return ;
 	}
 
 	// wp-mem/checklist (attribute-backed items preserving id, checked state, and inline formatting).
 	if ( 'wp-mem/checklist' === $name ) {
 		if ( ! isset( $block['attrs']['items'] ) || ! is_array( $block['attrs']['items'] ) ) {
 			$unsupported[] = wp_mem_live_describe_unsupported_block( $block, $top_index, '', $make_label( 'Checklist' ) );
-			return;
+			return ;
 		}
 		foreach ( $block['attrs']['items'] as $ci => &$item ) {
 			if ( ! is_array( $item ) ) {
@@ -989,7 +984,7 @@ function wp_mem_live_walk_block(
 			);
 		}
 		unset( $item );
-		return;
+		return ;
 	}
 
 	// core/quote (modern innerBlocks + optional <cite>, or legacy <blockquote><p>...</p><cite>...</cite></blockquote>).
@@ -1043,7 +1038,7 @@ function wp_mem_live_walk_block(
 					break;
 				}
 			}
-			return;
+			return ;
 		}
 
 		// Legacy core/quote without innerBlocks.
@@ -1115,12 +1110,12 @@ function wp_mem_live_walk_block(
 						$block['innerHTML']    = $q_m[1] . $rebuilt . $trailing . $q_m[3];
 						$block['innerContent'] = array( $block['innerHTML'] );
 					}
-					return;
+					return ;
 				}
 			}
 		}
 		$unsupported[] = wp_mem_live_describe_unsupported_block( $block, $top_index, '', $make_label( 'Quote' ) );
-		return;
+		return ;
 	}
 
 	// wp-mem/callout (HTML-backed <p>...</p> or attribute-backed attrs.text, or innerBlocks).
@@ -1134,14 +1129,14 @@ function wp_mem_live_walk_block(
 				wp_mem_live_walk_block( $child, $top_index, $child_base, $callout_prefix, $list_depth, $rows, $unsupported, $changes, $seen_ids );
 			}
 			unset( $child );
-			return;
+			return ;
 		}
 		$callout_label = $make_label( 'Callout' );
 		if ( preg_match( '~^(\s*<p(?:\s[^>]*)?>)(.*)(</p>\s*)$~isD', $inner_html, $c_m ) ) {
 			$parsed = wp_mem_live_parse_inline_html( $c_m[2] );
 			if ( ! $parsed['supported'] ) {
 				$unsupported[] = wp_mem_live_describe_unsupported_block( $block, $top_index, $parsed['reason'], $callout_label );
-				return;
+				return ;
 			}
 			$id   = wp_mem_live_allocate_id( $base_key, $seen_ids );
 			$text = $parsed['text'];
@@ -1163,13 +1158,13 @@ function wp_mem_live_walk_block(
 				'formatted' => ! empty( $parsed['formats'] ),
 				'formats'   => $parsed['formats'] ?? array(),
 			);
-			return;
+			return ;
 		}
 		if ( '' === trim( $inner_html ) && isset( $block['attrs']['text'] ) && is_string( $block['attrs']['text'] ) ) {
 			$parsed = wp_mem_live_parse_inline_html( $block['attrs']['text'] );
 			if ( ! $parsed['supported'] ) {
 				$unsupported[] = wp_mem_live_describe_unsupported_block( $block, $top_index, $parsed['reason'], $callout_label );
-				return;
+				return ;
 			}
 			$id   = wp_mem_live_allocate_id( $base_key, $seen_ids );
 			$text = $parsed['text'];
@@ -1190,10 +1185,10 @@ function wp_mem_live_walk_block(
 				'formatted' => ! empty( $parsed['formats'] ),
 				'formats'   => $parsed['formats'] ?? array(),
 			);
-			return;
+			return ;
 		}
 		$unsupported[] = wp_mem_live_describe_unsupported_block( $block, $top_index, '', $callout_label );
-		return;
+		return ;
 	}
 
 	// core/details (Toggle summary + nested body blocks).
@@ -1251,7 +1246,7 @@ function wp_mem_live_walk_block(
 		} elseif ( ! $summary_handled ) {
 			$unsupported[] = wp_mem_live_describe_unsupported_block( $block, $top_index, '', $make_label( 'Toggle' ) );
 		}
-		return;
+		return ;
 	}
 
 	// core/code (literal escaped text preserving newlines and angle brackets).
@@ -1279,10 +1274,10 @@ function wp_mem_live_walk_block(
 				'formatted' => false,
 				'formats'   => array(),
 			);
-			return;
+			return ;
 		}
 		$unsupported[] = wp_mem_live_describe_unsupported_block( $block, $top_index, '', $code_label );
-		return;
+		return ;
 	}
 
 	// Layout container blocks (traverse innerBlocks without hiding nested content).
@@ -1294,7 +1289,7 @@ function wp_mem_live_walk_block(
 			wp_mem_live_walk_block( $child, $top_index, $child_base, $label_prefix, $list_depth, $rows, $unsupported, $changes, $seen_ids );
 		}
 		unset( $child );
-		return;
+		return ;
 	}
 
 	// All other blocks stay untouched and are explicitly explained to the editor.
@@ -1308,7 +1303,7 @@ function wp_mem_live_walk_block(
  * @param array<string, string>            $changes Optional map of block slot IDs to updated plain text.
  * @return array{blocks: array<int, array<string, mixed>>, unsupportedBlocks: array<int, array<string, mixed>>}|WP_Error
  */
-function wp_mem_live_inspect_blocks( &$blocks, $changes = array() ) {
+function wp_mem_live_inspect_blocks( array &$blocks, array $changes = array() ): array|WP_Error {
 	$rows        = array();
 	$unsupported = array();
 	$seen_ids    = array();
@@ -1345,7 +1340,7 @@ function wp_mem_live_inspect_blocks( &$blocks, $changes = array() ) {
  * @param array<string, string>            $changes Optional map of block slot IDs to updated plain text.
  * @return array<int, array<string, mixed>>|WP_Error
  */
-function wp_mem_live_text_blocks( &$blocks, $changes = array() ) {
+function wp_mem_live_text_blocks( array &$blocks, array $changes = array() ): array|WP_Error {
 	$inspected = wp_mem_live_inspect_blocks( $blocks, $changes );
 	if ( is_wp_error( $inspected ) ) {
 		return $inspected;
@@ -1360,7 +1355,7 @@ function wp_mem_live_text_blocks( &$blocks, $changes = array() ) {
  * @param bool    $accepted Whether a submitted write operation was applied or acknowledged.
  * @return WP_REST_Response|array<string, mixed>
  */
-function wp_mem_live_snapshot( $post, $accepted = false ) {
+function wp_mem_live_snapshot( WP_Post $post, bool $accepted = false ): WP_REST_Response|array {
 	$blocks    = parse_blocks( $post->post_content );
 	$inspected = wp_mem_live_inspect_blocks( $blocks );
 	$rows      = is_wp_error( $inspected ) ? array() : $inspected['blocks'];
@@ -1403,9 +1398,8 @@ function wp_mem_live_snapshot( $post, $accepted = false ) {
  * Verify that the target post is a valid editable document (never a database or trashed post).
  *
  * @param int $id Candidate post ID.
- * @return WP_Post|null
  */
-function wp_mem_live_get_editable_post( $id ) {
+function wp_mem_live_get_editable_post( int $id ): ?WP_Post {
 	if ( function_exists( 'wp_mem_sharing_get_valid_page' ) ) {
 		$post = wp_mem_sharing_get_valid_page( $id );
 	} else {
@@ -1417,7 +1411,7 @@ function wp_mem_live_get_editable_post( $id ) {
 	return $post;
 }
 
-function wp_mem_live_session( $request ) {
+function wp_mem_live_session( mixed $request ): mixed {
 	$id   = absint( $request['id'] );
 	$post = wp_mem_live_get_editable_post( $id );
 	if ( ! $post ) {
@@ -1507,7 +1501,7 @@ function wp_mem_live_session( $request ) {
 	}
 }
 
-add_action( 'rest_api_init', static function () {
+add_action( 'rest_api_init', static function (): void {
 	register_rest_route( 'wp-mem/v1', '/sharing/pages/(?P<id>\d+)/live', array(
 		'methods'             => array( 'GET', 'POST' ),
 		'callback'            => 'wp_mem_live_session',

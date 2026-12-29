@@ -359,7 +359,7 @@ mcp_assert( $updated_preview['previewToken'] !== $preview['previewToken'], 'Upda
 
 // 5. Partial write failure reporting and safe idempotent retry
 
-$fail_child_once = static function ( $allowed, $post ) use ( $child_page_id ) {
+$fail_child_once = static function ( $allowed, mixed $post ) use ( $child_page_id ) {
 	if ( is_object( $post ) && (int) $post->ID === $child_page_id ) {
 		return new WP_Error( 'simulated_write_error', 'Transient storage failure during ownership update.' );
 	}

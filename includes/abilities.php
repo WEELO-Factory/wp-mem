@@ -16,7 +16,7 @@ if ( function_exists( 'wp_register_ability_category' ) && function_exists( 'wp_r
 	add_action( 'wp_abilities_api_init', 'wp_mem_mcp_abilities' );
 }
 
-function wp_mem_mcp_category() {
+function wp_mem_mcp_category(): void {
 	wp_register_ability_category(
 		'wp-mem',
 		array(
@@ -26,7 +26,7 @@ function wp_mem_mcp_category() {
 	);
 }
 
-function wp_mem_mcp_abilities() {
+function wp_mem_mcp_abilities(): void {
 	foreach ( glob( __DIR__ . '/abilities/*.php' ) as $module ) {
 		require_once $module;
 	}
@@ -80,7 +80,7 @@ function wp_mem_mcp_register(
 	callable $execute,
 	?callable $permission = null,
 	array $output = array()
-) {
+): void {
 	$input_schema  = wp_mem_mcp_object( $properties, $required );
 	$output_schema = array( 'type' => 'object' );
 	if ( ! $required ) {
@@ -100,7 +100,7 @@ function wp_mem_mcp_register(
 			'input_schema'          => $input_schema,
 			'output_schema'         => $output_schema,
 			'required_capabilities' => array( 'read' ),
-			'permission_callback'   => static function ( $input = array() ) use ( $permission ) {
+			'permission_callback'   => static function ( mixed $input = array() ) use ( $permission ): mixed {
 				if ( ! is_user_logged_in() || ! current_user_can( 'read' ) || ! is_array( $input ) ) {
 					return false;
 				}
@@ -126,10 +126,8 @@ function wp_mem_mcp_register(
  * Dispatch an internal request to a fixed plugin route. The caller supplies
  * validated values, never a URL, method, authentication header or route name.
  * Core runs the normal validation, permission callbacks and response filters.
- *
- * @return array|WP_Error
  */
-function wp_mem_mcp_request( string $method, string $path, array $params = array(), array $files = array() ) {
+function wp_mem_mcp_request( string $method, string $path, array $params = array(), array $files = array() ): array|WP_Error {
 	if ( ! preg_match( '~^(?:/[a-zA-Z0-9_-]+)+$~D', $path ) ) {
 		return new WP_Error( 'wp_mem_invalid_path', __( 'Invalid workspace resource.', 'wp-mem' ), array( 'status' => 400 ) );
 	}

@@ -127,7 +127,7 @@ wp_mem_mcp_register(
 		'role' => wp_mem_mcp_string( 'Optional WordPress role slug to highlight alongside your effective capabilities.' ),
 	),
 	array(),
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		$params = array();
 		if ( isset( $input['role'] ) && '' !== trim( (string) $input['role'] ) ) {
 			$params['role'] = trim( (string) $input['role'] );
@@ -176,7 +176,7 @@ wp_mem_mcp_register(
 		'perPage' => array( 'type' => 'integer', 'minimum' => 1, 'maximum' => 100, 'description' => 'Members per page (default 50, max 100).' ),
 	),
 	array(),
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		$params = array();
 		if ( isset( $input['search'] ) && '' !== trim( (string) $input['search'] ) ) {
 			$params['search'] = trim( (string) $input['search'] );
@@ -220,7 +220,7 @@ wp_mem_mcp_register(
 		'siteId' => wp_mem_mcp_id( 'Optional site ID guard; must match the current site.' ),
 	),
 	array( 'userId', 'role' ),
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		$user_id = (int) $input['userId'];
 		$params  = array(
 			'role' => trim( (string) $input['role'] ),

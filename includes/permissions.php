@@ -28,7 +28,7 @@ if ( function_exists( 'add_filter' ) ) {
  *
  * @return string[]
  */
-function wp_mem_permissions_object_types() {
+function wp_mem_permissions_object_types(): array {
 	$doc_types = defined( 'WP_MEM_DOCUMENT_TYPES' )
 		? WP_MEM_DOCUMENT_TYPES
 		: array( 'page', 'post', 'wp_mem_record' );
@@ -41,7 +41,7 @@ function wp_mem_permissions_object_types() {
  *
  * @return array<string, int>
  */
-function wp_mem_permissions_level_ranks() {
+function wp_mem_permissions_level_ranks(): array {
 	return array(
 		'read'    => 1,
 		'view'    => 1,
@@ -57,9 +57,8 @@ function wp_mem_permissions_level_ranks() {
  * 'read', 'comment', 'edit', or 'manage'. Returns '' on invalid input.
  *
  * @param mixed $level Raw action/level string.
- * @return string
  */
-function wp_mem_permissions_normalize_action( $level ) {
+function wp_mem_permissions_normalize_action( mixed $level ): string {
 	if ( ! is_scalar( $level ) ) {
 		return '';
 	}
@@ -83,7 +82,7 @@ function wp_mem_permissions_normalize_action( $level ) {
  * @param mixed $level Raw grant level string.
  * @return string Empty string if invalid.
  */
-function wp_mem_permissions_normalize_grant_level( $level ) {
+function wp_mem_permissions_normalize_grant_level( mixed $level ): string {
 	if ( ! is_scalar( $level ) ) {
 		return '';
 	}
@@ -103,9 +102,8 @@ function wp_mem_permissions_normalize_grant_level( $level ) {
  *
  * @param mixed $granted_level   Stored grant level ('view', 'comment', 'edit').
  * @param mixed $requested_level Requested action ('read', 'view', 'comment', 'edit', 'manage', 'share').
- * @return bool
  */
-function wp_mem_permissions_grant_satisfies( $granted_level, $requested_level ) {
+function wp_mem_permissions_grant_satisfies( mixed $granted_level, mixed $requested_level ): bool {
 	$granted   = wp_mem_permissions_normalize_grant_level( $granted_level );
 	$requested = wp_mem_permissions_normalize_action( $requested_level );
 
@@ -130,7 +128,7 @@ function wp_mem_permissions_grant_satisfies( $granted_level, $requested_level ) 
  * @param int|null          $now       Optional Unix timestamp (defaults to time()).
  * @return string '' | 'view' | 'comment' | 'edit'
  */
-function wp_mem_permissions_evaluate_grants( array $grants, $object_id, $user_id, $now = null ) {
+function wp_mem_permissions_evaluate_grants( array $grants, int $object_id, int $user_id, ?int $now = null ): string {
 	$object_id = (int) $object_id;
 	$user_id   = (int) $user_id;
 	if ( $object_id <= 0 || $user_id <= 0 ) {
@@ -178,7 +176,7 @@ function wp_mem_permissions_evaluate_grants( array $grants, $object_id, $user_id
  * @param array<string, mixed> $context Evaluation context.
  * @return array{level: string, access: array<string, bool>}
  */
-function wp_mem_permissions_evaluate_context( array $context ) {
+function wp_mem_permissions_evaluate_context( array $context ): array {
 	$deny = array(
 		'level'  => 'none',
 		'access' => array(
@@ -279,9 +277,8 @@ function wp_mem_permissions_evaluate_context( array $context ) {
  * Load a valid, non-trashed workspace object (page, post, wp_mem_record, or wp_mem_db).
  *
  * @param int|WP_Post $object_or_id Object post or ID.
- * @return WP_Post|null
  */
-function wp_mem_permissions_get_object( $object_or_id ) {
+function wp_mem_permissions_get_object( mixed $object_or_id ): ?WP_Post {
 	if ( ! function_exists( 'get_post' ) ) {
 		return null;
 	}
@@ -304,7 +301,7 @@ function wp_mem_permissions_get_object( $object_or_id ) {
  * @param WP_Post|int $post_or_id Post object or ID.
  * @return int Owning database ID, or 0 if not a database record.
  */
-function wp_mem_permissions_record_db_id( $post_or_id ) {
+function wp_mem_permissions_record_db_id( mixed $post_or_id ): int {
 	if ( ! function_exists( 'get_post' ) ) {
 		return 0;
 	}
@@ -336,10 +333,9 @@ function wp_mem_permissions_record_db_id( $post_or_id ) {
  *   records or inaccessible parent databases.
  *
  * @param WP_Post|int $post_or_id Record post or ID.
- * @param int         $user_id    Optional user ID.
  * @return string '' | 'view' | 'edit'
  */
-function wp_mem_permissions_record_scoped_level( $post_or_id, $user_id = 0 ) {
+function wp_mem_permissions_record_scoped_level( WP_Post|int $post_or_id, int $user_id = 0 ): string {
 	$post = wp_mem_permissions_get_object( $post_or_id );
 	if ( ! $post ) {
 		return '';
@@ -387,10 +383,8 @@ function wp_mem_permissions_record_scoped_level( $post_or_id, $user_id = 0 ) {
  * escalating a narrower direct view grant on a private record).
  *
  * @param WP_Post|int $post_or_id Record post or ID.
- * @param int         $user_id    Optional user ID.
- * @return bool
  */
-function wp_mem_permissions_can_edit_record( $post_or_id, $user_id = 0 ) {
+function wp_mem_permissions_can_edit_record( WP_Post|int $post_or_id, int $user_id = 0 ): bool {
 	$post = wp_mem_permissions_get_object( $post_or_id );
 	if ( ! $post ) {
 		return false;
@@ -419,7 +413,7 @@ function wp_mem_permissions_can_edit_record( $post_or_id, $user_id = 0 ) {
  * @param int $user_id   Optional user ID (defaults to current user).
  * @return string 'none' | 'read' | 'comment' | 'edit' | 'manage'
  */
-function wp_mem_permissions_effective_level( $object_id, $user_id = 0 ) {
+function wp_mem_permissions_effective_level( int $object_id, int $user_id = 0 ): string {
 	if ( ! function_exists( 'wp_mem_sharing_can' ) ) {
 		return 'none';
 	}
@@ -448,9 +442,8 @@ function wp_mem_permissions_effective_level( $object_id, $user_id = 0 ) {
  *
  * @param mixed $attachment Candidate WP_Post or attachment ID.
  * @param int   $user_id    Optional user ID (defaults to current user).
- * @return bool
  */
-function wp_mem_permissions_can_access_attachment( $attachment, $user_id = 0 ) {
+function wp_mem_permissions_can_access_attachment( mixed $attachment, int $user_id = 0 ): bool {
 	if ( ! function_exists( 'get_post' ) ) {
 		return false;
 	}
@@ -511,11 +504,10 @@ function wp_mem_permissions_can_access_attachment( $attachment, $user_id = 0 ) {
  * Recursively remove Gutenberg media blocks referencing attachments the viewer cannot access.
  *
  * @param array<int, array<string, mixed>> $blocks   Parsed blocks.
- * @param int                              $user_id  Optional user ID.
  * @param WP_Post|null                     $document Optional containing readable document.
  * @return array<int, array<string, mixed>>
  */
-function wp_mem_permissions_filter_parsed_blocks( array $blocks, $user_id = 0, $document = null ) {
+function wp_mem_permissions_filter_parsed_blocks( array $blocks, int $user_id = 0, mixed $document = null ): array {
 	$media_blocks = array( 'core/file', 'core/image', 'core/audio', 'core/video' );
 	$filtered     = array();
 
@@ -577,11 +569,9 @@ function wp_mem_permissions_filter_parsed_blocks( array $blocks, $user_id = 0, $
  * before rendering, searching, or exporting.
  *
  * @param string       $content  Raw post content.
- * @param int          $user_id  Optional user ID.
  * @param WP_Post|null $document Optional containing readable document.
- * @return string
  */
-function wp_mem_permissions_filter_blocks_for_viewer( $content, $user_id = 0, $document = null ) {
+function wp_mem_permissions_filter_blocks_for_viewer( string $content, int $user_id = 0, ?WP_Post $document = null ): string {
 	$content = (string) $content;
 	if ( '' === trim( $content ) || ! function_exists( 'has_blocks' ) || ! has_blocks( $content ) ) {
 		return $content;
@@ -597,9 +587,8 @@ function wp_mem_permissions_filter_blocks_for_viewer( $content, $user_id = 0, $d
  * not a database record) governed by core public visibility rather than workspace guards.
  *
  * @param WP_Post $post Candidate parent post.
- * @return bool
  */
-function wp_mem_permissions_is_public_document( WP_Post $post ) {
+function wp_mem_permissions_is_public_document( WP_Post $post ): bool {
 	return in_array( $post->post_type, array( 'page', 'post' ), true )
 		&& 'publish' === $post->post_status
 		&& empty( $post->post_password )
@@ -616,7 +605,7 @@ function wp_mem_permissions_is_public_document( WP_Post $post ) {
  * @param array<string, mixed> $context Attachment capability context.
  * @return string 'passthrough' | 'allow' | 'deny'
  */
-function wp_mem_permissions_attachment_cap_decision( array $context ) {
+function wp_mem_permissions_attachment_cap_decision( array $context ): string {
 	$cap = (string) ( $context['cap'] ?? '' );
 	if ( 'read_post' !== $cap ) {
 		return 'passthrough';
@@ -661,11 +650,10 @@ function wp_mem_permissions_attachment_cap_decision( array $context ) {
  *
  * @param string[] $caps    Mapped primitive capabilities.
  * @param string   $cap     Capability being checked.
- * @param int      $user_id User ID.
  * @param array    $args    Additional context arguments (attachment ID in $args[0]).
  * @return string[]
  */
-function wp_mem_permissions_map_attachment_cap( $caps, $cap, $user_id, $args ) {
+function wp_mem_permissions_map_attachment_cap( mixed $caps, string $cap, int $user_id, array $args ): mixed {
 	static $checking = array();
 
 	if ( 'read_post' !== $cap || empty( $args[0] ) ) {
@@ -738,9 +726,8 @@ function wp_mem_permissions_map_attachment_cap( $caps, $cap, $user_id, $args ) {
  * @param WP_REST_Response|WP_HTTP_Response|WP_Error|mixed $response Result to send to client.
  * @param array                                            $handler  Route handler.
  * @param WP_REST_Request                                  $request  Request object.
- * @return mixed
  */
-function wp_mem_permissions_guard_media_rest( $response, $handler, $request ) {
+function wp_mem_permissions_guard_media_rest( mixed $response, array $handler, mixed $request ): mixed {
 	if ( is_wp_error( $response ) || ! ( $request instanceof WP_REST_Request ) ) {
 		return $response;
 	}
@@ -809,9 +796,8 @@ function wp_mem_permissions_guard_media_rest( $response, $handler, $request ) {
  * @param WP_REST_Response|WP_HTTP_Response|WP_Error|mixed $response Response object.
  * @param array                                            $handler  Matched route handler.
  * @param WP_REST_Request                                  $request  REST request.
- * @return mixed
  */
-function wp_mem_permissions_filter_media_collection( $response, $handler, $request ) {
+function wp_mem_permissions_filter_media_collection( mixed $response, array $handler, mixed $request ): mixed {
 	if ( ! ( $response instanceof WP_REST_Response ) || ! ( $request instanceof WP_REST_Request ) ) {
 		return $response;
 	}

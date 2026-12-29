@@ -55,7 +55,7 @@ if ( function_exists( 'add_action' ) ) {
  * @param array<string, mixed> $config Workspace config.
  * @return array<string, mixed>
  */
-function wp_mem_workspace_export_entry_config( array $config ): array {
+function wp_mem_workspace_export_entry_config( mixed $config ): mixed {
 	$config['canExportWorkspace'] = wp_mem_workspace_export_can_export();
 	return $config;
 }
@@ -67,7 +67,6 @@ function wp_mem_workspace_export_entry_config( array $config ): array {
  * authors, contributors, and subscribers cannot initiate or retrieve full workspace exports.
  *
  * @param int $user_id Optional user ID (0 means current user).
- * @return bool
  */
 function wp_mem_workspace_export_can_export( int $user_id = 0 ): bool {
 	$allowed = false;
@@ -83,12 +82,8 @@ function wp_mem_workspace_export_can_export( int $user_id = 0 ): bool {
 	return $allowed;
 }
 
-/**
- * REST permission callback enforcing owner export access.
- *
- * @return bool|WP_Error
- */
-function wp_mem_workspace_export_rest_permission() {
+
+function wp_mem_workspace_export_rest_permission(): bool|WP_Error {
 	if ( ! function_exists( 'is_user_logged_in' ) || ! is_user_logged_in() ) {
 		return new WP_Error(
 			'wp_mem_unauthorized',
@@ -106,9 +101,7 @@ function wp_mem_workspace_export_rest_permission() {
 	return true;
 }
 
-/**
- * Register scoped REST endpoints for portable workspace export.
- */
+
 function wp_mem_workspace_export_register_routes(): void {
 	$namespace = 'wp-mem/v1';
 
@@ -213,9 +206,8 @@ function wp_mem_workspace_export_paginate( callable $fetch_page, int $batch_size
  *
  * @param object|array<string, mixed>|string $post_or_title Post object, associative array, or raw title string.
  * @param string                             $fallback      Fallback title when stored title is blank.
- * @return string
  */
-function wp_mem_workspace_export_canonical_title( $post_or_title, string $fallback = 'Untitled' ): string {
+function wp_mem_workspace_export_canonical_title( mixed $post_or_title, string $fallback = 'Untitled' ): string {
 	if ( is_object( $post_or_title ) ) {
 		$raw = isset( $post_or_title->post_title ) ? (string) $post_or_title->post_title : '';
 	} elseif ( is_array( $post_or_title ) ) {
@@ -267,7 +259,6 @@ function wp_mem_workspace_export_object_visibility( string $post_status, bool $h
  * @param string $raw      Raw title or filename stem.
  * @param string $fallback Fallback ASCII stem when sanitized result is empty.
  * @param int    $max_len  Maximum characters (default 64).
- * @return string
  */
 function wp_mem_workspace_export_sanitize_segment( string $raw, string $fallback = 'item', int $max_len = 64 ): string {
 	$clean = html_entity_decode( $raw, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
@@ -312,7 +303,6 @@ function wp_mem_workspace_export_sanitize_extension( string $ext ): string {
  * Normalize a path key for case-insensitive uniqueness checks (safe on macOS/Windows/Linux).
  *
  * @param string $path Archive-relative path.
- * @return string
  */
 function wp_mem_workspace_export_path_key( string $path ): string {
 	return function_exists( 'mb_strtolower' ) ? mb_strtolower( $path, 'UTF-8' ) : strtolower( $path );
@@ -397,7 +387,6 @@ function wp_mem_workspace_export_relative_path( string $from_file, string $to_fi
  * Percent-encode individual segments of a relative archive path for HTML/Markdown URLs.
  *
  * @param string $relative_path Relative POSIX path.
- * @return string
  */
 function wp_mem_workspace_export_encode_href( string $relative_path ): string {
 	$parts = explode( '/', $relative_path );
@@ -412,7 +401,6 @@ function wp_mem_workspace_export_encode_href( string $relative_path ): string {
  * Determine whether a metadata key looks like a credential, token, secret, or internal share grant.
  *
  * @param string $key Meta key or field name.
- * @return bool
  */
 function wp_mem_workspace_export_is_secret_key( string $key ): bool {
 	return 1 === preg_match(
@@ -493,9 +481,8 @@ function wp_mem_workspace_export_strip_secret_array( array $data ): array {
  * @param mixed                $value             Formatted field value.
  * @param array<int, array<string, mixed>> $resolved_relations Resolved relation list for this field.
  * @param callable|null        $person_resolver   Optional user ID => display name resolver.
- * @return string|int|float|bool|null
  */
-function wp_mem_workspace_export_csv_cell( array $field_def, $value, array $resolved_relations = array(), ?callable $person_resolver = null ) {
+function wp_mem_workspace_export_csv_cell( array $field_def, mixed $value, array $resolved_relations = array(), ?callable $person_resolver = null ): string|int|float|bool|null {
 	$type = (string) ( $field_def['type'] ?? 'text' );
 
 	if ( 'relation' === $type ) {
@@ -552,7 +539,6 @@ function wp_mem_workspace_export_csv_cell( array $field_def, $value, array $reso
  * (reusing wp_mem_transfer_format_csv_line when loaded).
  *
  * @param array<int, mixed> $cells Row cell values.
- * @return string
  */
 function wp_mem_workspace_export_csv_line( array $cells ): string {
 	if ( function_exists( 'wp_mem_transfer_format_csv_line' ) ) {
@@ -597,7 +583,6 @@ function wp_mem_workspace_export_csv_line( array $cells ): string {
  * @param array<int, array<string, mixed>> $schema          Database schema fields.
  * @param array<int, array<string, mixed>> $records         Formatted records.
  * @param callable|null                    $person_resolver Optional user ID => name resolver.
- * @return string
  */
 function wp_mem_workspace_export_build_database_csv( string $title_column, array $schema, array $records, ?callable $person_resolver = null ): string {
 	$columns = array( '' !== trim( $title_column ) ? $title_column : 'Title' );
@@ -637,7 +622,6 @@ function wp_mem_workspace_export_build_database_csv( string $title_column, array
  * @param array<int, string>    $att_id_to_path Map of attachment ID => archive path.
  * @param array<int, string>    $doc_id_to_path Map of document ID => target archive path (.html or .md).
  * @param array<int, string>    $db_id_to_path  Map of database ID => target archive path.
- * @return string
  */
 function wp_mem_workspace_export_rewrite_html_links(
 	string $html,
@@ -772,11 +756,7 @@ function wp_mem_workspace_export_rewrite_html_links(
 
 // Protected temporary storage and cleanup (success, failure, interruption)
 
-/**
- * Return the site-scoped staging subdirectory name.
- *
- * @return string
- */
+
 function wp_mem_workspace_export_dir_name(): string {
 	$site_key = ( defined( 'ABSPATH' ) ? ABSPATH : __DIR__ ) . '|' . ( function_exists( 'get_current_blog_id' ) ? (string) get_current_blog_id() : '1' );
 	return 'wp-mem-exports-' . substr( hash( 'sha256', $site_key ), 0, 16 );
@@ -786,7 +766,6 @@ function wp_mem_workspace_export_dir_name(): string {
  * Resolve the configured base temp directory before site-scoping or webroot validation.
  *
  * @param string|null $override_base Optional base temp directory (for isolated tests).
- * @return string
  */
 function wp_mem_workspace_export_resolve_temp_base( ?string $override_base = null ): string {
 	if ( null !== $override_base && '' !== $override_base ) {
@@ -807,12 +786,7 @@ function wp_mem_workspace_export_resolve_temp_base( ?string $override_base = nul
 	return trim( $base );
 }
 
-/**
- * Remove an existing non-symlink directory when it contains no entries.
- *
- * @param string $dir Directory path.
- * @return void
- */
+
 function wp_mem_workspace_export_remove_empty_dir( string $dir ): void {
 	if ( is_link( $dir ) || ! is_dir( $dir ) || ! is_writable( $dir ) || ! is_writable( dirname( $dir ) ) ) {
 		return;
@@ -830,7 +804,7 @@ function wp_mem_workspace_export_remove_empty_dir( string $dir ): void {
  * @param string $dir Candidate staging directory path.
  * @return true|WP_Error
  */
-function wp_mem_workspace_export_validate_staging_dir( string $dir ) {
+function wp_mem_workspace_export_validate_staging_dir( string $dir ): bool|WP_Error {
 	if ( is_link( $dir ) ) {
 		return new WP_Error( 'wp_mem_export_temp_unsafe', __( 'Export temporary directory cannot be a symbolic link.', 'wp-mem' ), array( 'status' => 500 ) );
 	}
@@ -938,9 +912,8 @@ function wp_mem_workspace_export_purge_legacy_webroot_dir( string $dir ): int {
  * Return (and ensure) a private 0700 temp directory outside the webroot for export staging.
  *
  * @param string|null $override_base Optional base temp directory (for isolated tests).
- * @return string|WP_Error
  */
-function wp_mem_workspace_export_temp_dir( ?string $override_base = null ) {
+function wp_mem_workspace_export_temp_dir( ?string $override_base = null ): string|WP_Error {
 	$base = wp_mem_workspace_export_resolve_temp_base( $override_base );
 	if ( '' === $base ) {
 		return new WP_Error( 'wp_mem_export_temp_unavailable', __( 'Could not resolve a private temporary export directory.', 'wp-mem' ), array( 'status' => 500 ) );
@@ -1001,9 +974,7 @@ function wp_mem_workspace_export_untrack_temp( string $path ): void {
 	}
 }
 
-/**
- * Remove any in-progress temporary files left behind by an interrupted PHP execution.
- */
+
 function wp_mem_workspace_export_shutdown_cleanup(): void {
 	$active = $GLOBALS['wp_mem_workspace_export_active_temps'] ?? array();
 	if ( ! is_array( $active ) ) {
@@ -1021,17 +992,12 @@ function wp_mem_workspace_export_shutdown_cleanup(): void {
  * Validate a staged export ID strictly.
  *
  * @param string $export_id Candidate ID.
- * @return bool
  */
 function wp_mem_workspace_export_valid_id( string $export_id ): bool {
 	return 1 === preg_match( '/^exp_[a-f0-9]{32}$/', $export_id );
 }
 
-/**
- * Generate a cryptographically random staged export ID.
- *
- * @return string
- */
+
 function wp_mem_workspace_export_new_id(): string {
 	try {
 		return 'exp_' . bin2hex( random_bytes( 16 ) );
@@ -1046,7 +1012,6 @@ function wp_mem_workspace_export_new_id(): string {
  * Also cleans up matching files in any existing legacy webroot staging directory
  * so pre-upgrade archives are not stranded after the webroot guard takes effect.
  *
- * @param string      $export_id     Export ID.
  * @param string|null $override_base Optional base temp dir.
  * @return bool True if at least one file existed and was deleted.
  */
@@ -1092,12 +1057,11 @@ function wp_mem_workspace_export_delete_files( string $export_id, ?string $overr
  * Delete a specific export from any existing legacy webroot staging directory
  * after enforcing owner isolation from its sidecar metadata.
  *
- * @param string      $export_id     Export ID.
  * @param int         $user_id       Expected owner user ID (0 = current user).
  * @param string|null $override_base Optional base temp dir.
  * @return bool|WP_Error True if deleted, false if absent, or WP_Error(403) if owned by another user.
  */
-function wp_mem_workspace_export_delete_legacy_owned( string $export_id, int $user_id = 0, ?string $override_base = null ) {
+function wp_mem_workspace_export_delete_legacy_owned( string $export_id, int $user_id = 0, ?string $override_base = null ): bool|WP_Error {
 	if ( ! wp_mem_workspace_export_valid_id( $export_id ) ) {
 		return false;
 	}
@@ -1208,12 +1172,11 @@ function wp_mem_workspace_export_cleanup_stale( ?int $ttl_seconds = null, ?strin
 /**
  * Load a staged export's metadata sidecar and verify current user ownership and expiry.
  *
- * @param string      $export_id     Export ID.
  * @param int         $user_id       Expected owner user ID (0 = current user).
  * @param string|null $override_base Optional base temp dir.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_workspace_export_load_staged( string $export_id, int $user_id = 0, ?string $override_base = null ) {
+function wp_mem_workspace_export_load_staged( string $export_id, int $user_id = 0, ?string $override_base = null ): array|WP_Error {
 	if ( ! wp_mem_workspace_export_valid_id( $export_id ) ) {
 		return new WP_Error( 'wp_mem_export_not_found', __( 'Workspace export was not found.', 'wp-mem' ), array( 'status' => 404 ) );
 	}
@@ -1260,7 +1223,6 @@ function wp_mem_workspace_export_load_staged( string $export_id, int $user_id = 
  *
  * @param WP_Post              $post    Candidate post.
  * @param array<string, mixed> $options Export options.
- * @return bool
  */
 function wp_mem_workspace_export_can_read_document( WP_Post $post, array $options ): bool {
 	if ( ! in_array( $post->post_type, array( 'page', 'post' ), true ) ) {
@@ -1291,7 +1253,6 @@ function wp_mem_workspace_export_can_read_document( WP_Post $post, array $option
  *
  * @param WP_Post              $db_post Candidate database post.
  * @param array<string, mixed> $options Export options.
- * @return bool
  */
 function wp_mem_workspace_export_can_read_database( WP_Post $db_post, array $options ): bool {
 	if ( 'wp_mem_db' !== $db_post->post_type ) {
@@ -1316,7 +1277,6 @@ function wp_mem_workspace_export_can_read_database( WP_Post $db_post, array $opt
  * @param WP_Post              $record  Candidate record post.
  * @param int                  $db_id   Parent database ID.
  * @param array<string, mixed> $options Export options.
- * @return bool
  */
 function wp_mem_workspace_export_can_read_record( WP_Post $record, int $db_id, array $options ): bool {
 	if ( ! in_array( $record->post_type, array( 'wp_mem_record', 'page' ), true ) ) {
@@ -1344,7 +1304,6 @@ function wp_mem_workspace_export_can_read_record( WP_Post $record, int $db_id, a
  *
  * @param WP_Post              $att     Attachment post.
  * @param array<string, mixed> $options Export options.
- * @return bool
  */
 function wp_mem_workspace_export_can_read_attachment( WP_Post $att, array $options ): bool {
 	if ( 'attachment' !== $att->post_type || 'trash' === $att->post_status ) {
@@ -1409,7 +1368,6 @@ function wp_mem_workspace_export_block_attachment_ids( array $blocks ): array {
 /**
  * Collect attachment IDs referenced in a post's content (blocks + upload URLs) and featured image.
  *
- * @param WP_Post $post           Post object.
  * @param string  $uploads_baseurl Uploads base URL.
  * @return int[]
  */
@@ -1600,7 +1558,6 @@ function wp_mem_workspace_export_resolve_attachment_file( int $att_id, string $u
  * @param string               $extra_att_html Optional attachments section HTML.
  * @param string               $index_href     Relative link back to archive index.html.
  * @param array<string,string> $doc_meta       Optional document metadata (status, visibility).
- * @return string
  */
 function wp_mem_workspace_export_wrap_html( string $title, string $body_html, string $meta_html = '', string $extra_att_html = '', string $index_href = 'index.html', array $doc_meta = array() ): string {
 	$lang       = function_exists( 'get_bloginfo' ) ? esc_attr( get_bloginfo( 'language' ) ) : 'en';
@@ -1631,7 +1588,6 @@ function wp_mem_workspace_export_wrap_html( string $title, string $body_html, st
  * Render an offline root index.html summarizing hierarchy, databases, attachments, and completeness.
  *
  * @param array<string, mixed> $manifest Complete manifest array.
- * @return string
  */
 function wp_mem_workspace_export_build_index_html( array $manifest ): string {
 	$site_name = (string) ( $manifest['workspace']['siteName'] ?? 'Workspace' );
@@ -1777,7 +1733,7 @@ function wp_mem_workspace_export_build_index_html( array $manifest ): string {
  * }
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_workspace_export_generate( array $args = array() ) {
+function wp_mem_workspace_export_generate( array $args = array() ): array|WP_Error {
 	if ( ! wp_mem_workspace_export_can_export() ) {
 		return new WP_Error(
 			'wp_mem_forbidden',
@@ -2111,7 +2067,7 @@ function wp_mem_workspace_export_generate( array $args = array() ) {
 
 	$add_att_ref = static function ( int $att_id, string $ref_type, int $ref_id ) use ( &$att_refs ): void {
 		if ( $att_id <= 0 ) {
-			return;
+			return ;
 		}
 		if ( ! isset( $att_refs[ $att_id ] ) ) {
 			$att_refs[ $att_id ] = array();
@@ -2970,13 +2926,8 @@ function wp_mem_workspace_export_generate( array $args = array() ) {
 
 // REST Handlers
 
-/**
- * REST handler: POST /wp-mem/v1/workspace-export
- *
- * @param WP_REST_Request $request Request.
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_workspace_export_rest_create( WP_REST_Request $request ) {
+
+function wp_mem_workspace_export_rest_create( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$result = wp_mem_workspace_export_generate(
 		array(
 			'includeDrafts'        => (bool) $request->get_param( 'includeDrafts' ),
@@ -2990,13 +2941,8 @@ function wp_mem_workspace_export_rest_create( WP_REST_Request $request ) {
 	return rest_ensure_response( $result );
 }
 
-/**
- * REST handler: GET /wp-mem/v1/workspace-export/<id>
- *
- * @param WP_REST_Request $request Request.
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_workspace_export_rest_get( WP_REST_Request $request ) {
+
+function wp_mem_workspace_export_rest_get( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$export_id = (string) $request->get_param( 'id' );
 	$staged    = wp_mem_workspace_export_load_staged( $export_id );
 	if ( is_wp_error( $staged ) ) {
@@ -3029,13 +2975,8 @@ function wp_mem_workspace_export_rest_get( WP_REST_Request $request ) {
 	return rest_ensure_response( $response );
 }
 
-/**
- * REST handler: DELETE /wp-mem/v1/workspace-export/<id>
- *
- * @param WP_REST_Request $request Request.
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_workspace_export_rest_delete( WP_REST_Request $request ) {
+
+function wp_mem_workspace_export_rest_delete( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$export_id = (string) $request->get_param( 'id' );
 	$staged    = wp_mem_workspace_export_load_staged( $export_id );
 	if ( is_wp_error( $staged ) ) {
@@ -3080,11 +3021,8 @@ function wp_mem_workspace_export_rest_delete( WP_REST_Request $request ) {
  *
  * Streams raw ZIP bytes via rest_pre_serve_request when served over HTTP without leaking
  * filesystem paths in any REST payload.
- *
- * @param WP_REST_Request $request Request.
- * @return WP_REST_Response|WP_Error
  */
-function wp_mem_workspace_export_rest_download( WP_REST_Request $request ) {
+function wp_mem_workspace_export_rest_download( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$export_id = (string) $request->get_param( 'id' );
 	$staged    = wp_mem_workspace_export_load_staged( $export_id );
 	if ( is_wp_error( $staged ) ) {
@@ -3124,10 +3062,8 @@ function wp_mem_workspace_export_rest_download( WP_REST_Request $request ) {
  * @param bool             $served  Whether the request was already served.
  * @param WP_HTTP_Response $result  Result response.
  * @param WP_REST_Request  $request Request.
- * @param WP_REST_Server   $server  REST server.
- * @return bool
  */
-function wp_mem_workspace_export_serve_binary( $served, $result, $request, $server ) {
+function wp_mem_workspace_export_serve_binary( mixed $served, mixed $result, mixed $request, WP_REST_Server $server ): mixed {
 	if ( $served || ! ( $request instanceof WP_REST_Request ) ) {
 		return $served;
 	}

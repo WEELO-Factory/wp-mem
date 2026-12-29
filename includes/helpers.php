@@ -10,7 +10,7 @@ if ( ! function_exists( 'wp_mem_register_shared_helpers_script' ) ) {
 	 *
 	 * @return string Registered script handle, or empty string if the bundle file is missing.
 	 */
-	function wp_mem_register_shared_helpers_script() {
+	function wp_mem_register_shared_helpers_script(): string {
 		$handle = 'wp-mem-helpers';
 
 		if ( function_exists( 'wp_script_is' ) && wp_script_is( $handle, 'registered' ) ) {

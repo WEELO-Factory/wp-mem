@@ -29,23 +29,13 @@ if ( ! defined( 'WP_MEM_OWNERSHIP_MEDIA_STATUSES' ) ) {
 	define( 'WP_MEM_OWNERSHIP_MEDIA_STATUSES', array( 'inherit', 'private' ) );
 }
 
-/**
- * Return the current site ID (defaults to 1 outside WordPress multisite).
- *
- * @return int
- */
-function wp_mem_ownership_site_id() {
+
+function wp_mem_ownership_site_id(): int {
 	return function_exists( 'get_current_blog_id' ) ? max( 1, (int) get_current_blog_id() ) : 1;
 }
 
-/**
- * Check whether a user belongs to the current site.
- *
- * @param int $user_id User ID.
- * @param int $site_id Optional site ID.
- * @return bool
- */
-function wp_mem_ownership_is_site_member( $user_id, $site_id = 0 ) {
+
+function wp_mem_ownership_is_site_member( int $user_id, int $site_id = 0 ): bool {
 	$user_id = absint( $user_id );
 	if ( $user_id <= 0 ) {
 		return false;
@@ -70,9 +60,8 @@ function wp_mem_ownership_is_site_member( $user_id, $site_id = 0 ) {
  *
  * @param int $actor_id     Acting user ID (defaults to current user).
  * @param int $from_user_id Optional departing user ID for per-user cap verification.
- * @return bool
  */
-function wp_mem_ownership_actor_can_transfer( $actor_id = 0, $from_user_id = 0 ) {
+function wp_mem_ownership_actor_can_transfer( int $actor_id = 0, int $from_user_id = 0 ): bool {
 	$actor_id = $actor_id > 0 ? absint( $actor_id ) : ( function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0 );
 	if ( $actor_id <= 0 ) {
 		return false;
@@ -105,9 +94,8 @@ function wp_mem_ownership_actor_can_transfer( $actor_id = 0, $from_user_id = 0 )
  *
  * @param int        $user_id             Candidate successor user ID.
  * @param array|null $required_caps       Optional additional capabilities required for selected items.
- * @return bool
  */
-function wp_mem_ownership_is_eligible_successor( $user_id, $required_caps = null ) {
+function wp_mem_ownership_is_eligible_successor( int $user_id, mixed $required_caps = null ): bool {
 	$user_id = absint( $user_id );
 	if ( $user_id <= 0 || ! wp_mem_ownership_is_site_member( $user_id ) ) {
 		return false;
@@ -134,11 +122,10 @@ function wp_mem_ownership_is_eligible_successor( $user_id, $required_caps = null
 /**
  * Format a compact public-safe member summary for ownership transfer responses.
  *
- * @param object $user WordPress user object.
  * @return array<string, mixed>
  */
-function wp_mem_ownership_format_user( $user ) {
-	$roles = isset( $user->roles ) && is_array( $user->roles ) ? array_values( array_map( 'strval', $user->roles ) ) : array();
+function wp_mem_ownership_format_user( WP_User $user ): array {
+	$roles = array_values( array_map( 'strval', $user->roles ) );
 	$name  = ! empty( $user->display_name ) ? (string) $user->display_name : (string) ( $user->user_login ?? '' );
 	return array(
 		'id'          => (int) $user->ID,
@@ -155,7 +142,7 @@ function wp_mem_ownership_format_user( $user ) {
  * @param int $from_user_id Optional departing user ID.
  * @return array<string, mixed>
  */
-function wp_mem_ownership_core_removal_info( $from_user_id = 0 ) {
+function wp_mem_ownership_core_removal_info( int $from_user_id = 0 ): array {
 	$site_id       = wp_mem_ownership_site_id();
 	$is_multisite  = function_exists( 'is_multisite' ) && (bool) is_multisite();
 	$users_url     = function_exists( 'admin_url' ) ? admin_url( 'users.php' ) : '/wp-admin/users.php';
@@ -188,7 +175,7 @@ function wp_mem_ownership_core_removal_info( $from_user_id = 0 ) {
  * @param object $post Post object.
  * @return string 'documents'|'databases'|'records'|'media'|''
  */
-function wp_mem_ownership_classify_post( $post ) {
+function wp_mem_ownership_classify_post( mixed $post ): string {
 	if ( ! is_object( $post ) || empty( $post->post_type ) ) {
 		return '';
 	}
@@ -217,13 +204,12 @@ function wp_mem_ownership_classify_post( $post ) {
  * with workspace content on this site (either attached via post_parent or
  * referenced from one of the departing user's workspace items).
  *
- * @param object   $attachment      Attachment post object.
  * @param object[] $workspace_posts Workspace posts authored by the departing user.
  * @return array{associated:bool,parentId:int,reason:string}
  */
-function wp_mem_ownership_attachment_association( $attachment, array $workspace_posts ) {
+function wp_mem_ownership_attachment_association( WP_Post $attachment, array $workspace_posts ): array {
 	$att_id    = (int) $attachment->ID;
-	$parent_id = (int) ( $attachment->post_parent ?? 0 );
+	$parent_id = (int) $attachment->post_parent;
 
 	if ( $parent_id > 0 ) {
 		$parent = get_post( $parent_id );
@@ -291,7 +277,7 @@ function wp_mem_ownership_attachment_association( $attachment, array $workspace_
  * @param int $author_id Author user ID.
  * @return array{workspace:object[],attachments:object[],other:object[]}
  */
-function wp_mem_ownership_query_author_posts( $author_id ) {
+function wp_mem_ownership_query_author_posts( int $author_id ): array {
 	$author_id = absint( $author_id );
 	if ( $author_id <= 0 ) {
 		return array(
@@ -357,7 +343,7 @@ function wp_mem_ownership_query_author_posts( $author_id ) {
 	}
 
 	// Defensive post_author guard in case a custom filter or stub returns broader rows.
-	$filter_author = static function ( $rows ) use ( $author_id ) {
+	$filter_author = static function ( array $rows ) use ( $author_id ): mixed {
 		$out = array();
 		foreach ( (array) $rows as $row ) {
 			if ( is_object( $row ) && (int) ( $row->post_author ?? 0 ) === $author_id ) {
@@ -381,9 +367,8 @@ function wp_mem_ownership_query_author_posts( $author_id ) {
  * already updated when child records are reassigned; media moves last.
  *
  * @param string $category Category name.
- * @return int
  */
-function wp_mem_ownership_category_order( $category ) {
+function wp_mem_ownership_category_order( string $category ): int {
 	$order = array(
 		'databases' => 1,
 		'documents' => 2,
@@ -397,13 +382,11 @@ function wp_mem_ownership_category_order( $category ) {
  * Compute a deterministic preview fingerprint over the site, users, and exact
  * selected item snapshots so any change between preview and confirm is detected.
  *
- * @param int                  $site_id      Site ID.
  * @param int                  $from_user_id Departing user ID.
  * @param int                  $to_user_id   Successor user ID.
  * @param array<int, array>    $items        Selected transferable item descriptors.
- * @return string
  */
-function wp_mem_ownership_preview_fingerprint( $site_id, $from_user_id, $to_user_id, array $items ) {
+function wp_mem_ownership_preview_fingerprint( int $site_id, int $from_user_id, int $to_user_id, array $items ): string {
 	$normalized = array();
 	foreach ( $items as $item ) {
 		$normalized[] = array(
@@ -416,7 +399,7 @@ function wp_mem_ownership_preview_fingerprint( $site_id, $from_user_id, $to_user
 	}
 	usort(
 		$normalized,
-		static function ( $a, $b ) {
+		static function ( mixed $a, mixed $b ): mixed {
 			return $a['id'] <=> $b['id'];
 		}
 	);
@@ -439,7 +422,7 @@ function wp_mem_ownership_preview_fingerprint( $site_id, $from_user_id, $to_user
  * @param array<int, array<string, mixed>> $items Transferable items.
  * @return string[]
  */
-function wp_mem_ownership_required_successor_caps( array $items ) {
+function wp_mem_ownership_required_successor_caps( array $items ): array {
 	$caps = array( 'read', 'edit_pages', 'edit_posts' );
 	foreach ( $items as $item ) {
 		$type   = (string) ( $item['postType'] ?? '' );
@@ -461,14 +444,8 @@ function wp_mem_ownership_required_successor_caps( array $items ) {
 	return array_values( array_unique( $caps ) );
 }
 
-/**
- * Format a concise display title for a post in preview/confirm responses.
- *
- * @param object $post Post object.
- * @return string
- */
-function wp_mem_ownership_post_title( $post ) {
-	$raw   = (string) ( $post->post_title ?? '' );
+function wp_mem_ownership_post_title( WP_Post $post ): string {
+	$raw   = (string) $post->post_title;
 	$clean = function_exists( 'wp_strip_all_tags' ) ? trim( wp_strip_all_tags( $raw ) ) : trim( strip_tags( $raw ) );
 	return '' !== $clean ? $clean : __( '(Untitled)', 'wp-mem' );
 }
@@ -481,7 +458,7 @@ function wp_mem_ownership_post_title( $post ) {
  * @param int $to_user_id   Successor user ID.
  * @return array{siteId:int,fromUser:object,toUser:object}|WP_Error
  */
-function wp_mem_ownership_validate_users( $actor_id, $from_user_id, $to_user_id ) {
+function wp_mem_ownership_validate_users( int $actor_id, int $from_user_id, int $to_user_id ): array|WP_Error {
 	$actor_id     = absint( $actor_id );
 	$from_user_id = absint( $from_user_id );
 	$to_user_id   = absint( $to_user_id );
@@ -576,7 +553,7 @@ function wp_mem_ownership_validate_users( $actor_id, $from_user_id, $to_user_id 
  *     excludedItems: array<int, array<string, mixed>>
  * }
  */
-function wp_mem_ownership_scan_author_inventory( $from_user_id, $actor_id = 0 ) {
+function wp_mem_ownership_scan_author_inventory( int $from_user_id, int $actor_id = 0 ): array {
 	$from_user_id = absint( $from_user_id );
 	$actor_id     = $actor_id > 0 ? absint( $actor_id ) : ( function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0 );
 	$queried      = wp_mem_ownership_query_author_posts( $from_user_id );
@@ -706,7 +683,7 @@ function wp_mem_ownership_scan_author_inventory( $from_user_id, $actor_id = 0 ) 
 
 	usort(
 		$items,
-		static function ( $a, $b ) {
+		static function ( mixed $a, mixed $b ): mixed {
 			$cmp = wp_mem_ownership_category_order( $a['category'] ) <=> wp_mem_ownership_category_order( $b['category'] );
 			return 0 !== $cmp ? $cmp : ( $a['id'] <=> $b['id'] );
 		}
@@ -734,7 +711,7 @@ function wp_mem_ownership_scan_author_inventory( $from_user_id, $actor_id = 0 ) 
  * @param bool  $after_transfer True when projecting remaining blockers after the previewed workspace items transfer.
  * @return array<string, mixed>
  */
-function wp_mem_ownership_build_removal_blockers( $from_user_id, array $inventory, bool $after_transfer = false ) {
+function wp_mem_ownership_build_removal_blockers( int $from_user_id, array $inventory, bool $after_transfer = false ): array {
 	$from_user_id = absint( $from_user_id );
 	$is_multisite = function_exists( 'is_multisite' ) && (bool) is_multisite();
 	$core_removal = wp_mem_ownership_core_removal_info( $from_user_id );
@@ -852,7 +829,7 @@ function wp_mem_ownership_build_removal_blockers( $from_user_id, array $inventor
  * @param int $actor_id Acting user ID.
  * @return array<string, mixed>
  */
-function wp_mem_ownership_get_removal_blockers( $user_id, $actor_id = 0 ) {
+function wp_mem_ownership_get_removal_blockers( int $user_id, int $actor_id = 0 ): array {
 	$inventory = wp_mem_ownership_scan_author_inventory( $user_id, $actor_id );
 	return wp_mem_ownership_build_removal_blockers( $user_id, $inventory, false );
 }
@@ -867,7 +844,7 @@ function wp_mem_ownership_get_removal_blockers( $user_id, $actor_id = 0 ) {
  * @param int $actor_id     Optional acting user ID (defaults to current user).
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_ownership_preview_transfer( $from_user_id, $to_user_id, $actor_id = 0 ) {
+function wp_mem_ownership_preview_transfer( int $from_user_id, int $to_user_id, int $actor_id = 0 ): array|WP_Error {
 	$actor_id = $actor_id > 0 ? absint( $actor_id ) : ( function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0 );
 	$checked  = wp_mem_ownership_validate_users( $actor_id, $from_user_id, $to_user_id );
 	if ( is_wp_error( $checked ) ) {
@@ -916,13 +893,12 @@ function wp_mem_ownership_preview_transfer( $from_user_id, $to_user_id, $actor_i
  * Reassign a single workspace post's author while preserving hierarchy, content,
  * metadata, references, visibility, and sharing grants.
  *
- * @param int    $post_id      Post ID.
  * @param int    $from_user_id Expected current author ID.
  * @param int    $to_user_id   Successor author ID.
  * @param string $category     Workspace category.
  * @return true|WP_Error
  */
-function wp_mem_ownership_reassign_single_post( $post_id, $from_user_id, $to_user_id, $category ) {
+function wp_mem_ownership_reassign_single_post( int $post_id, int $from_user_id, int $to_user_id, string $category ): bool|WP_Error {
 	$post = get_post( (int) $post_id );
 	if ( ! is_object( $post ) ) {
 		return new WP_Error(
@@ -1022,7 +998,7 @@ function wp_mem_ownership_reassign_single_post( $post_id, $from_user_id, $to_use
  * @param int    $actor_id      Optional acting user ID (defaults to current user).
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_ownership_confirm_transfer( $from_user_id, $to_user_id, $preview_token, $confirm, $actor_id = 0 ) {
+function wp_mem_ownership_confirm_transfer( int $from_user_id, int $to_user_id, mixed $preview_token, bool $confirm, int $actor_id = 0 ): array|WP_Error {
 	$actor_id = $actor_id > 0 ? absint( $actor_id ) : ( function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0 );
 
 	if ( true !== $confirm ) {
@@ -1159,7 +1135,7 @@ function wp_mem_ownership_confirm_transfer( $from_user_id, $to_user_id, $preview
  * @param int $actor_id Optional acting user ID (defaults to current user).
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_ownership_list_members( $actor_id = 0 ) {
+function wp_mem_ownership_list_members( int $actor_id = 0 ): array|WP_Error {
 	$actor_id = $actor_id > 0 ? absint( $actor_id ) : ( function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0 );
 	if ( ! wp_mem_ownership_actor_can_transfer( $actor_id ) ) {
 		return new WP_Error(
@@ -1182,7 +1158,7 @@ function wp_mem_ownership_list_members( $actor_id = 0 ) {
 	$successors = array();
 
 	foreach ( (array) $users as $user ) {
-		if ( ! is_object( $user ) || ! wp_mem_ownership_is_site_member( (int) $user->ID, $site_id ) ) {
+		if ( ! ( $user instanceof WP_User ) || ! wp_mem_ownership_is_site_member( (int) $user->ID, $site_id ) ) {
 			continue;
 		}
 		$entry     = wp_mem_ownership_format_user( $user );
@@ -1225,12 +1201,8 @@ function wp_mem_ownership_list_members( $actor_id = 0 ) {
 	);
 }
 
-/**
- * Permission callback for wp-mem/v1 ownership transfer REST endpoints.
- *
- * @return bool|WP_Error
- */
-function wp_mem_ownership_rest_permission() {
+
+function wp_mem_ownership_rest_permission(): bool|WP_Error {
 	if ( ! is_user_logged_in() ) {
 		return new WP_Error(
 			'wp_mem_unauthorized',
@@ -1248,12 +1220,8 @@ function wp_mem_ownership_rest_permission() {
 	return true;
 }
 
-/**
- * Register wp-mem/v1 ownership transfer REST routes.
- *
- * @return void
- */
-function wp_mem_ownership_register_routes() {
+
+function wp_mem_ownership_register_routes(): void {
 	$namespace = 'wp-mem/v1';
 
 	register_rest_route(
@@ -1320,23 +1288,14 @@ function wp_mem_ownership_register_routes() {
 	);
 }
 
-/**
- * REST callback: GET /wp-mem/v1/ownership-transfer/members.
- *
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_ownership_rest_members() {
+
+function wp_mem_ownership_rest_members(): WP_REST_Response|WP_Error {
 	$result = wp_mem_ownership_list_members();
 	return is_wp_error( $result ) ? $result : rest_ensure_response( $result );
 }
 
-/**
- * REST callback: GET /wp-mem/v1/ownership-transfer/preview.
- *
- * @param WP_REST_Request $request Request.
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_ownership_rest_preview( WP_REST_Request $request ) {
+
+function wp_mem_ownership_rest_preview( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$result = wp_mem_ownership_preview_transfer(
 		(int) $request->get_param( 'fromUserId' ),
 		(int) $request->get_param( 'toUserId' )
@@ -1344,13 +1303,8 @@ function wp_mem_ownership_rest_preview( WP_REST_Request $request ) {
 	return is_wp_error( $result ) ? $result : rest_ensure_response( $result );
 }
 
-/**
- * REST callback: POST /wp-mem/v1/ownership-transfer/confirm.
- *
- * @param WP_REST_Request $request Request.
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_ownership_rest_confirm( WP_REST_Request $request ) {
+
+function wp_mem_ownership_rest_confirm( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$confirm = $request->get_param( 'confirm' );
 	$result  = wp_mem_ownership_confirm_transfer(
 		(int) $request->get_param( 'fromUserId' ),
@@ -1368,7 +1322,7 @@ function wp_mem_ownership_rest_confirm( WP_REST_Request $request ) {
  * @param int    $initial_from Optional preselected departing user ID.
  * @return array<string, mixed>
  */
-function wp_mem_ownership_ui_config( $surface = 'workspace', $initial_from = 0 ) {
+function wp_mem_ownership_ui_config( string $surface = 'workspace', int $initial_from = 0 ): array {
 	$rest_root = function_exists( 'rest_url' ) ? rtrim( esc_url_raw( rest_url() ), '/' ) . '/' : '';
 	return array(
 		'surface'       => $surface,
@@ -1385,10 +1339,8 @@ function wp_mem_ownership_ui_config( $surface = 'workspace', $initial_from = 0 )
 /**
  * Enqueue the ownership transfer UI script inside the authenticated workspace
  * for authorized owners without modifying shared workspace bundles.
- *
- * @return void
  */
-function wp_mem_ownership_enqueue_workspace_assets() {
+function wp_mem_ownership_enqueue_workspace_assets(): void {
 	if ( ! function_exists( 'wp_mem_is_workspace_request' ) || ! wp_mem_is_workspace_request() ) {
 		return;
 	}
@@ -1418,13 +1370,8 @@ function wp_mem_ownership_enqueue_workspace_assets() {
 	}
 }
 
-/**
- * Render a progressive-enhancement workspace control for authorized owners
- * inside the sidebar admin controls region.
- *
- * @return void
- */
-function wp_mem_ownership_workspace_control() {
+
+function wp_mem_ownership_workspace_control(): void {
 	if ( ! wp_mem_ownership_actor_can_transfer() ) {
 		return;
 	}
@@ -1437,10 +1384,8 @@ function wp_mem_ownership_workspace_control() {
  *
  * Always registers the submenu with core user-removal capability so WordPress
  * hides it from non-owners and returns 403 on unauthorized direct requests.
- *
- * @return void
  */
-function wp_mem_ownership_register_admin_menu() {
+function wp_mem_ownership_register_admin_menu(): void {
 	$cap  = ( function_exists( 'is_multisite' ) && is_multisite() ) || ( ! current_user_can( 'delete_users' ) && current_user_can( 'remove_users' ) )
 		? 'remove_users'
 		: 'delete_users';
@@ -1456,12 +1401,8 @@ function wp_mem_ownership_register_admin_menu() {
 	}
 }
 
-/**
- * Enqueue scripts/styles on the Users → Transfer ownership screen.
- *
- * @return void
- */
-function wp_mem_ownership_enqueue_admin_assets() {
+
+function wp_mem_ownership_enqueue_admin_assets(): void {
 	if ( ! wp_mem_ownership_actor_can_transfer() ) {
 		return;
 	}
@@ -1485,12 +1426,8 @@ function wp_mem_ownership_enqueue_admin_assets() {
 	wp_add_inline_script( 'wp-mem-ownership-transfer', 'window.wpMemOwnershipConfig = ' . ( $config ?: '{}' ) . ';', 'before' );
 }
 
-/**
- * Render the Users → Transfer ownership admin page container.
- *
- * @return void
- */
-function wp_mem_ownership_render_admin_page() {
+
+function wp_mem_ownership_render_admin_page(): void {
 	if ( ! wp_mem_ownership_actor_can_transfer() ) {
 		wp_die( esc_html__( 'You do not have permission to transfer workspace ownership on this site.', 'wp-mem' ), '', array( 'response' => 403 ) );
 	}
@@ -1509,7 +1446,7 @@ function wp_mem_ownership_render_admin_page() {
  * @param WP_User               $user    Row user object.
  * @return array<string, string>
  */
-function wp_mem_ownership_user_row_action( $actions, $user ) {
+function wp_mem_ownership_user_row_action( mixed $actions, mixed $user ): mixed {
 	if ( ! ( $user instanceof WP_User ) || ! wp_mem_ownership_actor_can_transfer( 0, (int) $user->ID ) ) {
 		return $actions;
 	}

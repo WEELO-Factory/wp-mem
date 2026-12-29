@@ -23,7 +23,7 @@ if ( ! function_exists( 'wp_mem_lock_acquire' ) ) {
  *
  * @return array<string, mixed>|null
  */
-function wp_mem_meta_cas_test_backend() {
+function wp_mem_meta_cas_test_backend(): ?array {
 	if ( isset( $GLOBALS['wp_mem_meta_cas_test_backend'] ) && is_array( $GLOBALS['wp_mem_meta_cas_test_backend'] ) ) {
 		return $GLOBALS['wp_mem_meta_cas_test_backend'];
 	}
@@ -34,9 +34,8 @@ function wp_mem_meta_cas_test_backend() {
  * Install or clear the unit-test postmeta CAS backend.
  *
  * @param array<string, mixed>|null $backend Backend callbacks, or null to clear.
- * @return void
  */
-function wp_mem_meta_cas_set_test_backend( $backend ) {
+function wp_mem_meta_cas_set_test_backend( ?array $backend ): void {
 	if ( null === $backend ) {
 		unset( $GLOBALS['wp_mem_meta_cas_test_backend'] );
 		return;
@@ -44,12 +43,8 @@ function wp_mem_meta_cas_set_test_backend( $backend ) {
 	$GLOBALS['wp_mem_meta_cas_test_backend'] = $backend;
 }
 
-/**
- * Whether `$wpdb` can run postmeta CAS statements.
- *
- * @return bool
- */
-function wp_mem_meta_cas_wpdb_ready() {
+
+function wp_mem_meta_cas_wpdb_ready(): bool {
 	global $wpdb;
 	return is_object( $wpdb )
 		&& ! empty( $wpdb->postmeta )
@@ -58,24 +53,13 @@ function wp_mem_meta_cas_wpdb_ready() {
 		&& method_exists( $wpdb, 'get_results' );
 }
 
-/**
- * Build the per-row first-write lock key.
- *
- * @param int    $post_id  Post ID.
- * @param string $meta_key Meta key.
- * @return string
- */
-function wp_mem_meta_cas_lock_key( $post_id, $meta_key ) {
+
+function wp_mem_meta_cas_lock_key( int $post_id, string $meta_key ): string {
 	return 'wp_mem_meta_cas_' . (int) $post_id . '_' . md5( (string) $meta_key );
 }
 
-/**
- * Forget cached post meta after a direct write.
- *
- * @param int $post_id Post ID.
- * @return void
- */
-function wp_mem_meta_cas_forget_cache( $post_id ) {
+
+function wp_mem_meta_cas_forget_cache( int $post_id ): void {
 	if ( function_exists( 'wp_cache_delete' ) ) {
 		wp_cache_delete( (int) $post_id, 'post_meta' );
 	}
@@ -84,11 +68,9 @@ function wp_mem_meta_cas_forget_cache( $post_id ) {
 /**
  * Read every stored row for one post meta key.
  *
- * @param int    $post_id  Post ID.
- * @param string $meta_key Meta key.
  * @return list<array{meta_id: int, meta_value: string}>|null Stored rows, or null on failure.
  */
-function wp_mem_meta_cas_read_rows( $post_id, $meta_key ) {
+function wp_mem_meta_cas_read_rows( int $post_id, string $meta_key ): ?array {
 	$backend = wp_mem_meta_cas_test_backend();
 	if ( is_array( $backend ) && isset( $backend['read'] ) && is_callable( $backend['read'] ) ) {
 		$rows = call_user_func( $backend['read'], (int) $post_id, (string) $meta_key );
@@ -151,12 +133,10 @@ function wp_mem_meta_cas_read_rows( $post_id, $meta_key ) {
 /**
  * Insert the first postmeta row for a key.
  *
- * @param int    $post_id  Post ID.
- * @param string $meta_key Meta key.
  * @param string $value    Raw meta value.
  * @return int Inserted meta ID, -1 when the insert succeeded without an ID, or 0 on failure.
  */
-function wp_mem_meta_cas_insert_row( $post_id, $meta_key, $value ) {
+function wp_mem_meta_cas_insert_row( int $post_id, string $meta_key, string $value ): int {
 	$backend = wp_mem_meta_cas_test_backend();
 	if ( is_array( $backend ) && isset( $backend['insert'] ) && is_callable( $backend['insert'] ) ) {
 		$result = call_user_func( $backend['insert'], (int) $post_id, (string) $meta_key, (string) $value );
@@ -192,12 +172,9 @@ function wp_mem_meta_cas_insert_row( $post_id, $meta_key, $value ) {
 /**
  * Delete one postmeta row created by a lost first-write race.
  *
- * @param int    $post_id  Post ID.
- * @param string $meta_key Meta key.
  * @param int    $meta_id  Exact row ID to delete.
- * @return bool
  */
-function wp_mem_meta_cas_delete_row( $post_id, $meta_key, $meta_id ) {
+function wp_mem_meta_cas_delete_row( int $post_id, string $meta_key, int $meta_id ): bool {
 	$backend = wp_mem_meta_cas_test_backend();
 	if ( is_array( $backend ) && isset( $backend['delete'] ) && is_callable( $backend['delete'] ) ) {
 		return (bool) call_user_func( $backend['delete'], (int) $post_id, (string) $meta_key, (int) $meta_id );
@@ -225,13 +202,10 @@ function wp_mem_meta_cas_delete_row( $post_id, $meta_key, $meta_id ) {
 /**
  * Confirm a first-write row without deleting metadata this request did not insert.
  *
- * @param int    $post_id  Post ID.
- * @param string $meta_key Meta key.
  * @param string $next     Value this request inserted.
  * @param int    $meta_id  Row ID inserted by this request.
- * @return bool
  */
-function wp_mem_meta_cas_confirm_first_write( $post_id, $meta_key, $next, $meta_id ) {
+function wp_mem_meta_cas_confirm_first_write( int $post_id, string $meta_key, string $next, int $meta_id ): bool {
 	$rows = wp_mem_meta_cas_read_rows( $post_id, $meta_key );
 	if ( ! is_array( $rows ) || empty( $rows ) ) {
 		return false;
@@ -266,14 +240,11 @@ function wp_mem_meta_cas_confirm_first_write( $post_id, $meta_key, $next, $meta_
 /**
  * Compare-and-swap one existing postmeta row.
  *
- * @param int    $post_id  Post ID.
- * @param string $meta_key Meta key.
  * @param string $expected Exact current raw meta value.
  * @param string $next     Replacement raw meta value.
  * @param int    $meta_id  Exact row ID to update.
- * @return bool
  */
-function wp_mem_meta_cas_update_row( $post_id, $meta_key, $expected, $next, $meta_id = 0 ) {
+function wp_mem_meta_cas_update_row( int $post_id, string $meta_key, string $expected, string $next, int $meta_id = 0 ): bool {
 	$backend = wp_mem_meta_cas_test_backend();
 	if ( is_array( $backend ) && isset( $backend['cas'] ) && is_callable( $backend['cas'] ) ) {
 		return (bool) call_user_func( $backend['cas'], (int) $post_id, (string) $meta_key, (string) $expected, (string) $next );
@@ -321,13 +292,10 @@ function wp_mem_meta_cas_update_row( $post_id, $meta_key, $expected, $next, $met
  * the canonical option lock so two concurrent initializers cannot insert
  * duplicate `wp_postmeta` rows.
  *
- * @param int         $post_id  Post ID.
- * @param string      $meta_key Meta key.
  * @param string|null $expected Expected raw value, or null when the row must be absent.
  * @param string      $next     Replacement raw value.
- * @return bool
  */
-function wp_mem_meta_cas_blob( $post_id, $meta_key, $expected, $next ) {
+function wp_mem_meta_cas_blob( int $post_id, string $meta_key, ?string $expected, string $next ): bool {
 	$post_id  = (int) $post_id;
 	$meta_key = (string) $meta_key;
 	$next     = (string) $next;
@@ -408,13 +376,10 @@ function wp_mem_meta_cas_blob( $post_id, $meta_key, $expected, $next ) {
  *
  * Pass `null` as `$expected` to initialize a missing row.
  *
- * @param int      $post_id  Post ID.
- * @param string   $meta_key Meta key.
  * @param int|null $expected Expected integer, or null when the row must be absent.
  * @param int      $next     Replacement integer.
- * @return bool
  */
-function wp_mem_meta_cas_int( $post_id, $meta_key, $expected, $next ) {
+function wp_mem_meta_cas_int( int $post_id, string $meta_key, ?int $expected, int $next ): bool {
 	$next_blob = (string) (int) $next;
 	if ( null === $expected ) {
 		return wp_mem_meta_cas_blob( $post_id, $meta_key, null, $next_blob );

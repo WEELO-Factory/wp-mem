@@ -204,7 +204,7 @@ function wp_mem_mcp_discussions_inbox_output_properties(): array {
  * @param string $note_id Candidate note ID.
  * @return string|WP_Error Validated note ID or 400 WP_Error.
  */
-function wp_mem_mcp_discussions_validate_note_id( string $note_id ) {
+function wp_mem_mcp_discussions_validate_note_id( string $note_id ): string|WP_Error {
 	$note_id = trim( $note_id );
 	if ( ! preg_match( '/^[a-zA-Z0-9_-]{1,64}$/D', $note_id ) ) {
 		return new WP_Error(
@@ -222,7 +222,7 @@ function wp_mem_mcp_discussions_validate_note_id( string $note_id ) {
  * @param string $raw_today Optional YYYY-MM-DD input.
  * @return string|WP_Error Validated YYYY-MM-DD date or 400 WP_Error.
  */
-function wp_mem_mcp_discussions_resolve_today( string $raw_today ) {
+function wp_mem_mcp_discussions_resolve_today( string $raw_today ): string|WP_Error {
 	$trimmed = trim( $raw_today );
 	if ( '' === $trimmed ) {
 		return wp_date( 'Y-m-d' );
@@ -273,7 +273,7 @@ function wp_mem_mcp_discussions_readable_mention_page( int $target_id, int $user
  * @param int                  $user_id      Current authenticated user ID.
  * @return array{content: string, mentions: array<int, array<string, mixed>>}|WP_Error
  */
-function wp_mem_mcp_discussions_prepare_message_payload( string $raw_content, array $raw_mentions, int $user_id ) {
+function wp_mem_mcp_discussions_prepare_message_payload( string $raw_content, array $raw_mentions, int $user_id ): array|WP_Error {
 	$content = trim( $raw_content );
 	if ( '' === $content ) {
 		return new WP_Error(
@@ -287,7 +287,7 @@ function wp_mem_mcp_discussions_prepare_message_payload( string $raw_content, ar
 	if ( false !== strpos( $content, '[[page:' ) ) {
 		$sanitized = preg_replace_callback(
 			'/\[\[page:(\d+)\]\]/',
-			static function ( $matches ) use ( $user_id ) {
+			static function ( array $matches ) use ( $user_id ): mixed {
 				$pid = absint( $matches[1] );
 				return null !== wp_mem_mcp_discussions_readable_mention_page( $pid, $user_id )
 					? $matches[0]
@@ -485,7 +485,6 @@ function wp_mem_mcp_discussions_extract_page_mentions( WP_Post $post, int $user_
  *
  * @param WP_Post $post    Host page post object.
  * @param int     $user_id Viewing user ID.
- * @return string
  */
 function wp_mem_mcp_discussions_render_page_html( WP_Post $post, int $user_id ): string {
 	$resolved_raw = wp_mem_mentions_render_resolved_html( (string) $post->post_content );
@@ -505,7 +504,7 @@ function wp_mem_mcp_discussions_render_page_html( WP_Post $post, int $user_id ):
  * @param string $replace_text Optional plain text substring to replace inside text nodes.
  * @return string|WP_Error Updated inner HTML or 409 WP_Error if replaceText was not found.
  */
-function wp_mem_mcp_discussions_insert_into_block_html( string $html, string $insertion, string $replace_text ) {
+function wp_mem_mcp_discussions_insert_into_block_html( string $html, string $insertion, string $replace_text ): string|WP_Error {
 	if ( '' !== $replace_text ) {
 		$parts   = preg_split( '/(<[^>]+>)/', $html, -1, PREG_SPLIT_DELIM_CAPTURE );
 		$escaped = esc_html( $replace_text );
@@ -566,7 +565,7 @@ function wp_mem_mcp_discussions_insert_into_block_html( string $html, string $in
  * @param string               $replace_text Optional substring to replace.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_discussions_mutate_block( array $block, string $insertion, string $replace_text ) {
+function wp_mem_mcp_discussions_mutate_block( array $block, string $insertion, string $replace_text ): array|WP_Error {
 	$name = (string) ( $block['blockName'] ?? '' );
 
 	if ( 'core/quote' === $name && ! empty( $block['innerBlocks'] ) && is_array( $block['innerBlocks'] ) ) {
@@ -624,7 +623,6 @@ function wp_mem_mcp_discussions_mutate_block( array $block, string $insertion, s
 /**
  * Identify private-note inbox item IDs that the user can no longer view (e.g. edit access revoked).
  *
- * @param int $user_id Current user ID.
  * @return array<string, bool> Map of disallowed item IDs.
  */
 function wp_mem_mcp_discussions_disallowed_note_inbox_ids( int $user_id ): array {
@@ -660,7 +658,6 @@ function wp_mem_mcp_discussions_disallowed_note_inbox_ids( int $user_id ): array
  * Enforce private-note editor permission filtering on inbox responses.
  *
  * @param array<string, mixed> $inbox   Decoded inbox response array.
- * @param int                  $user_id Current user ID.
  * @return array<string, mixed>
  */
 function wp_mem_mcp_discussions_filter_inbox( array $inbox, int $user_id ): array {
@@ -827,10 +824,10 @@ wp_mem_mcp_register(
 		'pageId' => wp_mem_mcp_id( 'Workspace page or record ID.' ),
 	),
 	array( 'pageId' ),
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		return wp_mem_mcp_request( 'GET', '/sharing/pages/' . (int) $input['pageId'] . '/discussions' );
 	},
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		$page_id = (int) ( $input['pageId'] ?? 0 );
 		return null !== wp_mem_sharing_get_valid_page( $page_id )
 			&& wp_mem_sharing_can( $page_id, 'read', get_current_user_id() );
@@ -860,7 +857,7 @@ wp_mem_mcp_register(
 		'mentions' => wp_mem_mcp_list( wp_mem_mcp_discussions_mention_input_schema() ),
 	),
 	array( 'pageId', 'content' ),
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		$user_id  = get_current_user_id();
 		$page_id  = (int) $input['pageId'];
 		$prepared = wp_mem_mcp_discussions_prepare_message_payload(
@@ -880,7 +877,7 @@ wp_mem_mcp_register(
 
 		return wp_mem_mcp_request( 'POST', '/sharing/pages/' . $page_id . '/comments', $body );
 	},
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		return wp_mem_sharing_can( (int) ( $input['pageId'] ?? 0 ), 'comment', get_current_user_id() );
 	},
 	array(
@@ -902,14 +899,14 @@ wp_mem_mcp_register(
 		'commentsOpen' => array( 'type' => 'boolean', 'description' => 'True to allow public comments, false to close comments.' ),
 	),
 	array( 'pageId', 'commentsOpen' ),
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		return wp_mem_mcp_request(
 			'POST',
 			'/sharing/pages/' . (int) $input['pageId'] . '/discussion-settings',
 			array( 'commentsOpen' => (bool) $input['commentsOpen'] )
 		);
 	},
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		return wp_mem_sharing_can( (int) ( $input['pageId'] ?? 0 ), 'edit', get_current_user_id() );
 	},
 	array(
@@ -939,7 +936,7 @@ wp_mem_mcp_register(
 		'mentions' => wp_mem_mcp_list( wp_mem_mcp_discussions_mention_input_schema() ),
 	),
 	array( 'pageId', 'content' ),
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		$user_id  = get_current_user_id();
 		$page_id  = (int) $input['pageId'];
 		$prepared = wp_mem_mcp_discussions_prepare_message_payload(
@@ -975,7 +972,7 @@ wp_mem_mcp_register(
 
 		return wp_mem_mcp_request( 'POST', '/sharing/pages/' . $page_id . '/notes', $body );
 	},
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		return wp_mem_sharing_can( (int) ( $input['pageId'] ?? 0 ), 'edit', get_current_user_id() );
 	},
 	array(
@@ -998,7 +995,7 @@ wp_mem_mcp_register(
 		'mentions' => wp_mem_mcp_list( wp_mem_mcp_discussions_mention_input_schema() ),
 	),
 	array( 'pageId', 'noteId', 'content' ),
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		$user_id = get_current_user_id();
 		$page_id = (int) $input['pageId'];
 		$note_id = wp_mem_mcp_discussions_validate_note_id( (string) $input['noteId'] );
@@ -1022,7 +1019,7 @@ wp_mem_mcp_register(
 
 		return wp_mem_mcp_request( 'POST', '/sharing/pages/' . $page_id . '/notes/' . $note_id . '/replies', $body );
 	},
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		return wp_mem_sharing_can( (int) ( $input['pageId'] ?? 0 ), 'edit', get_current_user_id() );
 	},
 	array(
@@ -1044,7 +1041,7 @@ wp_mem_mcp_register(
 		'status' => wp_mem_mcp_string( 'Target thread status.', array( 'open', 'resolved' ) ),
 	),
 	array( 'pageId', 'noteId', 'status' ),
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		$page_id = (int) $input['pageId'];
 		$note_id = wp_mem_mcp_discussions_validate_note_id( (string) $input['noteId'] );
 		if ( is_wp_error( $note_id ) ) {
@@ -1057,7 +1054,7 @@ wp_mem_mcp_register(
 			array( 'status' => (string) $input['status'] )
 		);
 	},
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		return wp_mem_sharing_can( (int) ( $input['pageId'] ?? 0 ), 'edit', get_current_user_id() );
 	},
 	array(
@@ -1086,7 +1083,7 @@ wp_mem_mcp_register(
 		),
 	),
 	array(),
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		$raw_q   = ltrim( (string) ( $input['query'] ?? '' ), '@' );
 		$date_q  = sanitize_text_field( rtrim( $raw_q, ' ' ) ) . ( preg_match( '/\s$/', $raw_q ) ? ' ' : '' );
 		$clean_q = sanitize_text_field( trim( $raw_q ) );
@@ -1226,7 +1223,7 @@ wp_mem_mcp_register(
 			'dates'  => $dates,
 		);
 	},
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		$page_id = isset( $input['pageId'] ) ? (int) $input['pageId'] : 0;
 		$scope   = sanitize_key( (string) ( $input['scope'] ?? 'comment' ) );
 		if ( ! in_array( $scope, array( 'comment', 'note', 'body' ), true ) ) {
@@ -1307,7 +1304,7 @@ wp_mem_mcp_register(
 		'suffix'      => wp_mem_mcp_string( 'Optional plain text inserted immediately after the mention.' ),
 	),
 	array( 'pageId', 'type' ),
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		$user_id = get_current_user_id();
 		$page_id = (int) $input['pageId'];
 		$post    = wp_mem_sharing_get_valid_page( $page_id );
@@ -1487,7 +1484,7 @@ wp_mem_mcp_register(
 			'html'       => wp_mem_mcp_discussions_render_page_html( $fresh, $user_id ),
 		);
 	},
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		return wp_mem_sharing_can( (int) ( $input['pageId'] ?? 0 ), 'edit', get_current_user_id() );
 	},
 	array(
@@ -1510,7 +1507,7 @@ wp_mem_mcp_register(
 		'pageId' => wp_mem_mcp_id( 'Readable workspace page or record ID.' ),
 	),
 	array( 'pageId' ),
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		$user_id = get_current_user_id();
 		$page_id = (int) $input['pageId'];
 		$post    = wp_mem_sharing_get_valid_page( $page_id );
@@ -1524,7 +1521,7 @@ wp_mem_mcp_register(
 			'mentions' => wp_mem_mcp_discussions_extract_page_mentions( $post, $user_id ),
 		);
 	},
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		return wp_mem_sharing_can( (int) ( $input['pageId'] ?? 0 ), 'read', get_current_user_id() );
 	},
 	array(
@@ -1562,7 +1559,7 @@ wp_mem_mcp_register(
 		),
 	),
 	array(),
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		$params = array();
 		if ( isset( $input['followUpPage'] ) ) {
 			$params['followUpPage'] = (int) $input['followUpPage'];
@@ -1581,7 +1578,7 @@ wp_mem_mcp_register(
 			$filtered['items'] = array_values(
 				array_filter(
 					$filtered['items'],
-					static function ( $item ) {
+					static function ( mixed $item ): mixed {
 						return is_array( $item ) && empty( $item['read'] );
 					}
 				)
@@ -1590,7 +1587,7 @@ wp_mem_mcp_register(
 
 		return $filtered;
 	},
-	static function () {
+	static function (): mixed {
 		return is_user_logged_in() && current_user_can( 'read' );
 	},
 	wp_mem_mcp_discussions_inbox_output_properties()
@@ -1617,7 +1614,7 @@ wp_mem_mcp_register(
 		),
 	),
 	array(),
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		$user_id   = get_current_user_id();
 		$mark_all  = ! empty( $input['all'] );
 		$target_id = trim( sanitize_text_field( (string) ( $input['id'] ?? '' ) ) );
@@ -1657,7 +1654,7 @@ wp_mem_mcp_register(
 
 		return wp_mem_mcp_discussions_filter_inbox( $result, $user_id );
 	},
-	static function () {
+	static function (): mixed {
 		return is_user_logged_in() && current_user_can( 'read' );
 	},
 	wp_mem_mcp_discussions_inbox_output_properties()

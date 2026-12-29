@@ -155,7 +155,6 @@ function wp_mem_media_validate_relative_path( string $relative ): ?string {
  *
  * @param string        $candidate Candidate directory path.
  * @param string[]|null $roots     Optional explicit webroot list (for unit tests).
- * @return bool
  */
 function wp_mem_media_is_outside_webroot( string $candidate, ?array $roots = null ): bool {
 	return wp_mem_is_outside_webroot( $candidate, $roots );
@@ -164,7 +163,6 @@ function wp_mem_media_is_outside_webroot( string $candidate, ?array $roots = nul
 /**
  * Sanitize a filename for RFC 6266 Content-Disposition headers without CRLF/quote injection.
  *
- * @param string $filename Raw filename.
  * @return array{ascii:string,encoded:string}
  */
 function wp_mem_media_sanitize_header_filename( string $filename ): array {
@@ -190,7 +188,6 @@ function wp_mem_media_sanitize_header_filename( string $filename ): array {
  *
  * @param string $filename    Original filename.
  * @param string $disposition 'inline' or 'attachment'.
- * @return string
  */
 function wp_mem_media_content_disposition( string $filename, string $disposition = 'attachment' ): string {
 	$mode = 'inline' === $disposition ? 'inline' : 'attachment';
@@ -462,7 +459,7 @@ function wp_mem_media_is_wpcom_host(): bool {
 			&& defined( 'WPCOMSH__PLUGIN_FILE' ) && WPCOMSH__PLUGIN_FILE );
 }
 
-/** Respect explicit private storage even if it is currently unavailable. */
+
 function wp_mem_media_uses_wpcom_uploads(): bool {
 	if ( ! wp_mem_media_is_wpcom_host() || defined( 'WP_MEM_PRIVATE_MEDIA_DIR' ) ) {
 		return false;
@@ -476,7 +473,7 @@ function wp_mem_media_upload_warning(): string {
 		: '';
 }
 
-/** Core uses this hook in both the Media Library dialog and the standalone uploader. */
+
 function wp_mem_media_render_upload_warning(): void {
 	$warning = wp_mem_media_upload_warning();
 	if ( '' !== $warning && current_user_can( 'upload_files' ) ) {
@@ -492,7 +489,7 @@ function wp_mem_media_library_warning(): void {
 	}
 }
 
-/** Direct editor uploads (including drops and pastes) skip the Media Library. */
+
 function wp_mem_media_enqueue_upload_warning(): void {
 	$warning = wp_mem_media_upload_warning();
 	if ( '' === $warning || ! current_user_can( 'upload_files' ) ) {
@@ -624,7 +621,7 @@ function wp_mem_media_private_storage_status(): array {
  *
  * @return array{dir:string,outsideWebroot:bool}|WP_Error
  */
-function wp_mem_media_private_storage_dir() {
+function wp_mem_media_private_storage_dir(): array|WP_Error {
 	$status = wp_mem_media_private_storage_status();
 	if ( empty( $status['protected'] ) || '' === $status['dir'] ) {
 		return new WP_Error(
@@ -643,7 +640,6 @@ function wp_mem_media_private_storage_dir() {
  * Check whether an attachment's physical bytes are stored in wp-mem private storage.
  *
  * @param int $attachment_id Attachment post ID.
- * @return bool
  */
 function wp_mem_media_is_private_stored( int $attachment_id ): bool {
 	if ( $attachment_id <= 0 || ! function_exists( 'get_post_meta' ) ) {
@@ -657,9 +653,8 @@ function wp_mem_media_is_private_stored( int $attachment_id ): bool {
  * Check whether a post is an explicitly public, password-free non-database page or post.
  *
  * @param mixed $post Candidate WP_Post or ID.
- * @return bool
  */
-function wp_mem_media_is_public_document( $post ): bool {
+function wp_mem_media_is_public_document( mixed $post ): bool {
 	if ( ! ( $post instanceof WP_Post ) ) {
 		$post = function_exists( 'get_post' ) ? get_post( absint( $post ) ) : null;
 	}
@@ -682,7 +677,6 @@ function wp_mem_media_is_public_document( $post ): bool {
  * and explicitly public password-free pages/posts.
  *
  * @param int $parent_id Candidate parent post ID.
- * @return bool
  */
 function wp_mem_media_has_nonpublic_parent( int $parent_id ): bool {
 	if ( $parent_id <= 0 || ! function_exists( 'get_post' ) ) {
@@ -705,12 +699,7 @@ function wp_mem_media_parent_requires_private_storage( int $parent_id ): bool {
 	return wp_mem_media_has_nonpublic_parent( $parent_id ) && ! wp_mem_media_uses_wpcom_uploads();
 }
 
-/**
- * Check whether an attachment is currently publicly deliverable (including to signed-out visitors).
- *
- * @param WP_Post $attachment Attachment post.
- * @return bool
- */
+
 function wp_mem_media_is_publicly_deliverable( WP_Post $attachment ): bool {
 	if ( 'attachment' !== $attachment->post_type || 'inherit' !== $attachment->post_status ) {
 		return false;
@@ -733,10 +722,8 @@ function wp_mem_media_is_publicly_deliverable( WP_Post $attachment ): bool {
  * under plain and pretty permalinks, never leaks confidential filenames in URLs, and
  * validates cleanly in Gutenberg block save HTML.
  *
- * @param int    $attachment_id Attachment ID.
  * @param string $size          Optional registered intermediate size name (omitted for full).
  * @param bool   $download      Whether to force Content-Disposition: attachment.
- * @return string
  */
 function wp_mem_media_protected_url( int $attachment_id, string $size = '', bool $download = false ): string {
 	$args = array( WP_MEM_MEDIA_QUERY_VAR => $attachment_id );
@@ -759,7 +746,7 @@ function wp_mem_media_protected_url( int $attachment_id, string $size = '', bool
  * @param string $size          Optional intermediate image size name.
  * @return string|false Absolute path on disk or false.
  */
-function wp_mem_media_resolve_private_disk_path( int $attachment_id, string $size = '' ) {
+function wp_mem_media_resolve_private_disk_path( int $attachment_id, string $size = '' ): string|bool {
 	if ( ! wp_mem_media_is_private_stored( $attachment_id ) ) {
 		return false;
 	}
@@ -808,7 +795,6 @@ function wp_mem_media_resolve_private_disk_path( int $attachment_id, string $siz
  *
  * Guarantees a public upload in wp-content/uploads/ is never reported as private/protected.
  *
- * @param WP_Post $attachment Attachment post.
  * @return array{storage:string,isPrivate:bool,publiclyRetrievable:bool,url:string,downloadUrl:string}
  */
 function wp_mem_media_storage_descriptor( WP_Post $attachment ): array {
@@ -838,9 +824,8 @@ function wp_mem_media_storage_descriptor( WP_Post $attachment ): array {
  * @param mixed        $attachment Candidate WP_Post or attachment ID.
  * @param WP_Post|null $document   Optional containing document already checked readable.
  * @param int          $user_id    Optional user ID (defaults to current user).
- * @return bool
  */
-function wp_mem_media_can_view_in_document( $attachment, ?WP_Post $document = null, int $user_id = 0 ): bool {
+function wp_mem_media_can_view_in_document( mixed $attachment, ?WP_Post $document = null, int $user_id = 0 ): bool {
 	$post = ( $attachment instanceof WP_Post ) ? $attachment : get_post( absint( $attachment ) );
 	if ( ! ( $post instanceof WP_Post ) || 'attachment' !== $post->post_type ) {
 		return false;
@@ -886,7 +871,6 @@ function wp_mem_media_can_view_in_document( $attachment, ?WP_Post $document = nu
  * Verify that a file on disk is a regular readable file with a valid %PDF- header.
  *
  * @param string $file_path Absolute path on disk.
- * @return bool
  */
 function wp_mem_media_is_valid_pdf_file( string $file_path ): bool {
 	if ( '' === $file_path || is_link( $file_path ) || ! is_file( $file_path ) || ! is_readable( $file_path ) ) {
@@ -908,7 +892,6 @@ function wp_mem_media_is_valid_pdf_file( string $file_path ): bool {
  * Check whether a URL is a same-origin HTTP/HTTPS URL for this WordPress site.
  *
  * @param string $url Candidate URL.
- * @return bool
  */
 function wp_mem_media_is_same_origin_url( string $url ): bool {
 	$url = trim( $url );
@@ -1018,7 +1001,7 @@ function wp_mem_media_validate_file_preview( array $block, ?WP_Post $document = 
  * @param int $parent_id Owning parent ID (0 for explicit private unattached upload).
  * @return array{dir:string,subdir:string}|WP_Error
  */
-function wp_mem_media_begin_private_upload( int $parent_id ) {
+function wp_mem_media_begin_private_upload( int $parent_id ): array|WP_Error {
 	$storage = wp_mem_media_private_storage_dir();
 	if ( is_wp_error( $storage ) ) {
 		return $storage;
@@ -1068,11 +1051,7 @@ function wp_mem_media_begin_private_upload( int $parent_id ) {
 	);
 }
 
-/**
- * Pop the active private upload context and remove upload_dir filter when stack empties.
- *
- * @return void
- */
+
 function wp_mem_media_end_private_upload(): void {
 	if ( empty( $GLOBALS['wp_mem_media_upload_stack'] ) || ! is_array( $GLOBALS['wp_mem_media_upload_stack'] ) ) {
 		return;
@@ -1091,9 +1070,8 @@ function wp_mem_media_end_private_upload(): void {
  * @param int      $parent_id     Target parent ID (0 if unattached).
  * @param callable $callback      Upload/sideload callable.
  * @param bool     $force_private Whether to require private storage even when parent_id is 0.
- * @return mixed
  */
-function wp_mem_media_with_private_upload( int $parent_id, callable $callback, bool $force_private = false ) {
+function wp_mem_media_with_private_upload( int $parent_id, callable $callback, bool $force_private = false ): mixed {
 	$needs_private = $force_private || wp_mem_media_parent_requires_private_storage( $parent_id );
 	if ( ! $needs_private ) {
 		return $callback();
@@ -1117,7 +1095,7 @@ function wp_mem_media_with_private_upload( int $parent_id, callable $callback, b
  * @param array<string, mixed> $uploads WordPress upload directory descriptor.
  * @return array<string, mixed>
  */
-function wp_mem_media_filter_upload_dir( array $uploads ): array {
+function wp_mem_media_filter_upload_dir( mixed $uploads ): mixed {
 	if ( empty( $GLOBALS['wp_mem_media_upload_stack'] ) || ! is_array( $GLOBALS['wp_mem_media_upload_stack'] ) ) {
 		return $uploads;
 	}
@@ -1144,9 +1122,8 @@ function wp_mem_media_filter_upload_dir( array $uploads ): array {
  * @param mixed           $response Existing REST response.
  * @param array           $handler  Route handler.
  * @param WP_REST_Request $request  REST request.
- * @return mixed
  */
-function wp_mem_media_rest_before_upload( $response, $handler, $request ) {
+function wp_mem_media_rest_before_upload( mixed $response, array $handler, mixed $request ): mixed {
 	if ( is_wp_error( $response ) || ! ( $request instanceof WP_REST_Request ) ) {
 		return $response;
 	}
@@ -1181,9 +1158,8 @@ function wp_mem_media_rest_before_upload( $response, $handler, $request ) {
  * @param WP_HTTP_Response|WP_Error|mixed $response Response.
  * @param array                           $handler  Route handler.
  * @param WP_REST_Request                 $request  Request.
- * @return mixed
  */
-function wp_mem_media_rest_after_callbacks( $response, $handler, $request ) {
+function wp_mem_media_rest_after_callbacks( mixed $response, array $handler, mixed $request ): mixed {
 	if ( ! empty( $GLOBALS['wp_mem_media_rest_upload_active'] ) ) {
 		unset( $GLOBALS['wp_mem_media_rest_upload_active'] );
 		wp_mem_media_end_private_upload();
@@ -1237,11 +1213,8 @@ function wp_mem_media_rest_after_callbacks( $response, $handler, $request ) {
  * Fallback cleanup if a REST request short-circuits before rest_request_after_callbacks.
  *
  * @param WP_HTTP_Response $result  Response.
- * @param WP_REST_Server   $server  Server.
- * @param WP_REST_Request  $request Request.
- * @return WP_HTTP_Response
  */
-function wp_mem_media_rest_post_dispatch( $result, $server, $request ) {
+function wp_mem_media_rest_post_dispatch( mixed $result, WP_REST_Server $server, WP_REST_Request $request ): mixed {
 	if ( ! empty( $GLOBALS['wp_mem_media_rest_upload_active'] ) ) {
 		unset( $GLOBALS['wp_mem_media_rest_upload_active'] );
 		wp_mem_media_end_private_upload();
@@ -1256,7 +1229,7 @@ function wp_mem_media_rest_post_dispatch( $result, $server, $request ) {
  * @param array<string, mixed> $file Uploaded file array from $_FILES.
  * @return array<string, mixed>
  */
-function wp_mem_media_upload_prefilter( array $file ): array {
+function wp_mem_media_upload_prefilter( mixed $file ): mixed {
 	if ( ! empty( $GLOBALS['wp_mem_media_upload_stack'] ) ) {
 		return $file;
 	}
@@ -1285,7 +1258,7 @@ function wp_mem_media_upload_prefilter( array $file ): array {
  * @param array<string, mixed> $upload Upload result.
  * @return array<string, mixed>
  */
-function wp_mem_media_after_handle_upload( array $upload ): array {
+function wp_mem_media_after_handle_upload( mixed $upload ): mixed {
 	if ( ! empty( $upload['error'] ) && ! empty( $GLOBALS['wp_mem_media_async_upload_active'] ) ) {
 		unset( $GLOBALS['wp_mem_media_async_upload_active'] );
 		wp_mem_media_end_private_upload();
@@ -1297,7 +1270,6 @@ function wp_mem_media_after_handle_upload( array $upload ): array {
  * Mark newly created attachments stored in private media storage with protected metadata.
  *
  * @param int $attachment_id Created attachment post ID.
- * @return void
  */
 function wp_mem_media_on_add_attachment( int $attachment_id ): void {
 	$active = ! empty( $GLOBALS['wp_mem_media_upload_stack'] ) && is_array( $GLOBALS['wp_mem_media_upload_stack'] );
@@ -1351,9 +1323,8 @@ function wp_mem_media_on_add_attachment( int $attachment_id ): void {
  *
  * @param string $new_path Computed relative path.
  * @param string $path     Original path.
- * @return string
  */
-function wp_mem_media_filter_relative_upload_path( $new_path, $path ) {
+function wp_mem_media_filter_relative_upload_path( mixed $new_path, string $path ): mixed {
 	$status = wp_mem_media_private_storage_status();
 	if ( empty( $status['protected'] ) || '' === $status['dir'] ) {
 		return $new_path;
@@ -1377,10 +1348,9 @@ function wp_mem_media_filter_relative_upload_path( $new_path, $path ) {
  * Resolve get_attached_file() into private media storage for private-stored attachments.
  *
  * @param string|false $file          Default resolved file path.
- * @param int          $attachment_id Attachment ID.
  * @return string|false
  */
-function wp_mem_media_filter_attached_file( $file, $attachment_id ) {
+function wp_mem_media_filter_attached_file( mixed $file, int $attachment_id ): mixed {
 	$att_id = (int) $attachment_id;
 	if ( ! wp_mem_media_is_private_stored( $att_id ) ) {
 		return $file;
@@ -1393,10 +1363,8 @@ function wp_mem_media_filter_attached_file( $file, $attachment_id ) {
  * Rewrite wp_get_attachment_url() to the protected delivery endpoint for private-stored files.
  *
  * @param string $url           Default URL.
- * @param int    $attachment_id Attachment ID.
- * @return string
  */
-function wp_mem_media_filter_attachment_url( $url, $attachment_id ) {
+function wp_mem_media_filter_attachment_url( mixed $url, int $attachment_id ): mixed {
 	$att_id = (int) $attachment_id;
 	if ( ! wp_mem_media_is_private_stored( $att_id ) ) {
 		return $url;
@@ -1410,9 +1378,8 @@ function wp_mem_media_filter_attachment_url( $url, $attachment_id ) {
  * @param bool|array   $downsize Existing short-circuit value.
  * @param int          $id       Attachment ID.
  * @param string|int[] $size     Requested size.
- * @return bool|array
  */
-function wp_mem_media_filter_image_downsize( $downsize, $id, $size ) {
+function wp_mem_media_filter_image_downsize( mixed $downsize, int $id, mixed $size ): mixed {
 	if ( $downsize ) {
 		return $downsize;
 	}
@@ -1462,10 +1429,9 @@ function wp_mem_media_filter_image_downsize( $downsize, $id, $size ) {
  * @param array       $size_array    Width and height.
  * @param string      $image_src     Image src URL.
  * @param array       $image_meta    Attachment metadata.
- * @param int         $attachment_id Attachment ID.
  * @return array|false
  */
-function wp_mem_media_filter_srcset( $sources, $size_array, $image_src, $image_meta, $attachment_id ) {
+function wp_mem_media_filter_srcset( mixed $sources, array $size_array, string $image_src, array $image_meta, int $attachment_id ): mixed {
 	if ( wp_mem_media_is_private_stored( (int) $attachment_id ) ) {
 		return false;
 	}
@@ -1498,7 +1464,6 @@ function wp_mem_media_related_filenames( array $metadata, array $backups ): arra
  * Delete private-stored bytes and any generated intermediate sizes when an attachment is deleted.
  *
  * @param int $attachment_id Attachment ID being deleted.
- * @return void
  */
 function wp_mem_media_on_delete_attachment( int $attachment_id ): void {
 	if ( ! wp_mem_media_is_private_stored( $attachment_id ) ) {
@@ -1544,10 +1509,7 @@ function wp_mem_media_on_delete_attachment( int $attachment_id ): void {
  * Check whether an attachment is referenced by any public, password-free page or post
  * other than $exclude_post_id. Preserves intentionally public reuse.
  *
- * @param int    $attachment_id   Attachment ID.
- * @param string $attachment_url  Attachment URL.
  * @param int    $exclude_post_id Document ID currently transitioning.
- * @return bool
  */
 function wp_mem_media_is_referenced_on_other_public_doc( int $attachment_id, string $attachment_url, int $exclude_post_id ): bool {
 	$public_docs = get_posts(
@@ -1697,13 +1659,11 @@ function wp_mem_media_migrate_attachment_to_private( WP_Post $attachment ): arra
  * When a workspace document transitions from public to private/draft/password-protected,
  * migrate exclusive child attachments out of public uploads into protected private storage.
  *
- * @param int          $post_id Post ID.
  * @param WP_Post      $post    Post after save.
  * @param bool         $update  Whether this is an update.
  * @param WP_Post|null $before  Post before save.
- * @return void
  */
-function wp_mem_media_sync_document_visibility( $post_id, $post, $update, $before ): void {
+function wp_mem_media_sync_document_visibility( int $post_id, mixed $post, bool $update, mixed $before ): void {
 	static $running = false;
 	if ( $running || ! $update || ! ( $post instanceof WP_Post ) ) {
 		return;
@@ -1782,9 +1742,7 @@ function wp_mem_media_sync_document_visibility( $post_id, $post, $update, $befor
 /**
  * Determine whether the given (or current) user may receive an attachment's bytes.
  *
- * @param WP_Post $attachment Attachment post.
  * @param int     $user_id    Optional user ID (0 means current user).
- * @return bool
  */
 function wp_mem_media_can_deliver_attachment( WP_Post $attachment, int $user_id = 0 ): bool {
 	if ( 'attachment' !== $attachment->post_type || in_array( $attachment->post_status, array( 'trash', 'auto-draft' ), true ) ) {
@@ -1973,7 +1931,7 @@ function wp_mem_media_prepare_delivery( int $attachment_id, array $options = arr
  * @param array<int, string> $vars Public query vars.
  * @return array<int, string>
  */
-function wp_mem_media_register_query_vars( $vars ) {
+function wp_mem_media_register_query_vars( mixed $vars ): mixed {
 	$vars[] = WP_MEM_MEDIA_QUERY_VAR;
 	$vars[] = 'wp_mem_size';
 	$vars[] = 'wp_mem_download';
@@ -1984,9 +1942,8 @@ function wp_mem_media_register_query_vars( $vars ) {
  * Serve protected media bytes on `/?wp_mem_media=<id>` before the front-end workspace query runs.
  *
  * @param WP|null $wp Current WordPress request, when called from parse_request.
- * @return void
  */
-function wp_mem_media_handle_request( $wp = null ): void {
+function wp_mem_media_handle_request( mixed $wp = null ): void {
 	$query_vars = array();
 	if ( $wp instanceof WP ) {
 		$query_vars = $wp->query_vars;
@@ -2068,8 +2025,6 @@ function wp_mem_media_handle_request( $wp = null ): void {
 /**
  * Guard direct WordPress attachment permalinks (`/?attachment_id=<id>`) for private-stored
  * or non-public workspace attachments so metadata/titles never leak.
- *
- * @return void
  */
 function wp_mem_media_guard_attachment_template(): void {
 	if ( ! function_exists( 'is_attachment' ) || ! is_attachment() ) {
@@ -2102,9 +2057,8 @@ function wp_mem_media_guard_attachment_template(): void {
  *
  * @param string               $block_content Rendered block HTML.
  * @param array<string, mixed> $block         Parsed block.
- * @return string
  */
-function wp_mem_media_filter_rendered_block( string $block_content, array $block ): string {
+function wp_mem_media_filter_rendered_block( mixed $block_content, array $block ): mixed {
 	$name = (string) ( $block['blockName'] ?? '' );
 	if ( ! in_array( $name, array( 'core/file', 'core/image', 'core/audio', 'core/video' ), true ) ) {
 		return $block_content;

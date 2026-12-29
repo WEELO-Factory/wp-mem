@@ -6,7 +6,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 const WP_MEM_DEFAULT_MODE_OPTION = 'wp_mem_default_admin_mode';
 
-function wp_mem_default_admin_mode() {
+function wp_mem_default_admin_mode(): mixed {
 	return 'native' === get_option( WP_MEM_DEFAULT_MODE_OPTION, 'workspace' ) ? 'native' : 'workspace';
 }
 
@@ -19,7 +19,7 @@ function wp_mem_default_admin_mode() {
  * @param mixed $mode Requested site default ('workspace' or 'native').
  * @return array{ok:bool,mode?:string,status?:int,code?:string,message?:string}
  */
-function wp_mem_settings_update_default_mode( $mode ): array {
+function wp_mem_settings_update_default_mode( mixed $mode ): array {
 	if ( ! is_string( $mode ) || ! in_array( $mode, array( 'native', 'workspace' ), true ) ) {
 		return array(
 			'ok'      => false,
@@ -45,7 +45,7 @@ function wp_mem_settings_update_default_mode( $mode ): array {
 	);
 }
 
-function wp_mem_settings_menu() {
+function wp_mem_settings_menu(): void {
 	$hook = add_options_page(
 		__( 'wp-mem Settings', 'wp-mem' ),
 		__( 'wp-mem', 'wp-mem' ),
@@ -58,12 +58,12 @@ function wp_mem_settings_menu() {
 	}
 }
 
-function wp_mem_settings_assets() {
+function wp_mem_settings_assets(): void {
 	wp_enqueue_style( 'wp-components' );
 	wp_enqueue_script( 'wp-mem-settings', WP_MEM_URL . 'assets/admin/settings.js', array( 'wp-element', 'wp-components' ), WP_MEM_VERSION, true );
 }
 
-function wp_mem_settings_render() {
+function wp_mem_settings_render(): void {
 	if ( ! current_user_can( 'manage_options' ) ) {
 		wp_die( esc_html__( 'You cannot change settings for this site.', 'wp-mem' ), '', array( 'response' => 403 ) );
 	}
@@ -128,8 +128,8 @@ function wp_mem_settings_render() {
 	<?php
 }
 
-/** Save only the site default opening mode, preserving explicit personal user preferences. */
-function wp_mem_settings_save() {
+
+function wp_mem_settings_save(): void {
 	$method = ( isset( $_SERVER['REQUEST_METHOD'] ) && is_string( $_SERVER['REQUEST_METHOD'] ) ) ? strtoupper( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) ) : '';
 	if ( 'POST' !== $method ) {
 		wp_die( esc_html__( 'This action requires a POST request.', 'wp-mem' ), '', array( 'response' => 405 ) );

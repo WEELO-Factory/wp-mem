@@ -70,7 +70,22 @@ function runTransferPhp(snippet, payload = {}) {
         function post_type_exists() { return true; }
         function __($text) { return (string) $text; }
         function is_wp_error($v) { return $v instanceof WP_Error; }
-        function rest_ensure_response($v) { return $v; }
+        if (!class_exists('WP_REST_Response')) {
+            class WP_REST_Response implements ArrayAccess, JsonSerializable {
+                private $data;
+                public function __construct($data = null, $status = 200) { $this->data = $data; }
+                public function get_data() { return $this->data; }
+                public function jsonSerialize(): mixed { return $this->data; }
+                public function offsetExists($offset): bool { return is_array($this->data) && array_key_exists($offset, $this->data); }
+                public function offsetGet($offset): mixed { return $this->data[$offset]; }
+                public function offsetSet($offset, $value): void { $this->data[$offset] = $value; }
+                public function offsetUnset($offset): void { unset($this->data[$offset]); }
+            }
+        }
+        function rest_ensure_response($value) {
+            if ((class_exists('WP_Error') && $value instanceof WP_Error) || $value instanceof WP_REST_Response) { return $value; }
+            return new WP_REST_Response($value);
+        }
         function is_user_logged_in() { return $GLOBALS['wp_mem_test_user_id'] > 0; }
         function get_current_user_id() { return (int) $GLOBALS['wp_mem_test_user_id']; }
         function current_user_can($cap, ...$args) {

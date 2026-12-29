@@ -95,7 +95,7 @@ wp_mem_mcp_register(
 	'read',
 	array(),
 	array(),
-	static function () {
+	static function (): mixed {
 		return wp_mem_mcp_request( 'GET', '/admin/settings' );
 	},
 	static function (): bool {
@@ -153,7 +153,7 @@ wp_mem_mcp_register(
 		),
 	),
 	array(),
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		return wp_mem_mcp_request( 'POST', '/admin/settings', $input );
 	},
 	static function (): bool {
@@ -191,7 +191,7 @@ wp_mem_mcp_register(
 		),
 	),
 	array(),
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		return wp_mem_mcp_request( 'GET', '/admin/members', $input );
 	},
 	static function (): bool {
@@ -248,7 +248,7 @@ wp_mem_mcp_register(
 		),
 	),
 	array( 'login', 'email' ),
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		return wp_mem_mcp_request( 'POST', '/admin/members', $input );
 	},
 	static function (): bool {
@@ -272,7 +272,7 @@ wp_mem_mcp_register(
 		'userId' => wp_mem_mcp_id( 'ID of the member to remove from this site.' ),
 	),
 	array( 'userId' ),
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		return wp_mem_mcp_request( 'DELETE', '/admin/members/' . absint( $input['userId'] ?? 0 ) );
 	},
 	static function (): bool {

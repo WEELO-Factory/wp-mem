@@ -25,9 +25,8 @@ if ( ! function_exists( 'wp_mem_feature_25_clean_title' ) ) {
 	 * Normalize a page title or saved link label to decoded plain text for comparison.
 	 *
 	 * @param string $raw Raw title or HTML label.
-	 * @return string
 	 */
-	function wp_mem_feature_25_clean_title( $raw ) {
+	function wp_mem_feature_25_clean_title( mixed $raw ): string {
 		$text = is_string( $raw ) ? $raw : '';
 		if ( function_exists( 'wp_strip_all_tags' ) ) {
 			$text = wp_strip_all_tags( $text );
@@ -46,9 +45,8 @@ if ( ! function_exists( 'wp_mem_feature_25_record_previous_title' ) ) {
 	 * @param int     $post_id     Updated post ID.
 	 * @param WP_Post $post_after  Post object after update.
 	 * @param WP_Post $post_before Post object before update.
-	 * @return void
 	 */
-	function wp_mem_feature_25_record_previous_title( $post_id, $post_after, $post_before ) {
+	function wp_mem_feature_25_record_previous_title( int $post_id, mixed $post_after, mixed $post_before ): void {
 		if ( ! ( $post_after instanceof WP_Post ) || ! ( $post_before instanceof WP_Post ) ) {
 			return;
 		}
@@ -87,7 +85,7 @@ if ( ! function_exists( 'wp_mem_feature_25_find_trashed_page_by_path' ) ) {
 	 * @param string $rel_path Normalized site-relative path (e.g. 'atlas/legacy-notes').
 	 * @return int Trashed page ID or 0.
 	 */
-	function wp_mem_feature_25_find_trashed_page_by_path( $rel_path ) {
+	function wp_mem_feature_25_find_trashed_page_by_path( string $rel_path ): int {
 		$rel_path = function_exists( 'wp_mem_feature_22_normalize_path' )
 			? wp_mem_feature_22_normalize_path( $rel_path )
 			: strtolower( trim( (string) $rel_path, '/' ) );
@@ -192,9 +190,8 @@ if ( ! function_exists( 'wp_mem_feature_25_is_internal_document_post' ) ) {
 	 * Check whether a post object is an ordinary internal workspace document (page or post, not a record).
 	 *
 	 * @param mixed $post Candidate post object.
-	 * @return bool
 	 */
-	function wp_mem_feature_25_is_internal_document_post( $post ) {
+	function wp_mem_feature_25_is_internal_document_post( mixed $post ): bool {
 		return ( $post instanceof WP_Post )
 			&& in_array( $post->post_type, array( 'page', 'post' ), true )
 			&& ( ! function_exists( 'wp_mem_feature_22_is_record' ) || ! wp_mem_feature_22_is_record( (int) $post->ID ) );
@@ -209,7 +206,7 @@ if ( ! function_exists( 'wp_mem_feature_25_resolve_post_by_rewrite_path' ) ) {
 	 * @param string $rel_path Normalized site-relative path.
 	 * @return int Internal post/page ID or 0.
 	 */
-	function wp_mem_feature_25_resolve_post_by_rewrite_path( $rel_path ) {
+	function wp_mem_feature_25_resolve_post_by_rewrite_path( string $rel_path ): int {
 		global $wp_rewrite;
 
 		if ( '' === $rel_path || ! ( $wp_rewrite instanceof WP_Rewrite ) ) {
@@ -245,7 +242,7 @@ if ( ! function_exists( 'wp_mem_feature_25_resolve_post_by_rewrite_path' ) ) {
 				? WP_MatchesMapRegex::apply( $query, $matches )
 				: preg_replace_callback(
 					'/\$matches\[(\d+)\]/',
-					static function ( $m ) use ( $matches ) {
+					static function ( mixed $m ) use ( $matches ): mixed {
 						$idx = (int) $m[1];
 						return isset( $matches[ $idx ] ) ? (string) $matches[ $idx ] : '';
 					},
@@ -323,7 +320,7 @@ if ( ! function_exists( 'wp_mem_feature_25_resolve_url_to_page_info' ) ) {
 	 * @param string $raw_url Candidate href/url string.
 	 * @return array{is_internal_page:bool,page_id:int}
 	 */
-	function wp_mem_feature_25_resolve_url_to_page_info( $raw_url ) {
+	function wp_mem_feature_25_resolve_url_to_page_info( mixed $raw_url ): array {
 		$not_page = array(
 			'is_internal_page' => false,
 			'page_id'          => 0,
@@ -524,9 +521,8 @@ if ( ! function_exists( 'wp_mem_feature_25_resolve_label' ) ) {
 	 * @param WP_Post $target           Readable target page.
 	 * @param string  $saved_label      Persisted block label.
 	 * @param bool    $explicit_default Whether the block explicitly marked its label as default.
-	 * @return string
 	 */
-	function wp_mem_feature_25_resolve_label( WP_Post $target, $saved_label, $explicit_default = false ) {
+	function wp_mem_feature_25_resolve_label( WP_Post $target, string $saved_label, bool $explicit_default = false ): string {
 		$current_title = function_exists( 'wp_mem_document_safe_title' )
 			? wp_mem_document_safe_title( $target )
 			: wp_mem_feature_25_clean_title( (string) $target->post_title );
@@ -557,13 +553,12 @@ if ( ! function_exists( 'wp_mem_feature_25_resolve_reference' ) ) {
 	 *
 	 * @param int      $target_id        Referenced page ID (0 if target deleted).
 	 * @param string   $saved_label      Saved label text.
-	 * @param string   $saved_url        Saved URL.
 	 * @param string   $kind             'page-link' or 'button'.
 	 * @param int|null $user_id          Optional viewer user ID (defaults to current viewer).
 	 * @param bool     $explicit_default Whether the block explicitly uses a default label.
 	 * @return array{visible:bool,restricted_placeholder:bool,target_id:int,label:string,url:string}
 	 */
-	function wp_mem_feature_25_resolve_reference( $target_id, $saved_label, $saved_url, $kind = 'page-link', $user_id = null, $explicit_default = false ) {
+	function wp_mem_feature_25_resolve_reference( int $target_id, string $saved_label, string $saved_url, string $kind = 'page-link', ?int $user_id = null, bool $explicit_default = false ): array {
 		$target_id = absint( $target_id );
 		$target    = $target_id > 0 ? get_post( $target_id ) : null;
 		$can_read  = ( $target instanceof WP_Post )
@@ -615,9 +610,8 @@ if ( ! function_exists( 'wp_mem_feature_25_nav_link_allowed_statuses' ) ) {
 	 * @param array    $allowed_statuses Default allowed statuses (['publish']).
 	 * @param array    $attributes       Block attributes.
 	 * @param WP_Block $block            Block instance.
-	 * @return array
 	 */
-	function wp_mem_feature_25_nav_link_allowed_statuses( $allowed_statuses, $attributes, $block ) {
+	function wp_mem_feature_25_nav_link_allowed_statuses( mixed $allowed_statuses, mixed $attributes, WP_Block $block ): mixed {
 		if ( ! is_user_logged_in() || ! is_array( $attributes ) ) {
 			return $allowed_statuses;
 		}
@@ -647,9 +641,8 @@ if ( ! function_exists( 'wp_mem_feature_25_filter_navigation_link_data' ) ) {
 	 * marks unavailable or unauthorized page references for omission.
 	 *
 	 * @param array $parsed_block Parsed block array.
-	 * @return array
 	 */
-	function wp_mem_feature_25_filter_navigation_link_data( $parsed_block ) {
+	function wp_mem_feature_25_filter_navigation_link_data( mixed $parsed_block ): mixed {
 		if ( ! is_array( $parsed_block ) || 'core/navigation-link' !== ( $parsed_block['blockName'] ?? '' ) ) {
 			return $parsed_block;
 		}
@@ -710,9 +703,8 @@ if ( ! function_exists( 'wp_mem_feature_25_render_navigation_link' ) ) {
 	 *
 	 * @param string $block_content Rendered HTML.
 	 * @param array  $block         Parsed block array.
-	 * @return string
 	 */
-	function wp_mem_feature_25_render_navigation_link( $block_content, $block ) {
+	function wp_mem_feature_25_render_navigation_link( mixed $block_content, array $block ): mixed {
 		if ( ! empty( $block['attrs']['_wpMemOmit'] ) ) {
 			return '';
 		}
@@ -726,9 +718,8 @@ if ( ! function_exists( 'wp_mem_feature_25_render_navigation' ) ) {
 	 *
 	 * @param string $block_content Rendered HTML.
 	 * @param array  $block         Parsed block array.
-	 * @return string
 	 */
-	function wp_mem_feature_25_render_navigation( $block_content, $block ) {
+	function wp_mem_feature_25_render_navigation( mixed $block_content, array $block ): mixed {
 		if ( '' === trim( (string) $block_content ) || ! empty( $block['attrs']['ref'] ) ) {
 			return $block_content;
 		}
@@ -746,9 +737,8 @@ if ( ! function_exists( 'wp_mem_feature_25_render_button' ) ) {
 	 *
 	 * @param string $block_content Rendered button HTML.
 	 * @param array  $block         Parsed block array.
-	 * @return string
 	 */
-	function wp_mem_feature_25_render_button( $block_content, $block ) {
+	function wp_mem_feature_25_render_button( mixed $block_content, array $block ): mixed {
 		if ( ! is_string( $block_content ) || '' === trim( $block_content ) ) {
 			return $block_content;
 		}
@@ -842,9 +832,8 @@ if ( ! function_exists( 'wp_mem_feature_25_render_buttons' ) ) {
 	 *
 	 * @param string $block_content Rendered HTML.
 	 * @param array  $block         Parsed block array.
-	 * @return string
 	 */
-	function wp_mem_feature_25_render_buttons( $block_content, $block ) {
+	function wp_mem_feature_25_render_buttons( mixed $block_content, array $block ): mixed {
 		if ( '' === trim( (string) $block_content ) ) {
 			return $block_content;
 		}

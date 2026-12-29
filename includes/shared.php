@@ -100,13 +100,8 @@ if ( ! function_exists( 'wp_mem_shared_route_regex' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_shared_normalize_layout' ) ) {
-	/**
-	 * Normalize a raw layout identifier against the shared layout rules, returning '' when unsupported.
-	 *
-	 * @param mixed $layout Raw layout value.
-	 * @return string
-	 */
-	function wp_mem_shared_normalize_layout( $layout ): string {
+	
+	function wp_mem_shared_normalize_layout( mixed $layout ): string {
 		if ( ! is_string( $layout ) ) {
 			return '';
 		}
@@ -131,9 +126,8 @@ if ( ! function_exists( 'wp_mem_shared_resolve_layout' ) ) {
 	 *
 	 * @param mixed               $layout Requested layout.
 	 * @param array<int, mixed>   $types  List of schema field type strings.
-	 * @return string
 	 */
-	function wp_mem_shared_resolve_layout( $layout, array $types = array() ): string {
+	function wp_mem_shared_resolve_layout( mixed $layout, array $types = array() ): string {
 		$manifest = wp_mem_shared_manifest();
 		$rules    = is_array( $manifest['layouts'] ?? null ) ? $manifest['layouts'] : array();
 		$default  = (string) ( $rules['default'] ?? 'table' );
@@ -168,9 +162,8 @@ if ( ! function_exists( 'wp_mem_shared_help_matches_condition' ) ) {
 	 *
 	 * @param mixed               $when  Condition string ("flag" or "!flag"), list of conditions, or null.
 	 * @param array<string, bool> $flags Resolved boolean flag map.
-	 * @return bool
 	 */
-	function wp_mem_shared_help_matches_condition( $when, array $flags ): bool {
+	function wp_mem_shared_help_matches_condition( mixed $when, array $flags ): bool {
 		if ( null === $when || '' === $when ) {
 			return true;
 		}
@@ -199,9 +192,8 @@ if ( ! function_exists( 'wp_mem_shared_help_resolve_string' ) ) {
 	 * @param mixed                 $spec         Raw string or choose spec.
 	 * @param array<string, bool>   $flags        Resolved boolean flags.
 	 * @param array<string, string> $replacements Template placeholder map.
-	 * @return string
 	 */
-	function wp_mem_shared_help_resolve_string( $spec, array $flags, array $replacements ): string {
+	function wp_mem_shared_help_resolve_string( mixed $spec, array $flags, array $replacements ): string {
 		if ( is_string( $spec ) ) {
 			return strtr( $spec, $replacements );
 		}
@@ -394,9 +386,8 @@ if ( ! function_exists( 'wp_mem_url_is_valid_utf8' ) ) {
 	 * invalid byte sequences. Reject those inputs instead of skipping the checks.
 	 *
 	 * @param string $value Candidate string.
-	 * @return bool
 	 */
-	function wp_mem_url_is_valid_utf8( $value ): bool {
+	function wp_mem_url_is_valid_utf8( string $value ): bool {
 		if ( function_exists( 'mb_check_encoding' ) ) {
 			return mb_check_encoding( $value, 'UTF-8' );
 		}
@@ -410,9 +401,8 @@ if ( ! function_exists( 'wp_mem_url_has_control_chars' ) ) {
 	 * Detect ASCII control characters, including DEL (0x7F), in a candidate URL.
 	 *
 	 * @param string $value Candidate string.
-	 * @return bool
 	 */
-	function wp_mem_url_has_control_chars( $value ): bool {
+	function wp_mem_url_has_control_chars( string $value ): bool {
 		$length = strlen( $value );
 		for ( $i = 0; $i < $length; $i++ ) {
 			$code = ord( $value[ $i ] );
@@ -426,13 +416,8 @@ if ( ! function_exists( 'wp_mem_url_has_control_chars' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_decode_url_entities' ) ) {
-	/**
-	 * Decode HTML entities in a URL until the value stabilizes.
-	 *
-	 * @param string $url Raw URL.
-	 * @return string
-	 */
-	function wp_mem_decode_url_entities( $url ): string {
+	
+	function wp_mem_decode_url_entities( string $url ): string {
 		$decoded = (string) $url;
 		for ( $i = 0; $i < 3; $i++ ) {
 			$next = html_entity_decode( $decoded, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
@@ -451,9 +436,8 @@ if ( ! function_exists( 'wp_mem_url_has_authority_prefix' ) ) {
 	 * Detect protocol-relative or backslash authority prefixes.
 	 *
 	 * @param string $url Candidate URL.
-	 * @return bool
 	 */
-	function wp_mem_url_has_authority_prefix( $url ): bool {
+	function wp_mem_url_has_authority_prefix( string $url ): bool {
 		return str_starts_with( $url, '//' )
 			|| str_starts_with( $url, '/\\' )
 			|| str_starts_with( $url, '\\/' )
@@ -466,9 +450,8 @@ if ( ! function_exists( 'wp_mem_extract_http_url_host' ) ) {
 	 * Extract the raw HTTP(S) host from a URL without IDN punycode conversion.
 	 *
 	 * @param string $url Candidate URL.
-	 * @return string
 	 */
-	function wp_mem_extract_http_url_host( $url ): string {
+	function wp_mem_extract_http_url_host( string $url ): string {
 		$scheme_pos = stripos( $url, '://' );
 		if ( false === $scheme_pos ) {
 			return '';
@@ -503,9 +486,8 @@ if ( ! function_exists( 'wp_mem_is_valid_url_host' ) ) {
 	 * Accepts ASCII and Unicode IDN labels, underscores, and a single trailing dot.
 	 *
 	 * @param string $host Host value from the raw URL authority.
-	 * @return bool
 	 */
-	function wp_mem_is_valid_url_host( $host ): bool {
+	function wp_mem_is_valid_url_host( string $host ): bool {
 		$host = trim( (string) $host );
 		if ( '' === $host || str_contains( $host, '\\' ) || str_contains( $host, ' ' ) ) {
 			return false;
@@ -546,9 +528,8 @@ if ( ! function_exists( 'wp_mem_is_safe_http_url' ) ) {
 	 * Validate an absolute HTTP(S) URL, requiring `://` and a real host.
 	 *
 	 * @param string $url Candidate URL.
-	 * @return bool
 	 */
-	function wp_mem_is_safe_http_url( $url ): bool {
+	function wp_mem_is_safe_http_url( string $url ): bool {
 		if ( 1 !== preg_match( '#^https?://#i', $url ) ) {
 			return false;
 		}
@@ -579,9 +560,8 @@ if ( ! function_exists( 'wp_mem_is_safe_url' ) ) {
 	 *
 	 * @param mixed                $url    Candidate URL.
 	 * @param array<string, mixed> $policy Safety policy.
-	 * @return bool
 	 */
-	function wp_mem_is_safe_url( $url, array $policy = array() ): bool {
+	function wp_mem_is_safe_url( mixed $url, array $policy = array() ): bool {
 		$allow_empty  = ! empty( $policy['allow_empty'] );
 		$allow_tel    = ! empty( $policy['allow_tel'] );
 		$allow_mailto = ! array_key_exists( 'allow_mailto', $policy ) || ! empty( $policy['allow_mailto'] );
@@ -694,7 +674,7 @@ if ( ! function_exists( 'wp_mem_extract_srcset_urls' ) ) {
 	 * @param mixed $srcset Raw srcset attribute value.
 	 * @return array<int, string>
 	 */
-	function wp_mem_extract_srcset_urls( $srcset ): array {
+	function wp_mem_extract_srcset_urls( mixed $srcset ): array {
 		$input = is_string( $srcset ) ? $srcset : '';
 		$len   = strlen( $input );
 		$urls  = array();
@@ -795,7 +775,6 @@ if ( ! function_exists( 'wp_mem_is_outside_webroot' ) ) {
 	 *
 	 * @param string        $path  Candidate directory or file path.
 	 * @param string[]|null $roots Optional explicit webroot list (for unit tests).
-	 * @return bool
 	 */
 	function wp_mem_is_outside_webroot( string $path, ?array $roots = null ): bool {
 		if ( '' === trim( $path ) || false !== strpos( $path, "\0" ) ) {
@@ -877,7 +856,7 @@ if ( ! function_exists( 'wp_mem_neutralize_csv_cell' ) ) {
 	 * @param mixed $value Raw cell value.
 	 * @return mixed Neutralized value.
 	 */
-	function wp_mem_neutralize_csv_cell( $value ) {
+	function wp_mem_neutralize_csv_cell( mixed $value ): mixed {
 		if ( null === $value || is_bool( $value ) || is_int( $value ) || is_float( $value ) ) {
 			return $value;
 		}

@@ -128,7 +128,7 @@ function wp_mem_mcp_guests_summary_schema(): array {
  * @param array<string, mixed> $input Validated input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_guests_list( array $input ) {
+function wp_mem_mcp_guests_list( array $input ): array|WP_Error {
 	$params = array();
 	if ( isset( $input['state'] ) ) {
 		$params['state'] = (string) $input['state'];
@@ -157,7 +157,7 @@ function wp_mem_mcp_guests_list( array $input ) {
  * @param array<string, mixed> $input Validated input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_guests_revoke_item( array $input ) {
+function wp_mem_mcp_guests_revoke_item( array $input ): array|WP_Error {
 	$record_id = (string) ( $input['recordId'] ?? '' );
 	if ( ! preg_match( '/^[a-zA-Z0-9_-]{1,64}$/D', $record_id ) ) {
 		return new WP_Error( 'wp_mem_invalid_id', __( 'Invalid identifier for recordId.', 'wp-mem' ), array( 'status' => 400 ) );
@@ -179,7 +179,7 @@ function wp_mem_mcp_guests_revoke_item( array $input ) {
  * @param array<string, mixed> $input Validated input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_guests_revoke_all_access( array $input ) {
+function wp_mem_mcp_guests_revoke_all_access( array $input ): array|WP_Error {
 	$guest_key = isset( $input['guestKey'] ) ? trim( (string) $input['guestKey'] ) : '';
 	$user_id   = isset( $input['userId'] ) ? (int) $input['userId'] : 0;
 	$email     = isset( $input['email'] ) ? trim( (string) $input['email'] ) : '';

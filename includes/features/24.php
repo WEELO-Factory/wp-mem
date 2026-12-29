@@ -30,7 +30,7 @@ if ( class_exists( 'WP_HTML_Tag_Processor' ) && ! class_exists( 'WP_Mem_Feature_
 		 *
 		 * @return array{start:int,length:int}|null
 		 */
-		protected function current_token_span() {
+		protected function current_token_span(): ?array {
 			if ( ! $this->set_bookmark( 'wp_mem_24_span' ) ) {
 				return null;
 			}
@@ -51,7 +51,7 @@ if ( class_exists( 'WP_HTML_Tag_Processor' ) && ! class_exists( 'WP_Mem_Feature_
 		 *
 		 * @return array<int, array{open_start:int,open_end:int,close_start:int,close_end:int,attrs:array<string,string>}>
 		 */
-		public function collect_anchors() {
+		public function collect_anchors(): array {
 			$anchors         = array();
 			$backlinks_depth = 0;
 			$open_anchor     = null;
@@ -128,9 +128,8 @@ if ( ! function_exists( 'wp_mem_feature_24_is_record' ) ) {
 	 * Check whether a page post or ID is a database record rather than an ordinary page.
 	 *
 	 * @param WP_Post|int $post Candidate post object or ID.
-	 * @return bool
 	 */
-	function wp_mem_feature_24_is_record( $post ) {
+	function wp_mem_feature_24_is_record( mixed $post ): bool {
 		$post_id = $post instanceof WP_Post ? (int) $post->ID : absint( $post );
 		if ( $post_id <= 0 ) {
 			return false;
@@ -158,9 +157,8 @@ if ( ! function_exists( 'wp_mem_feature_24_get_readable_target_page' ) ) {
 	 *
 	 * @param int      $target_id Candidate target page ID.
 	 * @param int|null $user_id   Optional viewer user ID (defaults to current viewer).
-	 * @return WP_Post|null
 	 */
-	function wp_mem_feature_24_get_readable_target_page( $target_id, $user_id = null ) {
+	function wp_mem_feature_24_get_readable_target_page( int $target_id, ?int $user_id = null ): ?WP_Post {
 		$target_id = absint( $target_id );
 		if ( $target_id <= 0 || ! function_exists( 'get_post' ) ) {
 			return null;
@@ -225,9 +223,8 @@ if ( ! function_exists( 'wp_mem_feature_24_get_editable_source_post' ) ) {
 	 * targets or widening access for other users.
 	 *
 	 * @param int $source_id Candidate source post ID.
-	 * @return WP_Post|null
 	 */
-	function wp_mem_feature_24_get_editable_source_post( $source_id ) {
+	function wp_mem_feature_24_get_editable_source_post( int $source_id ): ?WP_Post {
 		$source_id = absint( $source_id );
 		if ( $source_id <= 0 || ! function_exists( 'is_user_logged_in' ) || ! is_user_logged_in() || ! current_user_can( 'read' ) ) {
 			return null;
@@ -266,12 +263,10 @@ if ( ! function_exists( 'wp_mem_feature_24_audience_rank' ) ) {
 	 * 2 = internal (site members, unlocked)
 	 * 1 = private / draft / auto-draft / password-protected (narrowest)
 	 *
-	 * @param WP_Post $post              Page post object.
 	 * @param bool    $use_planned       Whether to consider saved publication visibility on drafts/auto-drafts/schedules.
 	 * @param string  $audience_override Optional incoming `_wp_mem_audience` override during save.
-	 * @return int
 	 */
-	function wp_mem_feature_24_audience_rank( WP_Post $post, $use_planned = false, $audience_override = '' ) {
+	function wp_mem_feature_24_audience_rank( WP_Post $post, bool $use_planned = false, string $audience_override = '' ): int {
 		if ( ! empty( $post->post_password ) ) {
 			return 1;
 		}
@@ -309,9 +304,8 @@ if ( ! function_exists( 'wp_mem_feature_24_source_has_wider_audience' ) ) {
 	 * @param WP_Post|null $source            Source document post (null treated conservatively as wider).
 	 * @param WP_Post      $target            Target page post.
 	 * @param string       $audience_override Optional incoming `_wp_mem_audience` override during save.
-	 * @return bool
 	 */
-	function wp_mem_feature_24_source_has_wider_audience( $source, WP_Post $target, $audience_override = '' ) {
+	function wp_mem_feature_24_source_has_wider_audience( mixed $source, WP_Post $target, string $audience_override = '' ): bool {
 		// Nothing is wider than a publicly published unlocked page.
 		if ( 'publish' === $target->post_status && empty( $target->post_password ) ) {
 			return false;
@@ -352,7 +346,7 @@ if ( ! function_exists( 'wp_mem_feature_24_reference_target' ) ) {
 	 * @param WP_Post|null $source Optional source page being edited.
 	 * @return array{url:string,label:string,isPublic:bool}
 	 */
-	function wp_mem_feature_24_reference_target( WP_Post $target, $source = null ) {
+	function wp_mem_feature_24_reference_target( WP_Post $target, ?WP_Post $source = null ): array {
 		$safe_title = function_exists( 'wp_mem_document_safe_title' )
 			? wp_mem_document_safe_title( $target )
 			: trim( html_entity_decode( wp_strip_all_tags( (string) $target->post_title ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
@@ -383,7 +377,7 @@ if ( ! function_exists( 'wp_mem_feature_24_parse_exclude_ids' ) ) {
 	 * @param mixed $raw Single ID, comma-separated string, or array of IDs.
 	 * @return array<int, bool> Map keyed by positive page ID.
 	 */
-	function wp_mem_feature_24_parse_exclude_ids( $raw ) {
+	function wp_mem_feature_24_parse_exclude_ids( mixed $raw ): array {
 		$excluded = array();
 		if ( is_int( $raw ) || is_numeric( $raw ) ) {
 			$id = absint( $raw );
@@ -412,7 +406,7 @@ if ( ! function_exists( 'wp_mem_feature_24_parse_subtypes' ) ) {
 	 * @param mixed $raw Single subtype, comma-separated list, or array.
 	 * @return string[]
 	 */
-	function wp_mem_feature_24_parse_subtypes( $raw ) {
+	function wp_mem_feature_24_parse_subtypes( mixed $raw ): array {
 		$allowed = array( 'page', 'post' );
 		if ( empty( $raw ) ) {
 			return $allowed;
@@ -445,7 +439,7 @@ if ( ! function_exists( 'wp_mem_feature_24_search_link_targets' ) ) {
 	 * @param array<string, mixed> $input Search arguments: query, limit, page, excludePageId, excludePageIds, sourcePageId, subtypes.
 	 * @return array{query:string,count:int,pages:array<int,array<string,mixed>>,subtypes:string[]}
 	 */
-	function wp_mem_feature_24_search_link_targets( array $input = array() ) {
+	function wp_mem_feature_24_search_link_targets( array $input = array() ): array {
 		$query       = isset( $input['query'] ) ? trim( (string) $input['query'] ) : '';
 		$limit       = isset( $input['limit'] ) ? max( 1, min( 50, (int) $input['limit'] ) ) : 20;
 		$page        = isset( $input['page'] ) ? max( 1, (int) $input['page'] ) : 1;
@@ -551,7 +545,7 @@ if ( ! function_exists( 'wp_mem_feature_24_parse_anchor_attrs' ) ) {
 	 * @param string $attr_string Raw attribute substring.
 	 * @return array<string, string>
 	 */
-	function wp_mem_feature_24_parse_anchor_attrs( $attr_string ) {
+	function wp_mem_feature_24_parse_anchor_attrs( string $attr_string ): array {
 		$attrs = array();
 		if ( preg_match_all( '/([a-zA-Z0-9:_-]+)\s*=\s*(?:"([^"]*)"|\'([^\']*)\')/', (string) $attr_string, $matches, PREG_SET_ORDER ) ) {
 			foreach ( $matches as $match ) {
@@ -575,7 +569,7 @@ if ( ! function_exists( 'wp_mem_feature_24_track_label_tag' ) ) {
 	 * @param int    $start     Tag start offset.
 	 * @param int    $end       Offset immediately after the tag.
 	 */
-	function wp_mem_feature_24_track_label_tag( &$anchor, $tag, $is_closer, $start, $end ) {
+	function wp_mem_feature_24_track_label_tag( array &$anchor, string $tag, bool $is_closer, int $start, int $end ): void {
 		static $blocks = array(
 			'address', 'article', 'aside', 'blockquote', 'details', 'div', 'dl', 'dt', 'dd', 'fieldset', 'figure',
 			'figcaption', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr', 'li', 'main', 'nav',
@@ -595,9 +589,8 @@ if ( ! function_exists( 'wp_mem_feature_24_label_text' ) ) {
 	 * when replacing a match, including when a bad byte occurs inside a word.
 	 *
 	 * @param string $text Candidate text.
-	 * @return string
 	 */
-	function wp_mem_feature_24_label_text( $text ) {
+	function wp_mem_feature_24_label_text( string $text ): string {
 		if ( 1 !== preg_match( '//u', $text ) ) {
 			$text = function_exists( 'wp_scrub_utf8' )
 				? wp_scrub_utf8( $text )
@@ -613,9 +606,8 @@ if ( ! function_exists( 'wp_mem_feature_24_label_pattern' ) ) {
 	 * Match a complete label, including overlapping occurrences in a URL.
 	 *
 	 * @param string $label Target title or slug.
-	 * @return string
 	 */
-	function wp_mem_feature_24_label_pattern( $label ) {
+	function wp_mem_feature_24_label_pattern( string $label ): string {
 		$label = trim( wp_mem_feature_24_label_text( $label ) );
 		if ( '' === $label ) {
 			return '';
@@ -634,9 +626,8 @@ if ( ! function_exists( 'wp_mem_feature_24_attribute_has_label' ) ) {
 	 *
 	 * @param string   $value  Attribute value.
 	 * @param string[] $labels Known target labels.
-	 * @return bool
 	 */
-	function wp_mem_feature_24_attribute_has_label( $value, $labels ) {
+	function wp_mem_feature_24_attribute_has_label( string $value, array $labels ): bool {
 		// Decode the attribute, never the title. For example, a title
 		// containing a literal "%2F" appears as "%252F" in an image URL.
 		$values = array_unique( array( $value, rawurldecode( $value ), urldecode( $value ) ) );
@@ -664,9 +655,8 @@ if ( ! function_exists( 'wp_mem_feature_24_protect_link_attributes' ) ) {
 	 * @param string       $html       Markup retained for a wider audience.
 	 * @param WP_Post|null $target     Linked page.
 	 * @param bool         $saved_link Whether the first tag is the saved page link with an already safe href.
-	 * @return string
 	 */
-	function wp_mem_feature_24_protect_link_attributes( $html, $target, $saved_link = false ) {
+	function wp_mem_feature_24_protect_link_attributes( string $html, mixed $target, bool $saved_link = false ): string {
 		if ( ! class_exists( 'WP_HTML_Tag_Processor' ) || ! str_contains( $html, '<' ) ) {
 			return $html;
 		}
@@ -724,9 +714,8 @@ if ( ! function_exists( 'wp_mem_feature_24_recovered_image' ) ) {
 	 * @param string   $html      Original image tag.
 	 * @param string[] $labels    Known target labels.
 	 * @param int      $target_id Linked page ID.
-	 * @return string
 	 */
-	function wp_mem_feature_24_recovered_image( $html, $labels, $target_id ) {
+	function wp_mem_feature_24_recovered_image( string $html, array $labels, int $target_id ): string {
 		if ( class_exists( 'WP_HTML_Tag_Processor' ) ) {
 			$processor = new WP_HTML_Tag_Processor( $html );
 			if ( ! $processor->next_tag( 'IMG' ) ) {
@@ -787,7 +776,7 @@ if ( ! function_exists( 'wp_mem_feature_24_unclosed_anchor' ) ) {
 	 * @param int    $limit  Start of the next link or end of the document.
 	 * @return array Anchor with a zero-width closing span.
 	 */
-	function wp_mem_feature_24_unclosed_anchor( $html, $anchor, $limit ) {
+	function wp_mem_feature_24_unclosed_anchor( string $html, array $anchor, int $limit ): array {
 		$limit    = $anchor['limit'] ?? $limit;
 		$tags     = $anchor['inline'] ?? array();
 		$tags[]   = array( $limit, $limit, '', false );
@@ -808,7 +797,7 @@ if ( ! function_exists( 'wp_mem_feature_24_unclosed_anchor' ) ) {
 			$text = substr( $html, $cursor, $start - $cursor );
 			$text = preg_replace_callback(
 				'/[\xc2-\xdf][\x80-\xbf]|[\xe0-\xef][\x80-\xbf]{2}|&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]+);/i',
-				static function ( $match ) {
+				static function ( mixed $match ): mixed {
 					$char = html_entity_decode( $match[0], ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 					return 1 === preg_match( '/^\s+$/u', $char ) ? str_repeat( ' ', strlen( $match[0] ) ) : $match[0];
 				},
@@ -927,7 +916,7 @@ if ( ! function_exists( 'wp_mem_feature_24_scan_anchors_fallback' ) ) {
 	 * @param string $html HTML snippet.
 	 * @return array<int, array{open_start:int,open_end:int,close_start:int,close_end:int,attrs:array<string,string>}>
 	 */
-	function wp_mem_feature_24_scan_anchors_fallback( $html ) {
+	function wp_mem_feature_24_scan_anchors_fallback( string $html ): array {
 		$anchors         = array();
 		$len             = strlen( $html );
 		$pos             = 0;
@@ -1032,9 +1021,8 @@ if ( ! function_exists( 'wp_mem_feature_24_rewrite_anchors' ) ) {
 	 * @param string   $html     HTML string.
 	 * @param callable $callback Receives the opening tag, inner HTML, attributes, full match and markup to retain
 	 *                           after masking a recovered generated label (null if none was matched).
-	 * @return string
 	 */
-	function wp_mem_feature_24_rewrite_anchors( $html, callable $callback ) {
+	function wp_mem_feature_24_rewrite_anchors( mixed $html, callable $callback ): string {
 		if ( ! is_string( $html ) || false === stripos( $html, '<a' ) ) {
 			return $html;
 		}
@@ -1083,7 +1071,7 @@ if ( ! function_exists( 'wp_mem_feature_24_extract_fragment' ) ) {
 	 * @param string $href Candidate href string.
 	 * @return string Fragment with leading `#`, or empty string.
 	 */
-	function wp_mem_feature_24_extract_fragment( $href ) {
+	function wp_mem_feature_24_extract_fragment( string $href ): string {
 		$href = trim( (string) $href );
 		if ( '' === $href || false === strpos( $href, '#' ) ) {
 			return '';
@@ -1105,7 +1093,7 @@ if ( ! function_exists( 'wp_mem_feature_24_workspace_route_parts' ) ) {
 	 * @param int    $target_id Expected page ID.
 	 * @return array{base:string,route:string,suffix:string}|null
 	 */
-	function wp_mem_feature_24_workspace_route_parts( $href, $target_id ) {
+	function wp_mem_feature_24_workspace_route_parts( string $href, int $target_id ): ?array {
 		$href = trim( $href );
 		if ( ! preg_match( '~^([^#]*)(#/(?:read|edit)/([1-9]\d*))(?=$|[/?#])~', $href, $match ) || (int) $match[3] !== (int) $target_id ) {
 			return null;
@@ -1125,9 +1113,8 @@ if ( ! function_exists( 'wp_mem_feature_24_url_has_private_text' ) ) {
 	 *
 	 * @param array    $parts  Pairs of URL text and whether the text is required.
 	 * @param string[] $labels Known target labels.
-	 * @return bool
 	 */
-	function wp_mem_feature_24_url_has_private_text( $parts, $labels ) {
+	function wp_mem_feature_24_url_has_private_text( array $parts, array $labels ): bool {
 		$patterns = array_filter( array_map( 'wp_mem_feature_24_label_pattern', $labels ) );
 		foreach ( array( 'strval', 'rawurldecode', 'urldecode' ) as $decode ) {
 			// Decoding can change byte lengths. Record the optional ranges in
@@ -1168,9 +1155,8 @@ if ( ! function_exists( 'wp_mem_feature_24_protect_workspace_url' ) ) {
 	 *
 	 * @param array    $route  Base, route and suffix of the saved destination.
 	 * @param string[] $labels Known target labels.
-	 * @return string
 	 */
-	function wp_mem_feature_24_protect_workspace_url( $route, $labels ) {
+	function wp_mem_feature_24_protect_workspace_url( array $route, array $labels ): string {
 		$url = $route['base'] . $route['route'] . $route['suffix'];
 		if ( ! wp_mem_feature_24_attribute_has_label( $url, $labels ) ) {
 			return $url;
@@ -1221,9 +1207,8 @@ if ( ! function_exists( 'wp_mem_feature_24_page_reference_url' ) ) {
 	 * Keep absolute and network-path URLs intact for its origin checks.
 	 *
 	 * @param string $href Link, URL label or image source.
-	 * @return string
 	 */
-	function wp_mem_feature_24_page_reference_url( $href ) {
+	function wp_mem_feature_24_page_reference_url( string $href ): string {
 		$href = trim( $href );
 		if ( '' === $href || '/' === $href[0] || false === strpbrk( $href, '?#' ) || str_contains( $href, '\\' ) ) {
 			return $href;
@@ -1252,7 +1237,7 @@ if ( ! function_exists( 'wp_mem_feature_24_resolve_anchor_target' ) ) {
 	 * @param array<string, string> $attrs Parsed anchor attributes.
 	 * @return array{is_internal_page:bool,page_id:int}
 	 */
-	function wp_mem_feature_24_resolve_anchor_target( array $attrs ) {
+	function wp_mem_feature_24_resolve_anchor_target( array $attrs ): array {
 		$not_page = array(
 			'is_internal_page' => false,
 			'page_id'          => 0,
@@ -1295,7 +1280,7 @@ if ( ! function_exists( 'wp_mem_feature_24_generated_labels' ) ) {
 	 * @param WP_Post|null $target Target page, possibly unreadable to the viewer.
 	 * @return string[]
 	 */
-	function wp_mem_feature_24_generated_labels( $target ) {
+	function wp_mem_feature_24_generated_labels( mixed $target ): array {
 		$labels = array( 'Restricted page' );
 		if ( function_exists( '__' ) ) {
 			$labels[] = __( 'Restricted page', 'wp-mem' );
@@ -1330,9 +1315,8 @@ if ( ! function_exists( 'wp_mem_feature_24_is_generated_label' ) ) {
 	 * @param string       $plain_label Normalized plain-text link label.
 	 * @param WP_Post|null $target      Target page object (may be unreadable to viewer).
 	 * @param int          $target_id   Target page ID.
-	 * @return bool
 	 */
-	function wp_mem_feature_24_is_generated_label( $plain_label, $target, $target_id ) {
+	function wp_mem_feature_24_is_generated_label( string $plain_label, ?WP_Post $target, int $target_id ): bool {
 		$plain_label = trim( wp_mem_feature_24_label_text( (string) $plain_label ) );
 		if ( '' === $plain_label ) {
 			return true;
@@ -1355,9 +1339,8 @@ if ( ! function_exists( 'wp_mem_feature_24_is_target_url' ) ) {
 	 *
 	 * @param string $url       Possible URL.
 	 * @param int    $target_id Target page ID.
-	 * @return bool
 	 */
-	function wp_mem_feature_24_is_target_url( $url, $target_id ) {
+	function wp_mem_feature_24_is_target_url( string $url, int $target_id ): bool {
 		$url = wp_mem_feature_24_page_reference_url( $url );
 		if ( $target_id <= 0 || ! preg_match( '~^(?:https?://|/|\?|#/(?:read|edit)/)~i', $url ) ) {
 			return false;
@@ -1384,9 +1367,8 @@ if ( ! function_exists( 'wp_mem_feature_24_replace_anchor_href' ) ) {
 	 *
 	 * @param string $open_tag Complete `<a ...>` opening tag.
 	 * @param string $new_href New URL value.
-	 * @return string
 	 */
-	function wp_mem_feature_24_replace_anchor_href( $open_tag, $new_href ) {
+	function wp_mem_feature_24_replace_anchor_href( string $open_tag, string $new_href ): string {
 		if ( class_exists( 'WP_HTML_Tag_Processor' ) ) {
 			$processor = new WP_HTML_Tag_Processor( $open_tag );
 			if ( $processor->next_tag( array( 'tag_name' => 'A' ) ) ) {
@@ -1418,16 +1400,15 @@ if ( ! function_exists( 'wp_mem_feature_24_resolve_inline_links_html' ) ) {
 	 *
 	 * @param string   $html    Rendered HTML snippet.
 	 * @param int|null $user_id Optional viewer user ID (defaults to current viewer).
-	 * @return string
 	 */
-	function wp_mem_feature_24_resolve_inline_links_html( $html, $user_id = null ) {
+	function wp_mem_feature_24_resolve_inline_links_html( mixed $html, ?int $user_id = null ): mixed {
 		if ( ! is_string( $html ) || false === stripos( $html, '<a' ) ) {
 			return $html;
 		}
 
 		return wp_mem_feature_24_rewrite_anchors(
 			$html,
-			static function ( $open_tag, $inner_html, array $attrs, $full_match, $after_mask ) use ( $user_id ) {
+			static function ( mixed $open_tag, mixed $inner_html, array $attrs, mixed $full_match, mixed $after_mask ) use ( $user_id ): mixed {
 				$classes = ' ' . strtolower( (string) ( $attrs['class'] ?? '' ) ) . ' ';
 
 				// Leave mentions (#66), buttons (#25), and navigation links (#25) to their dedicated handlers.
@@ -1500,9 +1481,8 @@ if ( ! function_exists( 'wp_mem_feature_24_filter_rendered_block' ) ) {
 	 *
 	 * @param string $block_content Rendered block HTML.
 	 * @param array  $block         Parsed block array.
-	 * @return string
 	 */
-	function wp_mem_feature_24_filter_rendered_block( $block_content, $block = array() ) {
+	function wp_mem_feature_24_filter_rendered_block( mixed $block_content, mixed $block = array() ): mixed {
 		if ( function_exists( 'is_admin' ) && is_admin() ) {
 			return $block_content;
 		}
@@ -1522,10 +1502,9 @@ if ( ! function_exists( 'wp_mem_feature_24_filter_classic_content' ) ) {
 	 * so inline page and post links obey the same privacy rules.
 	 *
 	 * @param string $content Rendered post content.
-	 * @return string
 	 */
-	function wp_mem_feature_24_filter_classic_content( $content ) {
-		if ( function_exists( 'is_admin' ) && is_admin() ) {
+	function wp_mem_feature_24_filter_classic_content( mixed $content ): mixed {
+		if ( ! is_string( $content ) || ( function_exists( 'is_admin' ) && is_admin() ) ) {
 			return $content;
 		}
 		if ( ( ! function_exists( 'doing_filter' ) || ! doing_filter( 'get_the_excerpt' ) )
@@ -1542,9 +1521,8 @@ if ( ! function_exists( 'wp_mem_feature_24_filter_excerpt' ) ) {
 	 * Filter manual or generated excerpts so inline links to restricted pages/posts are masked.
 	 *
 	 * @param string $excerpt Post excerpt.
-	 * @return string
 	 */
-	function wp_mem_feature_24_filter_excerpt( $excerpt ) {
+	function wp_mem_feature_24_filter_excerpt( mixed $excerpt ): mixed {
 		return wp_mem_feature_24_resolve_inline_links_html( $excerpt );
 	}
 }
@@ -1561,7 +1539,7 @@ if ( ! function_exists( 'wp_mem_feature_24_protect_saved_links' ) ) {
 	 * @param array<string, mixed> $postarr Raw post array.
 	 * @return array<string, mixed>
 	 */
-	function wp_mem_feature_24_protect_saved_links( $data, $postarr ) {
+	function wp_mem_feature_24_protect_saved_links( mixed $data, array $postarr ): mixed {
 		if ( ! is_array( $data ) || ! isset( $data['post_type'], $data['post_content'] ) ) {
 			return $data;
 		}
@@ -1593,7 +1571,7 @@ if ( ! function_exists( 'wp_mem_feature_24_protect_saved_links' ) ) {
 
 		$updated = wp_mem_feature_24_rewrite_anchors(
 			$content,
-			static function ( $open_tag, $inner_html, array $attrs, $full_match, $after_mask ) use ( $source_snapshot, $audience_override ) {
+			static function ( mixed $open_tag, mixed $inner_html, array $attrs, mixed $full_match, mixed $after_mask ) use ( $source_snapshot, $audience_override ): mixed {
 				$classes = ' ' . strtolower( (string) ( $attrs['class'] ?? '' ) ) . ' ';
 
 				if ( false !== strpos( $classes, ' wp-mem-mention ' )
@@ -1659,7 +1637,7 @@ if ( ! function_exists( 'wp_mem_feature_24_protect_saved_links' ) ) {
 			}
 		);
 
-		if ( is_string( $updated ) && $updated !== $content ) {
+		if ( $updated !== $content ) {
 			$data['post_content'] = function_exists( 'wp_slash' ) ? wp_slash( $updated ) : $updated;
 		}
 
@@ -1675,7 +1653,7 @@ if ( ! function_exists( 'wp_mem_feature_24_rest_permission' ) ) {
 	 *
 	 * @return true|WP_Error
 	 */
-	function wp_mem_feature_24_rest_permission() {
+	function wp_mem_feature_24_rest_permission(): bool|WP_Error {
 		if ( ! is_user_logged_in() || ! current_user_can( 'read' ) ) {
 			return new WP_Error(
 				'wp_mem_link_targets_unauthorized',
@@ -1688,13 +1666,8 @@ if ( ! function_exists( 'wp_mem_feature_24_rest_permission' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_feature_24_rest_search' ) ) {
-	/**
-	 * REST callback for GET /wp-mem/v1/link-targets.
-	 *
-	 * @param WP_REST_Request $request REST request.
-	 * @return WP_REST_Response
-	 */
-	function wp_mem_feature_24_rest_search( WP_REST_Request $request ) {
+	
+	function wp_mem_feature_24_rest_search( WP_REST_Request $request ): WP_REST_Response {
 		$exclude_ids = array_keys( wp_mem_feature_24_parse_exclude_ids( $request->get_param( 'exclude' ) ) );
 		$result      = wp_mem_feature_24_search_link_targets(
 			array(
@@ -1712,12 +1685,8 @@ if ( ! function_exists( 'wp_mem_feature_24_rest_search' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_feature_24_register_rest_routes' ) ) {
-	/**
-	 * Register the authenticated block-editor link target lookup route.
-	 *
-	 * @return void
-	 */
-	function wp_mem_feature_24_register_rest_routes() {
+	
+	function wp_mem_feature_24_register_rest_routes(): void {
 		register_rest_route(
 			'wp-mem/v1',
 			'/link-targets',
@@ -1743,7 +1712,7 @@ if ( ! function_exists( 'wp_mem_feature_24_register_rest_routes' ) ) {
 					),
 					'exclude'   => array(
 						'default'           => '',
-						'sanitize_callback' => static function ( $value ) {
+						'sanitize_callback' => static function ( mixed $value ): mixed {
 							return array_keys( wp_mem_feature_24_parse_exclude_ids( $value ) );
 						},
 					),
@@ -1763,13 +1732,8 @@ if ( ! function_exists( 'wp_mem_feature_24_register_rest_routes' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_feature_24_enqueue_editor_assets' ) ) {
-	/**
-	 * Enqueue the block editor integration connecting Gutenberg's `[[` shortcut
-	 * and link picker to permission-checked workspace page lookup.
-	 *
-	 * @return void
-	 */
-	function wp_mem_feature_24_enqueue_editor_assets() {
+	
+	function wp_mem_feature_24_enqueue_editor_assets(): void {
 		if ( ! defined( 'WP_MEM_URL' ) || ! defined( 'WP_MEM_DIR' ) ) {
 			return;
 		}

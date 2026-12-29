@@ -121,7 +121,6 @@ function wp_mem_admin_paginate_result( array $items, int $total, int $page, int 
  * passwords or arbitrary user metadata into API or ability responses.
  *
  * @param array $raw     Raw user fields.
- * @param array $context {
  *     Formatting context.
  *
  *     @type int    $currentUserId Signed-in actor ID.
@@ -208,7 +207,6 @@ function wp_mem_admin_select_member_fields( array $raw, array $context = array()
  * Validate a workspace settings update before writing any option.
  *
  * @param array $input   Caller-supplied setting keys and values.
- * @param array $context {
  *     Validation context.
  *
  *     @type bool     $canManageSettings   Whether the actor has manage_options.
@@ -459,7 +457,6 @@ function wp_mem_admin_visible_panels( array $perms ): array {
  * belong to #356; WordPress generates and manages account credentials).
  *
  * @param array $input   Caller input.
- * @param array $context {
  *     @type bool     $canCreateUsers      Whether actor has create_users.
  *     @type bool     $nonceValid          Optional explicit nonce check result.
  *     @type string   $defaultRole         Current site default_role.
@@ -612,7 +609,6 @@ function wp_mem_admin_validate_member_creation( array $input, array $context ): 
  * and deleting a single-site account that still owns workspace content
  * (ownership transfer belongs to #359).
  *
- * @param array $context {
  *     @type bool $canRemoveUsers       Actor has remove_users (multisite) or delete_users (single site).
  *     @type bool $canRemoveTarget      Actor has remove_user / delete_user for targetId.
  *     @type bool $nonceValid           Optional explicit nonce check result.
@@ -719,7 +715,7 @@ function wp_mem_admin_validate_member_removal( array $context ): array {
 	return array( 'ok' => true );
 }
 
-function wp_mem_admin_user_has_cap( string $cap, int $user_id = 0, ...$args ): bool {
+function wp_mem_admin_user_has_cap( string $cap, int $user_id = 0, mixed ...$args ): bool {
 	if ( $user_id > 0 ) {
 		return function_exists( 'user_can' ) && user_can( $user_id, $cap, ...$args );
 	}
@@ -777,9 +773,8 @@ function wp_mem_admin_current_permissions( int $user_id = 0 ): array {
  * Ordinary members receive all-false flags and no admin data.
  *
  * @param array $config Existing workspace boot config.
- * @return array
  */
-function wp_mem_admin_extend_config( array $config ): array {
+function wp_mem_admin_extend_config( mixed $config ): mixed {
 	$perms           = wp_mem_admin_current_permissions();
 	$config['admin'] = array(
 		'canManageSettings' => $perms['manageSettings'],
@@ -791,9 +786,7 @@ function wp_mem_admin_extend_config( array $config ): array {
 	return $config;
 }
 
-/**
- * Load wp-admin/includes/user.php when REST requests call core user helpers.
- */
+
 function wp_mem_admin_load_user_includes(): void {
 	if ( ( ! function_exists( 'get_editable_roles' ) || ! function_exists( 'wp_delete_user' ) )
 		&& defined( 'ABSPATH' )
@@ -916,9 +909,7 @@ function wp_mem_admin_count_administrators( int $site_id ): int {
 	return (int) $query->get_total();
 }
 
-/**
- * Count authored workspace content on the current site for a user.
- */
+
 function wp_mem_admin_count_authored_content( int $user_id ): int {
 	if ( $user_id <= 0 || ! class_exists( 'WP_Query' ) ) {
 		return 0;
@@ -941,9 +932,7 @@ function wp_mem_admin_count_authored_content( int $user_id ): int {
 	return (int) $query->found_posts;
 }
 
-/**
- * Format a WP_User through the safe field allowlist.
- */
+
 function wp_mem_admin_format_wp_user( WP_User $user, array $role_labels, int $actor_id, bool $can_remove_base, int $admin_count ): array {
 	$multisite   = is_multisite();
 	$can_edit    = current_user_can( 'edit_user', $user->ID );
@@ -976,7 +965,7 @@ function wp_mem_admin_rest_error( string $code, string $message, int $status ): 
 	return new WP_Error( $code, $message, array( 'status' => $status ) );
 }
 
-function wp_mem_admin_rest_require_cap( callable $check, string $message ) {
+function wp_mem_admin_rest_require_cap( callable $check, string $message ): mixed {
 	if ( ! is_user_logged_in() ) {
 		return wp_mem_admin_rest_error( 'wp_mem_unauthorized', __( 'You must be signed in to access workspace administration.', 'wp-mem' ), 401 );
 	}
@@ -986,28 +975,28 @@ function wp_mem_admin_rest_require_cap( callable $check, string $message ) {
 	return true;
 }
 
-function wp_mem_admin_rest_can_manage_settings() {
+function wp_mem_admin_rest_can_manage_settings(): bool|WP_Error {
 	return wp_mem_admin_rest_require_cap(
 		'wp_mem_admin_can_manage_settings',
 		__( 'You do not have permission to manage workspace settings.', 'wp-mem' )
 	);
 }
 
-function wp_mem_admin_rest_can_list_users() {
+function wp_mem_admin_rest_can_list_users(): bool|WP_Error {
 	return wp_mem_admin_rest_require_cap(
 		'wp_mem_admin_can_list_users',
 		__( 'You do not have permission to list workspace members.', 'wp-mem' )
 	);
 }
 
-function wp_mem_admin_rest_can_create_users() {
+function wp_mem_admin_rest_can_create_users(): bool|WP_Error {
 	return wp_mem_admin_rest_require_cap(
 		'wp_mem_admin_can_create_users',
 		__( 'You do not have permission to add workspace members.', 'wp-mem' )
 	);
 }
 
-function wp_mem_admin_rest_can_remove_users() {
+function wp_mem_admin_rest_can_remove_users(): bool|WP_Error {
 	return wp_mem_admin_rest_require_cap(
 		'wp_mem_admin_can_remove_users',
 		__( 'You do not have permission to remove workspace members.', 'wp-mem' )
@@ -1088,7 +1077,7 @@ function wp_mem_admin_rest_get_settings(): WP_REST_Response {
 	return new WP_REST_Response( wp_mem_admin_get_settings_payload(), 200 );
 }
 
-function wp_mem_admin_rest_update_settings( WP_REST_Request $request ) {
+function wp_mem_admin_rest_update_settings( WP_REST_Request $request ): mixed {
 	$params = $request->get_json_params();
 	if ( ! is_array( $params ) ) {
 		$params = $request->get_body_params();
@@ -1235,7 +1224,7 @@ function wp_mem_admin_rest_list_members( WP_REST_Request $request ): WP_REST_Res
 	return new WP_REST_Response( $paginated, 200 );
 }
 
-function wp_mem_admin_rest_add_member( WP_REST_Request $request ) {
+function wp_mem_admin_rest_add_member( WP_REST_Request $request ): mixed {
 	$params = $request->get_json_params();
 	if ( ! is_array( $params ) ) {
 		$params = $request->get_body_params();
@@ -1325,7 +1314,7 @@ function wp_mem_admin_rest_add_member( WP_REST_Request $request ) {
 	);
 }
 
-function wp_mem_admin_rest_remove_member( WP_REST_Request $request ) {
+function wp_mem_admin_rest_remove_member( WP_REST_Request $request ): mixed {
 	$target_id = (int) $request->get_param( 'id' );
 	$actor_id  = (int) get_current_user_id();
 	$site_id   = (int) get_current_blog_id();

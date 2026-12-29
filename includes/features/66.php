@@ -20,7 +20,7 @@ if ( ! function_exists( 'wp_mem_mentions_parse_iso_date' ) ) {
 	 * @param string $value Candidate date string.
 	 * @return string|null Validated YYYY-MM-DD string or null.
 	 */
-	function wp_mem_mentions_parse_iso_date( $value ) {
+	function wp_mem_mentions_parse_iso_date( mixed $value ): ?string {
 		if ( ! is_string( $value ) ) {
 			return null;
 		}
@@ -50,7 +50,7 @@ if ( ! function_exists( 'wp_mem_mentions_resolve_date_query' ) ) {
 	 * @param string $today Reference calendar date in YYYY-MM-DD.
 	 * @return string|null Canonical ISO calendar date or null.
 	 */
-	function wp_mem_mentions_resolve_date_query( $query, $today ) {
+	function wp_mem_mentions_resolve_date_query( mixed $query, string $today ): ?string {
 		if ( ! is_string( $query ) ) {
 			return null;
 		}
@@ -126,9 +126,8 @@ if ( ! function_exists( 'wp_mem_mentions_partial_date_prefix' ) ) {
 	 * Sanitize a date suggestion query while preserving one trailing space on partial multiword prefixes.
 	 *
 	 * @param string $raw_no_at Mention query without a leading @.
-	 * @return string
 	 */
-	function wp_mem_mentions_partial_date_prefix( $raw_no_at ) {
+	function wp_mem_mentions_partial_date_prefix( string $raw_no_at ): string {
 		$raw_no_at = (string) $raw_no_at;
 		return sanitize_text_field( rtrim( $raw_no_at, ' ' ) ) . ( preg_match( '/\s$/', $raw_no_at ) ? ' ' : '' );
 	}
@@ -144,7 +143,7 @@ if ( ! function_exists( 'wp_mem_mentions_suggest_dates' ) ) {
 	 * @param bool   $include_empty  When true and query is empty, suggest Today and Tomorrow.
 	 * @return array<int, array<string, mixed>>
 	 */
-	function wp_mem_mentions_suggest_dates( $query, $today, $include_empty = false ) {
+	function wp_mem_mentions_suggest_dates( string $query, string $today, bool $include_empty = false ): array {
 		$raw_lower = strtolower( ltrim( (string) $query, '@' ) );
 		$trimmed   = trim( $raw_lower );
 
@@ -165,13 +164,13 @@ if ( ! function_exists( 'wp_mem_mentions_suggest_dates' ) ) {
 
 		$results = array();
 		$seen    = array();
-		$push    = static function ( $iso, $hint ) use ( &$results, &$seen ) {
+		$push    = static function ( mixed $iso, mixed $hint ) use ( &$results, &$seen ): void {
 			if ( null === $iso || '' === $iso ) {
-				return;
+				return ;
 			}
 			$key = $iso . ':' . $hint;
 			if ( isset( $seen[ $key ] ) ) {
-				return;
+				return ;
 			}
 			$seen[ $key ] = true;
 			$results[]    = array(
@@ -219,9 +218,8 @@ if ( ! function_exists( 'wp_mem_mentions_can_read_page' ) ) {
 	 *
 	 * @param WP_Post|int|null $post_or_id Candidate post object or ID.
 	 * @param int              $user_id    Viewing user ID (0 for anonymous/public).
-	 * @return bool
 	 */
-	function wp_mem_mentions_can_read_page( $post_or_id, $user_id = 0 ) {
+	function wp_mem_mentions_can_read_page( mixed $post_or_id, int $user_id = 0 ): bool {
 		$post = $post_or_id instanceof WP_Post ? $post_or_id : get_post( absint( $post_or_id ) );
 		if ( ! ( $post instanceof WP_Post ) ) {
 			return false;
@@ -253,10 +251,9 @@ if ( ! function_exists( 'wp_mem_mentions_safe_user_label' ) ) {
 	/**
 	 * Produce a safe display label for a user without ever leaking their email address.
 	 *
-	 * @param WP_User $user WordPress user object.
 	 * @return string Safe display name.
 	 */
-	function wp_mem_mentions_safe_user_label( WP_User $user ) {
+	function wp_mem_mentions_safe_user_label( WP_User $user ): string {
 		$display_name = trim( (string) $user->display_name );
 		if ( '' !== $display_name && ! is_email( $display_name ) ) {
 			return $display_name;
@@ -275,11 +272,8 @@ if ( ! function_exists( 'wp_mem_mentions_safe_user_label' ) ) {
 if ( ! function_exists( 'wp_mem_mentions_safe_user_handle' ) ) {
 	/**
 	 * Produce a safe handle slug for a user without leaking email addresses.
-	 *
-	 * @param WP_User $user WordPress user object.
-	 * @return string Safe handle.
 	 */
-	function wp_mem_mentions_safe_user_handle( WP_User $user ) {
+	function wp_mem_mentions_safe_user_handle( WP_User $user ): string {
 		$nicename = sanitize_title( (string) $user->user_nicename );
 		if ( '' !== $nicename && ! is_email( $nicename ) ) {
 			return $nicename;
@@ -295,9 +289,8 @@ if ( ! function_exists( 'wp_mem_mentions_normalize_scope' ) ) {
 	 *
 	 * @param mixed  $scope   Raw scope string.
 	 * @param string $default Fallback scope.
-	 * @return string
 	 */
-	function wp_mem_mentions_normalize_scope( $scope, $default = 'body' ) {
+	function wp_mem_mentions_normalize_scope( mixed $scope, string $default = 'body' ): string {
 		$clean = function_exists( 'sanitize_key' )
 			? sanitize_key( (string) $scope )
 			: strtolower( preg_replace( '/[^a-z0-9_-]/i', '', (string) $scope ) );
@@ -317,7 +310,7 @@ if ( ! function_exists( 'wp_mem_mentions_required_caller_level' ) ) {
 	 * @param string $scope Normalized scope ('body'|'comment'|'note').
 	 * @return string 'comment'|'edit'
 	 */
-	function wp_mem_mentions_required_caller_level( $scope ) {
+	function wp_mem_mentions_required_caller_level( string $scope ): string {
 		$scope = wp_mem_mentions_normalize_scope( $scope, 'body' );
 		return 'comment' === $scope ? 'comment' : 'edit';
 	}
@@ -330,7 +323,7 @@ if ( ! function_exists( 'wp_mem_mentions_required_candidate_level' ) ) {
 	 * @param string $scope Normalized scope ('body'|'comment'|'note').
 	 * @return string 'read'|'edit'
 	 */
-	function wp_mem_mentions_required_candidate_level( $scope ) {
+	function wp_mem_mentions_required_candidate_level( string $scope ): string {
 		$scope = wp_mem_mentions_normalize_scope( $scope, 'body' );
 		return 'note' === $scope ? 'edit' : 'read';
 	}
@@ -347,9 +340,8 @@ if ( ! function_exists( 'wp_mem_mentions_can_suggest' ) ) {
 	 * @param int    $page_id Target document ID (0 for global block-editor mode).
 	 * @param string $scope   Suggestion scope ('body'|'comment'|'note').
 	 * @param int    $user_id Optional user ID (defaults to current user).
-	 * @return bool
 	 */
-	function wp_mem_mentions_can_suggest( $page_id, $scope = 'body', $user_id = 0 ) {
+	function wp_mem_mentions_can_suggest( int $page_id, string $scope = 'body', int $user_id = 0 ): bool {
 		$user_id = $user_id > 0
 			? abs( (int) $user_id )
 			: ( function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0 );
@@ -388,7 +380,7 @@ if ( ! function_exists( 'wp_mem_mentions_self_only_person' ) ) {
 	 * @param string $query   Sanitized mention search query without leading @.
 	 * @return array{id: int, label: string, handle: string, href: string}|null
 	 */
-	function wp_mem_mentions_self_only_person( $user_id, $query = '' ) {
+	function wp_mem_mentions_self_only_person( int $user_id, string $query = '' ): ?array {
 		$user_id = abs( (int) $user_id );
 		if ( $user_id <= 0 || ! function_exists( 'get_userdata' ) ) {
 			return null;
@@ -427,7 +419,7 @@ if ( ! function_exists( 'wp_mem_mentions_rest_permission_check' ) ) {
 	 * @param WP_REST_Request|null $request Optional REST request.
 	 * @return bool|WP_Error True if permitted, WP_Error otherwise.
 	 */
-	function wp_mem_mentions_rest_permission_check( $request = null ) {
+	function wp_mem_mentions_rest_permission_check( mixed $request = null ): bool|WP_Error {
 		if ( ! is_user_logged_in() ) {
 			return new WP_Error(
 				'wp_mem_mentions_forbidden',
@@ -456,13 +448,8 @@ if ( ! function_exists( 'wp_mem_mentions_rest_permission_check' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_mentions_rest_suggest' ) ) {
-	/**
-	 * Handle GET /wp-mem/v1/mentions/suggest requests.
-	 *
-	 * @param WP_REST_Request $request REST request.
-	 * @return WP_REST_Response
-	 */
-	function wp_mem_mentions_rest_suggest( WP_REST_Request $request ) {
+	
+	function wp_mem_mentions_rest_suggest( WP_REST_Request $request ): WP_REST_Response {
 		$raw_query  = (string) $request->get_param( 'q' );
 		$raw_no_at  = ltrim( $raw_query, '@' );
 		$date_query = wp_mem_mentions_partial_date_prefix( $raw_no_at );
@@ -635,7 +622,7 @@ if ( ! function_exists( 'wp_mem_mentions_rest_suggest' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_mentions_register_rest_routes' ) ) {
-	function wp_mem_mentions_register_rest_routes() {
+	function wp_mem_mentions_register_rest_routes(): void {
 		register_rest_route(
 			'wp-mem/v1',
 			'/mentions/suggest',
@@ -647,7 +634,7 @@ if ( ! function_exists( 'wp_mem_mentions_register_rest_routes' ) ) {
 					'q'       => array(
 						'type'              => 'string',
 						'default'           => '',
-						'sanitize_callback' => static function ( $value ) {
+						'sanitize_callback' => static function ( mixed $value ): mixed {
 							$raw = (string) $value;
 							return sanitize_text_field( rtrim( $raw, ' ' ) ) . ( preg_match( '/\s$/', $raw ) ? ' ' : '' );
 						},
@@ -685,7 +672,7 @@ if ( ! function_exists( 'wp_mem_mentions_parse_attributes' ) ) {
 	 * @param string $attr_string Raw attribute substring.
 	 * @return array<string,string> Attribute map keyed by lowercase name.
 	 */
-	function wp_mem_mentions_parse_attributes( $attr_string ) {
+	function wp_mem_mentions_parse_attributes( string $attr_string ): array {
 		$attrs = array();
 		if ( preg_match_all( '/([a-zA-Z0-9:_-]+)\s*=\s*(?:"([^"]*)"|\'([^\']*)\')/', $attr_string, $matches, PREG_SET_ORDER ) ) {
 			foreach ( $matches as $match ) {
@@ -706,7 +693,7 @@ if ( ! function_exists( 'wp_mem_mentions_render_resolved_html' ) ) {
 	 * @param string $html Rendered HTML content.
 	 * @return string HTML with viewer-resolved mentions.
 	 */
-	function wp_mem_mentions_render_resolved_html( $html ) {
+	function wp_mem_mentions_render_resolved_html( mixed $html ): mixed {
 		if ( ! is_string( $html ) || false === strpos( $html, 'data-wp-mem-mention-kind' ) ) {
 			return $html;
 		}
@@ -715,7 +702,7 @@ if ( ! function_exists( 'wp_mem_mentions_render_resolved_html' ) ) {
 
 		$resolved = preg_replace_callback(
 			$pattern,
-			static function ( $matches ) {
+			static function ( array $matches ): mixed {
 				$attrs = wp_mem_mentions_parse_attributes( $matches[2] );
 				$kind  = isset( $attrs['data-wp-mem-mention-kind'] ) ? $attrs['data-wp-mem-mention-kind'] : '';
 				$id    = isset( $attrs['data-wp-mem-mention-id'] ) ? $attrs['data-wp-mem-mention-id'] : '';
@@ -811,7 +798,7 @@ if ( ! function_exists( 'wp_mem_mentions_filter_render_block' ) ) {
 	 * @param string $block_content Rendered block HTML.
 	 * @return string Filtered block HTML.
 	 */
-	function wp_mem_mentions_filter_render_block( $block_content ) {
+	function wp_mem_mentions_filter_render_block( mixed $block_content ): mixed {
 		if ( is_admin() ) {
 			return $block_content;
 		}
@@ -828,7 +815,7 @@ if ( ! function_exists( 'wp_mem_mentions_filter_content' ) ) {
 	 * @param string $content Rendered post content.
 	 * @return string Filtered post content.
 	 */
-	function wp_mem_mentions_filter_content( $content ) {
+	function wp_mem_mentions_filter_content( mixed $content ): mixed {
 		if ( is_admin() ) {
 			return $content;
 		}
@@ -844,7 +831,7 @@ if ( ! function_exists( 'wp_mem_mentions_filter_excerpt' ) ) {
 	 * @param string $excerpt Post excerpt.
 	 * @return string Filtered excerpt.
 	 */
-	function wp_mem_mentions_filter_excerpt( $excerpt ) {
+	function wp_mem_mentions_filter_excerpt( mixed $excerpt ): mixed {
 		return wp_mem_mentions_render_resolved_html( $excerpt );
 	}
 }
@@ -861,7 +848,7 @@ if ( ! function_exists( 'wp_mem_mentions_protect_saved_mentions' ) ) {
 	 * @param array<string, mixed> $postarr Raw post array.
 	 * @return array<string, mixed>
 	 */
-	function wp_mem_mentions_protect_saved_mentions( $data, $postarr ) {
+	function wp_mem_mentions_protect_saved_mentions( mixed $data, array $postarr ): mixed {
 		if ( ! is_array( $data ) || ! isset( $data['post_type'], $data['post_content'] ) ) {
 			return $data;
 		}
@@ -895,7 +882,7 @@ if ( ! function_exists( 'wp_mem_mentions_protect_saved_mentions' ) ) {
 		$pattern = '/<(span)\b([^>]*\bdata-wp-mem-mention-kind\s*=\s*(?:"page"|\'page\')[^>]*)>(.*?)<\/\1>/is';
 		$updated = preg_replace_callback(
 			$pattern,
-			static function ( $matches ) use ( $source_snapshot, $audience_override ) {
+			static function ( array $matches ) use ( $source_snapshot, $audience_override ): mixed {
 				$attrs     = wp_mem_mentions_parse_attributes( $matches[2] );
 				$target_id = isset( $attrs['data-wp-mem-mention-id'] ) ? absint( $attrs['data-wp-mem-mention-id'] ) : 0;
 				$target    = $target_id > 0 && function_exists( 'get_post' ) ? get_post( $target_id ) : null;
@@ -935,7 +922,7 @@ if ( ! function_exists( 'wp_mem_mentions_styles_css' ) ) {
 	 *
 	 * @return string CSS stylesheet string.
 	 */
-	function wp_mem_mentions_styles_css() {
+	function wp_mem_mentions_styles_css(): string {
 		return '
 .wp-mem-mention,.wp-mem-mention--person,.wp-mem-mention--page,.wp-mem-mention--date{display:inline-flex;align-items:center;gap:0.2em;padding:0.05em 0.35em;border-radius:4px;font-weight:500;text-decoration:none;background:rgba(15,23,42,0.06);color:inherit}
 .wp-mem-mention--person{background:rgba(37,99,235,0.1);color:#1d4ed8}
@@ -949,7 +936,7 @@ if ( ! function_exists( 'wp_mem_mentions_styles_css' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_mentions_enqueue_editor_assets' ) ) {
-	function wp_mem_mentions_enqueue_editor_assets() {
+	function wp_mem_mentions_enqueue_editor_assets(): void {
 		if ( ! current_user_can( 'edit_posts' ) ) {
 			return;
 		}
@@ -999,7 +986,7 @@ if ( ! function_exists( 'wp_mem_mentions_enqueue_editor_assets' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_mentions_enqueue_frontend_assets' ) ) {
-	function wp_mem_mentions_enqueue_frontend_assets() {
+	function wp_mem_mentions_enqueue_frontend_assets(): void {
 		if ( ! function_exists( 'wp_mem_is_workspace_request' ) || ! wp_mem_is_workspace_request() ) {
 			return;
 		}
@@ -1017,7 +1004,7 @@ if ( ! function_exists( 'wp_mem_mentions_extract_person_ids' ) ) {
 	 * @param string $html Raw post_content HTML.
 	 * @return int[]
 	 */
-	function wp_mem_mentions_extract_person_ids( $html ) {
+	function wp_mem_mentions_extract_person_ids( string $html ): array {
 		$html = (string) $html;
 		if ( '' === $html || false === strpos( $html, 'data-wp-mem-mention-kind' ) ) {
 			return array();
@@ -1049,11 +1036,11 @@ if ( ! function_exists( 'wp_mem_mentions_prepare_body_notification' ) ) {
 	 * @param string $html Raw post_content HTML.
 	 * @return array{content: string, mentions: array<int, array<string, mixed>>}
 	 */
-	function wp_mem_mentions_prepare_body_notification( $html ) {
+	function wp_mem_mentions_prepare_body_notification( string $html ): array {
 		$page_mentions = array();
 		$tokenized     = preg_replace_callback(
 			'/<(span|time)\b([^>]*\bdata-wp-mem-mention-kind\s*=\s*(?:"(?:person|page|date)"|\'(?:person|page|date)\')[^>]*)>(.*?)<\/\1>/is',
-			static function ( $m ) use ( &$page_mentions ) {
+			static function ( mixed $m ) use ( &$page_mentions ): mixed {
 				$attrs = wp_mem_mentions_parse_attributes( $m[2] );
 				$kind  = (string) ( $attrs['data-wp-mem-mention-kind'] ?? '' );
 				$id    = (string) ( $attrs['data-wp-mem-mention-id'] ?? '' );
@@ -1090,12 +1077,10 @@ if ( ! function_exists( 'wp_mem_mentions_on_save_post' ) ) {
 	 * the existing deduplicated discussion notification settings without re-notifying
 	 * on repeated saves or notifying ineligible/self accounts.
 	 *
-	 * @param int     $post_id Post ID.
 	 * @param WP_Post $post    Post object.
 	 * @param bool    $update  Whether updating an existing post.
-	 * @return void
 	 */
-	function wp_mem_mentions_on_save_post( $post_id, $post, $update ) {
+	function wp_mem_mentions_on_save_post( int $post_id, mixed $post, bool $update ): void {
 		if ( defined( 'DOING_AUTOSAVE' ) && DOING_AUTOSAVE ) {
 			return;
 		}

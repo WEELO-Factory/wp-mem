@@ -28,7 +28,7 @@ wp_mem_mcp_register(
 		),
 	),
 	array(),
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		$user_id         = (int) get_current_user_id();
 		$default_surface = function_exists( 'wp_mem_switch_get_mode' )
 			? wp_mem_switch_get_mode( $user_id )
@@ -106,7 +106,7 @@ wp_mem_mcp_register(
 		'userId' => wp_mem_mcp_id( 'Optional WordPress user ID to recover. Defaults to the connected user; targeting another user requires edit_user permission.' ),
 	),
 	array(),
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		$current_id = (int) get_current_user_id();
 		$target_id  = isset( $input['userId'] ) ? (int) $input['userId'] : $current_id;
 

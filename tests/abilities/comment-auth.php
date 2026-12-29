@@ -413,7 +413,7 @@ mcp_denied( 'get-discussions', array( 'pageId' => $priv_db_rec_id ), 403 );
 
 // A nested core query must still check access while the search retrieves candidate IDs.
 $nested_ids    = null;
-$nested_lookup = static function ( $query ) use ( &$nested_ids, $priv_db_rec_id ) {
+$nested_lookup = static function ( $query ) use ( &$nested_ids, $priv_db_rec_id ): void {
 	if ( isset( wp_mem_commands_comment_batches()[ $query ] ) ) {
 		$nested_ids = get_comments( array( 'post_id' => $priv_db_rec_id, 'fields' => 'ids', 'status' => 'approve' ) );
 	}

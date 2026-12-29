@@ -15,7 +15,6 @@ defined( 'ABSPATH' ) || exit;
  * Return the workspace URL for a given document ID.
  *
  * @param int $document_id Document post ID.
- * @return string
  */
 function wp_mem_mcp_pages_workspace_url( int $document_id ): string {
 	$base = function_exists( 'wp_mem_entry_workspace_url' )
@@ -55,7 +54,6 @@ function wp_mem_mcp_pages_breadcrumbs( WP_Post $post ): array {
  * Check whether a post ID is a database record rather than a standalone page.
  *
  * @param int $post_id Candidate post ID.
- * @return bool
  */
 function wp_mem_mcp_pages_is_record( int $post_id ): bool {
 	if ( function_exists( 'wp_mem_tree_is_record' ) ) {
@@ -118,7 +116,7 @@ function wp_mem_mcp_pages_direct_children( int $parent_id ): array {
  * @param int $document_id Candidate document ID.
  * @return true|WP_Error
  */
-function wp_mem_mcp_pages_can_read_document( int $document_id ) {
+function wp_mem_mcp_pages_can_read_document( int $document_id ): bool|WP_Error {
 	$post = wp_mem_document_get_page( $document_id );
 	if ( null === $post || ! wp_mem_document_can_read( $post ) ) {
 		return new WP_Error(
@@ -141,7 +139,7 @@ function wp_mem_mcp_pages_can_read_document( int $document_id ) {
  * @param int $page_id   Optional moving page ID for cycle checks.
  * @return int|WP_Error Validated parent ID or WP_Error.
  */
-function wp_mem_mcp_pages_validate_parent( int $parent_id, int $page_id = 0 ) {
+function wp_mem_mcp_pages_validate_parent( int $parent_id, int $page_id = 0 ): int|WP_Error {
 	if ( $parent_id < 0 ) {
 		return new WP_Error(
 			'wp_mem_invalid_parent',
@@ -202,7 +200,7 @@ function wp_mem_mcp_pages_validate_parent( int $parent_id, int $page_id = 0 ) {
  * @param int $document_id Document post ID.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_pages_read_document( int $document_id ) {
+function wp_mem_mcp_pages_read_document( int $document_id ): array|WP_Error {
 	$payload = wp_mem_mcp_request( 'GET', '/document/' . $document_id );
 	if ( is_wp_error( $payload ) ) {
 		return $payload;
@@ -243,7 +241,7 @@ function wp_mem_mcp_pages_read_document( int $document_id ) {
  * @param array<string, mixed> $input Validated ability input.
  * @return true|WP_Error
  */
-function wp_mem_mcp_pages_can_create_document( array $input ) {
+function wp_mem_mcp_pages_can_create_document( array $input ): bool|WP_Error {
 	$post_type = isset( $input['postType'] ) ? (string) $input['postType'] : 'page';
 	if ( ! in_array( $post_type, array( 'page', 'post' ), true ) ) {
 		return new WP_Error(
@@ -283,7 +281,7 @@ function wp_mem_mcp_pages_can_create_document( array $input ) {
  * @param array<string, mixed> $input Validated ability input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_pages_create_document( array $input ) {
+function wp_mem_mcp_pages_create_document( array $input ): array|WP_Error {
 	$post_type = isset( $input['postType'] ) ? (string) $input['postType'] : 'page';
 	$type      = get_post_type_object( $post_type );
 	if ( ! $type || ! in_array( $post_type, array( 'page', 'post' ), true ) ) {
@@ -408,7 +406,7 @@ function wp_mem_mcp_pages_create_document( array $input ) {
  * @param array<string, mixed> $input Validated ability input.
  * @return true|WP_Error
  */
-function wp_mem_mcp_pages_can_update_document( array $input ) {
+function wp_mem_mcp_pages_can_update_document( array $input ): bool|WP_Error {
 	$document_id = isset( $input['pageId'] ) ? (int) $input['pageId'] : 0;
 	$post        = wp_mem_document_get_page( $document_id );
 
@@ -456,7 +454,7 @@ function wp_mem_mcp_pages_can_update_document( array $input ) {
  * @param array<string, mixed> $input Validated ability input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_pages_update_document( array $input ) {
+function wp_mem_mcp_pages_update_document( array $input ): array|WP_Error {
 	$allowed = wp_mem_mcp_pages_can_update_document( $input );
 	if ( is_wp_error( $allowed ) ) {
 		return $allowed;
@@ -587,7 +585,7 @@ function wp_mem_mcp_pages_update_document( array $input ) {
  * @param array<string, mixed> $input Validated ability input.
  * @return true|WP_Error
  */
-function wp_mem_mcp_pages_can_read_hierarchy( array $input ) {
+function wp_mem_mcp_pages_can_read_hierarchy( array $input ): bool|WP_Error {
 	$parent_id = isset( $input['parentId'] ) ? (int) $input['parentId'] : 0;
 	if ( $parent_id <= 0 ) {
 		return true;
@@ -669,7 +667,7 @@ function wp_mem_mcp_pages_build_tree_nodes(
  * @param array<string, mixed> $input Validated ability input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_pages_get_hierarchy( array $input ) {
+function wp_mem_mcp_pages_get_hierarchy( array $input ): array|WP_Error {
 	$parent_id = isset( $input['parentId'] ) ? (int) $input['parentId'] : 0;
 	$max_depth = isset( $input['maxDepth'] ) ? (int) $input['maxDepth'] : 10;
 
@@ -777,7 +775,7 @@ function wp_mem_mcp_pages_get_hierarchy( array $input ) {
  * @param array<string, mixed> $input Validated ability input.
  * @return true|WP_Error
  */
-function wp_mem_mcp_pages_can_move_page( array $input ) {
+function wp_mem_mcp_pages_can_move_page( array $input ): bool|WP_Error {
 	$page_id = isset( $input['pageId'] ) ? (int) $input['pageId'] : 0;
 	$page    = wp_mem_document_get_page( $page_id );
 
@@ -800,7 +798,7 @@ function wp_mem_mcp_pages_can_move_page( array $input ) {
  * @param array<string, mixed> $input Validated ability input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_pages_move_page( array $input ) {
+function wp_mem_mcp_pages_move_page( array $input ): array|WP_Error {
 	$page_id   = (int) $input['pageId'];
 	$parent_id = (int) $input['parentId'];
 	$page      = wp_mem_document_get_page( $page_id );
@@ -873,7 +871,7 @@ function wp_mem_mcp_pages_move_page( array $input ) {
  * @param array<string, mixed> $input Validated ability input.
  * @return true|WP_Error
  */
-function wp_mem_mcp_pages_can_reorder_pages( array $input ) {
+function wp_mem_mcp_pages_can_reorder_pages( array $input ): bool|WP_Error {
 	$parent_id = isset( $input['parentId'] ) ? (int) $input['parentId'] : 0;
 	if ( $parent_id > 0 ) {
 		$valid_parent = wp_mem_mcp_pages_validate_parent( $parent_id );
@@ -908,7 +906,7 @@ function wp_mem_mcp_pages_can_reorder_pages( array $input ) {
  * @param array<string, mixed> $input Validated ability input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_pages_reorder_pages( array $input ) {
+function wp_mem_mcp_pages_reorder_pages( array $input ): array|WP_Error {
 	$parent_id = (int) $input['parentId'];
 	$page_ids  = $input['pageIds'];
 
@@ -984,7 +982,7 @@ function wp_mem_mcp_pages_reorder_pages( array $input ) {
  * @param array<string, mixed> $input Validated ability input.
  * @return true|WP_Error
  */
-function wp_mem_mcp_pages_can_duplicate_page( array $input ) {
+function wp_mem_mcp_pages_can_duplicate_page( array $input ): bool|WP_Error {
 	$page_id = isset( $input['pageId'] ) ? (int) $input['pageId'] : 0;
 	$source  = wp_mem_document_get_page( $page_id );
 
@@ -1018,7 +1016,7 @@ function wp_mem_mcp_pages_can_duplicate_page( array $input ) {
  * @param array<string, mixed> $input Validated ability input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_pages_duplicate_page( array $input ) {
+function wp_mem_mcp_pages_duplicate_page( array $input ): array|WP_Error {
 	$page_id = (int) $input['pageId'];
 
 	$override_parent = null;
@@ -1092,7 +1090,7 @@ function wp_mem_mcp_pages_duplicate_page( array $input ) {
  * @param array<string, mixed> $input Validated ability input.
  * @return true|WP_Error
  */
-function wp_mem_mcp_pages_can_get_backlinks( array $input ) {
+function wp_mem_mcp_pages_can_get_backlinks( array $input ): bool|WP_Error {
 	$page_id = isset( $input['pageId'] ) ? (int) $input['pageId'] : 0;
 	$post    = wp_mem_document_get_page( $page_id );
 
@@ -1116,7 +1114,7 @@ function wp_mem_mcp_pages_can_get_backlinks( array $input ) {
  * @param array<string, mixed> $input Validated ability input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_pages_get_backlinks( array $input ) {
+function wp_mem_mcp_pages_get_backlinks( array $input ): array|WP_Error {
 	$page_id = (int) $input['pageId'];
 	$result  = wp_mem_mcp_request( 'GET', '/pages/' . $page_id . '/backlinks' );
 	if ( is_wp_error( $result ) ) {
@@ -1150,7 +1148,7 @@ function wp_mem_mcp_pages_get_backlinks( array $input ) {
  * @param array<string, mixed> $input Validated ability input.
  * @return true|WP_Error
  */
-function wp_mem_mcp_pages_can_get_block_link( array $input ) {
+function wp_mem_mcp_pages_can_get_block_link( array $input ): bool|WP_Error {
 	$page_id = isset( $input['pageId'] ) ? (int) $input['pageId'] : 0;
 	$post    = wp_mem_document_get_page( $page_id );
 
@@ -1174,7 +1172,7 @@ function wp_mem_mcp_pages_can_get_block_link( array $input ) {
  * @param array<string, mixed> $input Validated ability input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_pages_get_block_link( array $input ) {
+function wp_mem_mcp_pages_get_block_link( array $input ): array|WP_Error {
 	$page_id  = (int) $input['pageId'];
 	$block_id = sanitize_html_class( (string) $input['blockId'] );
 	if ( '' === $block_id ) {
@@ -1211,7 +1209,7 @@ function wp_mem_mcp_pages_get_block_link( array $input ) {
  * @param string $raw_href Caller-supplied deep link.
  * @return string|WP_Error Normalized local URL or WP_Error.
  */
-function wp_mem_mcp_pages_normalize_local_href( string $raw_href ) {
+function wp_mem_mcp_pages_normalize_local_href( string $raw_href ): string|WP_Error {
 	$href = trim( $raw_href );
 	if ( '' === $href || '#' === $href[0] || str_starts_with( $href, '//' ) ) {
 		return new WP_Error(
@@ -1277,7 +1275,7 @@ function wp_mem_mcp_pages_normalize_local_href( string $raw_href ) {
  * @param array<string, mixed> $input Validated ability input.
  * @return true|WP_Error
  */
-function wp_mem_mcp_pages_can_resolve_block_link( array $input ) {
+function wp_mem_mcp_pages_can_resolve_block_link( array $input ): bool|WP_Error {
 	$raw_href   = isset( $input['href'] ) ? (string) $input['href'] : '';
 	$normalized = wp_mem_mcp_pages_normalize_local_href( $raw_href );
 	if ( is_wp_error( $normalized ) ) {
@@ -1318,7 +1316,7 @@ function wp_mem_mcp_pages_can_resolve_block_link( array $input ) {
  * @param array<string, mixed> $input Validated ability input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_pages_resolve_block_link( array $input ) {
+function wp_mem_mcp_pages_resolve_block_link( array $input ): array|WP_Error {
 	$normalized = wp_mem_mcp_pages_normalize_local_href( (string) $input['href'] );
 	if ( is_wp_error( $normalized ) ) {
 		return $normalized;
@@ -1350,7 +1348,6 @@ function wp_mem_mcp_pages_resolve_block_link( array $input ) {
  *
  * @param DOMNode $node                 DOM node to inspect.
  * @param bool    $skip_auto_backlinks  Whether to exclude auto-appended backlinks aside.
- * @return string
  */
 function wp_mem_mcp_pages_dom_visible_text( DOMNode $node, bool $skip_auto_backlinks ): string {
 	$ignored_tags = array( 'script', 'style', 'template', 'noscript', 'iframe', 'object', 'embed', 'svg', 'math' );
@@ -1490,7 +1487,6 @@ function wp_mem_mcp_pages_extract_visible_segments( string $html, bool $skip_aut
  * Multibyte-safe string length helper.
  *
  * @param string $value Input string.
- * @return int
  */
 function wp_mem_mcp_pages_strlen( string $value ): int {
 	return function_exists( 'mb_strlen' ) ? (int) mb_strlen( $value, 'UTF-8' ) : strlen( $value );
@@ -1502,7 +1498,6 @@ function wp_mem_mcp_pages_strlen( string $value ): int {
  * @param string   $value  Input string.
  * @param int      $start  Character offset.
  * @param int|null $length Optional character length.
- * @return string
  */
 function wp_mem_mcp_pages_substr( string $value, int $start, ?int $length = null ): string {
 	if ( function_exists( 'mb_substr' ) ) {
@@ -1522,7 +1517,7 @@ function wp_mem_mcp_pages_substr( string $value, int $start, ?int $length = null
  * @param bool   $case_sensitive Whether search is case-sensitive.
  * @return int|false
  */
-function wp_mem_mcp_pages_strpos( string $haystack, string $needle, int $offset, bool $case_sensitive ) {
+function wp_mem_mcp_pages_strpos( string $haystack, string $needle, int $offset, bool $case_sensitive ): int|bool {
 	if ( $case_sensitive ) {
 		return function_exists( 'mb_strpos' )
 			? mb_strpos( $haystack, $needle, $offset, 'UTF-8' )
@@ -1541,7 +1536,7 @@ function wp_mem_mcp_pages_strpos( string $haystack, string $needle, int $offset,
  * @param array<string, mixed> $input Validated ability input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_pages_find_in_document( array $input ) {
+function wp_mem_mcp_pages_find_in_document( array $input ): array|WP_Error {
 	$document_id    = (int) $input['pageId'];
 	$query          = (string) $input['query'];
 	$case_sensitive = ! empty( $input['caseSensitive'] );

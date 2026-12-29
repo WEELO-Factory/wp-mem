@@ -20,39 +20,24 @@ if ( function_exists( 'add_action' ) ) {
 	add_filter( 'redirect_post_location', 'wp_mem_document_preserve_embed_redirect', 10, 2 );
 }
 
-/**
- * Return the plugin URL base with a trailing slash.
- *
- * @return string
- */
-function wp_mem_document_plugin_url() {
+
+function wp_mem_document_plugin_url(): string {
 	if ( defined( 'WP_MEM_URL' ) ) {
 		return trailingslashit( WP_MEM_URL );
 	}
 	return trailingslashit( plugin_dir_url( dirname( __FILE__ ) ) );
 }
 
-/**
- * Return the plugin directory path with a trailing slash.
- *
- * @return string
- */
-function wp_mem_document_plugin_dir() {
+
+function wp_mem_document_plugin_dir(): string {
 	if ( defined( 'WP_MEM_DIR' ) ) {
 		return trailingslashit( WP_MEM_DIR );
 	}
 	return trailingslashit( plugin_dir_path( dirname( __FILE__ ) ) );
 }
 
-/**
- * Determine whether the current admin request is an explicitly embedded editor.
- *
- * Strictly scoped to wp_mem_embed=1 on post.php / post-new.php for workspace documents.
- * Ordinary direct WordPress admin visits remain completely untouched.
- *
- * @return bool
- */
-function wp_mem_document_is_embed_request() {
+
+function wp_mem_document_is_embed_request(): bool {
 	if ( ! function_exists( 'is_admin' ) || ! is_admin() ) {
 		return false;
 	}
@@ -95,9 +80,8 @@ function wp_mem_document_is_embed_request() {
  * Retrieve a WordPress workspace document by ID.
  *
  * @param int $page_id Candidate post ID.
- * @return WP_Post|null
  */
-function wp_mem_document_get_page( $page_id ) {
+function wp_mem_document_get_page( int $page_id ): ?WP_Post {
 	$page_id = absint( $page_id );
 	if ( $page_id <= 0 ) {
 		return null;
@@ -118,11 +102,9 @@ function wp_mem_document_get_page( $page_id ) {
 /**
  * Check whether the current signed-in user has a sharing grant for a page.
  *
- * @param int    $page_id Page ID.
  * @param string $level   Access level: read, comment, or edit.
- * @return bool
  */
-function wp_mem_document_has_sharing_grant( $page_id, $level = 'read' ) {
+function wp_mem_document_has_sharing_grant( int $page_id, string $level = 'read' ): bool {
 	if ( ! function_exists( 'wp_mem_sharing_can' ) ) {
 		return false;
 	}
@@ -133,9 +115,8 @@ function wp_mem_document_has_sharing_grant( $page_id, $level = 'read' ) {
  * Check whether the current signed-in user can edit a page.
  *
  * @param WP_Post|null $post Page post object.
- * @return bool
  */
-function wp_mem_document_can_edit( $post ) {
+function wp_mem_document_can_edit( mixed $post ): bool {
 	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, WP_MEM_DOCUMENT_TYPES, true ) ) {
 		return false;
 	}
@@ -168,9 +149,8 @@ function wp_mem_document_can_edit( $post ) {
  * Editors who can edit the page retain access; readers without the password cookie do not.
  *
  * @param WP_Post|null $post Page post object.
- * @return bool
  */
-function wp_mem_document_is_password_locked( $post ) {
+function wp_mem_document_is_password_locked( mixed $post ): bool {
 	if ( ! ( $post instanceof WP_Post ) ) {
 		return false;
 	}
@@ -190,9 +170,8 @@ function wp_mem_document_is_password_locked( $post ) {
  * capabilities, respects #86 sharing grants, and blocks locked password-protected pages.
  *
  * @param WP_Post|null $post Page post object.
- * @return bool
  */
-function wp_mem_document_can_read( $post ) {
+function wp_mem_document_can_read( mixed $post ): bool {
 	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, WP_MEM_DOCUMENT_TYPES, true ) ) {
 		return false;
 	}
@@ -235,13 +214,8 @@ function wp_mem_document_can_read( $post ) {
 	return wp_mem_document_has_sharing_grant( $post->ID, 'read' );
 }
 
-/**
- * Return a safe plain-text title for a page (decoded text, no raw HTML).
- *
- * @param WP_Post $post Page post object.
- * @return string
- */
-function wp_mem_document_safe_title( $post ) {
+
+function wp_mem_document_safe_title( WP_Post $post ): string {
 	$raw = isset( $post->post_title ) ? (string) $post->post_title : '';
 	if ( isset( $post->post_type ) && 'wp_mem_record' === $post->post_type ) {
 		return function_exists( 'wp_mem_databases_sanitize_text_value' )
@@ -258,7 +232,7 @@ function wp_mem_document_safe_title( $post ) {
  *
  * @return string[]
  */
-function wp_mem_document_color_style_tags() {
+function wp_mem_document_color_style_tags(): array {
 	return array(
 		'mark',
 		'span',
@@ -290,9 +264,8 @@ function wp_mem_document_color_style_tags() {
  * Validate a single numeric RGB channel (0–255 or 0%–100%).
  *
  * @param string $token Raw channel token.
- * @return bool
  */
-function wp_mem_document_is_valid_rgb_channel( $token ) {
+function wp_mem_document_is_valid_rgb_channel( string $token ): bool {
 	if ( preg_match( '/^(?:\d+(?:\.\d+)?|\.\d+)%$/', $token ) ) {
 		$num = (float) substr( $token, 0, -1 );
 		return $num >= 0.0 && $num <= 100.0;
@@ -308,9 +281,8 @@ function wp_mem_document_is_valid_rgb_channel( $token ) {
  * Validate an optional CSS alpha channel (0–1 or 0%–100%).
  *
  * @param string $token Raw alpha token.
- * @return bool
  */
-function wp_mem_document_is_valid_alpha_channel( $token ) {
+function wp_mem_document_is_valid_alpha_channel( string $token ): bool {
 	if ( preg_match( '/^(?:\d+(?:\.\d+)?|\.\d+)%$/', $token ) ) {
 		$num = (float) substr( $token, 0, -1 );
 		return $num >= 0.0 && $num <= 100.0;
@@ -330,9 +302,8 @@ function wp_mem_document_is_valid_alpha_channel( $token ) {
  * Rejects arbitrary functions, URLs, `!important`, comments, escapes, and custom variables.
  *
  * @param string $value Candidate CSS color value.
- * @return bool
  */
-function wp_mem_document_is_safe_color_value( $value ) {
+function wp_mem_document_is_safe_color_value( string $value ): bool {
 	$value = trim( (string) $value );
 	if ( '' === $value || strlen( $value ) > 80 ) {
 		return false;
@@ -370,9 +341,8 @@ function wp_mem_document_is_safe_color_value( $value ) {
  * Whether a CSS value is a hex color (#rgb, #rgba, #rrggbb, #rrggbbaa).
  *
  * @param string $value Candidate CSS color value.
- * @return bool
  */
-function wp_mem_document_is_hex_color( $value ) {
+function wp_mem_document_is_hex_color( string $value ): bool {
 	return 1 === preg_match( '/^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i', $value );
 }
 
@@ -380,9 +350,8 @@ function wp_mem_document_is_hex_color( $value ) {
  * Whether a CSS value is a WordPress core/theme palette custom property with no fallback.
  *
  * @param string $value Candidate CSS color value.
- * @return bool
  */
-function wp_mem_document_is_preset_color_variable( $value ) {
+function wp_mem_document_is_preset_color_variable( string $value ): bool {
 	return 1 === preg_match( '/^var\(\s*--wp--preset--color--[a-z0-9-]+\s*\)$/i', $value );
 }
 
@@ -392,9 +361,8 @@ function wp_mem_document_is_preset_color_variable( $value ) {
  * Accepts comma-separated channels and CSS Color 4 space/slash form.
  *
  * @param string $value Candidate CSS color value.
- * @return bool
  */
-function wp_mem_document_is_bounded_rgb_color( $value ) {
+function wp_mem_document_is_bounded_rgb_color( string $value ): bool {
 	if ( ! preg_match( '/^rgba?\(\s*([^()]+?)\s*\)$/i', $value, $m ) ) {
 		return false;
 	}
@@ -429,9 +397,8 @@ function wp_mem_document_is_bounded_rgb_color( $value ) {
  * Accepts comma-separated channels and CSS Color 4 space/slash form.
  *
  * @param string $value Candidate CSS color value.
- * @return bool
  */
-function wp_mem_document_is_bounded_hsl_color( $value ) {
+function wp_mem_document_is_bounded_hsl_color( string $value ): bool {
 	if ( ! preg_match( '/^hsla?\(\s*([^()]+?)\s*\)$/i', $value, $m ) ) {
 		return false;
 	}
@@ -477,9 +444,8 @@ function wp_mem_document_is_bounded_hsl_color( $value ) {
  * Whether a CSS value is a standard named color keyword, transparent, or currentcolor.
  *
  * @param string $value Candidate CSS color value.
- * @return bool
  */
-function wp_mem_document_is_named_css_color( $value ) {
+function wp_mem_document_is_named_css_color( string $value ): bool {
 	$lower = strtolower( $value );
 	if ( ! preg_match( '/^[a-z]+$/', $lower ) ) {
 		return false;
@@ -649,7 +615,7 @@ function wp_mem_document_is_named_css_color( $value ) {
  * @param string $raw_style Raw style attribute value.
  * @return string Safe normalized style string, or empty string if no safe color declarations exist.
  */
-function wp_mem_document_sanitize_color_style( $raw_style ) {
+function wp_mem_document_sanitize_color_style( string $raw_style ): string {
 	$raw_style = trim( (string) $raw_style );
 	if ( '' === $raw_style ) {
 		return '';
@@ -677,15 +643,8 @@ function wp_mem_document_sanitize_color_style( $raw_style ) {
 	return implode( ';', array_values( $kept ) );
 }
 
-/**
- * Return strict allowed HTML tags and attributes for workspace document reading.
- *
- * Explicitly excludes script, style, iframe, object, embed, form controls, svg, and event handlers.
- * Allows sanitized `color` and `background-color` inline styles only on text/container elements.
- *
- * @return array
- */
-function wp_mem_document_allowed_html() {
+
+function wp_mem_document_allowed_html(): array {
 	$base = function_exists( 'wp_kses_allowed_html' ) ? wp_kses_allowed_html( 'post' ) : array();
 
 	$disallowed = array(
@@ -828,9 +787,8 @@ function wp_mem_document_allowed_html() {
  * restricts inline styles to validated foreground/background colors only (#5, #6).
  *
  * @param string $html Rendered HTML string.
- * @return string
  */
-function wp_mem_document_sanitize_html( $html ) {
+function wp_mem_document_sanitize_html( string $html ): string {
 	$html = (string) $html;
 	if ( '' === trim( $html ) ) {
 		return '';
@@ -857,10 +815,10 @@ function wp_mem_document_sanitize_html( $html ) {
 	$html    = (string) preg_replace( '#<(' . implode( '|', $strip_with_body ) . ')\b[^>]*/?>#is', '', $html );
 
 	$protocols   = array( 'http', 'https', 'mailto', 'tel' );
-	$style_props = static function () {
+	$style_props = static function ( mixed $props ): mixed {
 		return array( 'color', 'background-color' );
 	};
-	$style_allow = static function ( $allow_css, $css_test_string ) {
+	$style_allow = static function ( mixed $allow_css, mixed $css_test_string ): mixed {
 		if ( $allow_css ) {
 			return true;
 		}
@@ -942,7 +900,7 @@ function wp_mem_document_sanitize_html( $html ) {
 	// Ensure external links opening in a new tab always include rel="noopener noreferrer".
 	$clean = (string) preg_replace_callback(
 		'/<a\b([^>]*?)>/i',
-		function ( $matches ) {
+		function ( array $matches ): mixed {
 			$attrs = $matches[1];
 			if ( preg_match( '/\btarget\s*=\s*["\']?_blank["\']?/i', $attrs ) ) {
 				if ( preg_match( '/\brel\s*=\s*(["\'])(.*?)\1/i', $attrs ) ) {
@@ -971,10 +929,9 @@ function wp_mem_document_sanitize_html( $html ) {
  * wp_mem_document_sanitize_html(). Only validated, authorized core/file PDF blocks
  * receive a per-render random placeholder slot paired with a structured descriptor.
  *
- * @param WP_Post $post Page post object.
  * @return array{html: string, pdfPreviews: array<int, array<string, mixed>>}
  */
-function wp_mem_document_render_with_previews( $post ) {
+function wp_mem_document_render_with_previews( WP_Post $post ): array {
 	$raw_content = isset( $post->post_content ) ? (string) $post->post_content : '';
 	if ( '' !== trim( $raw_content ) && function_exists( 'wp_mem_permissions_filter_blocks_for_viewer' ) ) {
 		$raw_content = wp_mem_permissions_filter_blocks_for_viewer( $raw_content, 0, $post );
@@ -982,7 +939,7 @@ function wp_mem_document_render_with_previews( $post ) {
 	$rendered     = '';
 	$pdf_previews = array();
 
-	$preview_filter = function ( $block_content, $block ) use ( $post, &$pdf_previews ) {
+	$preview_filter = function ( mixed $block_content, mixed $block ) use ( $post, &$pdf_previews ): mixed {
 		if ( ! is_array( $block ) || 'core/file' !== ( $block['blockName'] ?? '' ) ) {
 			return $block_content;
 		}
@@ -1065,13 +1022,8 @@ function wp_mem_document_render_with_previews( $post ) {
 	);
 }
 
-/**
- * Render and sanitize a WordPress page's block/post content safely.
- *
- * @param WP_Post $post Page post object.
- * @return string
- */
-function wp_mem_document_render_content( $post ) {
+
+function wp_mem_document_render_content( WP_Post $post ): string {
 	$result = wp_mem_document_render_with_previews( $post );
 	return $result['html'];
 }
@@ -1081,10 +1033,9 @@ function wp_mem_document_render_content( $post ) {
  *
  * Never includes private, draft, password-locked, or otherwise unreadable ancestors.
  *
- * @param WP_Post $post Page post object.
  * @return array<int, array{id: int, title: string}>
  */
-function wp_mem_document_get_ancestors( $post ) {
+function wp_mem_document_get_ancestors( WP_Post $post ): array {
 	if ( 'page' !== $post->post_type ) {
 		return array();
 	}
@@ -1118,10 +1069,10 @@ function wp_mem_document_get_ancestors( $post ) {
  * @return Generator<int, WP_Post>
  */
 function wp_mem_document_iter_child_pages(
-	$parent_id,
-	$batch_size = WP_MEM_DOCUMENT_CHILD_BATCH_SIZE,
-	$max_batches = WP_MEM_DOCUMENT_CHILD_MAX_BATCHES
-) {
+	int $parent_id,
+	int $batch_size = WP_MEM_DOCUMENT_CHILD_BATCH_SIZE,
+	int $max_batches = WP_MEM_DOCUMENT_CHILD_MAX_BATCHES
+): Generator {
 	$parent_id   = absint( $parent_id );
 	$batch_size  = max( 1, min( WP_MEM_DOCUMENT_CHILD_BATCH_SIZE, (int) $batch_size ) );
 	$max_batches = max( 1, (int) $max_batches );
@@ -1167,7 +1118,7 @@ function wp_mem_document_iter_child_pages(
  * @param WP_Post $post Page post object.
  * @return array<int, array{id: int, title: string, status: string}>
  */
-function wp_mem_document_get_children( $post ) {
+function wp_mem_document_get_children( mixed $post ): array {
 	if ( ! ( $post instanceof WP_Post ) || 'page' !== $post->post_type ) {
 		return array();
 	}
@@ -1214,7 +1165,7 @@ function wp_mem_document_get_children( $post ) {
  * @param array   $children Direct children already listed in the Subpages section.
  * @return array<int, array{id: int, title: string, status: string, statusLabel: string, relation: string, relationLabel: string, workspaceUrl: string}>
  */
-function wp_mem_document_get_related_pages( $post, array $children = array() ) {
+function wp_mem_document_get_related_pages( mixed $post, array $children = array() ): array {
 	if ( ! ( $post instanceof WP_Post ) || 'page' !== $post->post_type ) {
 		return array();
 	}
@@ -1238,7 +1189,7 @@ function wp_mem_document_get_related_pages( $post, array $children = array() ) {
 	$related           = array();
 	$also_linked_count = 0;
 
-	$append = static function ( $candidate_post, $relation, $relation_label ) use ( &$seen, &$related, &$also_linked_count, $child_ids, $workspace_base ) {
+	$append = static function ( mixed $candidate_post, mixed $relation, mixed $relation_label ) use ( &$seen, &$related, &$also_linked_count, $child_ids, $workspace_base ): mixed {
 		if ( 'also_linked' === $relation && $also_linked_count >= WP_MEM_DOCUMENT_ALSO_LINKED_LIMIT ) {
 			return false;
 		}
@@ -1346,9 +1297,8 @@ function wp_mem_document_get_related_pages( $post, array $children = array() ) {
  *
  * @param string $status WordPress post status.
  * @param WP_Post|null $post Document for distinguishing Internal from Private.
- * @return string
  */
-function wp_mem_document_status_label( $status, $post = null ) {
+function wp_mem_document_status_label( string $status, ?WP_Post $post = null ): string {
 	if ( $post && function_exists( 'wp_mem_is_internal_document' ) && wp_mem_is_internal_document( $post ) ) {
 		return __( 'Published', 'wp-mem' );
 	}
@@ -1368,7 +1318,7 @@ function wp_mem_document_status_label( $status, $post = null ) {
  * @param WP_Post $post Page post object (already verified readable).
  * @return array<string, mixed>
  */
-function wp_mem_document_build_payload( $post ) {
+function wp_mem_document_build_payload( WP_Post $post ): array {
 	$can_edit        = wp_mem_document_can_edit( $post );
 	$can_native_edit = $can_edit && current_user_can( 'edit_post', $post->ID );
 
@@ -1476,12 +1426,8 @@ function wp_mem_document_build_payload( $post ) {
 	return $payload;
 }
 
-/**
- * Register wp-mem/v1 document REST API routes.
- *
- * @return void
- */
-function wp_mem_document_register_routes() {
+
+function wp_mem_document_register_routes(): void {
 	$document_type = array(
 		'type'    => 'string',
 		'enum'    => array( 'page', 'post' ),
@@ -1583,14 +1529,8 @@ function wp_mem_document_register_routes() {
 	);
 }
 
-/**
- * REST permission check for signed-in workspace readers.
- *
- * Per-object read/edit permissions are enforced inside each endpoint handler.
- *
- * @return bool|WP_Error
- */
-function wp_mem_document_rest_auth_check() {
+
+function wp_mem_document_rest_auth_check(): bool|WP_Error {
 	if ( ! is_user_logged_in() || ! current_user_can( 'read' ) ) {
 		return new WP_Error(
 			'wp_mem_document_unauthorized',
@@ -1601,13 +1541,8 @@ function wp_mem_document_rest_auth_check() {
 	return true;
 }
 
-/**
- * Check the selected post type's native creation capability.
- *
- * @param WP_REST_Request $request REST request.
- * @return bool|WP_Error
- */
-function wp_mem_document_rest_can_create( WP_REST_Request $request ) {
+
+function wp_mem_document_rest_can_create( WP_REST_Request $request ): bool|WP_Error {
 	if ( ! is_user_logged_in() || ! current_user_can( 'read' ) ) {
 		return new WP_Error(
 			'wp_mem_document_unauthorized',
@@ -1626,13 +1561,8 @@ function wp_mem_document_rest_can_create( WP_REST_Request $request ) {
 	return true;
 }
 
-/**
- * Handle GET /wp-mem/v1/document/{id}.
- *
- * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_document_rest_get( WP_REST_Request $request ) {
+
+function wp_mem_document_rest_get( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id = absint( $request['id'] );
 	$post    = wp_mem_document_get_page( $page_id );
 
@@ -1647,15 +1577,8 @@ function wp_mem_document_rest_get( WP_REST_Request $request ) {
 	return rest_ensure_response( wp_mem_document_build_payload( $post ) );
 }
 
-/**
- * Handle GET /wp-mem/v1/document/new.
- *
- * Returns the core WordPress creation URL scoped for workspace embedding.
- *
- * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response
- */
-function wp_mem_document_rest_new( WP_REST_Request $request ) {
+
+function wp_mem_document_rest_new( WP_REST_Request $request ): WP_REST_Response {
 	$post_type = $request['postType'];
 	$parent_id = 'page' === $post_type ? absint( $request['parent'] ) : 0;
 	$ancestors = array();
@@ -1702,13 +1625,8 @@ function wp_mem_document_rest_new( WP_REST_Request $request ) {
 	return rest_ensure_response( $payload );
 }
 
-/**
- * Handle POST /wp-mem/v1/document (create a new draft/page via REST).
- *
- * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_document_rest_create( WP_REST_Request $request ) {
+
+function wp_mem_document_rest_create( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$type      = get_post_type_object( $request['postType'] );
 	$title     = sanitize_text_field( (string) $request->get_param( 'title' ) );
 	$content   = (string) $request->get_param( 'content' );
@@ -1785,13 +1703,8 @@ function wp_mem_document_rest_create( WP_REST_Request $request ) {
 	return $response;
 }
 
-/**
- * Handle POST/PUT/PATCH /wp-mem/v1/document/{id} for authorized editors.
- *
- * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_document_rest_update( WP_REST_Request $request ) {
+
+function wp_mem_document_rest_update( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id = absint( $request['id'] );
 	$post    = wp_mem_document_get_page( $page_id );
 
@@ -1853,9 +1766,8 @@ function wp_mem_document_rest_update( WP_REST_Request $request ) {
  * Add wp-mem-embed body class only when rendering an embedded page editor.
  *
  * @param string $classes Space-separated admin body classes.
- * @return string
  */
-function wp_mem_document_embed_body_class( $classes ) {
+function wp_mem_document_embed_body_class( mixed $classes ): mixed {
 	if ( ! wp_mem_document_is_embed_request() ) {
 		return $classes;
 	}
@@ -1867,9 +1779,8 @@ function wp_mem_document_embed_body_class( $classes ) {
  *
  * @param string $location Redirect URL.
  * @param int    $post_id  Saved post ID.
- * @return string
  */
-function wp_mem_document_preserve_embed_redirect( $location, $post_id ) {
+function wp_mem_document_preserve_embed_redirect( mixed $location, int $post_id ): mixed {
 	$post = wp_mem_document_get_page( $post_id );
 	if ( null === $post ) {
 		return $location;
@@ -1887,12 +1798,8 @@ function wp_mem_document_preserve_embed_redirect( $location, $post_id ) {
 	return $location;
 }
 
-/**
- * Enqueue embedded editor styling and parent-bridge script on wp_mem_embed=1 page editor screens.
- *
- * @return void
- */
-function wp_mem_document_enqueue_embed_assets() {
+
+function wp_mem_document_enqueue_embed_assets(): void {
 	if ( ! wp_mem_document_is_embed_request() ) {
 		return;
 	}

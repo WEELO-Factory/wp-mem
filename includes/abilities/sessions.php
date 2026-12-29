@@ -139,7 +139,7 @@ wp_mem_mcp_register(
 		),
 	),
 	array(),
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		$params = array();
 		if ( isset( $input['keepSessionId'] ) && '' !== $input['keepSessionId'] ) {
 			$params['keepSessionId'] = (string) $input['keepSessionId'];

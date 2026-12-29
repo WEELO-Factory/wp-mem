@@ -294,7 +294,6 @@ function wp_mem_mcp_blocks_resolve_command( string $raw_command ): ?array {
  * Retrieve a workspace document post object by ID.
  *
  * @param int $page_id Document ID.
- * @return WP_Post|null
  */
 function wp_mem_mcp_blocks_get_post( int $page_id ): ?WP_Post {
 	if ( $page_id <= 0 ) {
@@ -316,7 +315,6 @@ function wp_mem_mcp_blocks_get_post( int $page_id ): ?WP_Post {
  * Honors native edit_post capabilities and explicit wp-mem sharing edit grants.
  *
  * @param array<string, mixed> $input Ability input.
- * @return bool
  */
 function wp_mem_mcp_blocks_can_edit( array $input ): bool {
 	$page_id = isset( $input['pageId'] ) ? absint( $input['pageId'] ) : 0;
@@ -334,7 +332,6 @@ function wp_mem_mcp_blocks_can_edit( array $input ): bool {
  * Validate that a target ID refers to a readable, non-trashed workspace page.
  *
  * @param int $target_id Target page ID.
- * @return WP_Post|null
  */
 function wp_mem_mcp_blocks_get_readable_target_page( int $target_id ): ?WP_Post {
 	if ( function_exists( 'wp_mem_feature_24_get_readable_target_page' ) ) {
@@ -357,7 +354,6 @@ function wp_mem_mcp_blocks_get_readable_target_page( int $target_id ): ?WP_Post 
  * Compute the concurrency version hash for a document's persisted content.
  *
  * @param WP_Post $post Document post.
- * @return string
  */
 function wp_mem_mcp_blocks_version( WP_Post $post ): string {
 	return hash( 'sha256', (string) $post->post_content );
@@ -370,7 +366,7 @@ function wp_mem_mcp_blocks_version( WP_Post $post ): string {
  * @param array<string, mixed> $input Ability input.
  * @return true|WP_Error
  */
-function wp_mem_mcp_blocks_check_version( WP_Post $post, array $input ) {
+function wp_mem_mcp_blocks_check_version( WP_Post $post, array $input ): bool|WP_Error {
 	if ( ! isset( $input['version'] ) || '' === (string) $input['version'] ) {
 		return true;
 	}
@@ -418,9 +414,8 @@ function wp_mem_mcp_blocks_parse_top_level( string $content ): array {
  *
  * @param WP_Post                          $post   Document post.
  * @param array<int, array<string, mixed>> $blocks Updated top-level blocks.
- * @return WP_Post|WP_Error
  */
-function wp_mem_mcp_blocks_save( WP_Post $post, array $blocks ) {
+function wp_mem_mcp_blocks_save( WP_Post $post, array $blocks ): WP_Post|WP_Error {
 	$serialized = implode( "\n\n", array_map( 'serialize_block', array_values( $blocks ) ) );
 
 	// Authorized guest editors (sharing edit grants) may lack unfiltered_html; avoid stripping
@@ -472,7 +467,6 @@ function wp_mem_mcp_blocks_save( WP_Post $post, array $blocks ) {
  *
  * @param array<int, array<string, mixed>> $blocks   Block tree.
  * @param array<string, bool>              $seen_ids Map populated by reference.
- * @return void
  */
 function wp_mem_mcp_blocks_collect_seen_ids( array $blocks, array &$seen_ids ): void {
 	foreach ( $blocks as $block ) {
@@ -492,7 +486,6 @@ function wp_mem_mcp_blocks_collect_seen_ids( array $blocks, array &$seen_ids ): 
  * Generate a unique wpMemBlockId not colliding with any existing ID in $seen_ids.
  *
  * @param array<string, bool> $seen_ids Map updated by reference.
- * @return string
  */
 function wp_mem_mcp_blocks_generate_id( array &$seen_ids ): string {
 	do {
@@ -512,7 +505,6 @@ function wp_mem_mcp_blocks_generate_id( array &$seen_ids ): string {
  *
  * @param string $html   HTML snippet.
  * @param string $anchor Anchor value to strip.
- * @return string
  */
 function wp_mem_mcp_blocks_strip_root_id( string $html, string $anchor ): string {
 	if ( '' === $html || '' === $anchor ) {
@@ -617,9 +609,8 @@ function wp_mem_mcp_blocks_identity( array $block, int $index ): array {
  *
  * @param array<int, array<string, mixed>> $blocks Top-level blocks.
  * @param string                           $ref    Block reference string.
- * @return int|WP_Error
  */
-function wp_mem_mcp_blocks_resolve_ref( array $blocks, string $ref ) {
+function wp_mem_mcp_blocks_resolve_ref( array $blocks, string $ref ): int|WP_Error {
 	$ref = trim( $ref );
 	if ( '' === $ref ) {
 		return new WP_Error(
@@ -697,7 +688,7 @@ function wp_mem_mcp_blocks_resolve_ref( array $blocks, string $ref ) {
  * @param array<string, mixed>             $input  Input containing blockRef, blockRefs, or range.
  * @return array<int, int>|WP_Error
  */
-function wp_mem_mcp_blocks_resolve_selection( array $blocks, array $input ) {
+function wp_mem_mcp_blocks_resolve_selection( array $blocks, array $input ): array|WP_Error {
 	$has_single = isset( $input['blockRef'] ) && '' !== trim( (string) $input['blockRef'] );
 	$has_list   = isset( $input['blockRefs'] ) && is_array( $input['blockRefs'] ) && ! empty( $input['blockRefs'] );
 	$has_range  = isset( $input['range'] ) && is_array( $input['range'] );
@@ -800,11 +791,10 @@ function wp_mem_mcp_blocks_allowed_inline_html(): array {
  * and narrow foreground/background color style allowlist (#5, #6).
  *
  * @param string $html Inline HTML fragment.
- * @return string
  */
 function wp_mem_mcp_blocks_sanitize_inline_html( string $html ): string {
-	$style_props = static fn(): array => array( 'color', 'background-color' );
-	$style_allow = static function ( $allow_css, $css_test_string ): bool {
+	$style_props = static fn( mixed $props ): array => array( 'color', 'background-color' );
+	$style_allow = static function ( mixed $allow_css, mixed $css_test_string ): bool {
 		if ( $allow_css ) {
 			return true;
 		}
@@ -850,7 +840,7 @@ function wp_mem_mcp_blocks_sanitize_inline_html( string $html ): string {
  * @param string $raw_url Candidate URL.
  * @return string|WP_Error Validated URL string or WP_Error.
  */
-function wp_mem_mcp_blocks_validate_url( string $raw_url ) {
+function wp_mem_mcp_blocks_validate_url( string $raw_url ): string|WP_Error {
 	$url = trim( $raw_url );
 	if ( '' === $url ) {
 		return new WP_Error( 'wp_mem_unsafe_url', __( 'Link URL cannot be empty.', 'wp-mem' ), array( 'status' => 400 ) );
@@ -908,7 +898,7 @@ function wp_mem_mcp_blocks_palette_map(): array {
  * @param string $raw Candidate palette slug or CSS color value.
  * @return array{slug?:string,color:string}|WP_Error
  */
-function wp_mem_mcp_blocks_resolve_color_input( string $raw ) {
+function wp_mem_mcp_blocks_resolve_color_input( string $raw ): array|WP_Error {
 	$value = trim( $raw );
 	if ( '' === $value ) {
 		return new WP_Error(
@@ -946,9 +936,8 @@ function wp_mem_mcp_blocks_resolve_color_input( string $raw ) {
  * Validate a CSS highlight color value.
  *
  * @param string $color Candidate color value.
- * @return string|WP_Error
  */
-function wp_mem_mcp_blocks_validate_color( string $color ) {
+function wp_mem_mcp_blocks_validate_color( string $color ): string|WP_Error {
 	$color = trim( $color );
 	if ( '' === $color ) {
 		return '#fff3a3';
@@ -966,7 +955,7 @@ function wp_mem_mcp_blocks_validate_color( string $color ) {
  * @param array<string, mixed> $input Ability input.
  * @return array{class:string,style:string,dataColor:?string}|WP_Error
  */
-function wp_mem_mcp_blocks_resolve_highlight_attrs( array $input ) {
+function wp_mem_mcp_blocks_resolve_highlight_attrs( array $input ): array|WP_Error {
 	$has_color = isset( $input['color'] ) && '' !== trim( (string) $input['color'] );
 	$has_bg    = isset( $input['backgroundColor'] ) && '' !== trim( (string) $input['backgroundColor'] );
 	$has_text  = isset( $input['textColor'] ) && '' !== trim( (string) $input['textColor'] );
@@ -1024,7 +1013,6 @@ function wp_mem_mcp_blocks_resolve_highlight_attrs( array $input ) {
  * Extract the exact literal unescaped code text stored inside a core/code block.
  *
  * @param array<string, mixed> $block Parsed core/code block.
- * @return string
  */
 function wp_mem_mcp_blocks_extract_code_text( array $block ): string {
 	$html = isset( $block['innerHTML'] ) ? (string) $block['innerHTML'] : '';
@@ -1073,7 +1061,6 @@ function wp_mem_mcp_blocks_load_dom( string $html ): ?array {
  *
  * @param DOMDocument $dom  DOM document.
  * @param DOMElement  $root Wrapper element.
- * @return string
  */
 function wp_mem_mcp_blocks_save_dom_children( DOMDocument $dom, DOMElement $root ): string {
 	$out = '';
@@ -1165,7 +1152,6 @@ function wp_mem_mcp_blocks_parse_table( array $block ): array {
  * Extract readable plain text from any parsed block.
  *
  * @param array<string, mixed> $block Parsed block.
- * @return string
  */
 function wp_mem_mcp_blocks_extract_text( array $block ): string {
 	$name  = isset( $block['blockName'] ) ? (string) $block['blockName'] : '';
@@ -1700,7 +1686,6 @@ function wp_mem_mcp_blocks_summarize_all( WP_Post $post, bool $include_markup = 
  * Build an id="..." attribute snippet if a manual anchor is set.
  *
  * @param array<string, mixed> $attrs Block attributes.
- * @return string
  */
 function wp_mem_mcp_blocks_id_attr( array $attrs ): string {
 	if ( ! empty( $attrs['anchor'] ) && is_string( $attrs['anchor'] ) ) {
@@ -2079,7 +2064,7 @@ function wp_mem_mcp_blocks_build_separator( array $attrs = array() ): array {
  * @param string                                  $citation_html  Optional sanitized inline HTML citation.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_blocks_build_callout( $body_or_blocks, string $tone = 'info', string $icon = '', array $attrs = array(), string $citation_html = '' ) {
+function wp_mem_mcp_blocks_build_callout( mixed $body_or_blocks, string $tone = 'info', string $icon = '', array $attrs = array(), string $citation_html = '' ): array|WP_Error {
 	$tones = function_exists( 'wp_mem_feature_5_callout_tones' )
 		? wp_mem_feature_5_callout_tones()
 		: array(
@@ -2215,7 +2200,7 @@ function wp_mem_mcp_blocks_build_table( array $head, array $body, array $foot = 
 	);
 }
 
-/** A stored link can outlive the editor's grant and reach a wider audience. */
+
 function wp_mem_mcp_blocks_reference( WP_Post $target ): array {
 	if ( function_exists( 'wp_mem_feature_24_reference_target' ) ) {
 		$ref = wp_mem_feature_24_reference_target( $target, null );
@@ -2313,7 +2298,7 @@ function wp_mem_mcp_blocks_build_button( string $url, string $label, ?WP_Post $t
  * @param array<string, mixed> $input Ability input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_blocks_build_from_input( array $input ) {
+function wp_mem_mcp_blocks_build_from_input( array $input ): array|WP_Error {
 	$has_type = isset( $input['type'] ) && '' !== trim( (string) $input['type'] );
 	$has_cmd  = isset( $input['command'] ) && '' !== trim( (string) $input['command'] );
 
@@ -2587,7 +2572,7 @@ function wp_mem_mcp_blocks_match_task_line( string $line ): ?array {
  * @param string $markdown Markdown text.
  * @return array<int, array<string, mixed>>|WP_Error
  */
-function wp_mem_mcp_blocks_markdown_to_blocks( string $markdown ) {
+function wp_mem_mcp_blocks_markdown_to_blocks( string $markdown ): array|WP_Error {
 	if ( '' === trim( $markdown ) ) {
 		return new WP_Error(
 			'wp_mem_empty_markdown',
@@ -2606,7 +2591,7 @@ function wp_mem_mcp_blocks_markdown_to_blocks( string $markdown ) {
 
 	$flush_buffer = static function () use ( &$buffer, &$blocks ): void {
 		if ( empty( $buffer ) ) {
-			return;
+			return ;
 		}
 		$chunk_blocks = wp_mem_mcp_blocks_convert_markdown_chunk( implode( "\n", $buffer ) );
 		foreach ( $chunk_blocks as $cb ) {
@@ -2689,10 +2674,8 @@ function wp_mem_mcp_blocks_markdown_to_blocks( string $markdown ) {
 /**
  * Collect all DOMText nodes and their UTF-8 character spans under a root element.
  *
- * @param DOMNode $node   Current node.
  * @param int     $offset Running UTF-8 character offset (by ref).
  * @param array   $spans  Collected span entries (by ref).
- * @return void
  */
 function wp_mem_mcp_blocks_collect_text_spans( DOMNode $node, int &$offset, array &$spans ): void {
 	foreach ( $node->childNodes as $child ) {
@@ -2719,7 +2702,6 @@ function wp_mem_mcp_blocks_collect_text_spans( DOMNode $node, int &$offset, arra
  * @param DOMNode    $node  Starting node.
  * @param DOMElement $root  Boundary root element.
  * @param string[]   $tags  Allowed lowercase tag names.
- * @return DOMElement|null
  */
 function wp_mem_mcp_blocks_find_ancestor_tag( DOMNode $node, DOMElement $root, array $tags ): ?DOMElement {
 	$cur = $node->parentNode;
@@ -2736,7 +2718,6 @@ function wp_mem_mcp_blocks_find_ancestor_tag( DOMNode $node, DOMElement $root, a
  * Unwrap an inline DOMElement by hoisting all its children into its parent.
  *
  * @param DOMElement $element Element to unwrap.
- * @return void
  */
 function wp_mem_mcp_blocks_unwrap_element( DOMElement $element ): void {
 	$parent = $element->parentNode;
@@ -2820,9 +2801,8 @@ function wp_mem_mcp_blocks_remove_tag_from_text_node( DOMDocument $dom, DOMEleme
  * @param string               $html         Current inner HTML fragment.
  * @param array<string, mixed> $input        Formatting input.
  * @param string|null          $resolved_url Validated destination URL for link add/update.
- * @return string|WP_Error
  */
-function wp_mem_mcp_blocks_edit_inline_html( string $html, array $input, ?string $resolved_url = null ) {
+function wp_mem_mcp_blocks_edit_inline_html( string $html, array $input, ?string $resolved_url = null ): string|WP_Error {
 	$action = (string) ( $input['action'] ?? 'add' );
 	$format = (string) ( $input['format'] ?? '' );
 
@@ -3147,10 +3127,10 @@ function wp_mem_mcp_blocks_edit_inline_html( string $html, array $input, ?string
  * @param string|null          $resolved_url Validated destination URL for links.
  * @return true|WP_Error
  */
-function wp_mem_mcp_blocks_apply_inline_to_block( array &$block, array $input, ?string $resolved_url = null ) {
+function wp_mem_mcp_blocks_apply_inline_to_block( array &$block, array $input, ?string $resolved_url = null ): bool|WP_Error {
 	$name = (string) ( $block['blockName'] ?? '' );
 
-	$edit_wrapped_tag = static function ( array &$target_block, string $tag_pattern ) use ( $input, $resolved_url ) {
+	$edit_wrapped_tag = static function ( array &$target_block, string $tag_pattern ) use ( $input, $resolved_url ): mixed {
 		$raw = (string) ( $target_block['innerHTML'] ?? '' );
 		if ( ! preg_match( $tag_pattern, $raw, $m ) ) {
 			return new WP_Error(
@@ -3259,7 +3239,6 @@ function wp_mem_mcp_blocks_apply_inline_to_block( array &$block, array $input, ?
  * Extract the sanitized inline HTML citation from a core/quote or wp-mem/callout block (#10).
  *
  * @param array<string, mixed> $block Parsed block.
- * @return string
  */
 function wp_mem_mcp_blocks_extract_citation_html( array $block ): string {
 	$name = (string) ( $block['blockName'] ?? '' );
@@ -3306,7 +3285,6 @@ function wp_mem_mcp_blocks_extract_container_children( array $block ): array {
  * Extract the inner inline HTML from a paragraph, heading, quote, or callout block for transforms.
  *
  * @param array<string, mixed> $block Parsed block.
- * @return string
  */
 function wp_mem_mcp_blocks_extract_rich_inner_html( array $block ): string {
 	$name = (string) ( $block['blockName'] ?? '' );
@@ -3357,7 +3335,7 @@ function wp_mem_mcp_blocks_extract_rich_inner_html( array $block ): string {
  * @param array<string, mixed> $options     Optional transform parameters (level, ordered, tone, icon).
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_blocks_transform_single( array $block, string $target_type, array $options = array() ) {
+function wp_mem_mcp_blocks_transform_single( array $block, string $target_type, array $options = array() ): array|WP_Error {
 	$from = (string) ( $block['blockName'] ?? '' );
 
 	$compat = array(
@@ -3529,7 +3507,7 @@ function wp_mem_mcp_blocks_transform_single( array $block, string $target_type, 
  * @param array<int, mixed> $foot Footer rows.
  * @return array{head:array<int,array<int,string>>,body:array<int,array<int,string>>,foot:array<int,array<int,string>>,columnCount:int}|WP_Error
  */
-function wp_mem_mcp_blocks_validate_table_grid( array $head, array $body, array $foot ) {
+function wp_mem_mcp_blocks_validate_table_grid( array $head, array $body, array $foot ): array|WP_Error {
 	if ( empty( $body ) ) {
 		return new WP_Error(
 			'wp_mem_invalid_table',
@@ -3597,9 +3575,8 @@ function wp_mem_mcp_blocks_validate_table_grid( array $head, array $body, array 
  *
  * @param array<int, array<string, mixed>> $blocks    Top-level blocks.
  * @param int                              $top_index Top-level block index.
- * @return int|WP_Error
  */
-function wp_mem_mcp_blocks_checklist_index_for_top_index( array $blocks, int $top_index ) {
+function wp_mem_mcp_blocks_checklist_index_for_top_index( array $blocks, int $top_index ): int|WP_Error {
 	if ( ! isset( $blocks[ $top_index ] ) || 'wp-mem/checklist' !== ( $blocks[ $top_index ]['blockName'] ?? '' ) ) {
 		return new WP_Error(
 			'wp_mem_not_checklist',
@@ -3634,9 +3611,8 @@ function wp_mem_mcp_blocks_checklist_index_for_top_index( array $blocks, int $to
  *
  * @param array<int, array<string, mixed>> $blocks Top-level blocks.
  * @param array<string, mixed>             $input  Input with optional position.
- * @return int|WP_Error
  */
-function wp_mem_mcp_blocks_resolve_insert_position( array $blocks, array $input ) {
+function wp_mem_mcp_blocks_resolve_insert_position( array $blocks, array $input ): int|WP_Error {
 	$total = count( $blocks );
 	if ( ! array_key_exists( 'position', $input ) || null === $input['position'] ) {
 		return $total;
@@ -3746,7 +3722,7 @@ function wp_mem_mcp_blocks_exec_list_types( array $input ): array {
  * @param array<string, mixed> $input Ability input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_blocks_exec_get_document_blocks( array $input ) {
+function wp_mem_mcp_blocks_exec_get_document_blocks( array $input ): array|WP_Error {
 	$post = wp_mem_mcp_blocks_get_post( absint( $input['pageId'] ) );
 	if ( ! $post ) {
 		return new WP_Error( 'wp_mem_document_unavailable', __( 'This page is not available.', 'wp-mem' ), array( 'status' => 403 ) );
@@ -3792,7 +3768,7 @@ function wp_mem_mcp_blocks_exec_get_document_blocks( array $input ) {
  * @param array<string, mixed> $input Ability input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_blocks_exec_insert_block( array $input ) {
+function wp_mem_mcp_blocks_exec_insert_block( array $input ): array|WP_Error {
 	$post = wp_mem_mcp_blocks_get_post( absint( $input['pageId'] ) );
 	if ( ! $post ) {
 		return new WP_Error( 'wp_mem_document_forbidden', __( 'You do not have permission to edit this page.', 'wp-mem' ), array( 'status' => 403 ) );
@@ -3847,7 +3823,7 @@ function wp_mem_mcp_blocks_exec_insert_block( array $input ) {
  * @param array<string, mixed> $input Ability input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_blocks_exec_set_checklist_item( array $input ) {
+function wp_mem_mcp_blocks_exec_set_checklist_item( array $input ): array|WP_Error {
 	$post = wp_mem_mcp_blocks_get_post( absint( $input['pageId'] ) );
 	if ( ! $post ) {
 		return new WP_Error( 'wp_mem_document_forbidden', __( 'You do not have permission to edit this page.', 'wp-mem' ), array( 'status' => 403 ) );
@@ -3953,7 +3929,7 @@ function wp_mem_mcp_blocks_exec_set_checklist_item( array $input ) {
  * @param array<string, mixed> $input Ability input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_blocks_exec_insert_markdown( array $input ) {
+function wp_mem_mcp_blocks_exec_insert_markdown( array $input ): array|WP_Error {
 	$post = wp_mem_mcp_blocks_get_post( absint( $input['pageId'] ) );
 	if ( ! $post ) {
 		return new WP_Error( 'wp_mem_document_forbidden', __( 'You do not have permission to edit this page.', 'wp-mem' ), array( 'status' => 403 ) );
@@ -4013,7 +3989,7 @@ function wp_mem_mcp_blocks_exec_insert_markdown( array $input ) {
  * @param array<string, mixed> $input Ability input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_blocks_exec_format_inline( array $input ) {
+function wp_mem_mcp_blocks_exec_format_inline( array $input ): array|WP_Error {
 	$post = wp_mem_mcp_blocks_get_post( absint( $input['pageId'] ) );
 	if ( ! $post ) {
 		return new WP_Error( 'wp_mem_document_forbidden', __( 'You do not have permission to edit this page.', 'wp-mem' ), array( 'status' => 403 ) );
@@ -4125,7 +4101,7 @@ function wp_mem_mcp_blocks_exec_format_inline( array $input ) {
  * @param array<string, mixed> $input Ability input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_blocks_exec_move_blocks( array $input ) {
+function wp_mem_mcp_blocks_exec_move_blocks( array $input ): array|WP_Error {
 	$post = wp_mem_mcp_blocks_get_post( absint( $input['pageId'] ) );
 	if ( ! $post ) {
 		return new WP_Error( 'wp_mem_document_forbidden', __( 'You do not have permission to edit this page.', 'wp-mem' ), array( 'status' => 403 ) );
@@ -4235,7 +4211,7 @@ function wp_mem_mcp_blocks_exec_move_blocks( array $input ) {
  * @param array<string, mixed> $input Ability input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_blocks_exec_duplicate_blocks( array $input ) {
+function wp_mem_mcp_blocks_exec_duplicate_blocks( array $input ): array|WP_Error {
 	$post = wp_mem_mcp_blocks_get_post( absint( $input['pageId'] ) );
 	if ( ! $post ) {
 		return new WP_Error( 'wp_mem_document_forbidden', __( 'You do not have permission to edit this page.', 'wp-mem' ), array( 'status' => 403 ) );
@@ -4315,7 +4291,7 @@ function wp_mem_mcp_blocks_exec_duplicate_blocks( array $input ) {
  * @param array<string, mixed> $input Ability input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_blocks_exec_delete_blocks( array $input ) {
+function wp_mem_mcp_blocks_exec_delete_blocks( array $input ): array|WP_Error {
 	$post = wp_mem_mcp_blocks_get_post( absint( $input['pageId'] ) );
 	if ( ! $post ) {
 		return new WP_Error( 'wp_mem_document_forbidden', __( 'You do not have permission to edit this page.', 'wp-mem' ), array( 'status' => 403 ) );
@@ -4367,7 +4343,7 @@ function wp_mem_mcp_blocks_exec_delete_blocks( array $input ) {
  * @param array<string, mixed> $input Ability input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_blocks_exec_transform_block( array $input ) {
+function wp_mem_mcp_blocks_exec_transform_block( array $input ): array|WP_Error {
 	$post = wp_mem_mcp_blocks_get_post( absint( $input['pageId'] ) );
 	if ( ! $post ) {
 		return new WP_Error( 'wp_mem_document_forbidden', __( 'You do not have permission to edit this page.', 'wp-mem' ), array( 'status' => 403 ) );
@@ -4416,7 +4392,7 @@ function wp_mem_mcp_blocks_exec_transform_block( array $input ) {
  * @param array<string, mixed> $input Ability input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_blocks_exec_edit_table( array $input ) {
+function wp_mem_mcp_blocks_exec_edit_table( array $input ): array|WP_Error {
 	$post = wp_mem_mcp_blocks_get_post( absint( $input['pageId'] ) );
 	if ( ! $post ) {
 		return new WP_Error( 'wp_mem_document_forbidden', __( 'You do not have permission to edit this page.', 'wp-mem' ), array( 'status' => 403 ) );
@@ -4542,7 +4518,7 @@ function wp_mem_mcp_blocks_exec_edit_table( array $input ) {
 				if ( $col_idx < 0 || $col_idx > $col_cnt ) {
 					return new WP_Error( 'wp_mem_invalid_table', __( 'Column index is out of bounds.', 'wp-mem' ), array( 'status' => 400 ) );
 				}
-				$insert_col_section = static function ( array $rows, ?array $values, int $at ) {
+				$insert_col_section = static function ( array $rows, ?array $values, int $at ): mixed {
 					if ( null !== $values && count( $values ) !== count( $rows ) ) {
 						return new WP_Error( 'wp_mem_invalid_table', __( 'Column cell list length must match section row count.', 'wp-mem' ), array( 'status' => 400 ) );
 					}
@@ -4741,7 +4717,7 @@ function wp_mem_mcp_blocks_exec_search_link_targets( array $input ): array {
  * @param array<string, mixed> $input Ability input.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_mcp_blocks_exec_insert_page_reference( array $input ) {
+function wp_mem_mcp_blocks_exec_insert_page_reference( array $input ): array|WP_Error {
 	$post = wp_mem_mcp_blocks_get_post( absint( $input['pageId'] ) );
 	if ( ! $post ) {
 		return new WP_Error( 'wp_mem_document_forbidden', __( 'You do not have permission to edit this page.', 'wp-mem' ), array( 'status' => 403 ) );

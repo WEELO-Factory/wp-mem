@@ -30,7 +30,7 @@ if ( ! defined( 'WP_MEM_ACCOUNT_DISPLAY_NAME_MAX_LENGTH' ) ) {
  *
  * @return string[]
  */
-function wp_mem_account_supported_preferences() {
+function wp_mem_account_supported_preferences(): array {
 	return array( 'default', 'workspace', 'native' );
 }
 
@@ -39,7 +39,7 @@ function wp_mem_account_supported_preferences() {
  *
  * @return string[]
  */
-function wp_mem_account_supported_appearances() {
+function wp_mem_account_supported_appearances(): array {
 	return array( 'light', 'dark', 'system' );
 }
 
@@ -51,7 +51,7 @@ function wp_mem_account_supported_appearances() {
  * @param mixed $raw Caller-supplied display name.
  * @return array{ok: bool, value?: string, code?: string, message?: string, status?: int}
  */
-function wp_mem_account_validate_display_name( $raw ) {
+function wp_mem_account_validate_display_name( mixed $raw ): array {
 	if ( ! is_string( $raw ) ) {
 		return array(
 			'ok'      => false,
@@ -135,7 +135,7 @@ function wp_mem_account_validate_display_name( $raw ) {
  * @param mixed $raw Caller-supplied opening preference.
  * @return array{ok: bool, value?: string, code?: string, message?: string, status?: int}
  */
-function wp_mem_account_validate_preference( $raw ) {
+function wp_mem_account_validate_preference( mixed $raw ): array {
 	if ( ! is_string( $raw ) || ! in_array( $raw, wp_mem_account_supported_preferences(), true ) ) {
 		return array(
 			'ok'      => false,
@@ -160,7 +160,7 @@ function wp_mem_account_validate_preference( $raw ) {
  * @param string $site_default Site default dashboard mode ('workspace' or 'native').
  * @return array{openingPreference: string, effectiveMode: string, siteDefaultMode: string, usesSiteDefault: bool}
  */
-function wp_mem_account_resolve_preference( $stored, $site_default = 'workspace' ) {
+function wp_mem_account_resolve_preference( mixed $stored, string $site_default = 'workspace' ): array {
 	$default_mode = 'native' === $site_default ? 'native' : 'workspace';
 
 	if ( 'workspace' === $stored || 'native' === $stored ) {
@@ -180,8 +180,8 @@ function wp_mem_account_resolve_preference( $stored, $site_default = 'workspace'
 	);
 }
 
-/** Treat missing and unrecognized stored values as the device default. */
-function wp_mem_account_resolve_appearance( $stored ) {
+
+function wp_mem_account_resolve_appearance( mixed $stored ): mixed {
 	return in_array( $stored, wp_mem_account_supported_appearances(), true ) ? $stored : 'system';
 }
 
@@ -193,7 +193,7 @@ function wp_mem_account_resolve_appearance( $stored ) {
  * @param string $key Parameter name.
  * @return array{code: string, message: string, status: int}|null Null when allowed.
  */
-function wp_mem_account_disallowed_field_error( $key ) {
+function wp_mem_account_disallowed_field_error( string $key ): ?array {
 	if ( 'displayName' === $key || 'openingPreference' === $key || 'appearance' === $key ) {
 		return null;
 	}
@@ -265,7 +265,7 @@ function wp_mem_account_disallowed_field_error( $key ) {
  * @param array $input   Caller-supplied update fields.
  * @return array{ok: bool, status?: int, code?: string, message?: string, changed?: array{displayName: bool, openingPreference: bool, appearance: bool}, account: array}
  */
-function wp_mem_account_apply_update( array $current, array $input ) {
+function wp_mem_account_apply_update( array $current, array $input ): array {
 	$user_id         = isset( $current['userId'] ) ? (int) $current['userId'] : 0;
 	$can_read        = ! empty( $current['canRead'] );
 	$orig_name       = isset( $current['displayName'] ) && is_string( $current['displayName'] ) ? $current['displayName'] : '';
@@ -386,9 +386,8 @@ function wp_mem_account_apply_update( array $current, array $input ) {
  * Wrapper for CLI unit tests that pass a single JSON payload.
  *
  * @param array $args { current: array, input: array }
- * @return array
  */
-function wp_mem_account_evaluate_update( array $args ) {
+function wp_mem_account_evaluate_update( array $args ): array {
 	$current = isset( $args['current'] ) && is_array( $args['current'] ) ? $args['current'] : array();
 	$input   = isset( $args['input'] ) && is_array( $args['input'] ) ? $args['input'] : array();
 	return wp_mem_account_apply_update( $current, $input );
@@ -398,16 +397,15 @@ function wp_mem_account_evaluate_update( array $args ) {
  * Wrapper for CLI unit tests resolving preference fallback.
  *
  * @param array $args { stored?: mixed, siteDefault?: string }
- * @return array
  */
-function wp_mem_account_evaluate_preference( array $args ) {
+function wp_mem_account_evaluate_preference( array $args ): array {
 	$stored       = array_key_exists( 'stored', $args ) ? $args['stored'] : null;
 	$site_default = isset( $args['siteDefault'] ) && is_string( $args['siteDefault'] ) ? $args['siteDefault'] : 'workspace';
 	return wp_mem_account_resolve_preference( $stored, $site_default );
 }
 
-/** Read only the site-prefixed option. get_user_option() would fall back to a network value. */
-function wp_mem_account_get_appearance( $user_id ) {
+
+function wp_mem_account_get_appearance( int $user_id ): mixed {
 	global $wpdb;
 	$stored = $user_id > 0 ? get_user_meta( $user_id, $wpdb->get_blog_prefix() . WP_MEM_APPEARANCE_OPTION, true ) : '';
 	return wp_mem_account_resolve_appearance( $stored );
@@ -416,10 +414,9 @@ function wp_mem_account_get_appearance( $user_id ) {
 /**
  * Read the raw per-site opening preference and resolve it against the site default.
  *
- * @param int $user_id WordPress user ID.
  * @return array{openingPreference: string, effectiveMode: string, siteDefaultMode: string, usesSiteDefault: bool}
  */
-function wp_mem_account_get_preference_state( $user_id ) {
+function wp_mem_account_get_preference_state( int $user_id ): array {
 	$user_id      = (int) $user_id;
 	$stored       = $user_id > 0 && function_exists( 'get_user_option' )
 		? get_user_option( WP_MEM_MODE_OPTION, $user_id )
@@ -434,11 +431,9 @@ function wp_mem_account_get_preference_state( $user_id ) {
 /**
  * Persist a validated opening preference for the given user on the current site only.
  *
- * @param int    $user_id    WordPress user ID.
  * @param string $preference Validated 'default', 'workspace', or 'native'.
- * @return bool
  */
-function wp_mem_account_persist_preference( $user_id, $preference ) {
+function wp_mem_account_persist_preference( int $user_id, string $preference ): bool {
 	$user_id = (int) $user_id;
 	if ( $user_id <= 0 ) {
 		return false;
@@ -466,10 +461,9 @@ function wp_mem_account_persist_preference( $user_id, $preference ) {
 /**
  * Read the pending email address for a user without exposing the confirmation hash or URL.
  *
- * @param int $user_id WordPress user ID.
  * @return string Pending email address, or empty string when none is pending.
  */
-function wp_mem_account_pending_email( $user_id ) {
+function wp_mem_account_pending_email( int $user_id ): string {
 	$user_id = (int) $user_id;
 	if ( $user_id <= 0 || ! function_exists( 'get_user_meta' ) ) {
 		return '';
@@ -492,7 +486,7 @@ function wp_mem_account_pending_email( $user_id ) {
  * @param WP_User $user Authenticated user object.
  * @return array<string, mixed>
  */
-function wp_mem_account_format_payload( WP_User $user ) {
+function wp_mem_account_format_payload( WP_User $user ): array {
 	$pref_state  = wp_mem_account_get_preference_state( (int) $user->ID );
 	$profile_url = function_exists( 'get_edit_profile_url' )
 		? (string) get_edit_profile_url( (int) $user->ID )
@@ -531,7 +525,7 @@ function wp_mem_account_format_payload( WP_User $user ) {
  *
  * @return true|WP_Error
  */
-function wp_mem_account_check_current_user() {
+function wp_mem_account_check_current_user(): bool|WP_Error {
 	if ( ! function_exists( 'is_user_logged_in' ) || ! is_user_logged_in() ) {
 		return new WP_Error(
 			'rest_not_logged_in',
@@ -557,7 +551,7 @@ function wp_mem_account_check_current_user() {
  *
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_account_get_for_current_user() {
+function wp_mem_account_get_for_current_user(): array|WP_Error {
 	$access = wp_mem_account_check_current_user();
 	if ( is_wp_error( $access ) ) {
 		return $access;
@@ -583,7 +577,7 @@ function wp_mem_account_get_for_current_user() {
  * @param array $input Caller-supplied fields (only displayName, openingPreference, and/or appearance).
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_account_update_for_current_user( array $input ) {
+function wp_mem_account_update_for_current_user( array $input ): array|WP_Error {
 	$access = wp_mem_account_check_current_user();
 	if ( is_wp_error( $access ) ) {
 		return $access;
@@ -670,12 +664,8 @@ function wp_mem_account_update_for_current_user( array $input ) {
 	return wp_mem_account_format_payload( $refreshed );
 }
 
-/**
- * Register the self-only /wp-mem/v1/account REST route.
- *
- * @return void
- */
-function wp_mem_account_register_routes() {
+
+function wp_mem_account_register_routes(): void {
 	register_rest_route(
 		'wp-mem/v1',
 		'/account',
@@ -697,10 +687,9 @@ function wp_mem_account_register_routes() {
 /**
  * Reject extraneous query parameters (such as account/site selectors) on self-only account routes.
  *
- * @param WP_REST_Request $request REST request.
  * @return true|WP_Error
  */
-function wp_mem_account_reject_unexpected_query_params( WP_REST_Request $request ) {
+function wp_mem_account_reject_unexpected_query_params( WP_REST_Request $request ): bool|WP_Error {
 	$query = $request->get_query_params();
 	if ( ! is_array( $query ) || empty( $query ) ) {
 		return true;
@@ -725,13 +714,8 @@ function wp_mem_account_reject_unexpected_query_params( WP_REST_Request $request
 	);
 }
 
-/**
- * REST GET /wp-mem/v1/account handler.
- *
- * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_account_rest_get( WP_REST_Request $request ) {
+
+function wp_mem_account_rest_get( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$query_check = wp_mem_account_reject_unexpected_query_params( $request );
 	if ( is_wp_error( $query_check ) ) {
 		return $query_check;
@@ -744,13 +728,8 @@ function wp_mem_account_rest_get( WP_REST_Request $request ) {
 	return rest_ensure_response( $result );
 }
 
-/**
- * REST POST /wp-mem/v1/account handler.
- *
- * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_account_rest_update( WP_REST_Request $request ) {
+
+function wp_mem_account_rest_update( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$json = $request->get_json_params();
 	$body = is_array( $json ) ? $json : $request->get_body_params();
 	if ( ! is_array( $body ) ) {
@@ -780,10 +759,8 @@ function wp_mem_account_rest_update( WP_REST_Request $request ) {
  *
  * Progressive enhancement: links directly to WordPress Profile without JavaScript,
  * and opens the in-workspace Account dialog when assets/features/347.js is loaded.
- *
- * @return void
  */
-function wp_mem_account_render_workspace_control() {
+function wp_mem_account_render_workspace_control(): void {
 	if ( ! class_exists( 'WP_User' ) || ! class_exists( 'WP_Error' ) || ! function_exists( 'get_userdata' ) ) {
 		return;
 	}
@@ -799,12 +776,8 @@ function wp_mem_account_render_workspace_control() {
 		. '</a></p>';
 }
 
-/**
- * Enqueue per-issue Account UI assets strictly on authenticated workspace requests.
- *
- * @return void
- */
-function wp_mem_account_enqueue_workspace_assets() {
+
+function wp_mem_account_enqueue_workspace_assets(): void {
 	if ( ! function_exists( 'wp_mem_is_workspace_request' ) || ! wp_mem_is_workspace_request() ) {
 		return;
 	}
@@ -857,7 +830,7 @@ function wp_mem_account_enqueue_workspace_assets() {
  * @param string[] $handles Style handles.
  * @return string[]
  */
-function wp_mem_account_workspace_styles( array $handles ) {
+function wp_mem_account_workspace_styles( mixed $handles ): mixed {
 	$handles[] = 'wp-mem-feature-347';
 	return $handles;
 }
@@ -868,7 +841,7 @@ function wp_mem_account_workspace_styles( array $handles ) {
  * @param string[] $handles Script handles.
  * @return string[]
  */
-function wp_mem_account_workspace_scripts( array $handles ) {
+function wp_mem_account_workspace_scripts( mixed $handles ): mixed {
 	$handles[] = 'wp-mem-feature-347';
 	return $handles;
 }
@@ -880,9 +853,8 @@ function wp_mem_account_workspace_scripts( array $handles ) {
  * renders this preference.
  *
  * @param WP_User $user Profile user object.
- * @return void
  */
-function wp_mem_account_render_profile_section( $user ) {
+function wp_mem_account_render_profile_section( mixed $user ): void {
 	if ( ! ( $user instanceof WP_User ) || get_current_user_id() !== (int) $user->ID || ! current_user_can( 'read' ) ) {
 		return;
 	}
@@ -936,9 +908,8 @@ function wp_mem_account_render_profile_section( $user ) {
  * Hooked exclusively to `personal_options_update`.
  *
  * @param int $user_id Profile user ID being updated.
- * @return void
  */
-function wp_mem_account_save_profile_section( $user_id ) {
+function wp_mem_account_save_profile_section( int $user_id ): void {
 	$user_id = (int) $user_id;
 	if ( $user_id <= 0 || get_current_user_id() !== $user_id || ! current_user_can( 'read' ) ) {
 		return;

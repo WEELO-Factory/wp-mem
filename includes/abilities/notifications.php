@@ -118,10 +118,10 @@ wp_mem_mcp_register(
 	'read',
 	array(),
 	array(),
-	static function () {
+	static function (): mixed {
 		return wp_mem_mcp_request( 'GET', '/notifications/preferences' );
 	},
-	static function () {
+	static function (): mixed {
 		return is_user_logged_in() && current_user_can( 'read' );
 	},
 	wp_mem_mcp_notifications_output_properties()
@@ -173,10 +173,10 @@ wp_mem_mcp_register(
 		),
 	),
 	array(),
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		return wp_mem_mcp_request( 'POST', '/notifications/preferences', $input );
 	},
-	static function () {
+	static function (): mixed {
 		return is_user_logged_in() && current_user_can( 'read' );
 	},
 	wp_mem_mcp_notifications_output_properties()

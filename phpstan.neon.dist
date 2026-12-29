@@ -24,3 +24,4 @@ parameters:
 			- tests/integration/live.php
 			- tests/integration/settings.php
 			- tests/integration/transfer.php
+			- tests/integration/filter-null.php

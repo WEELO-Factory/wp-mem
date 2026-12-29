@@ -21,7 +21,7 @@ if ( ! function_exists( 'wp_mem_feature_18_get_tokens' ) ) {
 	 *
 	 * @return array<string, mixed>
 	 */
-	function wp_mem_feature_18_get_tokens() {
+	function wp_mem_feature_18_get_tokens(): array {
 		return array(
 			'text'                => '#000000',
 			'background'          => '#ffffff',
@@ -37,12 +37,8 @@ if ( ! function_exists( 'wp_mem_feature_18_get_tokens' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_feature_18_is_embed_editor' ) ) {
-	/**
-	 * Determine whether the current request is the native block editor embedded in the workspace.
-	 *
-	 * @return bool
-	 */
-	function wp_mem_feature_18_is_embed_editor() {
+	
+	function wp_mem_feature_18_is_embed_editor(): bool {
 		if ( ! is_admin() ) {
 			return false;
 		}
@@ -70,9 +66,8 @@ if ( ! function_exists( 'wp_mem_feature_18_is_workspace_reading' ) ) {
 	 * Determine whether the current request renders a workspace reading view.
 	 *
 	 * @param string $hook_suffix Optional admin hook suffix.
-	 * @return bool
 	 */
-	function wp_mem_feature_18_is_workspace_reading( $hook_suffix = '' ) {
+	function wp_mem_feature_18_is_workspace_reading( string $hook_suffix = '' ): bool {
 		$is_reading = function_exists( 'wp_mem_is_workspace_request' ) && wp_mem_is_workspace_request();
 
 		/**
@@ -90,9 +85,8 @@ if ( ! function_exists( 'wp_mem_feature_18_is_high_contrast_enabled' ) ) {
 	 * Check whether high-contrast mode is explicitly enabled for the user on this site.
 	 *
 	 * @param int $user_id Optional user ID. Defaults to current user.
-	 * @return bool
 	 */
-	function wp_mem_feature_18_is_high_contrast_enabled( $user_id = 0 ) {
+	function wp_mem_feature_18_is_high_contrast_enabled( int $user_id = 0 ): bool {
 		$user_id = $user_id ? (int) $user_id : get_current_user_id();
 		$enabled = false;
 
@@ -129,9 +123,8 @@ if ( ! function_exists( 'wp_mem_feature_18_set_high_contrast_enabled' ) ) {
 	 *
 	 * @param bool $enabled Whether to enable high-contrast mode.
 	 * @param int  $user_id Optional user ID. Defaults to current user.
-	 * @return bool
 	 */
-	function wp_mem_feature_18_set_high_contrast_enabled( $enabled, $user_id = 0 ) {
+	function wp_mem_feature_18_set_high_contrast_enabled( bool $enabled, int $user_id = 0 ): bool {
 		$user_id = $user_id ? (int) $user_id : get_current_user_id();
 		if ( $user_id <= 0 ) {
 			return false;
@@ -147,7 +140,7 @@ if ( ! function_exists( 'wp_mem_feature_18_asset_info' ) ) {
 	 *
 	 * @return array{url: string, version: string}
 	 */
-	function wp_mem_feature_18_asset_info() {
+	function wp_mem_feature_18_asset_info(): array {
 		$base_url = defined( 'WP_MEM_URL' )
 			? WP_MEM_URL
 			: plugin_dir_url( dirname( __DIR__ ) . '/wp-mem.php' );
@@ -171,9 +164,8 @@ if ( ! function_exists( 'wp_mem_feature_18_enqueue_stylesheet' ) ) {
 	 * emit iframe-safe high-contrast rules for the Gutenberg editor canvas.
 	 *
 	 * @param bool $for_editor_iframe Whether this enqueue targets the block editor canvas.
-	 * @return void
 	 */
-	function wp_mem_feature_18_enqueue_stylesheet( $for_editor_iframe = false ) {
+	function wp_mem_feature_18_enqueue_stylesheet( bool $for_editor_iframe = false ): void {
 		$asset = wp_mem_feature_18_asset_info();
 
 		wp_enqueue_style(
@@ -229,9 +221,8 @@ if ( ! function_exists( 'wp_mem_feature_18_admin_enqueue_scripts' ) ) {
 	 * Enqueue high-contrast styles on embedded workspace editor and workspace reading screens.
 	 *
 	 * @param string $hook_suffix Current admin screen hook suffix.
-	 * @return void
 	 */
-	function wp_mem_feature_18_admin_enqueue_scripts( $hook_suffix ) {
+	function wp_mem_feature_18_admin_enqueue_scripts( string $hook_suffix ): void {
 		$is_embed   = wp_mem_feature_18_is_embed_editor();
 		$is_reading = wp_mem_feature_18_is_workspace_reading( $hook_suffix );
 
@@ -244,13 +235,8 @@ if ( ! function_exists( 'wp_mem_feature_18_admin_enqueue_scripts' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_feature_18_enqueue_block_assets' ) ) {
-	/**
-	 * Inject high-contrast content styles into the iframed native block editor canvas
-	 * strictly when loaded inside the workspace (?wp_mem_embed=1).
-	 *
-	 * @return void
-	 */
-	function wp_mem_feature_18_enqueue_block_assets() {
+	
+	function wp_mem_feature_18_enqueue_block_assets(): void {
 		if ( ! wp_mem_feature_18_is_embed_editor() ) {
 			return;
 		}
@@ -260,12 +246,8 @@ if ( ! function_exists( 'wp_mem_feature_18_enqueue_block_assets' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_feature_18_wp_enqueue_scripts' ) ) {
-	/**
-	 * Enqueue high-contrast styles on front-end workspace reading requests.
-	 *
-	 * @return void
-	 */
-	function wp_mem_feature_18_wp_enqueue_scripts() {
+	
+	function wp_mem_feature_18_wp_enqueue_scripts(): void {
 		if ( ! wp_mem_feature_18_is_workspace_reading() ) {
 			return;
 		}
@@ -279,9 +261,8 @@ if ( ! function_exists( 'wp_mem_feature_18_admin_body_class' ) ) {
 	 * Add scoped workspace editing/reading and high-contrast classes to admin body.
 	 *
 	 * @param string $classes Space-separated body classes.
-	 * @return string
 	 */
-	function wp_mem_feature_18_admin_body_class( $classes ) {
+	function wp_mem_feature_18_admin_body_class( mixed $classes ): mixed {
 		$is_embed   = wp_mem_feature_18_is_embed_editor();
 		$is_reading = wp_mem_feature_18_is_workspace_reading();
 
@@ -312,7 +293,7 @@ if ( ! function_exists( 'wp_mem_feature_18_body_class' ) ) {
 	 * @param string[] $classes Existing body classes.
 	 * @return string[]
 	 */
-	function wp_mem_feature_18_body_class( $classes ) {
+	function wp_mem_feature_18_body_class( mixed $classes ): mixed {
 		if ( ! wp_mem_feature_18_is_workspace_reading() ) {
 			return $classes;
 		}
@@ -330,10 +311,8 @@ if ( ! function_exists( 'wp_mem_feature_18_sync_editor_iframe_script' ) ) {
 	/**
 	 * Mirror explicit high-contrast state between the workspace frame, embedded editor shell,
 	 * and the Gutenberg editor canvas iframe so toggling high contrast updates live without reload.
-	 *
-	 * @return void
 	 */
-	function wp_mem_feature_18_sync_editor_iframe_script() {
+	function wp_mem_feature_18_sync_editor_iframe_script(): void {
 		if ( ! wp_mem_feature_18_is_embed_editor() ) {
 			return;
 		}
@@ -466,7 +445,7 @@ if ( ! function_exists( 'wp_mem_feature_18_sanitize_return_hash' ) ) {
 	 * @param mixed $raw_hash Candidate hash fragment (e.g. #/read/42, #/database/4/view_calendar?month=2027-01, #section-1).
 	 * @return string Safe fragment including leading '#', or empty string if invalid.
 	 */
-	function wp_mem_feature_18_sanitize_return_hash( $raw_hash ) {
+	function wp_mem_feature_18_sanitize_return_hash( mixed $raw_hash ): string {
 		if ( ! is_string( $raw_hash ) || preg_match( '/[\x00-\x1F\x7F]/', $raw_hash ) ) {
 			return '';
 		}
@@ -493,9 +472,8 @@ if ( ! function_exists( 'wp_mem_feature_18_is_same_origin_url' ) ) {
 	 *
 	 * @param string $candidate Candidate referer URL.
 	 * @param string $fallback  Local fallback URL defining the expected origin.
-	 * @return bool
 	 */
-	function wp_mem_feature_18_is_same_origin_url( $candidate, $fallback ) {
+	function wp_mem_feature_18_is_same_origin_url( mixed $candidate, string $fallback ): bool {
 		if ( ! is_string( $candidate ) || '' === $candidate ) {
 			return false;
 		}
@@ -544,7 +522,7 @@ if ( ! function_exists( 'wp_mem_feature_18_resolve_redirect' ) ) {
 	 * @param string $fallback    Default workspace URL fallback.
 	 * @return string Safe redirect URL.
 	 */
-	function wp_mem_feature_18_resolve_redirect( $referer, $return_hash = '', $fallback = '' ) {
+	function wp_mem_feature_18_resolve_redirect( mixed $referer, string $return_hash = '', mixed $fallback = '' ): string {
 		$fallback = is_string( $fallback ) && '' !== $fallback
 			? $fallback
 			: ( function_exists( 'wp_mem_entry_workspace_url' ) ? wp_mem_entry_workspace_url() : '/' );
@@ -577,12 +555,8 @@ if ( ! function_exists( 'wp_mem_feature_18_resolve_redirect' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_feature_18_handle_contrast_post' ) ) {
-	/**
-	 * Handle signed POST preference changes for per-site high-contrast mode.
-	 *
-	 * @return void
-	 */
-	function wp_mem_feature_18_handle_contrast_post() {
+	
+	function wp_mem_feature_18_handle_contrast_post(): void {
 		if ( ! is_user_logged_in() || ( function_exists( 'current_user_can' ) && ! current_user_can( 'read' ) ) ) {
 			wp_die( esc_html__( 'You must be signed in to update display preferences.', 'wp-mem' ), 403 );
 		}
@@ -619,8 +593,8 @@ if ( function_exists( 'add_action' ) ) {
 	add_action( 'admin_post_wp_mem_set_high_contrast', 'wp_mem_feature_18_handle_contrast_post' );
 }
 
-/** Provide a signed preference control even when JavaScript is unavailable. */
-function wp_mem_feature_18_control() {
+
+function wp_mem_feature_18_control(): void {
 	$active = wp_mem_feature_18_is_high_contrast_enabled();
 	?>
 	<form id="wp-mem-contrast-form" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post">

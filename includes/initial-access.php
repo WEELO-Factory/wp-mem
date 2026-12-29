@@ -81,7 +81,7 @@ function wp_mem_initial_access_level_ranks(): array {
  * @param mixed $level Raw level input.
  * @return string Empty string when invalid.
  */
-function wp_mem_initial_access_normalize_level( $level ): string {
+function wp_mem_initial_access_normalize_level( mixed $level ): string {
 	if ( ! is_string( $level ) ) {
 		return '';
 	}
@@ -127,7 +127,7 @@ function wp_mem_initial_access_cap_level( string $parent_level, string $default_
  * @param callable|null $user_resolver Optional callback(int $user_id): ?array{id:int,name:string,canRead:bool}.
  * @return array<string, mixed>
  */
-function wp_mem_initial_access_validate_policy_input( $input, ?callable $user_resolver = null ): array {
+function wp_mem_initial_access_validate_policy_input( mixed $input, ?callable $user_resolver = null ): array {
 	if ( ! is_array( $input ) ) {
 		return array(
 			'ok'      => false,
@@ -349,7 +349,7 @@ function wp_mem_initial_access_validate_policy_input( $input, ?callable $user_re
  * @param mixed $value Raw input value.
  * @return string Normalized value ('inherit'|'private') or empty string when invalid.
  */
-function wp_mem_initial_access_normalize_choice( $value ): string {
+function wp_mem_initial_access_normalize_choice( mixed $value ): string {
 	if ( null === $value ) {
 		return 'inherit';
 	}
@@ -683,7 +683,6 @@ function wp_mem_initial_access_resolve_plan( array $context ): array {
 /**
  * Look up a WordPress user eligible to receive a page-scoped sharing grant.
  *
- * @param int $user_id WordPress user ID.
  * @return array{id: int, name: string, email: string, canRead: bool}|null
  */
 function wp_mem_initial_access_resolve_wp_user( int $user_id ): ?array {
@@ -716,7 +715,6 @@ function wp_mem_initial_access_resolve_wp_user( int $user_id ): ?array {
  * Validate that a post ID refers to a real, non-trashed, non-record WordPress page.
  *
  * @param int $page_id Candidate post ID.
- * @return WP_Post|null
  */
 function wp_mem_initial_access_get_valid_parent_page( int $page_id ): ?WP_Post {
 	if ( $page_id <= 0 || ! function_exists( 'get_post' ) ) {
@@ -741,9 +739,7 @@ function wp_mem_initial_access_get_valid_parent_page( int $page_id ): ?WP_Post {
  * Changing the audience for future pages requires owner or administrator
  * authority. Editing or resharing an existing page is insufficient.
  *
- * @param int $page_id Page ID.
  * @param int $user_id Optional user ID (defaults to current user).
- * @return bool
  */
 function wp_mem_initial_access_can_manage( int $page_id, int $user_id = 0 ): bool {
 	$user_id = $user_id > 0 ? $user_id : ( function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0 );
@@ -765,8 +761,6 @@ function wp_mem_initial_access_can_manage( int $page_id, int $user_id = 0 ): boo
  * Check whether a user can read a parent page.
  *
  * @param WP_Post $post    Parent page post object.
- * @param int     $user_id User ID.
- * @return bool
  */
 function wp_mem_initial_access_can_read_parent( WP_Post $post, int $user_id ): bool {
 	if ( $user_id <= 0 ) {
@@ -781,12 +775,7 @@ function wp_mem_initial_access_can_read_parent( WP_Post $post, int $user_id ): b
 	return function_exists( 'wp_mem_sharing_can' ) && (bool) wp_mem_sharing_can( (int) $post->ID, 'read', $user_id );
 }
 
-/**
- * Check whether a user can create pages in WordPress.
- *
- * @param int $user_id User ID.
- * @return bool
- */
+
 function wp_mem_initial_access_can_create_pages( int $user_id ): bool {
 	if ( $user_id <= 0 || ! function_exists( 'get_post_type_object' ) ) {
 		return false;
@@ -800,10 +789,6 @@ function wp_mem_initial_access_can_create_pages( int $user_id ): bool {
  *
  * Allowed only for users who can read the parent page AND can either manage
  * its policy or create child pages. Read-only viewers cannot inspect policies.
- *
- * @param int $page_id Page ID.
- * @param int $user_id Optional user ID.
- * @return bool
  */
 function wp_mem_initial_access_can_inspect( int $page_id, int $user_id = 0 ): bool {
 	$user_id = $user_id > 0 ? $user_id : ( function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0 );
@@ -997,7 +982,6 @@ function wp_mem_initial_access_preview_for_parent( int $parent_id, int $creator_
  * Build the policy inspection response for a parent page.
  *
  * @param WP_Post $post    Verified readable parent page.
- * @param int     $user_id Current user ID.
  * @return array<string, mixed>
  */
 function wp_mem_initial_access_build_page_payload( WP_Post $post, int $user_id ): array {
@@ -1025,7 +1009,7 @@ function wp_mem_initial_access_build_page_payload( WP_Post $post, int $user_id )
  * @param int                  $user_id Acting user ID.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_initial_access_set_policy( int $page_id, array $input, int $user_id = 0 ) {
+function wp_mem_initial_access_set_policy( int $page_id, array $input, int $user_id = 0 ): array|WP_Error {
 	$user_id = $user_id > 0 ? $user_id : (int) get_current_user_id();
 	if ( ! wp_mem_initial_access_can_manage( $page_id, $user_id ) ) {
 		return new WP_Error(
@@ -1068,7 +1052,7 @@ function wp_mem_initial_access_set_policy( int $page_id, array $input, int $user
  * @param int $user_id Acting user ID.
  * @return array<string, mixed>|WP_Error
  */
-function wp_mem_initial_access_clear_policy( int $page_id, int $user_id = 0 ) {
+function wp_mem_initial_access_clear_policy( int $page_id, int $user_id = 0 ): array|WP_Error {
 	$user_id = $user_id > 0 ? $user_id : (int) get_current_user_id();
 	if ( ! wp_mem_initial_access_can_manage( $page_id, $user_id ) ) {
 		return new WP_Error(
@@ -1096,9 +1080,8 @@ function wp_mem_initial_access_clear_policy( int $page_id, int $user_id = 0 ) {
  *
  * @param bool     $explicit_private True to suppress parent policy for this creation.
  * @param callable $callback         Creation callback.
- * @return mixed
  */
-function wp_mem_initial_access_with_create_override( bool $explicit_private, callable $callback ) {
+function wp_mem_initial_access_with_create_override( bool $explicit_private, callable $callback ): mixed {
 	$previous                                        = $GLOBALS['wp_mem_initial_access_create_override'] ?? null;
 	$GLOBALS['wp_mem_initial_access_create_override'] = $explicit_private;
 	try {
@@ -1199,7 +1182,7 @@ function wp_mem_initial_access_apply_for_new_page( WP_Post $post, int $creator_i
 				$mutation = wp_mem_sharing_mutate_meta(
 					$post_id,
 					'grants',
-					static function ( array $current_grants ) use ( $planned_entries, $post_id, $creator_id, $now ) {
+					static function ( array $current_grants ) use ( $planned_entries, $post_id, $creator_id, $now ): mixed {
 						$added_uids = array();
 						foreach ( $planned_entries as $item ) {
 							$uid         = (int) $item['uid'];
@@ -1306,13 +1289,8 @@ function wp_mem_initial_access_apply_for_new_page( WP_Post $post, int $creator_i
 	return $plan;
 }
 
-/**
- * Register the creation-time explicit private override post meta on pages so
- * Gutenberg and /wp/v2/pages can send it before first persistence.
- *
- * @return void
- */
-function wp_mem_initial_access_register_meta() {
+
+function wp_mem_initial_access_register_meta(): void {
 	register_post_meta(
 		'page',
 		WP_MEM_INITIAL_ACCESS_PRIVATE_META,
@@ -1320,7 +1298,7 @@ function wp_mem_initial_access_register_meta() {
 			'type'          => 'boolean',
 			'single'        => true,
 			'show_in_rest'  => array( 'schema' => array( 'context' => array( 'edit' ) ) ),
-			'auth_callback' => static function ( $allowed, $key, $post_id, $user_id ) {
+			'auth_callback' => static function ( mixed $allowed, string $key, int $post_id, int $user_id ): mixed {
 				return $user_id > 0 && user_can( $user_id, 'edit_post', $post_id );
 			},
 		)
@@ -1333,9 +1311,8 @@ function wp_mem_initial_access_register_meta() {
  *
  * @param stdClass|WP_Error $prepared Prepared post object.
  * @param WP_REST_Request   $request  REST request.
- * @return stdClass|WP_Error
  */
-function wp_mem_initial_access_rest_pre_insert( $prepared, $request ) {
+function wp_mem_initial_access_rest_pre_insert( mixed $prepared, mixed $request ): mixed {
 	if ( is_wp_error( $prepared ) || ! ( $request instanceof WP_REST_Request ) ) {
 		return $prepared;
 	}
@@ -1351,9 +1328,8 @@ function wp_mem_initial_access_rest_pre_insert( $prepared, $request ) {
  * Clear transient REST private-override capture after insertion completes.
  *
  * @param WP_Post $post Inserted or updated post.
- * @return void
  */
-function wp_mem_initial_access_rest_after_insert( $post ) {
+function wp_mem_initial_access_rest_after_insert( mixed $post ): void {
 	if ( $post instanceof WP_Post ) {
 		unset( $GLOBALS['wp_mem_initial_access_rest_private'][ (int) $post->ID ] );
 	}
@@ -1364,13 +1340,11 @@ function wp_mem_initial_access_rest_after_insert( $post ) {
  * Hook wp_after_insert_post to apply a direct parent's initial-access policy
  * strictly once when a new page is first persisted.
  *
- * @param int          $post_id     Post ID.
  * @param WP_Post      $post        Post object.
  * @param bool         $update      Whether this was an update.
  * @param WP_Post|null $post_before Post object prior to update, or null on insert.
- * @return void
  */
-function wp_mem_initial_access_on_after_insert( $post_id, $post, $update, $post_before ) {
+function wp_mem_initial_access_on_after_insert( int $post_id, mixed $post, bool $update, mixed $post_before ): void {
 	if ( ( defined( 'DOING_AUTOSAVE' ) && DOING_AUTOSAVE )
 		|| wp_is_post_revision( $post_id )
 		|| wp_is_post_autosave( $post_id ) ) {
@@ -1420,12 +1394,8 @@ function wp_mem_initial_access_on_after_insert( $post_id, $post, $update, $post_
 	wp_mem_initial_access_apply_for_new_page( $post, $creator_id, $explicit_private );
 }
 
-/**
- * Register wp-mem/v1 initial-access REST endpoints.
- *
- * @return void
- */
-function wp_mem_initial_access_register_routes() {
+
+function wp_mem_initial_access_register_routes(): void {
 	register_rest_route(
 		'wp-mem/v1',
 		'/initial-access/preview',
@@ -1488,12 +1458,8 @@ function wp_mem_initial_access_register_routes() {
 	);
 }
 
-/**
- * Base authentication check for initial-access REST routes.
- *
- * @return bool|WP_Error
- */
-function wp_mem_initial_access_rest_auth_check() {
+
+function wp_mem_initial_access_rest_auth_check(): bool|WP_Error {
 	if ( ! is_user_logged_in() || ! current_user_can( 'read' ) ) {
 		return new WP_Error(
 			'wp_mem_initial_access_unauthorized',
@@ -1504,13 +1470,8 @@ function wp_mem_initial_access_rest_auth_check() {
 	return true;
 }
 
-/**
- * GET /wp-mem/v1/initial-access/preview
- *
- * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_initial_access_rest_preview( WP_REST_Request $request ) {
+
+function wp_mem_initial_access_rest_preview( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$user_id = (int) get_current_user_id();
 	if ( ! wp_mem_initial_access_can_create_pages( $user_id ) ) {
 		return new WP_Error(
@@ -1562,13 +1523,8 @@ function wp_mem_initial_access_rest_preview( WP_REST_Request $request ) {
 	);
 }
 
-/**
- * GET /wp-mem/v1/initial-access/pages/{id}
- *
- * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_initial_access_rest_get( WP_REST_Request $request ) {
+
+function wp_mem_initial_access_rest_get( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id = absint( $request['id'] );
 	$user_id = (int) get_current_user_id();
 
@@ -1584,13 +1540,8 @@ function wp_mem_initial_access_rest_get( WP_REST_Request $request ) {
 	return rest_ensure_response( wp_mem_initial_access_build_page_payload( $post, $user_id ) );
 }
 
-/**
- * POST / PUT /wp-mem/v1/initial-access/pages/{id}
- *
- * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_initial_access_rest_set( WP_REST_Request $request ) {
+
+function wp_mem_initial_access_rest_set( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id = absint( $request['id'] );
 	$params  = $request->get_json_params();
 	if ( ! is_array( $params ) ) {
@@ -1604,13 +1555,8 @@ function wp_mem_initial_access_rest_set( WP_REST_Request $request ) {
 	return rest_ensure_response( $result );
 }
 
-/**
- * DELETE /wp-mem/v1/initial-access/pages/{id}
- *
- * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
- */
-function wp_mem_initial_access_rest_clear( WP_REST_Request $request ) {
+
+function wp_mem_initial_access_rest_clear( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$page_id = absint( $request['id'] );
 	$result  = wp_mem_initial_access_clear_policy( $page_id, (int) get_current_user_id() );
 	if ( is_wp_error( $result ) ) {

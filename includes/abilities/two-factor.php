@@ -21,7 +21,7 @@ wp_mem_mcp_register(
 	'read',
 	array(),
 	array(),
-	static function () {
+	static function (): mixed {
 		return wp_mem_mcp_request( 'GET', '/two-factor/status' );
 	},
 	null,
@@ -76,7 +76,7 @@ wp_mem_mcp_register(
 		),
 	),
 	array( 'action' ),
-	static function ( array $input ) {
+	static function ( array $input ): mixed {
 		return wp_mem_mcp_request(
 			'POST',
 			'/two-factor/flow',
