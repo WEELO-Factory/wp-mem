@@ -637,6 +637,90 @@ function wp_mem_entry_render_fallback_switch(): void {
 }
 
 
+function wp_mem_entry_icon_registry_kses_allowed_html(): array {
+	$stroke = array(
+		'style'            => true,
+		'stroke'           => true,
+		'stroke-width'     => true,
+		'stroke-linecap'   => true,
+		'stroke-linejoin'  => true,
+		'stroke-miterlimit' => true,
+		'vector-effect'    => true,
+	);
+	return array(
+		'g'       => array(
+			'id' => true,
+		),
+		'svg'     => array_merge(
+			array(
+				'class'       => true,
+				'xmlns'       => true,
+				'width'       => true,
+				'height'      => true,
+				'viewbox'     => true,
+				'viewBox'     => true,
+				'aria-hidden' => true,
+				'role'        => true,
+				'focusable'   => true,
+				'fill'        => true,
+				'fill-rule'   => true,
+				'clip-rule'   => true,
+			),
+			$stroke
+		),
+		'path'    => array_merge(
+			array(
+				'fill'      => true,
+				'fill-rule' => true,
+				'clip-rule' => true,
+				'd'         => true,
+				'opacity'   => true,
+				'transform' => true,
+			),
+			$stroke
+		),
+		'polygon' => array_merge(
+			array(
+				'fill'      => true,
+				'fill-rule' => true,
+				'clip-rule' => true,
+				'points'    => true,
+				'transform' => true,
+				'focusable' => true,
+			),
+			$stroke
+		),
+		'rect'    => array_merge(
+			array(
+				'fill'      => true,
+				'fill-rule' => true,
+				'clip-rule' => true,
+				'x'         => true,
+				'y'         => true,
+				'width'     => true,
+				'height'    => true,
+				'rx'        => true,
+				'ry'        => true,
+				'transform' => true,
+			),
+			$stroke
+		),
+		'circle'  => array_merge(
+			array(
+				'fill'      => true,
+				'fill-rule' => true,
+				'clip-rule' => true,
+				'cx'        => true,
+				'cy'        => true,
+				'r'         => true,
+				'transform' => true,
+			),
+			$stroke
+		),
+	);
+}
+
+
 function wp_mem_entry_render_admin_icons(): void {
 	if ( ! method_exists( 'WP_Icons_Registry', 'get_admin_icon_name_for_dashicon' ) ) {
 		return;
@@ -651,46 +735,7 @@ function wp_mem_entry_render_admin_icons(): void {
 		if ( '' !== $svg ) {
 			echo wp_kses(
 				'<g id="wp-mem-icon-' . esc_attr( $slug ) . '">' . $svg . '</g>',
-				array(
-					'g'        => array(
-						'id' => true,
-					),
-					'svg'      => array(
-						'xmlns'       => true,
-						'viewbox'     => true,
-						'viewBox'     => true,
-						'width'       => true,
-						'height'      => true,
-						'aria-hidden' => true,
-						'focusable'   => true,
-						'role'        => true,
-						'class'       => true,
-					),
-					'path'     => array(
-						'd'         => true,
-						'fill'      => true,
-						'fill-rule' => true,
-						'clip-rule' => true,
-					),
-					'polygon'  => array(
-						'points' => true,
-						'fill'   => true,
-					),
-					'rect'     => array(
-						'x'      => true,
-						'y'      => true,
-						'width'  => true,
-						'height' => true,
-						'fill'   => true,
-						'rx'     => true,
-					),
-					'circle'   => array(
-						'cx'   => true,
-						'cy'   => true,
-						'r'    => true,
-						'fill' => true,
-					),
-				)
+				wp_mem_entry_icon_registry_kses_allowed_html()
 			);
 		}
 	}
