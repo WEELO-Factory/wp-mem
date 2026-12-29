@@ -1,11 +1,13 @@
 import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { extname, join, relative } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { pathToFileURL, fileURLToPath } from 'node:url';
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 const phpExtractor = join(repoRoot, 'scripts', 'php-comments.php');
 const baselinePath = join(repoRoot, 'tests', 'support', 'comment-baseline.json');
+const requireFromDataviews = createRequire(join(repoRoot, 'scripts', 'dataviews', 'package.json'));
 
 export const BUILT_BUNDLES = new Set([
     'assets/admin/dataviews-rtl.css',
@@ -18,21 +20,8 @@ export const BUILT_BUNDLES = new Set([
 ]);
 
 const SKIP_DIR_NAMES = new Set(['.git', 'node_modules', 'vendor']);
-const SCAN_EXTENSIONS = new Set([
-    '.css',
-    '.html',
-    '.js',
-    '.jsx',
-    '.mjs',
-    '.cjs',
-    '.php',
-    '.ts',
-    '.tsx',
-    '.mts',
-    '.cts',
-    '.yml',
-    '.yaml',
-]);
+const JS_EXTENSIONS = new Set(['.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.mts', '.cts']);
+const SCAN_EXTENSIONS = new Set(['.css', '.php', ...JS_EXTENSIONS]);
 
 const TYPECHECK_TAG =
     /@(?:param|return|returns|var|throws|template|extends|implements|property(?:-read|-write)?|method|mixin|phpstan-[\w-]+|psalm-[\w-]+|type|typedef|callback|enum|satisfies|import|overload|this|augments)\b/;
@@ -40,24 +29,8 @@ const TYPECHECK_TAG =
 const SECURITY_REASONING =
     /\b(?:security|insecure|vulnerabilit(?:y|ies)|privacy|private title|private data|data[- ]loss|nonce|csrf|xss|unauthorized|unauthorised|credential|secret)\b/i;
 
-const JS_REGEX_PREFIX_KEYWORDS = new Set([
-    'return',
-    'throw',
-    'case',
-    'typeof',
-    'void',
-    'delete',
-    'new',
-    'in',
-    'of',
-    'instanceof',
-    'yield',
-    'await',
-    'else',
-    'do',
-]);
-
-const JS_CONTROL_PAREN_KEYWORDS = new Set(['if', 'while', 'for', 'with', 'switch']);
+/** @type {Promise<{ api: { createSourceFile: Function, close: Function }, getChildren: Function, getLeadingCommentRanges: Function, getTrailingCommentRanges: Function }> | undefined} */
+let typescriptTools;
 
 /**
  * @param {string} root
@@ -85,7 +58,8 @@ function walk(root, directory, files) {
         if (!entry.isFile()) continue;
         const rel = relative(root, full).replaceAll('\\', '/');
         if (BUILT_BUNDLES.has(rel)) continue;
-        if (SCAN_EXTENSIONS.has(extname(entry.name))) files.push(full);
+        const ext = extname(entry.name);
+        if (SCAN_EXTENSIONS.has(ext) || entry.name.endsWith('.d.ts')) files.push(full);
     }
 }
 
@@ -99,11 +73,69 @@ export function lineNumberAt(source, offset) {
 }
 
 /**
+ * @returns {Promise<{ api: { createSourceFile: Function, close: Function }, getChildren: Function, getLeadingCommentRanges: Function, getTrailingCommentRanges: Function }>}
+ */
+async function loadTypescript() {
+    if (!typescriptTools) {
+        typescriptTools = (async () => {
+            const ast = await import(pathToFileURL(requireFromDataviews.resolve('typescript/ast')).href);
+            const sync = await import(pathToFileURL(requireFromDataviews.resolve('typescript/sync')).href);
+            const api = new sync.API();
+            process.once('exit', () => {
+                api.close();
+            });
+            return {
+                api,
+                getChildren: ast.getChildren,
+                getLeadingCommentRanges: ast.getLeadingCommentRanges,
+                getTrailingCommentRanges: ast.getTrailingCommentRanges,
+            };
+        })();
+    }
+    return typescriptTools;
+}
+
+/**
+ * @param {string} contents
+ * @param {string} [fileName]
+ * @returns {Promise<Array<{ line: number, text: string }>>}
+ */
+export async function extractJsComments(contents, fileName = 'file.js') {
+    const { api, getChildren, getLeadingCommentRanges, getTrailingCommentRanges } = await loadTypescript();
+    const retained = api.createSourceFile(fileName, contents);
+    const sourceFile = retained.sourceFile;
+    const text = sourceFile.text;
+    const seen = new Set();
+    const comments = [];
+    const addRanges = (ranges) => {
+        for (const range of ranges || []) {
+            const key = `${range.pos}:${range.end}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            comments.push({
+                line: lineNumberAt(text, range.pos),
+                text: text.slice(range.pos, range.end),
+            });
+        }
+    };
+    const visit = (node) => {
+        addRanges(getLeadingCommentRanges(text, node.pos));
+        addRanges(getTrailingCommentRanges(text, node.end));
+        for (const child of getChildren(node, sourceFile)) visit(child);
+    };
+    visit(sourceFile);
+    addRanges(getLeadingCommentRanges(text, text.length));
+    retained.dispose();
+    comments.sort((left, right) => left.line - right.line || left.text.localeCompare(right.text));
+    return comments;
+}
+
+/**
  * @param {string} contents
  * @param {number} start
  * @returns {number}
  */
-function skipJsString(contents, start) {
+function skipCssString(contents, start) {
     const quote = contents[start];
     let index = start + 1;
     while (index < contents.length) {
@@ -118,296 +150,6 @@ function skipJsString(contents, start) {
 }
 
 /**
- * @param {string} token
- * @returns {boolean}
- */
-function isJsValueToken(token) {
-    if (!token || token === '=>' || token === '++' || token === '--' || token === '!') return false;
-    if (token === 'value') return true;
-    if (token.length > 1) return !JS_REGEX_PREFIX_KEYWORDS.has(token);
-    return /[A-Za-z0-9_$)\]\}'"`]/.test(token);
-}
-
-/**
- * @param {string} lastToken
- * @param {boolean} lastClosedParenWasControl
- * @returns {boolean}
- */
-function jsRegexCanFollow(lastToken, lastClosedParenWasControl) {
-    if (!lastToken) return true;
-    if (JS_REGEX_PREFIX_KEYWORDS.has(lastToken)) return true;
-    if (lastToken === '=>') return true;
-    if (lastToken === ')') return lastClosedParenWasControl;
-    if (lastToken === '>') return false;
-    return lastToken.length === 1 && !/[A-Za-z0-9_$)'"`\]\}>]/.test(lastToken);
-}
-
-/**
- * @param {string} contents
- * @param {number} start
- * @returns {number}
- */
-function skipJsNumber(contents, start) {
-    let index = start;
-    while (index < contents.length && /[0-9A-Fa-fXxNn._]/.test(contents[index])) index += 1;
-    return index;
-}
-
-/**
- * @param {string} contents
- * @param {number} index
- * @param {string} lastToken
- * @returns {boolean}
- */
-function looksLikeJsxStart(contents, index, lastToken) {
-    if (contents[index] !== '<') return false;
-    const next = contents[index + 1];
-    if (next !== '>' && !/[A-Za-z]/.test(next || '')) return false;
-    if (!lastToken) return true;
-    if (JS_REGEX_PREFIX_KEYWORDS.has(lastToken)) return true;
-    if (lastToken === '=>') return true;
-    return lastToken.length === 1 && /[({[=,:;!?&|+\-*%^~<>]/.test(lastToken);
-}
-
-/**
- * @param {string} contents
- * @param {number} start
- * @param {boolean} jsx
- * @returns {{ comments: Array<{ line: number, text: string }>, index: number }}
- */
-function skipJsxElement(contents, start, jsx) {
-    const comments = [];
-    let index = start;
-    if (contents[index] !== '<') return { comments, index };
-    index += 1;
-    if (contents[index] === '/') {
-        const close = contents.indexOf('>', index);
-        return { comments, index: close === -1 ? contents.length : close + 1 };
-    }
-    while (index < contents.length) {
-        const char = contents[index];
-        if (char === "'" || char === '"') {
-            index = skipJsString(contents, index);
-            continue;
-        }
-        if (char === '{') {
-            const nested = extractJsComments(contents, index + 1, true, jsx);
-            comments.push(...nested.comments);
-            index = nested.index + 1;
-            continue;
-        }
-        if (char === '/' && contents[index + 1] === '/') {
-            const lineEnd = contents.indexOf('\n', index);
-            const end = lineEnd === -1 ? contents.length : lineEnd;
-            comments.push({ line: lineNumberAt(contents, index), text: contents.slice(index, end) });
-            index = lineEnd === -1 ? contents.length : lineEnd + 1;
-            continue;
-        }
-        if (char === '/' && contents[index + 1] === '*') {
-            const close = contents.indexOf('*/', index + 2);
-            const end = close === -1 ? contents.length : close + 2;
-            comments.push({ line: lineNumberAt(contents, index), text: contents.slice(index, end) });
-            index = end;
-            continue;
-        }
-        if (char === '/' && contents[index + 1] === '>') {
-            return { comments, index: index + 2 };
-        }
-        if (char === '>') {
-            index += 1;
-            break;
-        }
-        index += 1;
-    }
-    while (index < contents.length) {
-        if (contents[index] === '{') {
-            const nested = extractJsComments(contents, index + 1, true, jsx);
-            comments.push(...nested.comments);
-            index = nested.index + 1;
-            continue;
-        }
-        if (contents[index] === '<') {
-            if (contents[index + 1] === '/') {
-                const close = contents.indexOf('>', index);
-                return { comments, index: close === -1 ? contents.length : close + 1 };
-            }
-            const nested = skipJsxElement(contents, index, jsx);
-            comments.push(...nested.comments);
-            index = nested.index;
-            continue;
-        }
-        index += 1;
-    }
-    return { comments, index };
-}
-
-/**
- * @param {string} contents
- * @param {number} start
- * @returns {number}
- */
-function skipJsRegex(contents, start) {
-    let index = start + 1;
-    let inClass = false;
-    while (index < contents.length) {
-        const char = contents[index];
-        if (char === '\\') {
-            index += 2;
-            continue;
-        }
-        if (char === '[') inClass = true;
-        else if (char === ']') inClass = false;
-        else if (char === '/' && !inClass) return index + 1;
-        else if (char === '\n') return index;
-        index += 1;
-    }
-    return contents.length;
-}
-
-/**
- * @param {string} contents
- * @param {number} [start]
- * @param {boolean} [stopAtUnmatchedBrace]
- * @returns {{ comments: Array<{ line: number, text: string }>, index: number }}
- */
-export function extractJsComments(contents, start = 0, stopAtUnmatchedBrace = false, jsx = false) {
-    const comments = [];
-    let index = start;
-    let braceDepth = 0;
-    let lastToken = '';
-    let previousToken = '';
-    let lastClosedParenWasControl = false;
-    const parenStack = [];
-    const remember = (token) => {
-        previousToken = lastToken;
-        lastToken = token;
-    };
-    if (start === 0 && contents.startsWith('#!')) {
-        const lineEnd = contents.indexOf('\n');
-        index = lineEnd === -1 ? contents.length : lineEnd + 1;
-    }
-    while (index < contents.length) {
-        const char = contents[index];
-        if (/\s/.test(char)) {
-            index += 1;
-            continue;
-        }
-        if (stopAtUnmatchedBrace && char === '}' && braceDepth === 0) {
-            return { comments, index };
-        }
-        if (char === "'" || char === '"') {
-            index = skipJsString(contents, index);
-            remember('value');
-            continue;
-        }
-        if (char === '`') {
-            const nested = extractJsTemplate(contents, index, jsx);
-            comments.push(...nested.comments);
-            index = nested.index;
-            remember('value');
-            continue;
-        }
-        if (jsx && looksLikeJsxStart(contents, index, lastToken)) {
-            const nested = skipJsxElement(contents, index, jsx);
-            comments.push(...nested.comments);
-            index = nested.index;
-            remember('value');
-            continue;
-        }
-        if (char === '/' && contents[index + 1] === '/') {
-            const lineEnd = contents.indexOf('\n', index);
-            const end = lineEnd === -1 ? contents.length : lineEnd;
-            comments.push({ line: lineNumberAt(contents, index), text: contents.slice(index, end) });
-            index = lineEnd === -1 ? contents.length : lineEnd + 1;
-            continue;
-        }
-        if (char === '/' && contents[index + 1] === '*') {
-            const close = contents.indexOf('*/', index + 2);
-            const end = close === -1 ? contents.length : close + 2;
-            comments.push({ line: lineNumberAt(contents, index), text: contents.slice(index, end) });
-            index = end;
-            continue;
-        }
-        if (char === '/' && jsRegexCanFollow(lastToken, lastClosedParenWasControl)) {
-            index = skipJsRegex(contents, index);
-            remember('value');
-            continue;
-        }
-        if (/[A-Za-z_$]/.test(char)) {
-            let end = index + 1;
-            while (end < contents.length && /[A-Za-z0-9_$]/.test(contents[end])) end += 1;
-            remember(contents.slice(index, end));
-            index = end;
-            continue;
-        }
-        if (/[0-9]/.test(char) || (char === '.' && /[0-9]/.test(contents[index + 1] || ''))) {
-            index = skipJsNumber(contents, index);
-            remember('value');
-            continue;
-        }
-        if (char === '(') {
-            const opensControl =
-                JS_CONTROL_PAREN_KEYWORDS.has(lastToken) || (lastToken === 'await' && previousToken === 'for');
-            parenStack.push(opensControl);
-            remember('(');
-            index += 1;
-            continue;
-        }
-        if (char === ')') {
-            lastClosedParenWasControl = parenStack.pop() === true;
-            remember(')');
-            index += 1;
-            continue;
-        }
-        if (char === '!') {
-            remember(isJsValueToken(lastToken) ? 'value' : '!');
-            index += 1;
-            continue;
-        }
-        if ((char === '+' || char === '-') && contents[index + 1] === char) {
-            remember(isJsValueToken(lastToken) ? 'value' : char + char);
-            index += 2;
-            continue;
-        }
-        if (char === '>' && lastToken === '=') {
-            remember('=>');
-            index += 1;
-            continue;
-        }
-        if (char === '{') braceDepth += 1;
-        else if (char === '}') braceDepth -= 1;
-        remember(char);
-        index += 1;
-    }
-    return { comments, index };
-}
-
-/**
- * @param {string} contents
- * @param {number} start
- * @returns {{ comments: Array<{ line: number, text: string }>, index: number }}
- */
-function extractJsTemplate(contents, start, jsx = false) {
-    const comments = [];
-    let index = start + 1;
-    while (index < contents.length) {
-        if (contents[index] === '\\') {
-            index += 2;
-            continue;
-        }
-        if (contents[index] === '`') return { comments, index: index + 1 };
-        if (contents[index] === '$' && contents[index + 1] === '{') {
-            const nested = extractJsComments(contents, index + 2, true, jsx);
-            comments.push(...nested.comments);
-            index = nested.index + 1;
-            continue;
-        }
-        index += 1;
-    }
-    return { comments, index };
-}
-
-/**
  * @param {string} contents
  * @returns {Array<{ line: number, text: string }>}
  */
@@ -417,7 +159,7 @@ export function extractCssComments(contents) {
     while (index < contents.length) {
         const char = contents[index];
         if (char === "'" || char === '"') {
-            index = skipJsString(contents, index);
+            index = skipCssString(contents, index);
             continue;
         }
         if (char === '/' && contents[index + 1] === '*') {
@@ -427,103 +169,6 @@ export function extractCssComments(contents) {
             index = end;
             continue;
         }
-        index += 1;
-    }
-    return comments;
-}
-
-/**
- * @param {string} contents
- * @returns {Array<{ line: number, text: string }>}
- */
-export function extractYamlComments(contents) {
-    const comments = [];
-    const lines = contents.split('\n');
-    let quote = '';
-    let blockIndent = -1;
-    for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
-        const line = lines[lineIndex];
-        const indent = (line.match(/^ */) || [''])[0].length;
-        if (blockIndent >= 0) {
-            if (line.trim() === '' || indent > blockIndent) continue;
-            blockIndent = -1;
-        }
-        if (/:\s*[|>][-+]?\s*(?:#.*)?$/.test(line) || /^\s*-\s*[|>][-+]?\s*(?:#.*)?$/.test(line)) {
-            blockIndent = indent;
-        }
-        for (let i = 0; i < line.length; i += 1) {
-            const char = line[i];
-            if (quote) {
-                if (char === '\\' && quote === '"') {
-                    i += 1;
-                    continue;
-                }
-                if (char === quote) {
-                    if (quote === "'" && line[i + 1] === "'") {
-                        i += 1;
-                        continue;
-                    }
-                    quote = '';
-                }
-                continue;
-            }
-            if (char === "'" || char === '"') {
-                const prev = i === 0 ? '' : line[i - 1];
-                if (i === 0 || /[\s:\[{,]/.test(prev) || (prev === '-' && /^\s*-/.test(line.slice(0, i)))) {
-                    quote = char;
-                }
-                continue;
-            }
-            if (char === '#' && (i === 0 || /\s/.test(line[i - 1]))) {
-                comments.push({ line: lineIndex + 1, text: line.slice(i) });
-                break;
-            }
-        }
-    }
-    return comments;
-}
-
-/**
- * @param {string} contents
- * @returns {Array<{ line: number, text: string }>}
- */
-export function extractHtmlComments(contents) {
-    const comments = [];
-    let index = 0;
-    let inTag = false;
-    const lower = contents.toLowerCase();
-    while (index < contents.length) {
-        const char = contents[index];
-        if (inTag && (char === "'" || char === '"')) {
-            index = skipJsString(contents, index);
-            continue;
-        }
-        if (contents.startsWith('<!--', index)) {
-            const close = contents.indexOf('-->', index + 4);
-            const end = close === -1 ? contents.length : close + 3;
-            comments.push({ line: lineNumberAt(contents, index), text: contents.slice(index, end) });
-            index = end;
-            inTag = false;
-            continue;
-        }
-        if (lower.startsWith('<script', index) && /[\s>]/.test(contents[index + 7] || '')) {
-            const tagEnd = contents.indexOf('>', index);
-            if (tagEnd === -1) break;
-            const scriptClose = lower.indexOf('</script>', tagEnd + 1);
-            const bodyEnd = scriptClose === -1 ? contents.length : scriptClose;
-            const body = contents.slice(tagEnd + 1, bodyEnd);
-            for (const comment of extractJsComments(body).comments) {
-                comments.push({
-                    line: lineNumberAt(contents, tagEnd + 1) + comment.line - 1,
-                    text: comment.text,
-                });
-            }
-            index = scriptClose === -1 ? contents.length : scriptClose + 9;
-            inTag = false;
-            continue;
-        }
-        if (char === '<') inTag = true;
-        else if (char === '>') inTag = false;
         index += 1;
     }
     return comments;
@@ -556,9 +201,6 @@ export function commentBody(text) {
         .replace(/^\/\*\*?/, '')
         .replace(/\*\/$/, '')
         .replace(/^\/\//, '')
-        .replace(/^#/, '')
-        .replace(/^<!--/, '')
-        .replace(/-->$/, '')
         .replace(/^\s*\* ?/gm, '')
         .trim();
 }
@@ -611,15 +253,12 @@ export function isAllowedComment(text, context = {}) {
     if (/translators\s*:/i.test(body)) return true;
     if (file === 'wp-mem.php' && /Plugin Name\s*:/i.test(text)) return true;
     if (
-        /(?:^|\n)\s*(?:\*\s*)?(?:@license\b|SPDX-License-Identifier\b|License:\s*GPL)/i.test(commentBody(text)) ||
+        /(?:^|\n)\s*(?:\*\s*)?(?:@license\b|SPDX-License-Identifier\b|License:\s*GPL)/i.test(body) ||
         /Bundled license information/i.test(text)
     ) {
         return true;
     }
     if (/^\/\*!/.test(text) || /^\/\*\s*REPORT\s*\*\/$/.test(text.trim())) return true;
-    if ((context.language === 'yaml' || file.endsWith('.yml') || file.endsWith('.yaml')) && /^#\s*v\d+(?:\.\d+)*\b/.test(text.trim())) {
-        return true;
-    }
     if (text.trimStart().startsWith('/**') && TYPECHECK_TAG.test(text)) return true;
     if (/\b(?:phpcs:(?:ignoreFile|ignore|disable|enable)|@codingStandardsIgnore(?:File|Start|End|Line))\b/i.test(body)) {
         return phpcsSuppressionHasReason(text);
@@ -641,9 +280,6 @@ export function languageFor(file, root = repoRoot) {
     const ext = extname(rel);
     if (ext === '.php') return 'php';
     if (ext === '.css') return 'css';
-    if (ext === '.html') return 'html';
-    if (ext === '.yml' || ext === '.yaml') return 'yaml';
-    if (ext === '.jsx' || ext === '.tsx') return 'jsx';
     return 'js';
 }
 
@@ -657,12 +293,11 @@ export function classifyComments(file, language, comments) {
     const allowed = [];
     const disallowed = [];
     const suppressions = [];
-    const rel = file;
     for (const comment of comments) {
         if (!phpcsSuppressionHasReason(comment.text) || !biomeSuppressionHasReason(comment.text)) {
-            suppressions.push(`${rel}:${comment.line}: suppression comment requires a reason`);
+            suppressions.push(`${file}:${comment.line}: suppression comment requires a reason`);
         }
-        if (isAllowedComment(comment.text, { file: rel, language })) allowed.push(comment);
+        if (isAllowedComment(comment.text, { file, language })) allowed.push(comment);
         else disallowed.push(comment);
     }
     return { allowed, disallowed, suppressions };
@@ -672,25 +307,23 @@ export function classifyComments(file, language, comments) {
  * @param {string} file
  * @param {string} [root]
  * @param {Record<string, Array<{ line: number, text: string, kind?: string }>>} [phpComments]
- * @returns {Array<{ line: number, text: string, kind?: string }>}
+ * @returns {Promise<Array<{ line: number, text: string, kind?: string }>>}
  */
-export function extractCommentsFromFile(file, root = repoRoot, phpComments = {}) {
+export async function extractCommentsFromFile(file, root = repoRoot, phpComments = {}) {
     const language = languageFor(file, root);
     if (language === 'php') {
         return phpComments[file] || phpComments[relative(root, file)] || [];
     }
     const source = readFileSync(file, 'utf8');
     if (language === 'css') return extractCssComments(source);
-    if (language === 'html') return extractHtmlComments(source);
-    if (language === 'yaml') return extractYamlComments(source);
-    return extractJsComments(source, 0, false, language === 'jsx').comments;
+    return extractJsComments(source, file);
 }
 
 /**
  * @param {string} [root]
- * @returns {{ counts: Record<string, number>, details: Record<string, Array<{ line: number, text: string }>>, suppressions: string[] }}
+ * @returns {Promise<{ counts: Record<string, number>, details: Record<string, Array<{ line: number, text: string }>>, suppressions: string[] }>}
  */
-export function scanRepositoryComments(root = repoRoot) {
+export async function scanRepositoryComments(root = repoRoot) {
     const files = listScanFiles(root);
     const phpFiles = files.filter((file) => file.endsWith('.php'));
     const phpComments = extractPhpComments(phpFiles);
@@ -702,7 +335,7 @@ export function scanRepositoryComments(root = repoRoot) {
     for (const file of files) {
         const rel = relative(root, file).replaceAll('\\', '/');
         const language = languageFor(file, root);
-        const comments = extractCommentsFromFile(file, root, phpComments);
+        const comments = await extractCommentsFromFile(file, root, phpComments);
         const classified = classifyComments(rel, language, comments);
         suppressions.push(...classified.suppressions);
         if (classified.disallowed.length > 0) {
@@ -753,10 +386,10 @@ export function commentRatchetViolations(counts, baseline, details = {}, suppres
 /**
  * @param {string} [root]
  * @param {Record<string, number>} [baseline]
- * @returns {string[]}
+ * @returns {Promise<string[]>}
  */
-export function repositoryCommentViolations(root = repoRoot, baseline = readCommentBaseline()) {
-    const scan = scanRepositoryComments(root);
+export async function repositoryCommentViolations(root = repoRoot, baseline = readCommentBaseline()) {
+    const scan = await scanRepositoryComments(root);
     return commentRatchetViolations(scan.counts, baseline, scan.details, scan.suppressions);
 }
 

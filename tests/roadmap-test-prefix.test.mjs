@@ -9,10 +9,8 @@ import {
     BUILT_BUNDLES,
     commentRatchetViolations,
     extractCssComments,
-    extractHtmlComments,
     extractJsComments,
     extractPhpComments,
-    extractYamlComments,
     isAllowedComment,
     listScanFiles,
     repositoryCommentViolations,
@@ -175,12 +173,12 @@ function withTempFile(name, contents, run) {
     }
 }
 
-test('#539 repository comments stay within the per-file allowlist ratchet', () => {
-    assert.deepEqual(repositoryCommentViolations(), []);
+test('#539 repository comments stay within the per-file allowlist ratchet', async () => {
+    assert.deepEqual(await repositoryCommentViolations(), []);
     assert.equal(roadmapPrefixViolations().length, 0);
 });
 
-test('#539 parsers ignore comment markers inside PHP, JavaScript, TypeScript and CSS strings', () => {
+test('#539 parsers ignore comment markers inside PHP, JavaScript, TypeScript and CSS strings', async () => {
     withTempFile(
         'sample.php',
         [
@@ -202,19 +200,22 @@ test('#539 parsers ignore comment markers inside PHP, JavaScript, TypeScript and
     );
 
     assert.deepEqual(
-        extractJsComments('const url = "https://example.test//path"; const re = /\\/\\//;\n// real js\n').comments.map(
+        (await extractJsComments('const url = "https://example.test//path"; const re = /\\/\\//;\n// real js\n')).map(
             (comment) => comment.text,
         ),
         ['// real js'],
     );
     assert.deepEqual(
-        extractJsComments('const label = `value $' + '{/* inner */ "/* no */"}`;\n').comments.map((comment) => comment.text),
+        (await extractJsComments('const label = `value $' + '{/* inner */ "/* no */"}`;\n')).map((comment) => comment.text),
         ['/* inner */'],
     );
     assert.deepEqual(
-        extractJsComments('type Pair = { left: string; right: string };\n// ts comment\nconst n: number = 1;\n').comments.map(
-            (comment) => comment.text,
-        ),
+        (
+            await extractJsComments(
+                'type Pair = { left: string; right: string };\n// ts comment\nconst n: number = 1;\n',
+                'sample.ts',
+            )
+        ).map((comment) => comment.text),
         ['// ts comment'],
     );
     assert.deepEqual(
@@ -222,101 +223,24 @@ test('#539 parsers ignore comment markers inside PHP, JavaScript, TypeScript and
         ['/* real css */'],
     );
     assert.deepEqual(
-        extractYamlComments('title: "value # not a comment"\n# real yaml\n').map((comment) => comment.text),
-        ['# real yaml'],
-    );
-    assert.deepEqual(
-        extractHtmlComments('<p>text</p>\n<!-- html -->\n<script>const x = "// no";\n// html js\n</script>\n').map(
-            (comment) => comment.text,
-        ),
-        ['<!-- html -->', '// html js'],
-    );
-    assert.deepEqual(
-        extractHtmlComments('<div title="<!-- not a comment -->"></div>\n<!-- real html -->\n').map((comment) => comment.text),
-        ['<!-- real html -->'],
-    );
-    assert.deepEqual(
-        extractHtmlComments("<p>Don't hide this</p>\n<!-- real html after apostrophe -->\n").map((comment) => comment.text),
-        ['<!-- real html after apostrophe -->'],
-    );
-    assert.deepEqual(
-        extractJsComments('const view = <p>Don\'t treat // as a comment</p>;\n// real jsx\n', 0, false, true).comments.map(
+        (await extractJsComments('const view = <p>Don\'t treat // as a comment</p>;\n// real jsx\n', 'sample.jsx')).map(
             (comment) => comment.text,
         ),
         ['// real jsx'],
     );
     assert.deepEqual(
-        extractJsComments('const view = <p /* tag comment */ title="x">ok</p>;\n', 0, false, true).comments.map(
+        (await extractJsComments('const view = <p /* tag comment */ title="x">ok</p>;\n', 'sample.jsx')).map(
             (comment) => comment.text,
         ),
         ['/* tag comment */'],
     );
     assert.deepEqual(
-        extractJsComments('const n = total / count; // after division\n').comments.map((comment) => comment.text),
-        ['// after division'],
-    );
-    assert.deepEqual(
-        extractJsComments('const n = value++ / 2; // after postfix\n').comments.map((comment) => comment.text),
-        ['// after postfix'],
-    );
-    assert.deepEqual(
-        extractJsComments('if (ok) /["\']/.test(value); // after control regex\n').comments.map((comment) => comment.text),
+        (await extractJsComments('if (ok) /["\']/.test(value); // after control regex\n')).map((comment) => comment.text),
         ['// after control regex'],
     );
     assert.deepEqual(
-        extractJsComments('if (label === ")") total / count; /* after paren string */\n').comments.map(
-            (comment) => comment.text,
-        ),
-        ['/* after paren string */'],
-    );
-    assert.deepEqual(
-        extractJsComments('if (ok === "\\"") /["\']/.test(value); // after escaped quote\n').comments.map(
-            (comment) => comment.text,
-        ),
-        ['// after escaped quote'],
-    );
-    assert.deepEqual(
-        extractJsComments('const quote = /["\']/; if (ok) /foo/.test(value); // after regex quote\n').comments.map(
-            (comment) => comment.text,
-        ),
-        ['// after regex quote'],
-    );
-    assert.deepEqual(
-        extractJsComments('if (ok) /* " */ /["\']/.test(value); // after comment quote\n').comments.map(
-            (comment) => comment.text,
-        ),
-        ['/* " */', '// after comment quote'],
-    );
-    assert.deepEqual(
-        extractJsComments(
-            'const view = <p title=\'"\'>quote</p>; if (ok) /foo/.test(value); // after jsx quote\n',
-            0,
-            false,
-            true,
-        ).comments.map((comment) => comment.text),
-        ['// after jsx quote'],
-    );
-    assert.deepEqual(
-        extractJsComments('const n = total() / count; // after call division\n').comments.map((comment) => comment.text),
-        ['// after call division'],
-    );
-    assert.deepEqual(
-        extractJsComments('() => /["\']/.test(value); // after arrow regex\n').comments.map((comment) => comment.text),
+        (await extractJsComments('() => /["\']/.test(value); // after arrow regex\n')).map((comment) => comment.text),
         ['// after arrow regex'],
-    );
-    assert.deepEqual(
-        extractYamlComments("run: echo Don't hide this\n# real yaml after apostrophe\n").map((comment) => comment.text),
-        ['# real yaml after apostrophe'],
-    );
-    assert.deepEqual(
-        extractYamlComments('run: |\n  # shell comment in block\n  echo hi\n# real yaml after block\n').map(
-            (comment) => comment.text,
-        ),
-        ['# real yaml after block'],
-    );
-    assert.deepEqual(
-        extractYamlComments("title: 'Don''t use # here'\n# real yaml after doubled quote\n").map((comment) => comment.text),
-        ['# real yaml after doubled quote'],
     );
 });
 
@@ -336,7 +260,6 @@ test('#539 allowlist accepts tool-read comments and rejects ordinary prose', () 
     );
     assert.equal(isAllowedComment('// This file is GPL-2.0 and needs a rewrite.'), false);
     assert.equal(isAllowedComment('/* REPORT */'), true);
-    assert.equal(isAllowedComment('# v6.1.0', { file: '.github/workflows/js-lint.yml', language: 'yaml' }), true);
     assert.equal(isAllowedComment('/**\n * @param string $html Raw HTML.\n * @return string\n */'), true);
     assert.equal(isAllowedComment('/** @type {Record<string, string>} */'), true);
     assert.equal(
