@@ -106,9 +106,8 @@ function wp_mem_verify_privacy() {
 		wp_mem_privacy_assert( ! in_array( $id, $search->posts, true ), "Guest search found a private $type." );
 
 		wp_set_current_user( $admin->ID );
-		// The visibility menu on an existing Private item is itself an explicit choice.
 		$changed = wp_mem_privacy_request( "$route/$id", array( 'status' => 'publish', 'meta' => array( $key => false ) ) );
-		wp_mem_privacy_assert( 'publish' === $changed['status'] && '1' === get_post_meta( $id, $key, true ), "Native $type visibility change failed." );
+		wp_mem_privacy_assert( 'publish' === $changed['status'] && '1' === get_post_meta( $id, $key, true ), "The visibility menu on an existing Private item is itself an explicit choice. Native $type visibility change failed." );
 		wp_mem_privacy_request( "$route/$id", array( 'status' => 'private', 'meta' => array( $key => true ) ) );
 		wp_mem_privacy_assert( ! get_post_meta( $id, $key, true ), 'Private content retained a public override.' );
 		wp_mem_privacy_request( "$route/$open", array( 'status' => 'draft' ) );

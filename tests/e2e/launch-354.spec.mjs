@@ -114,33 +114,36 @@ test('#354 configures a parent policy, previews audience, and applies it to UI a
     expect(abilityChild.status).toBe('draft');
     expect(abilityChild.isPublic).toBe(false);
 
-    // Allowed member ("reader") can read both children, cannot edit/share them, and still cannot read the private parent.
-    const reader = await site.login('reader');
-    for (const [id, title, body] of [
-        [uiChildId, 'UI Brief', 'Shared from Project Hub policy.'],
-        [abilityChild.id, 'Agent Brief', 'Created through wp-mem/create-document.'],
-    ]) {
-        await site.open(reader, 'read/' + id);
-        await expect(reader.locator('article h1')).toHaveText(title);
-        await expect(reader.locator('.wm-doc-body')).toContainText(body);
-        await expect(reader.locator('#wm-page-actions').getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
-        await expect(reader.locator('#wm-page-actions').getByRole('button', { name: 'Share', exact: true })).toHaveCount(0);
-    }
-    await site.open(reader, 'read/' + parentId);
-    await expect(reader.locator('#wm-content')).toContainText(/not available|permission|failed/i);
-    await expect(reader.locator('#wm-content')).not.toContainText('Private parent overview.');
+    let reader;
+    let outsider;
+    await test.step('Allowed member ("reader") can read both children, cannot edit/share them, and still cannot read the private parent.', async () => {
+        reader = await site.login('reader');
+        for (const [id, title, body] of [
+            [uiChildId, 'UI Brief', 'Shared from Project Hub policy.'],
+            [abilityChild.id, 'Agent Brief', 'Created through wp-mem/create-document.'],
+        ]) {
+            await site.open(reader, 'read/' + id);
+            await expect(reader.locator('article h1')).toHaveText(title);
+            await expect(reader.locator('.wm-doc-body')).toContainText(body);
+            await expect(reader.locator('#wm-page-actions').getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
+            await expect(reader.locator('#wm-page-actions').getByRole('button', { name: 'Share', exact: true })).toHaveCount(0);
+        }
+        await site.open(reader, 'read/' + parentId);
+        await expect(reader.locator('#wm-content')).toContainText(/not available|permission|failed/i);
+        await expect(reader.locator('#wm-content')).not.toContainText('Private parent overview.');
 
-    // Outsider subscriber and logged-out visitor cannot see either child.
-    const outsider = await site.login('outsider');
-    for (const id of [uiChildId, abilityChild.id]) {
-        await site.open(outsider, 'read/' + id);
-        await expect(outsider.locator('#wm-content')).toContainText(/not available|permission|failed/i);
-        await expect(outsider.locator('#wm-content')).not.toContainText('Shared from Project Hub policy.');
-        await expect(outsider.locator('#wm-content')).not.toContainText('Created through wp-mem/create-document.');
-    }
-    const visitor = await site.visitor();
-    await visitor.goto('/?page_id=' + uiChildId);
-    expect(await visitor.content()).not.toContain('Shared from Project Hub policy.');
+        // Outsider subscriber and logged-out visitor cannot see either child.
+        outsider = await site.login('outsider');
+        for (const id of [uiChildId, abilityChild.id]) {
+            await site.open(outsider, 'read/' + id);
+            await expect(outsider.locator('#wm-content')).toContainText(/not available|permission|failed/i);
+            await expect(outsider.locator('#wm-content')).not.toContainText('Shared from Project Hub policy.');
+            await expect(outsider.locator('#wm-content')).not.toContainText('Created through wp-mem/create-document.');
+        }
+        const visitor = await site.visitor();
+        await visitor.goto('/?page_id=' + uiChildId);
+        expect(await visitor.content()).not.toContain('Shared from Project Hub policy.');
+    });
 });
 
 test('#354 preserves private exceptions, leaves earlier children unchanged after clearing, and blocks non-managers', async ({
@@ -182,43 +185,47 @@ test('#354 preserves private exceptions, leaves earlier children unchanged after
         expectedPreview: /no initial access policy/i,
     });
 
-    // Give reader an edit grant on the parent itself; a non-manager still cannot set or clear the parent policy.
-    await runAbility(site, 'grant-page-access', { pageId: parentId, userId: 3, level: 'edit' });
+    let reader;
+    await test.step('Give reader an edit grant on the parent itself; a non-manager still cannot set or clear the parent policy.', async () => {
+        await runAbility(site, 'grant-page-access', { pageId: parentId, userId: 3, level: 'edit' });
 
-    const reader = await site.login('reader');
-    // Earlier child remains readable.
-    await site.open(reader, 'read/' + sharedChildId);
-    await expect(reader.locator('article h1')).toHaveText('Shared Before Clear');
-    await expect(reader.locator('.wm-doc-body')).toContainText('Accessible to reader.');
+        reader = await site.login('reader');
+        // Earlier child remains readable.
+        await site.open(reader, 'read/' + sharedChildId);
+        await expect(reader.locator('article h1')).toHaveText('Shared Before Clear');
+        await expect(reader.locator('.wm-doc-body')).toContainText('Accessible to reader.');
 
-    // Private exception and post-clear child remain inaccessible to reader.
-    for (const hiddenId of [privateChildId, afterClearChildId]) {
-        await site.open(reader, 'read/' + hiddenId);
-        await expect(reader.locator('#wm-content')).toContainText(/not available|permission|failed/i);
-        await expect(reader.locator('#wm-content')).not.toContainText('Secret executive notes.');
-        await expect(reader.locator('#wm-content')).not.toContainText('Private by default again.');
-    }
+        // Private exception and post-clear child remain inaccessible to reader.
+        for (const hiddenId of [privateChildId, afterClearChildId]) {
+            await site.open(reader, 'read/' + hiddenId);
+            await expect(reader.locator('#wm-content')).toContainText(/not available|permission|failed/i);
+            await expect(reader.locator('#wm-content')).not.toContainText('Secret executive notes.');
+            await expect(reader.locator('#wm-content')).not.toContainText('Private by default again.');
+        }
 
-    // Even with edit access on the parent, reader has no Share button and cannot call policy write endpoints/abilities.
-    await site.open(reader, 'read/' + parentId);
-    await expect(reader.locator('#wm-page-actions').getByRole('button', { name: 'Share', exact: true })).toHaveCount(0);
-    const restAttempt = await restCallAsCurrentUser(reader, `/wp-mem/v1/initial-access/pages/${parentId}`, 'POST', {
-        audience: 'private',
     });
-    expect(restAttempt.status).toBe(403);
-    const abilityAttempt = await restCallAsCurrentUser(reader, abilityRoute('set-initial-access-policy'), 'POST', {
-        input: { pageId: parentId, audience: 'private' },
-    });
-    expect(abilityAttempt.status).toBe(403);
+    let preview;
+    await test.step('Even with edit access on the parent, reader has no Share button and cannot call policy write endpoints/abilities.', async () => {
+        await site.open(reader, 'read/' + parentId);
+        await expect(reader.locator('#wm-page-actions').getByRole('button', { name: 'Share', exact: true })).toHaveCount(0);
+        const restAttempt = await restCallAsCurrentUser(reader, `/wp-mem/v1/initial-access/pages/${parentId}`, 'POST', {
+            audience: 'private',
+        });
+        expect(restAttempt.status).toBe(403);
+        const abilityAttempt = await restCallAsCurrentUser(reader, abilityRoute('set-initial-access-policy'), 'POST', {
+            input: { pageId: parentId, audience: 'private' },
+        });
+        expect(abilityAttempt.status).toBe(403);
 
-    const editor = await site.login('editor');
-    await site.open(editor, 'read/' + parentId);
-    const path = '/wp-mem/v1/initial-access/pages/' + parentId;
-    const preview = await restCallAsCurrentUser(editor, path);
-    expect(preview.status).toBe(200);
-    expect(preview.body.canManage).toBe(false);
-    expect(preview.body.candidates).toEqual([]);
-    expect((await restCallAsCurrentUser(editor, path, 'POST', { audience: 'private' })).status).toBe(403);
+        const editor = await site.login('editor');
+        await site.open(editor, 'read/' + parentId);
+        const path = '/wp-mem/v1/initial-access/pages/' + parentId;
+        preview = await restCallAsCurrentUser(editor, path);
+        expect(preview.status).toBe(200);
+        expect(preview.body.canManage).toBe(false);
+        expect(preview.body.candidates).toEqual([]);
+        expect((await restCallAsCurrentUser(editor, path, 'POST', { audience: 'private' })).status).toBe(403);
+    });
 });
 
 test('#354 supports parent_collaborators without reusing share links and enforces ability discovery and permissions', async ({
@@ -275,24 +282,25 @@ test('#354 supports parent_collaborators without reusing share links and enforce
     expect(childSharing.links).toEqual([]);
     expect(childSharing.invites).toEqual([]);
 
-    // Reader opens the child in Chromium with capped view-only access (no Edit button).
-    const reader = await site.login('reader');
-    await site.open(reader, 'read/' + child.id);
-    await expect(reader.locator('article h1')).toHaveText('Component Tokens');
-    await expect(reader.locator('#wm-page-actions').getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
+    await test.step('Reader opens the child in Chromium with capped view-only access (no Edit button).', async () => {
+        const reader = await site.login('reader');
+        await site.open(reader, 'read/' + child.id);
+        await expect(reader.locator('article h1')).toHaveText('Component Tokens');
+        await expect(reader.locator('#wm-page-actions').getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
 
-    // An outsider cannot redeem the parent's share token against the child page.
-    await site.post('/wp/v2/users', {
-        username: 'outsider2',
-        email: 'outsider2@example.test',
-        password: process.env.WP_MEM_E2E_PASSWORD,
-        roles: ['subscriber'],
+        // An outsider cannot redeem the parent's share token against the child page.
+        await site.post('/wp/v2/users', {
+            username: 'outsider2',
+            email: 'outsider2@example.test',
+            password: process.env.WP_MEM_E2E_PASSWORD,
+            roles: ['subscriber'],
+        });
+        const outsider = await site.login('outsider2');
+        const token = new URL(parentLinkUrl).searchParams.get('wp_mem_share');
+        await site.open(outsider, 'home');
+        const redeemAttempt = await restCallAsCurrentUser(outsider, abilityRoute('redeem-share-token'), 'POST', {
+            input: { pageId: child.id, type: 'link', token },
+        });
+        expect(redeemAttempt.status).toBe(403);
     });
-    const outsider = await site.login('outsider2');
-    const token = new URL(parentLinkUrl).searchParams.get('wp_mem_share');
-    await site.open(outsider, 'home');
-    const redeemAttempt = await restCallAsCurrentUser(outsider, abilityRoute('redeem-share-token'), 'POST', {
-        input: { pageId: child.id, type: 'link', token },
-    });
-    expect(redeemAttempt.status).toBe(403);
 });

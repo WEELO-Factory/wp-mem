@@ -92,7 +92,6 @@ $admin_iphone_token  = $create_session( 1, 'Mozilla/5.0 (iPhone; CPU iPhone OS 1
 $admin_linux_token   = $create_session( 1, 'Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0', '203.0.113.12' );
 $admin_expired_token = $create_session( 1, 'Mozilla/5.0 (Windows NT 10.0) Edg/126.0.0.0', '203.0.113.99', -120 );
 
-// Inject extra secret-like keys into user 1's session_tokens meta to prove redaction.
 $admin_meta = get_user_meta( 1, 'session_tokens', true );
 $admin_mac_verifier    = hash( 'sha256', $admin_mac_token );
 $admin_iphone_verifier = hash( 'sha256', $admin_iphone_token );
@@ -104,9 +103,8 @@ update_user_meta( 1, 'session_tokens', $admin_meta );
 $reader_token_a = $create_session( 3, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/126.0.0.0 Edg/126.0.0.0', '198.51.100.20' );
 $reader_token_b = $create_session( 3, 'Mozilla/5.0 (iPad; CPU OS 17_5 like Mac OS X) Version/17.5 Safari/604.1', '198.51.100.21' );
 
-// Non-browser caller (no LOGGED_IN_COOKIE set): lists only active sessions for admin (3, excluding expired & reader).
 $admin_list = mcp_call( 'list-sessions' );
-mcp_assert( 'non-browser' === $admin_list['callerContext'], '#350 non-browser caller must be reported explicitly' );
+mcp_assert( 'non-browser' === $admin_list['callerContext'], 'Inject extra secret-like keys into user 1\'s session_tokens meta to prove redaction. Non-browser caller (no LOGGED_IN_COOKIE set): lists only active sessions for admin (3, excluding expired & reader). #350 non-browser caller must be reported explicitly');
 mcp_assert( false === $admin_list['hasCurrentSession'], '#350 non-browser caller must not report a current session' );
 mcp_assert( null === $admin_list['currentSessionId'], '#350 non-browser currentSessionId must be null' );
 mcp_assert( false === $admin_list['canRevokeOthers'], '#350 non-browser caller cannot auto-revoke others without keepSessionId' );
@@ -124,22 +122,19 @@ foreach ( $admin_list['sessions'] as $item ) {
 }
 mcp_assert( isset( $by_label['Chrome on macOS'], $by_label['Safari on iPhone'], $by_label['Firefox on Linux'] ), '#350 expected all three active admin device labels' );
 
-// Validation denials: invalid handles and extra/override properties (such as userId).
 mcp_denied( 'list-sessions', array( 'userId' => 3 ), 400 );
 mcp_denied( 'revoke-session', array( 'sessionId' => 'not-a-valid-handle' ), 400 );
 mcp_denied( 'revoke-session', array( 'sessionId' => $admin_iphone_verifier ), 400 );
 mcp_denied( 'revoke-session', array( 'sessionId' => $by_label['Safari on iPhone'], 'userId' => 3 ), 400 );
 
-// Non-browser bulk revoke without keepSessionId is explicitly denied (409) and preserves all sessions.
 mcp_denied( 'revoke-other-sessions', array(), 409 );
-mcp_assert( WP_Session_Tokens::get_instance( 1 )->verify( $admin_mac_token ), '#350 rejected bulk revoke must preserve admin Mac session' );
+mcp_assert( WP_Session_Tokens::get_instance( 1 )->verify( $admin_mac_token ), 'Validation denials: invalid handles and extra/override properties (such as userId). Non-browser bulk revoke without keepSessionId is explicitly denied (409) and preserves all sessions. #350 rejected bulk revoke must preserve admin Mac session');
 mcp_assert( WP_Session_Tokens::get_instance( 1 )->verify( $admin_iphone_token ), '#350 rejected bulk revoke must preserve admin iPhone session' );
 mcp_assert( WP_Session_Tokens::get_instance( 1 )->verify( $admin_linux_token ), '#350 rejected bulk revoke must preserve admin Linux session' );
 
-// Foreign handle (reader's valid-format handle) passed by admin is a safe no-op and never touches reader or admin.
 wp_set_current_user( 3 );
 $reader_list = mcp_call( 'list-sessions' );
-mcp_assert( 2 === $reader_list['totalCount'], '#350 reader should see only their own 2 active sessions' );
+mcp_assert( 2 === $reader_list['totalCount'], 'Foreign handle (reader\'s valid-format handle) passed by admin is a safe no-op and never touches reader or admin. #350 reader should see only their own 2 active sessions');
 $reader_edge_id = $reader_list['sessions'][0]['id'];
 
 wp_set_current_user( 1 );
@@ -149,9 +144,8 @@ mcp_assert( WP_Session_Tokens::get_instance( 3 )->verify( $reader_token_a ), '#3
 mcp_assert( WP_Session_Tokens::get_instance( 3 )->verify( $reader_token_b ), '#350 reader session B must remain active after admin foreign handle call' );
 mcp_assert( 3 === $foreign_res['totalCount'], '#350 admin sessions must remain unchanged after foreign handle call' );
 
-// Revoke one individual session (iPhone) and confirm immediate invalidation while others persist.
 $revoke_one = mcp_call( 'revoke-session', array( 'sessionId' => $by_label['Safari on iPhone'] ) );
-mcp_assert( 'revoked' === $revoke_one['status'] && true === $revoke_one['revoked'] && 1 === $revoke_one['revokedCount'], '#350 revoking iPhone session should succeed' );
+mcp_assert( 'revoked' === $revoke_one['status'] && true === $revoke_one['revoked'] && 1 === $revoke_one['revokedCount'], 'Revoke one individual session (iPhone) and confirm immediate invalidation while others persist. #350 revoking iPhone session should succeed');
 mcp_assert( 2 === $revoke_one['totalCount'], '#350 two admin sessions should remain after single revocation' );
 mcp_assert( ! WP_Session_Tokens::get_instance( 1 )->verify( $admin_iphone_token ), '#350 revoked iPhone token must fail WordPress verification immediately' );
 mcp_assert( WP_Session_Tokens::get_instance( 1 )->verify( $admin_mac_token ), '#350 unrelated Mac token must stay valid' );
@@ -161,14 +155,12 @@ mcp_assert( WP_Session_Tokens::get_instance( 1 )->verify( $admin_linux_token ), 
 $retry_stale = mcp_call( 'revoke-session', array( 'sessionId' => $by_label['Safari on iPhone'] ) );
 mcp_assert( 'noop' === $retry_stale['status'] && false === $retry_stale['revoked'] && 2 === $retry_stale['totalCount'], '#350 retrying a stale handle must be a safe no-op' );
 
-// Non-browser revoke-other-sessions with stale/foreign keepSessionId is denied (409) and preserves active sessions.
 mcp_denied( 'revoke-other-sessions', array( 'keepSessionId' => $by_label['Safari on iPhone'] ), 409 );
 mcp_denied( 'revoke-other-sessions', array( 'keepSessionId' => $reader_edge_id ), 409 );
-mcp_assert( WP_Session_Tokens::get_instance( 1 )->verify( $admin_mac_token ) && WP_Session_Tokens::get_instance( 1 )->verify( $admin_linux_token ), '#350 failed keepSessionId must preserve all remaining admin sessions' );
+mcp_assert( WP_Session_Tokens::get_instance( 1 )->verify( $admin_mac_token ) && WP_Session_Tokens::get_instance( 1 )->verify( $admin_linux_token ), 'Non-browser revoke-other-sessions with stale/foreign keepSessionId is denied (409) and preserves active sessions. #350 failed keepSessionId must preserve all remaining admin sessions');
 
-// Non-browser revoke-other-sessions with valid keepSessionId keeps ONLY Mac and revokes Linux.
 $keep_mac = mcp_call( 'revoke-other-sessions', array( 'keepSessionId' => $by_label['Chrome on macOS'] ) );
-mcp_assert( 'revoked' === $keep_mac['status'] && 1 === $keep_mac['revokedCount'] && 1 === $keep_mac['totalCount'], '#350 revoke-other-sessions with keepSessionId should end other admin session' );
+mcp_assert( 'revoked' === $keep_mac['status'] && 1 === $keep_mac['revokedCount'] && 1 === $keep_mac['totalCount'], 'Non-browser revoke-other-sessions with valid keepSessionId keeps ONLY Mac and revokes Linux. #350 revoke-other-sessions with keepSessionId should end other admin session');
 mcp_assert( WP_Session_Tokens::get_instance( 1 )->verify( $admin_mac_token ), '#350 kept Mac session must remain valid' );
 mcp_assert( ! WP_Session_Tokens::get_instance( 1 )->verify( $admin_linux_token ), '#350 non-kept Linux session must be revoked' );
 mcp_assert( WP_Session_Tokens::get_instance( 3 )->verify( $reader_token_a ) && WP_Session_Tokens::get_instance( 3 )->verify( $reader_token_b ), '#350 reader sessions must remain untouched' );
@@ -227,14 +219,13 @@ mcp_assert( WP_Session_Tokens::get_instance( 1 )->verify( $admin_mac_token ), '#
 
 wp_set_current_user( 1 );
 
-// A rejected write must not produce a successful logout response.
 $target = $create_session( 1, 'Firefox/130.0', '203.0.113.23' );
 $handle = wp_mem_sessions_handle( 1, hash( 'sha256', $target ) );
 $block  = static fn( $check, $user_id, $key ) => 1 === $user_id && 'session_tokens' === $key ? false : $check;
 add_filter( 'update_user_metadata', $block, 10, 3 );
 try {
 	$failed = mcp_response( 'revoke-session', array( 'sessionId' => $handle ) );
-	mcp_assert( 500 === $failed->get_status(), '#350 failed session write must not report success' );
+	mcp_assert( 500 === $failed->get_status(), 'A rejected write must not produce a successful logout response. #350 failed session write must not report success');
 	mcp_assert( WP_Session_Tokens::get_instance( 1 )->verify( $target ), '#350 failed write should leave the target active' );
 	if ( function_exists( 'mcp_adapter_execute' ) ) {
 		$failed_bulk = mcp_adapter_execute( 'revoke-other-sessions', array( 'keepSessionId' => $by_label['Chrome on macOS'] ) );
@@ -244,7 +235,6 @@ try {
 	remove_filter( 'update_user_metadata', $block );
 }
 
-// Interleave a second logout immediately before the conditional write.
 $concurrent = $create_session( 1, 'Opera/80.0', '203.0.113.24' );
 $interleave = static function ( $check, $user_id, $key ) use ( &$interleave, $concurrent ) {
 	if ( 1 === $user_id && 'session_tokens' === $key ) {
@@ -256,7 +246,7 @@ $interleave = static function ( $check, $user_id, $key ) use ( &$interleave, $co
 add_filter( 'update_user_metadata', $interleave, 10, 3 );
 try {
 	$conflict = mcp_response( 'revoke-session', array( 'sessionId' => $handle ) );
-	mcp_assert( ! WP_Session_Tokens::get_instance( 1 )->verify( $concurrent ), '#350 never restore a concurrently revoked device' );
+	mcp_assert( ! WP_Session_Tokens::get_instance( 1 )->verify( $concurrent ), 'Interleave a second logout immediately before the conditional write. #350 never restore a concurrently revoked device');
 	mcp_assert( 409 === $conflict->get_status(), '#350 reject a stale snapshot' );
 } finally {
 	remove_filter( 'update_user_metadata', $interleave );

@@ -128,7 +128,6 @@ wp_set_current_user( 1 );
 // ---------------------------------------------------------------------------
 $alpha_blocks = "<!-- wp:paragraph --><p>Welcome to the Alpha Handbook.</p><!-- /wp:paragraph -->\n<!-- wp:paragraph --><p><a href=\"https://example.test/links\">Team links</a></p><!-- /wp:paragraph -->";
 $alpha_id     = $wh_page( 'Alpha Handbook', $alpha_blocks, array( 'post_author' => 2 ) );
-// Create a real revision before enabling wiki mode so we verify revision history stays intact.
 wp_update_post(
 	array(
 		'ID'           => $alpha_id,
@@ -145,8 +144,7 @@ mcp_assert(
 	&& false === $alpha_doc_before['wiki']['isHome']
 	&& true === $alpha_doc_before['wiki']['canManageHome']
 	&& false === $alpha_doc_before['wiki']['hasEmbeddedIndex'],
-	'#38 (#492) get-document exposes wiki home eligibility before enabling'
-);
+	'Create a real revision before enabling wiki mode so we verify revision history stays intact. #38 (#492) get-document exposes wiki home eligibility before enabling');
 
 $alpha_uncat_id = $wh_page( 'Alpha Onboarding', '<p>New hire checklist.</p>', array( 'post_parent' => $alpha_id ) );
 $alpha_guide_id = $wh_page( 'Alpha Runbook', '<p>On-call runbook.</p>', array( 'post_parent' => $alpha_id ) );
@@ -160,9 +158,8 @@ mcp_assert( true === $enable_alpha['ok'] && true === $enable_alpha['isHome'] && 
 mcp_assert( '1' === (string) get_post_meta( $alpha_id, '_wp_mem_wiki_home', true ), '#38 (#492) _wp_mem_wiki_home meta persisted' );
 mcp_assert( $legacy_root_id === (int) get_option( 'wp_mem_wiki_root_page_id', 0 ), '#38 (#492) enabling explicit wiki home preserves legacy configured root' );
 
-// Verify repeat enable is idempotent and does not duplicate blocks or create revisions.
 $enable_alpha_again = mcp_call( 'set-wiki-home', array( 'pageId' => $alpha_id, 'enabled' => true ) );
-mcp_assert( true === $enable_alpha_again['ok'] && true === $enable_alpha_again['isHome'] && false === $enable_alpha_again['changed'], '#38 (#492) repeating set-wiki-home(true) is safe and idempotent' );
+mcp_assert( true === $enable_alpha_again['ok'] && true === $enable_alpha_again['isHome'] && false === $enable_alpha_again['changed'], 'Verify repeat enable is idempotent and does not duplicate blocks or create revisions. #38 (#492) repeating set-wiki-home(true) is safe and idempotent');
 
 $alpha_after_post = get_post( $alpha_id );
 mcp_assert( (int) $alpha_after_post->ID === $alpha_id, '#38 (#492) WordPress page ID preserved' );
@@ -211,20 +208,18 @@ mcp_assert(
 );
 mcp_assert( $admin_homes['homes'] === WP_Mem_Feature_38_Wiki::get_readable_homes( 1 ), '#38 (#492) list-wiki-homes matches get_readable_homes() contract' );
 
-// Nested home appears in Alpha's nestedHomes and entries, while its own child stays scoped inside Sub-Wiki.
 $alpha_with_nested = mcp_call( 'get-wiki-index', array( 'rootPageId' => $alpha_id ) );
-mcp_assert( array( $sub_wiki_id ) === array_column( $alpha_with_nested['nestedHomes'], 'id' ), '#38 (#492) nested wiki home listed in outer wiki nestedHomes' );
+mcp_assert( array( $sub_wiki_id ) === array_column( $alpha_with_nested['nestedHomes'], 'id' ), 'Nested home appears in Alpha\'s nestedHomes and entries, while its own child stays scoped inside Sub-Wiki. #38 (#492) nested wiki home listed in outer wiki nestedHomes');
 mcp_assert( ! str_contains( wp_json_encode( $alpha_with_nested ), 'Platform SLOs' ), '#38 (#492) nested wiki home descendants are not duplicated in outer wiki' );
 $sub_wiki_index = mcp_call( 'get-wiki-index', array( 'rootPageId' => $sub_wiki_id ) );
 mcp_assert( array( $sub_child_id ) === array_column( $sub_wiki_index['sections']['uncategorized'], 'id' ), '#38 (#492) nested wiki home scopes its own descendants' );
 
-// A nested home's entry belongs to its parent. Removing the parent's section
 // must not touch the same section inside the nested home.
 foreach ( array( $alpha_id, $sub_wiki_id ) as $home_id ) {
 	mcp_call( 'manage-wiki-sections', array( 'rootPageId' => $home_id, 'action' => 'add', 'label' => 'Teams' ) );
 }
 $assigned = mcp_call( 'set-wiki-page-section', array( 'rootPageId' => $alpha_id, 'pageId' => $sub_wiki_id, 'section' => 'teams' ) );
-mcp_assert( array( $sub_wiki_id ) === array_column( $assigned['index']['sections']['teams'], 'id' ), '#38 (#498) the parent wiki can categorize a nested home' );
+mcp_assert( array( $sub_wiki_id ) === array_column( $assigned['index']['sections']['teams'], 'id' ), 'A nested home\'s entry belongs to its parent. Removing the parent\'s section. #38 (#498) the parent wiki can categorize a nested home');
 mcp_call( 'set-wiki-page-section', array( 'rootPageId' => $sub_wiki_id, 'pageId' => $sub_child_id, 'section' => 'teams' ) );
 mcp_call( 'manage-wiki-sections', array( 'rootPageId' => $alpha_id, 'action' => 'remove', 'sectionKey' => 'teams' ) );
 mcp_assert( '' === get_post_meta( $sub_wiki_id, '_wp_mem_wiki_category', true ), '#38 (#498) removing the parent section clears the nested entry' );
@@ -285,12 +280,11 @@ mcp_assert( str_contains( $alpha_reader_json, 'Granted Leaf Doc' ), '#38 (#492) 
 mcp_assert( ! str_contains( $alpha_reader_json, 'Restricted Folder' ), '#38 (#492) restricted intermediate ancestor title omitted from path' );
 mcp_assert( ! str_contains( $alpha_reader_json, 'Restricted Nested Wiki' ) && ! str_contains( $alpha_reader_json, 'Granted Secret Sub-Child' ), '#38 (#492) restricted nested wiki home and its granted child never leak into outer wiki' );
 
-// Revoke private descendant grant -> immediately disappears from reader index and counts.
 wp_set_current_user( 1 );
 $wh_revoke( $alpha_priv_child_id, $priv_child_grant );
 wp_set_current_user( 3 );
 $alpha_reader_revoked = mcp_call( 'get-wiki-index', array( 'rootPageId' => $alpha_id ) );
-mcp_assert( $alpha_reader_revoked['totalPages'] === $alpha_reader_granted['totalPages'] - 1, '#38 (#492) revoking grant decrements reader wiki index count' );
+mcp_assert( $alpha_reader_revoked['totalPages'] === $alpha_reader_granted['totalPages'] - 1, 'Revoke private descendant grant -> immediately disappears from reader index and counts. #38 (#492) revoking grant decrements reader wiki index count');
 mcp_assert( ! str_contains( wp_json_encode( $alpha_reader_revoked ), 'Alpha Private Incident' ), '#38 (#492) revoked descendant disappears from reader index' );
 
 // ---------------------------------------------------------------------------
@@ -350,7 +344,6 @@ mcp_assert( '1' === (string) get_post_meta( $beta_id, '_wp_mem_wiki_home', true 
 wp_set_current_user( 1 );
 $wh_revoke( $beta_id, $reader_edit_grant );
 
-// User with edit_pages + edit_published_pages (no edit_others_pages) cannot toggle another user's page,
 // CAN toggle their own page, and a user with edit_pages only is denied on another user's page.
 add_role(
 	'wiki_home_editor_own',
@@ -375,14 +368,13 @@ try {
 	wp_set_current_user( $own_editor_id );
 	mcp_denied( 'set-wiki-home', array( 'pageId' => $beta_id, 'enabled' => false ), 403 );
 	$own_enable = mcp_call( 'set-wiki-home', array( 'pageId' => $own_page_id, 'enabled' => true ) );
-	mcp_assert( true === $own_enable['ok'] && true === $own_enable['isHome'], '#38 (#492) user with edit_pages + edit_post can enable wiki home on own page' );
+	mcp_assert( true === $own_enable['ok'] && true === $own_enable['isHome'], 'User with edit_pages + edit_published_pages (no edit_others_pages) cannot toggle another user\'s page,. #38 (#492) user with edit_pages + edit_post can enable wiki home on own page');
 	mcp_call( 'set-wiki-home', array( 'pageId' => $own_page_id, 'enabled' => false ) );
 } finally {
 	remove_role( 'wiki_home_editor_own' );
 	wp_set_current_user( 1 );
 }
 
-// Ineligible targets (blog post, database record, trashed page, missing ID) denied.
 $blog_post_id = (int) wp_insert_post( array( 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => 'Not A Page' ) );
 $db_res       = mcp_call( 'create-database', array( 'title' => 'Wiki Guard DB', 'visibility' => 'private' ) );
 $rec_res      = mcp_call( 'create-record', array( 'databaseId' => (int) $db_res['database']['id'], 'title' => 'Wiki Guard Record' ) );
@@ -405,13 +397,12 @@ $snap_created = mcp_call(
 		'storePrivate' => true,
 	)
 );
-mcp_assert( ! empty( $snap_created['snapshotId'] ), '#38 (#492) workspace backup snapshot created' );
+mcp_assert( ! empty( $snap_created['snapshotId'] ), 'Ineligible targets (blog post, database record, trashed page, missing ID) denied. #38 (#492) workspace backup snapshot created');
 $snap_id = (string) $snap_created['snapshotId'];
 
-// Remove explicit home & clear legacy root, then restore from snapshot using duplicate handling = update.
 mcp_call( 'set-wiki-home', array( 'pageId' => $beta_id, 'enabled' => false ) );
 mcp_call( 'set-wiki-root', array( 'rootPageId' => 0 ) );
-mcp_assert( '' === (string) get_post_meta( $beta_id, '_wp_mem_wiki_home', true ), '#38 (#492) beta home cleared before restore' );
+mcp_assert( '' === (string) get_post_meta( $beta_id, '_wp_mem_wiki_home', true ), 'Remove explicit home & clear legacy root, then restore from snapshot using duplicate handling = update. #38 (#492) beta home cleared before restore');
 
 $snap_val = mcp_call(
 	'validate-workspace-backup',

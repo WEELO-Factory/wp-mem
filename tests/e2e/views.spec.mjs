@@ -119,29 +119,33 @@ test('#49 isolates private views per user while sharing shared views and deletin
     await expect(dialog).toBeHidden();
     await expect(page.locator('.dataviews-view-list')).toBeVisible();
 
-    // Editor sees shared view, does not see admin's private view, and can render Gallery layout.
-    const editorPage = await site.login('editor');
-    await openDatabase(editorPage, site, db.id, 'Team Roadmap');
-    const editorViewOptions = await editorPage.getByLabel('Saved view').locator('option').allTextContents();
-    expect(editorViewOptions).toContain('Gallery overview');
-    expect(editorViewOptions).not.toContain('Admin scratchpad');
+    let editorPage;
+    await test.step('Editor sees shared view, does not see admin\'s private view, and can render Gallery layout.', async () => {
+        editorPage = await site.login('editor');
+        await openDatabase(editorPage, site, db.id, 'Team Roadmap');
+        const editorViewOptions = await editorPage.getByLabel('Saved view').locator('option').allTextContents();
+        expect(editorViewOptions).toContain('Gallery overview');
+        expect(editorViewOptions).not.toContain('Admin scratchpad');
 
-    await editorPage.getByLabel('Saved view').selectOption({ label: 'Gallery overview' });
-    await expect(editorPage.locator('.dataviews-view-grid')).toBeVisible();
-    await expect(editorPage.locator('.dataviews-view-grid')).toContainText('Launch v1');
-    await expect(editorPage.locator('.dataviews-view-grid')).toContainText('Launch v2');
+        await editorPage.getByLabel('Saved view').selectOption({ label: 'Gallery overview' });
+        await expect(editorPage.locator('.dataviews-view-grid')).toBeVisible();
+        await expect(editorPage.locator('.dataviews-view-grid')).toContainText('Launch v1');
+        await expect(editorPage.locator('.dataviews-view-grid')).toContainText('Launch v2');
 
-    // Admin deletes the private view; records stay intact.
-    await openDbOption(page, 'Delete view');
-    const confirm = page.getByRole('dialog', { name: 'Delete view?' });
-    await expect(confirm).toContainText('Admin scratchpad');
-    await confirm.getByRole('button', { name: 'Delete' }).click();
-    await expect(confirm).toBeHidden();
+    });
+    let confirm;
+    await test.step('Admin deletes the private view; records stay intact.', async () => {
+        await openDbOption(page, 'Delete view');
+        confirm = page.getByRole('dialog', { name: 'Delete view?' });
+        await expect(confirm).toContainText('Admin scratchpad');
+        await confirm.getByRole('button', { name: 'Delete' }).click();
+        await expect(confirm).toBeHidden();
 
-    const adminViewOptions = await page.getByLabel('Saved view').locator('option').allTextContents();
-    expect(adminViewOptions).not.toContain('Admin scratchpad');
-    await expect(page.locator('.wm-database')).toContainText('Launch v1');
-    await expect(page.locator('.wm-database')).toContainText('Launch v2');
+        const adminViewOptions = await page.getByLabel('Saved view').locator('option').allTextContents();
+        expect(adminViewOptions).not.toContain('Admin scratchpad');
+        await expect(page.locator('.wm-database')).toContainText('Launch v1');
+        await expect(page.locator('.wm-database')).toContainText('Launch v2');
+    });
 });
 
 test('#49 formats owner group labels, preserves multi-sort rules, gates non-owner visibility, and explains personal overrides', async ({
@@ -171,83 +175,89 @@ test('#49 formats owner group labels, preserves multi-sort rules, gates non-owne
     await dialog.getByRole('button', { name: 'Save view' }).click();
     await expect(dialog).toBeHidden();
 
-    // Group headings show WordPress display names and Unassigned rather than numeric IDs.
-    const groupHeaders = page.locator('.dataviews-view-table__group-header-cell');
-    await expect(groupHeaders).toHaveCount(3);
-    await expect(groupHeaders.filter({ hasText: 'Owner: admin' })).toBeVisible();
-    await expect(groupHeaders.filter({ hasText: 'Owner: editor' })).toBeVisible();
-    await expect(groupHeaders.filter({ hasText: 'Owner: Unassigned' })).toBeVisible();
-    await expect(groupHeaders.filter({ hasText: /^Owner: [12]$/ })).toHaveCount(0);
+    await test.step('Group headings show WordPress display names and Unassigned rather than numeric IDs.', async () => {
+        const groupHeaders = page.locator('.dataviews-view-table__group-header-cell');
+        await expect(groupHeaders).toHaveCount(3);
+        await expect(groupHeaders.filter({ hasText: 'Owner: admin' })).toBeVisible();
+        await expect(groupHeaders.filter({ hasText: 'Owner: editor' })).toBeVisible();
+        await expect(groupHeaders.filter({ hasText: 'Owner: Unassigned' })).toBeVisible();
+        await expect(groupHeaders.filter({ hasText: /^Owner: [12]$/ })).toHaveCount(0);
 
-    const adminRows = page
-        .locator('.dataviews-view-table tbody')
-        .filter({ hasText: 'Owner: admin' })
-        .locator('tr.dataviews-view-table__row button[type="button"].is-link');
-    await expect(adminRows).toHaveText(['Beta high', 'Alpha low', 'Gamma todo']);
-
-    // Edit primary sort direction and confirm the secondary Priority rule stays intact after reload.
-    await openDbOption(page, 'Edit view');
-    dialog = page.getByRole('dialog', { name: 'Edit view' });
-    await dialog.getByRole('button', { name: 'Sort and group' }).click();
-    await expect(dialog.getByLabel('Sort by')).toHaveValue('status');
-    await expect(dialog.getByLabel('Then by')).toHaveValue('priority');
-    await expect(dialog.getByLabel('Then order')).toHaveValue('desc');
-    await dialog.getByLabel('Direction').selectOption('desc');
-    await dialog.getByRole('button', { name: 'Save view' }).click();
-    await expect(dialog).toBeHidden();
-
-    await openDatabase(page, site, db.id, 'Delivery Queue');
-    await page.getByLabel('Saved view').selectOption({ label: 'Owner multi-sort' });
-    await expect(
-        page
+        const adminRows = page
             .locator('.dataviews-view-table tbody')
             .filter({ hasText: 'Owner: admin' })
-            .locator('tr.dataviews-view-table__row button[type="button"].is-link')
-    ).toHaveText(['Gamma todo', 'Beta high', 'Alpha low']);
+            .locator('tr.dataviews-view-table__row button[type="button"].is-link');
+        await expect(adminRows).toHaveText(['Beta high', 'Alpha low', 'Gamma todo']);
 
-    await openDbOption(page, 'Edit view');
-    dialog = page.getByRole('dialog', { name: 'Edit view' });
-    await dialog.getByRole('button', { name: 'Sort and group' }).click();
-    await expect(dialog.getByLabel('Sort by')).toHaveValue('status');
-    await expect(dialog.getByLabel('Direction')).toHaveValue('desc');
-    await expect(dialog.getByLabel('Then by')).toHaveValue('priority');
-    await expect(dialog.getByLabel('Then order')).toHaveValue('desc');
-    await dialog.getByRole('button', { name: 'Cancel' }).click();
-    await expect(dialog).toBeHidden();
+    });
+    await test.step('Edit primary sort direction and confirm the secondary Priority rule stays intact after reload.', async () => {
+        await openDbOption(page, 'Edit view');
+        dialog = page.getByRole('dialog', { name: 'Edit view' });
+        await dialog.getByRole('button', { name: 'Sort and group' }).click();
+        await expect(dialog.getByLabel('Sort by')).toHaveValue('status');
+        await expect(dialog.getByLabel('Then by')).toHaveValue('priority');
+        await expect(dialog.getByLabel('Then order')).toHaveValue('desc');
+        await dialog.getByLabel('Direction').selectOption('desc');
+        await dialog.getByRole('button', { name: 'Save view' }).click();
+        await expect(dialog).toBeHidden();
 
-    // Non-owner editor sees the same saved order, cannot choose Private, and editing keeps other views untouched.
-    const editorPage = await site.login('editor');
-    await openDatabase(editorPage, site, db.id, 'Delivery Queue');
-    await editorPage.getByLabel('Saved view').selectOption({ label: 'Owner multi-sort' });
-    await expect(
-        editorPage
-            .locator('.dataviews-view-table tbody')
-            .filter({ hasText: 'Owner: admin' })
-            .locator('tr.dataviews-view-table__row button[type="button"].is-link')
-    ).toHaveText(['Gamma todo', 'Beta high', 'Alpha low']);
+        await openDatabase(page, site, db.id, 'Delivery Queue');
+        await page.getByLabel('Saved view').selectOption({ label: 'Owner multi-sort' });
+        await expect(
+            page
+                .locator('.dataviews-view-table tbody')
+                .filter({ hasText: 'Owner: admin' })
+                .locator('tr.dataviews-view-table__row button[type="button"].is-link')
+        ).toHaveText(['Gamma todo', 'Beta high', 'Alpha low']);
 
-    await openDbOption(editorPage, 'Edit view');
-    const editorDialog = editorPage.getByRole('dialog', { name: 'Edit view' });
-    await expect(editorDialog.getByLabel('Visibility')).toBeDisabled();
-    await expect(editorDialog.getByLabel('Visibility').locator('option[value="private"]')).toBeDisabled();
-    await expect(editorDialog).toContainText('Only the view owner can make a shared view private.');
-    await editorDialog.getByRole('button', { name: 'Cancel' }).click();
-    await expect(editorDialog).toBeHidden();
+        await openDbOption(page, 'Edit view');
+        dialog = page.getByRole('dialog', { name: 'Edit view' });
+        await dialog.getByRole('button', { name: 'Sort and group' }).click();
+        await expect(dialog.getByLabel('Sort by')).toHaveValue('status');
+        await expect(dialog.getByLabel('Direction')).toHaveValue('desc');
+        await expect(dialog.getByLabel('Then by')).toHaveValue('priority');
+        await expect(dialog.getByLabel('Then order')).toHaveValue('desc');
+        await dialog.getByRole('button', { name: 'Cancel' }).click();
+        await expect(dialog).toBeHidden();
 
-    // Personal overrides via DataViews explain that personal settings take precedence until Reset view.
-    await page.getByRole('button', { name: 'View options' }).click();
-    const popover = page.locator('.dataviews-config__popover');
-    await expect(popover).toBeVisible();
-    await popover.locator('.dataviews-view-config__properties').getByText('Priority', { exact: true }).click();
-    await page.keyboard.press('Escape');
+    });
+    let editorPage;
+    await test.step('Non-owner editor sees the same saved order, cannot choose Private, and editing keeps other views untouched.', async () => {
+        editorPage = await site.login('editor');
+        await openDatabase(editorPage, site, db.id, 'Delivery Queue');
+        await editorPage.getByLabel('Saved view').selectOption({ label: 'Owner multi-sort' });
+        await expect(
+            editorPage
+                .locator('.dataviews-view-table tbody')
+                .filter({ hasText: 'Owner: admin' })
+                .locator('tr.dataviews-view-table__row button[type="button"].is-link')
+        ).toHaveText(['Gamma todo', 'Beta high', 'Alpha low']);
 
-    await expect(page.locator('.wm-view-overrides-note')).toContainText('Personal settings override saved view changes');
-    await openDbOption(page, 'Edit view');
-    dialog = page.getByRole('dialog', { name: 'Edit view' });
-    await expect(dialog).toContainText('Personal view settings on this device take precedence');
-    await dialog.getByRole('button', { name: 'Cancel' }).click();
-    await page.getByRole('button', { name: 'Reset view' }).click();
-    await expect(page.locator('.wm-view-overrides-note')).toHaveCount(0);
+        await openDbOption(editorPage, 'Edit view');
+        const editorDialog = editorPage.getByRole('dialog', { name: 'Edit view' });
+        await expect(editorDialog.getByLabel('Visibility')).toBeDisabled();
+        await expect(editorDialog.getByLabel('Visibility').locator('option[value="private"]')).toBeDisabled();
+        await expect(editorDialog).toContainText('Only the view owner can make a shared view private.');
+        await editorDialog.getByRole('button', { name: 'Cancel' }).click();
+        await expect(editorDialog).toBeHidden();
+
+    });
+    let popover;
+    await test.step('Personal overrides via DataViews explain that personal settings take precedence until Reset view.', async () => {
+        await page.getByRole('button', { name: 'View options' }).click();
+        popover = page.locator('.dataviews-config__popover');
+        await expect(popover).toBeVisible();
+        await popover.locator('.dataviews-view-config__properties').getByText('Priority', { exact: true }).click();
+        await page.keyboard.press('Escape');
+
+        await expect(page.locator('.wm-view-overrides-note')).toContainText('Personal settings override saved view changes');
+        await openDbOption(page, 'Edit view');
+        dialog = page.getByRole('dialog', { name: 'Edit view' });
+        await expect(dialog).toContainText('Personal view settings on this device take precedence');
+        await dialog.getByRole('button', { name: 'Cancel' }).click();
+        await page.getByRole('button', { name: 'Reset view' }).click();
+        await expect(page.locator('.wm-view-overrides-note')).toHaveCount(0);
+    });
 });
 
 test('#50 filters records using DataViews typed operators for number and date fields', async ({ page, site }) => {
@@ -363,79 +373,89 @@ test('#50 supports multi-status DataViews filters, false boolean round-trip, rel
     await openDatabase(page, site, db.id, 'Typed Filter Tracker');
     await expect(tableBodyRows(page)).toHaveCount(4);
 
-    // Status -> Includes in standard DataViews bar allows selecting multiple statuses without replacing the first.
-    await page.getByRole('button', { name: 'Add filter' }).click();
-    await page.getByRole('menuitem', { name: 'Status' }).click();
-    const filterPopover = page.locator('.dataviews-filters__summary-popover');
-    await expect(filterPopover).toBeVisible();
-    await filterPopover.getByRole('option', { name: 'To do' }).click();
-    await filterPopover.getByRole('option', { name: 'In progress' }).click();
-    await page.keyboard.press('Escape');
+    let filterPopover;
+    await test.step('Status -> Includes in standard DataViews bar allows selecting multiple statuses without replacing the first.', async () => {
+        await page.getByRole('button', { name: 'Add filter' }).click();
+        await page.getByRole('menuitem', { name: 'Status' }).click();
+        filterPopover = page.locator('.dataviews-filters__summary-popover');
+        await expect(filterPopover).toBeVisible();
+        await filterPopover.getByRole('option', { name: 'To do' }).click();
+        await filterPopover.getByRole('option', { name: 'In progress' }).click();
+        await page.keyboard.press('Escape');
 
-    await expect(tableBodyRows(page)).toHaveCount(2);
-    await expect(page.locator('.dataviews-view-table')).toContainText('Unapproved sailing todo');
-    await expect(page.locator('.dataviews-view-table')).toContainText('Approved sailing progress');
-    await expect(page.locator('.dataviews-view-table')).not.toContainText('Done item');
+        await expect(tableBodyRows(page)).toHaveCount(2);
+        await expect(page.locator('.dataviews-view-table')).toContainText('Unapproved sailing todo');
+        await expect(page.locator('.dataviews-view-table')).toContainText('Approved sailing progress');
+        await expect(page.locator('.dataviews-view-table')).not.toContainText('Done item');
 
-    await page.getByRole('button', { name: 'Reset view' }).click();
-    await expect(tableBodyRows(page)).toHaveCount(4);
+        await page.getByRole('button', { name: 'Reset view' }).click();
+        await expect(tableBodyRows(page)).toHaveCount(4);
 
-    // Save a view with false boolean rule and accessible relation picker; verify toolbar indicator and reopen state.
-    await openDbOption(page, 'New view');
-    let dialog = page.getByRole('dialog', { name: 'New view' });
-    await dialog.getByLabel('View name').fill('Unapproved Sailing');
-    await dialog.getByRole('button', { name: 'Saved filters' }).click();
+    });
+    let dialog;
+    await test.step('Save a view with false boolean rule and accessible relation picker; verify toolbar indicator and reopen state.', async () => {
+        await openDbOption(page, 'New view');
+        dialog = page.getByRole('dialog', { name: 'New view' });
+        await dialog.getByLabel('View name').fill('Unapproved Sailing');
+        await dialog.getByRole('button', { name: 'Saved filters' }).click();
 
-    await dialog.getByRole('button', { name: 'Add filter' }).click();
-    await dialog.getByLabel('Property').first().selectOption('approved');
-    await dialog.getByLabel('Condition').first().selectOption('eq');
-    await expect(dialog.getByRole('checkbox', { name: 'Approved' })).not.toBeChecked();
+        await dialog.getByRole('button', { name: 'Add filter' }).click();
+        await dialog.getByLabel('Property').first().selectOption('approved');
+        await dialog.getByLabel('Condition').first().selectOption('eq');
+        await expect(dialog.getByRole('checkbox', { name: 'Approved' })).not.toBeChecked();
 
-    await dialog.getByRole('button', { name: 'Add filter' }).click();
-    await dialog.getByLabel('Property').nth(1).selectOption('project');
-    await dialog.getByLabel('Condition').nth(1).selectOption('contains');
-    const relPicker = dialog.getByRole('combobox', { name: 'Project' });
-    await expect(relPicker.locator(`option[value="${sailing.id}"]`)).toBeAttached();
-    await relPicker.selectOption({ label: 'Sailing' });
+        await dialog.getByRole('button', { name: 'Add filter' }).click();
+        await dialog.getByLabel('Property').nth(1).selectOption('project');
+        await dialog.getByLabel('Condition').nth(1).selectOption('contains');
+        const relPicker = dialog.getByRole('combobox', { name: 'Project' });
+        await expect(relPicker.locator(`option[value="${sailing.id}"]`)).toBeAttached();
+        await relPicker.selectOption({ label: 'Sailing' });
 
-    await dialog.getByRole('button', { name: 'Save view' }).click();
-    await expect(dialog).toBeHidden();
+        await dialog.getByRole('button', { name: 'Save view' }).click();
+        await expect(dialog).toBeHidden();
 
-    // Active saved filters are clearly visible in the toolbar and narrow rows accurately.
-    const summary = page.locator('.wm-saved-filters');
-    await expect(summary).toBeVisible();
-    await expect(summary).toContainText('Saved filters (2)');
-    await expect(summary).toContainText('Approved is No');
-    await expect(summary).toContainText('Project contains Sailing');
-    await expect(tableBodyRows(page)).toHaveCount(1);
-    await expect(page.locator('.dataviews-view-table')).toContainText('Unapproved sailing todo');
+    });
+    let summary;
+    await test.step('Active saved filters are clearly visible in the toolbar and narrow rows accurately.', async () => {
+        summary = page.locator('.wm-saved-filters');
+        await expect(summary).toBeVisible();
+        await expect(summary).toContainText('Saved filters (2)');
+        await expect(summary).toContainText('Approved is No');
+        await expect(summary).toContainText('Project contains Sailing');
+        await expect(tableBodyRows(page)).toHaveCount(1);
+        await expect(page.locator('.dataviews-view-table')).toContainText('Unapproved sailing todo');
 
-    // Reload and reopen Edit view: false boolean checkbox stays unchecked and relation picker keeps Sailing.
-    await openDatabase(page, site, db.id, 'Typed Filter Tracker');
-    await page.getByLabel('Saved view').selectOption({ label: 'Unapproved Sailing' });
-    await expect(tableBodyRows(page)).toHaveCount(1);
-    await expect(page.locator('.dataviews-view-table')).toContainText('Unapproved sailing todo');
-    await expect(page.locator('.wm-saved-filters')).toContainText('Approved is No');
+    });
+    await test.step('Reload and reopen Edit view: false boolean checkbox stays unchecked and relation picker keeps Sailing.', async () => {
+        await openDatabase(page, site, db.id, 'Typed Filter Tracker');
+        await page.getByLabel('Saved view').selectOption({ label: 'Unapproved Sailing' });
+        await expect(tableBodyRows(page)).toHaveCount(1);
+        await expect(page.locator('.dataviews-view-table')).toContainText('Unapproved sailing todo');
+        await expect(page.locator('.wm-saved-filters')).toContainText('Approved is No');
 
-    await openDbOption(page, 'Edit view');
-    dialog = page.getByRole('dialog', { name: 'Edit view' });
-    await dialog.getByRole('button', { name: 'Saved filters' }).click();
-    await expect(dialog.getByRole('checkbox', { name: 'Approved' })).not.toBeChecked();
-    await expect(dialog.getByRole('combobox', { name: 'Project' })).toHaveValue(String(sailing.id));
-    await dialog.getByRole('button', { name: 'Cancel' }).click();
+        await openDbOption(page, 'Edit view');
+        dialog = page.getByRole('dialog', { name: 'Edit view' });
+        await dialog.getByRole('button', { name: 'Saved filters' }).click();
+        await expect(dialog.getByRole('checkbox', { name: 'Approved' })).not.toBeChecked();
+        await expect(dialog.getByRole('combobox', { name: 'Project' })).toHaveValue(String(sailing.id));
+        await dialog.getByRole('button', { name: 'Cancel' }).click();
 
-    // Reader's relation picker only shows accessible records and never lists Secret Pier.
-    const readerPage = await site.login('reader');
-    await openDatabase(readerPage, site, db.id, 'Typed Filter Tracker');
-    await readerPage.getByRole('button', { name: 'Advanced filters' }).click();
-    const readerDialog = readerPage.getByRole('dialog', { name: 'Advanced filters' });
-    await readerDialog.getByRole('button', { name: 'Add filter' }).click();
-    await readerDialog.getByLabel('Property').first().selectOption('project');
-    const readerPicker = readerDialog.getByRole('combobox', { name: 'Project' });
-    await expect(readerPicker.locator(`option[value="${sailing.id}"]`)).toBeAttached();
-    const pickerLabels = await readerPicker.locator('option').allTextContents();
-    expect(pickerLabels).toContain('Sailing');
-    expect(pickerLabels).not.toContain('Secret Pier');
+    });
+    let readerPage;
+    let readerDialog;
+    await test.step('Reader\'s relation picker only shows accessible records and never lists Secret Pier.', async () => {
+        readerPage = await site.login('reader');
+        await openDatabase(readerPage, site, db.id, 'Typed Filter Tracker');
+        await readerPage.getByRole('button', { name: 'Advanced filters' }).click();
+        readerDialog = readerPage.getByRole('dialog', { name: 'Advanced filters' });
+        await readerDialog.getByRole('button', { name: 'Add filter' }).click();
+        await readerDialog.getByLabel('Property').first().selectOption('project');
+        const readerPicker = readerDialog.getByRole('combobox', { name: 'Project' });
+        await expect(readerPicker.locator(`option[value="${sailing.id}"]`)).toBeAttached();
+        const pickerLabels = await readerPicker.locator('option').allTextContents();
+        expect(pickerLabels).toContain('Sailing');
+        expect(pickerLabels).not.toContain('Secret Pier');
+    });
 });
 
 test('#51 applies the built-in My open items quick filter in one click per viewer', async ({ page, site }) => {
@@ -454,13 +474,14 @@ test('#51 applies the built-in My open items quick filter in one click per viewe
     await page.getByLabel('Quick filter').selectOption({ label: 'None' });
     await expect(tableBodyRows(page)).toHaveCount(3);
 
-    // The same quick filter evaluates relative to the signed-in editor.
-    const editorPage = await site.login('editor');
-    await openDatabase(editorPage, site, db.id, 'Action Items');
-    await expect(tableBodyRows(editorPage)).toHaveCount(3);
-    await editorPage.getByLabel('Quick filter').selectOption({ label: 'My open items' });
-    await expect(tableBodyRows(editorPage)).toHaveCount(1);
-    await expect(editorPage.locator('.dataviews-view-table')).toContainText('Editor open task');
+    await test.step('The same quick filter evaluates relative to the signed-in editor.', async () => {
+        const editorPage = await site.login('editor');
+        await openDatabase(editorPage, site, db.id, 'Action Items');
+        await expect(tableBodyRows(editorPage)).toHaveCount(3);
+        await editorPage.getByLabel('Quick filter').selectOption({ label: 'My open items' });
+        await expect(tableBodyRows(editorPage)).toHaveCount(1);
+        await expect(editorPage.locator('.dataviews-view-table')).toContainText('Editor open task');
+    });
 });
 
 test('#51 saves a custom quick filter preset and reuses it across reloads', async ({ page, site }) => {
@@ -486,14 +507,15 @@ test('#51 saves a custom quick filter preset and reuses it across reloads', asyn
     await expect(page.locator('.dataviews-view-table')).toContainText('Checkout timeout');
     await expect(page.locator('.dataviews-view-table')).toContainText('Payment retry');
 
-    // Reload: ad-hoc filters clear, saved quick filter stays available and applies in one click.
-    await openDatabase(page, site, db.id, 'Triage Queue');
-    await expect(tableBodyRows(page)).toHaveCount(3);
-    await page.getByLabel('Quick filter').selectOption({ label: 'Urgent items' });
-    await expect(tableBodyRows(page)).toHaveCount(2);
-    await expect(page.locator('.dataviews-view-table')).toContainText('Checkout timeout');
-    await expect(page.locator('.dataviews-view-table')).toContainText('Payment retry');
-    await expect(page.locator('.dataviews-view-table')).not.toContainText('Copy polish');
+    await test.step('Reload: ad-hoc filters clear, saved quick filter stays available and applies in one click.', async () => {
+        await openDatabase(page, site, db.id, 'Triage Queue');
+        await expect(tableBodyRows(page)).toHaveCount(3);
+        await page.getByLabel('Quick filter').selectOption({ label: 'Urgent items' });
+        await expect(tableBodyRows(page)).toHaveCount(2);
+        await expect(page.locator('.dataviews-view-table')).toContainText('Checkout timeout');
+        await expect(page.locator('.dataviews-view-table')).toContainText('Payment retry');
+        await expect(page.locator('.dataviews-view-table')).not.toContainText('Copy polish');
+    });
 });
 
 test('#51 saves current DataViews filters as a preset, edits, deletes, and preserves base view and private presets across reload', async ({
@@ -519,95 +541,103 @@ test('#51 saves current DataViews filters as a preset, edits, deletes, and prese
     await expect(tableBodyRows(page)).toHaveCount(3);
     await expect(page.locator('.wm-saved-filters')).toContainText('Priority >= 5');
 
-    // Filter in the standard DataViews filter bar and save those compatible filters as a quick filter preset.
-    await page.getByRole('button', { name: 'Add filter' }).click();
-    await page.getByRole('menuitem', { name: 'Status' }).click();
-    const filterPopover = page.locator('.dataviews-filters__summary-popover');
-    await expect(filterPopover).toBeVisible();
-    await filterPopover.getByRole('option', { name: 'To do' }).click();
-    await filterPopover.getByRole('option', { name: 'In progress' }).click();
-    await page.keyboard.press('Escape');
-    await expect(tableBodyRows(page)).toHaveCount(2);
+    let dialog;
+    await test.step('Filter in the standard DataViews filter bar and save those compatible filters as a quick filter preset.', async () => {
+        await page.getByRole('button', { name: 'Add filter' }).click();
+        await page.getByRole('menuitem', { name: 'Status' }).click();
+        const filterPopover = page.locator('.dataviews-filters__summary-popover');
+        await expect(filterPopover).toBeVisible();
+        await filterPopover.getByRole('option', { name: 'To do' }).click();
+        await filterPopover.getByRole('option', { name: 'In progress' }).click();
+        await page.keyboard.press('Escape');
+        await expect(tableBodyRows(page)).toHaveCount(2);
 
-    await page.getByRole('button', { name: 'Save quick filter' }).click();
-    let dialog = page.getByRole('dialog', { name: 'New quick filter' });
-    await expect(dialog).toBeVisible();
-    await dialog.getByLabel('Preset name').fill('Active work');
-    await dialog.getByRole('button', { name: 'Save quick filter' }).click();
-    await expect(dialog).toBeHidden();
+        await page.getByRole('button', { name: 'Save quick filter' }).click();
+        dialog = page.getByRole('dialog', { name: 'New quick filter' });
+        await expect(dialog).toBeVisible();
+        await dialog.getByLabel('Preset name').fill('Active work');
+        await dialog.getByRole('button', { name: 'Save quick filter' }).click();
+        await expect(dialog).toBeHidden();
 
-    // Reload onto Priority Base: saved quick filter applies in one click and composes with Priority >= 5.
-    await openDatabase(page, site, db.id, 'Sprint Preset Board');
-    await page.getByLabel('Saved view').selectOption(baseView.view.id);
-    await expect(tableBodyRows(page)).toHaveCount(3);
-    await page.getByLabel('Quick filter').selectOption({ label: 'Active work' });
-    await expect(tableBodyRows(page)).toHaveCount(2);
-    await expect(page.locator('.dataviews-view-table')).toContainText('High ready');
-    await expect(page.locator('.dataviews-view-table')).toContainText('High active');
+    });
+    await test.step('Reload onto Priority Base: saved quick filter applies in one click and composes with Priority >= 5.', async () => {
+        await openDatabase(page, site, db.id, 'Sprint Preset Board');
+        await page.getByLabel('Saved view').selectOption(baseView.view.id);
+        await expect(tableBodyRows(page)).toHaveCount(3);
+        await page.getByLabel('Quick filter').selectOption({ label: 'Active work' });
+        await expect(tableBodyRows(page)).toHaveCount(2);
+        await expect(page.locator('.dataviews-view-table')).toContainText('High ready');
+        await expect(page.locator('.dataviews-view-table')).toContainText('High active');
 
-    // Rename and modify the saved preset; base view remains untouched.
-    await page.getByRole('button', { name: 'Edit quick filter' }).click();
-    dialog = page.getByRole('dialog', { name: 'Edit quick filter' });
-    await expect(dialog.getByLabel('Preset name')).toHaveValue('Active work');
-    await dialog.getByLabel('Preset name').fill('In progress focus');
-    await dialog.getByLabel('Condition').first().selectOption('eq');
-    await dialog.getByLabel('Status').selectOption('In progress');
-    await dialog.getByRole('button', { name: 'Save quick filter' }).click();
-    await expect(dialog).toBeHidden();
+        // Rename and modify the saved preset; base view remains untouched.
+        await page.getByRole('button', { name: 'Edit quick filter' }).click();
+        dialog = page.getByRole('dialog', { name: 'Edit quick filter' });
+        await expect(dialog.getByLabel('Preset name')).toHaveValue('Active work');
+        await dialog.getByLabel('Preset name').fill('In progress focus');
+        await dialog.getByLabel('Condition').first().selectOption('eq');
+        await dialog.getByLabel('Status').selectOption('In progress');
+        await dialog.getByRole('button', { name: 'Save quick filter' }).click();
+        await expect(dialog).toBeHidden();
 
-    await expect(tableBodyRows(page)).toHaveCount(1);
-    await expect(page.locator('.dataviews-view-table')).toContainText('High active');
-    await expect(page.locator('.wm-saved-filters')).toContainText('Priority >= 5');
+        await expect(tableBodyRows(page)).toHaveCount(1);
+        await expect(page.locator('.dataviews-view-table')).toContainText('High active');
+        await expect(page.locator('.wm-saved-filters')).toContainText('Priority >= 5');
 
-    // Reader cannot edit/delete shared preset, can create own private preset, invisible to admin.
-    const readerPage = await site.login('reader');
-    await openDatabase(readerPage, site, db.id, 'Sprint Preset Board');
-    await readerPage.getByLabel('Saved view').selectOption(baseView.view.id);
-    await readerPage.getByLabel('Quick filter').selectOption({ label: 'In progress focus' });
-    await expect(tableBodyRows(readerPage)).toHaveCount(1);
-    await expect(readerPage.getByRole('button', { name: 'Edit quick filter' })).toHaveCount(0);
-    await expect(readerPage.getByRole('button', { name: 'Delete quick filter' })).toHaveCount(0);
+    });
+    let readerPage;
+    await test.step('Reader cannot edit/delete shared preset, can create own private preset, invisible to admin.', async () => {
+        readerPage = await site.login('reader');
+        await openDatabase(readerPage, site, db.id, 'Sprint Preset Board');
+        await readerPage.getByLabel('Saved view').selectOption(baseView.view.id);
+        await readerPage.getByLabel('Quick filter').selectOption({ label: 'In progress focus' });
+        await expect(tableBodyRows(readerPage)).toHaveCount(1);
+        await expect(readerPage.getByRole('button', { name: 'Edit quick filter' })).toHaveCount(0);
+        await expect(readerPage.getByRole('button', { name: 'Delete quick filter' })).toHaveCount(0);
 
-    await openDbOption(readerPage, 'New quick filter');
-    const readerDialog = readerPage.getByRole('dialog', { name: 'New quick filter' });
-    await readerDialog.getByLabel('Preset name').fill('Reader Only Todo');
-    await expect(readerDialog.getByLabel('Visibility')).toBeDisabled();
-    await expect(readerDialog.getByLabel('Visibility')).toHaveValue('private');
-    await readerDialog.getByRole('button', { name: 'Add filter' }).click();
-    await readerDialog.getByLabel('Property').first().selectOption('status');
-    await readerDialog.getByLabel('Condition').first().selectOption('eq');
-    await readerDialog.getByLabel('Status').selectOption('To do');
-    await readerDialog.getByRole('button', { name: 'Save quick filter' }).click();
-    await expect(readerDialog).toBeHidden();
-    await expect(tableBodyRows(readerPage)).toHaveCount(1);
-    await expect(readerPage.locator('.dataviews-view-table')).toContainText('High ready');
+        await openDbOption(readerPage, 'New quick filter');
+        const readerDialog = readerPage.getByRole('dialog', { name: 'New quick filter' });
+        await readerDialog.getByLabel('Preset name').fill('Reader Only Todo');
+        await expect(readerDialog.getByLabel('Visibility')).toBeDisabled();
+        await expect(readerDialog.getByLabel('Visibility')).toHaveValue('private');
+        await readerDialog.getByRole('button', { name: 'Add filter' }).click();
+        await readerDialog.getByLabel('Property').first().selectOption('status');
+        await readerDialog.getByLabel('Condition').first().selectOption('eq');
+        await readerDialog.getByLabel('Status').selectOption('To do');
+        await readerDialog.getByRole('button', { name: 'Save quick filter' }).click();
+        await expect(readerDialog).toBeHidden();
+        await expect(tableBodyRows(readerPage)).toHaveCount(1);
+        await expect(readerPage.locator('.dataviews-view-table')).toContainText('High ready');
 
-    // Admin reloads: sees renamed shared preset (not reader's private preset), deletes it, and base view restores.
-    await openDatabase(page, site, db.id, 'Sprint Preset Board');
-    await page.getByLabel('Saved view').selectOption(baseView.view.id);
-    await expect(page.getByLabel('Quick filter')).toBeVisible();
-    const adminPresetNames = await page.getByLabel('Quick filter').locator('option').allTextContents();
-    expect(adminPresetNames).toContain('In progress focus');
-    expect(adminPresetNames).not.toContain('Reader Only Todo');
+    });
+    let confirm;
+    await test.step('Admin reloads: sees renamed shared preset (not reader\'s private preset), deletes it, and base view restores.', async () => {
+        await openDatabase(page, site, db.id, 'Sprint Preset Board');
+        await page.getByLabel('Saved view').selectOption(baseView.view.id);
+        await expect(page.getByLabel('Quick filter')).toBeVisible();
+        const adminPresetNames = await page.getByLabel('Quick filter').locator('option').allTextContents();
+        expect(adminPresetNames).toContain('In progress focus');
+        expect(adminPresetNames).not.toContain('Reader Only Todo');
 
-    await page.getByLabel('Quick filter').selectOption({ label: 'In progress focus' });
-    await expect(tableBodyRows(page)).toHaveCount(1);
-    await page.getByRole('button', { name: 'Delete quick filter' }).click();
-    const confirm = page.getByRole('dialog', { name: 'Delete quick filter?' });
-    await expect(confirm).toContainText('In progress focus');
-    await confirm.getByRole('button', { name: 'Delete' }).click();
-    await expect(confirm).toBeHidden();
+        await page.getByLabel('Quick filter').selectOption({ label: 'In progress focus' });
+        await expect(tableBodyRows(page)).toHaveCount(1);
+        await page.getByRole('button', { name: 'Delete quick filter' }).click();
+        confirm = page.getByRole('dialog', { name: 'Delete quick filter?' });
+        await expect(confirm).toContainText('In progress focus');
+        await confirm.getByRole('button', { name: 'Delete' }).click();
+        await expect(confirm).toBeHidden();
 
-    // Base view rows return and deleted preset stays gone after reload, while reader's private preset survives.
-    await expect(tableBodyRows(page)).toHaveCount(3);
-    await expect(page.locator('.wm-saved-filters')).toContainText('Priority >= 5');
-    await openDatabase(page, site, db.id, 'Sprint Preset Board');
-    const afterDelPresets = await page.getByLabel('Quick filter').locator('option').allTextContents();
-    expect(afterDelPresets).not.toContain('In progress focus');
+    });
+    await test.step('Base view rows return and deleted preset stays gone after reload, while reader\'s private preset survives.', async () => {
+        await expect(tableBodyRows(page)).toHaveCount(3);
+        await expect(page.locator('.wm-saved-filters')).toContainText('Priority >= 5');
+        await openDatabase(page, site, db.id, 'Sprint Preset Board');
+        const afterDelPresets = await page.getByLabel('Quick filter').locator('option').allTextContents();
+        expect(afterDelPresets).not.toContain('In progress focus');
 
-    await openDatabase(readerPage, site, db.id, 'Sprint Preset Board');
-    const readerPresetsAfter = await readerPage.getByLabel('Quick filter').locator('option').allTextContents();
-    expect(readerPresetsAfter).toContain('Reader Only Todo');
+        await openDatabase(readerPage, site, db.id, 'Sprint Preset Board');
+        const readerPresetsAfter = await readerPage.getByLabel('Quick filter').locator('option').allTextContents();
+        expect(readerPresetsAfter).toContain('Reader Only Todo');
+    });
 });
 
 test('#52 creates views with distinct visible fields that persist independently across reloads', async ({
@@ -647,18 +677,19 @@ test('#52 creates views with distinct visible fields that persist independently 
     await expect(tableHeaders(page).filter({ hasText: 'Notes' })).toHaveCount(0);
     await expect(tableHeaders(page).filter({ hasText: 'Tags' })).toHaveCount(0);
 
-    // Default Table view remains unaffected and still shows Notes and Tags.
-    await page.getByLabel('Saved view').selectOption({ label: 'Table' });
-    await expect(tableHeaders(page).filter({ hasText: 'Notes' })).toBeVisible();
-    await expect(tableHeaders(page).filter({ hasText: 'Tags' })).toBeVisible();
-    await expect(page.locator('.dataviews-view-table')).toContainText('Verify checksums');
+    await test.step('Default Table view remains unaffected and still shows Notes and Tags.', async () => {
+        await page.getByLabel('Saved view').selectOption({ label: 'Table' });
+        await expect(tableHeaders(page).filter({ hasText: 'Notes' })).toBeVisible();
+        await expect(tableHeaders(page).filter({ hasText: 'Tags' })).toBeVisible();
+        await expect(page.locator('.dataviews-view-table')).toContainText('Verify checksums');
 
-    // Reload and confirm Compact summary persisted its reduced column set.
-    await openDatabase(page, site, db.id, 'Release Tracker');
-    await page.getByLabel('Saved view').selectOption({ label: 'Compact summary' });
-    await expect(tableHeaders(page).filter({ hasText: 'Status' })).toBeVisible();
-    await expect(tableHeaders(page).filter({ hasText: 'Notes' })).toHaveCount(0);
-    await expect(tableHeaders(page).filter({ hasText: 'Tags' })).toHaveCount(0);
+        // Reload and confirm Compact summary persisted its reduced column set.
+        await openDatabase(page, site, db.id, 'Release Tracker');
+        await page.getByLabel('Saved view').selectOption({ label: 'Compact summary' });
+        await expect(tableHeaders(page).filter({ hasText: 'Status' })).toBeVisible();
+        await expect(tableHeaders(page).filter({ hasText: 'Notes' })).toHaveCount(0);
+        await expect(tableHeaders(page).filter({ hasText: 'Tags' })).toHaveCount(0);
+    });
 });
 
 test('#52 edits visible fields of an existing saved view and persists after reload', async ({ page, site }) => {
@@ -738,21 +769,22 @@ test('#53 searches records by title, property text, and page body scoped to the 
 
     const searchInput = page.locator('.dataviews-search input[type="search"]');
 
-    // Matches title in current database without leaking matching record from Marketing database.
-    await searchInput.fill('billing');
-    await expect(tableBodyRows(page)).toHaveCount(1);
-    await expect(page.locator('.dataviews-view-table')).toContainText('Deploy billing service');
-    await expect(page.locator('.dataviews-view-table')).not.toContainText('Deploy billing newsletter');
+    await test.step('Matches title in current database without leaking matching record from Marketing database.', async () => {
+        await searchInput.fill('billing');
+        await expect(tableBodyRows(page)).toHaveCount(1);
+        await expect(page.locator('.dataviews-view-table')).toContainText('Deploy billing service');
+        await expect(page.locator('.dataviews-view-table')).not.toContainText('Deploy billing newsletter');
 
-    // Matches property text.
-    await searchInput.fill('cloudflare');
-    await expect(tableBodyRows(page)).toHaveCount(1);
-    await expect(page.locator('.dataviews-view-table')).toContainText('Audit DNS records');
+        // Matches property text.
+        await searchInput.fill('cloudflare');
+        await expect(tableBodyRows(page)).toHaveCount(1);
+        await expect(page.locator('.dataviews-view-table')).toContainText('Audit DNS records');
 
-    // Matches record page body content.
-    await searchInput.fill('webhook retry');
-    await expect(tableBodyRows(page)).toHaveCount(1);
-    await expect(page.locator('.dataviews-view-table')).toContainText('Deploy billing service');
+        // Matches record page body content.
+        await searchInput.fill('webhook retry');
+        await expect(tableBodyRows(page)).toHaveCount(1);
+        await expect(page.locator('.dataviews-view-table')).toContainText('Deploy billing service');
+    });
 });
 
 test('#53 combines database search with active filters and clears cleanly', async ({ page, site }) => {
@@ -780,12 +812,13 @@ test('#53 combines database search with active filters and clears cleanly', asyn
     await expect(tableBodyRows(page)).toHaveCount(1);
     await expect(page.locator('.dataviews-view-table')).toContainText('Release alpha');
 
-    // Clearing search restores the filtered set without dropping the active status filter.
-    await searchInput.fill('');
-    await expect(tableBodyRows(page)).toHaveCount(2);
-    await expect(page.locator('.dataviews-view-table')).toContainText('Release alpha');
-    await expect(page.locator('.dataviews-view-table')).toContainText('Design alpha');
-    await expect(page.locator('.dataviews-view-table')).not.toContainText('Release beta');
+    await test.step('Clearing search restores the filtered set without dropping the active status filter.', async () => {
+        await searchInput.fill('');
+        await expect(tableBodyRows(page)).toHaveCount(2);
+        await expect(page.locator('.dataviews-view-table')).toContainText('Release alpha');
+        await expect(page.locator('.dataviews-view-table')).toContainText('Design alpha');
+        await expect(page.locator('.dataviews-view-table')).not.toContainText('Release beta');
+    });
 });
 
 test('#53 searches records by visible related project title and person display name while hiding private targets', async ({
@@ -835,47 +868,50 @@ test('#53 searches records by visible related project title and person display n
     await expect(tableBodyRows(page)).toHaveCount(1);
     await expect(page.locator('.dataviews-view-table')).toContainText('Pier');
 
-    // Match by visible related project name (absent from source title and body).
-    await searchInput.fill('Sailing');
-    await expect(tableBodyRows(page)).toHaveCount(2);
-    await expect(page.locator('.dataviews-view-table')).toContainText('Aster');
-    await expect(page.locator('.dataviews-view-table')).toContainText('Bay');
+    await test.step('Match by visible related project name (absent from source title and body).', async () => {
+        await searchInput.fill('Sailing');
+        await expect(tableBodyRows(page)).toHaveCount(2);
+        await expect(page.locator('.dataviews-view-table')).toContainText('Aster');
+        await expect(page.locator('.dataviews-view-table')).toContainText('Bay');
 
-    // Match by assigned person display name.
-    await searchInput.fill('editor');
-    await expect(tableBodyRows(page)).toHaveCount(1);
-    await expect(page.locator('.dataviews-view-table')).toContainText('Bay');
+        // Match by assigned person display name.
+        await searchInput.fill('editor');
+        await expect(tableBodyRows(page)).toHaveCount(1);
+        await expect(page.locator('.dataviews-view-table')).toContainText('Bay');
 
-    // Match by page body, then clear to restore all records.
-    await searchInput.fill('Hull preparation');
-    await expect(tableBodyRows(page)).toHaveCount(1);
-    await expect(page.locator('.dataviews-view-table')).toContainText('Aster');
+        // Match by page body, then clear to restore all records.
+        await searchInput.fill('Hull preparation');
+        await expect(tableBodyRows(page)).toHaveCount(1);
+        await expect(page.locator('.dataviews-view-table')).toContainText('Aster');
 
-    await searchInput.fill('');
-    await expect(tableBodyRows(page)).toHaveCount(3);
+        await searchInput.fill('');
+        await expect(tableBodyRows(page)).toHaveCount(3);
 
-    // Rename Sailing -> HarborWay and confirm search updates immediately.
-    await site.api('PATCH', `/wp-mem/v1/databases/${projects.id}/records/${sailing.id}`, {
-        revision: sailing.revision,
-        title: 'HarborWay',
+        // Rename Sailing -> HarborWay and confirm search updates immediately.
+        await site.api('PATCH', `/wp-mem/v1/databases/${projects.id}/records/${sailing.id}`, {
+            revision: sailing.revision,
+            title: 'HarborWay',
+        });
+        await openDatabase(page, site, db.id, 'Dock Tasks');
+        const refreshedSearch = page.locator('.dataviews-search input[type="search"]');
+        await refreshedSearch.fill('HarborWay');
+        await expect(tableBodyRows(page)).toHaveCount(2);
+        await refreshedSearch.fill('Sailing');
+        await expect(tableBodyRows(page)).toHaveCount(0);
+
     });
-    await openDatabase(page, site, db.id, 'Dock Tasks');
-    const refreshedSearch = page.locator('.dataviews-search input[type="search"]');
-    await refreshedSearch.fill('HarborWay');
-    await expect(tableBodyRows(page)).toHaveCount(2);
-    await refreshedSearch.fill('Sailing');
-    await expect(tableBodyRows(page)).toHaveCount(0);
-
-    // Subscriber cannot match the private related project VaultHarbor, and totals stay zero.
-    const readerPage = await site.login('reader');
-    await openDatabase(readerPage, site, db.id, 'Dock Tasks');
-    const readerSearch = readerPage.locator('.dataviews-search input[type="search"]');
-    await readerSearch.fill('VaultHarbor');
-    await expect(tableBodyRows(readerPage)).toHaveCount(0);
-    await readerSearch.fill('HarborWay');
-    await expect(tableBodyRows(readerPage)).toHaveCount(2);
-    await readerSearch.fill('');
-    await expect(tableBodyRows(readerPage)).toHaveCount(3);
+    let readerPage;
+    await test.step('Subscriber cannot match the private related project VaultHarbor, and totals stay zero.', async () => {
+        readerPage = await site.login('reader');
+        await openDatabase(readerPage, site, db.id, 'Dock Tasks');
+        const readerSearch = readerPage.locator('.dataviews-search input[type="search"]');
+        await readerSearch.fill('VaultHarbor');
+        await expect(tableBodyRows(readerPage)).toHaveCount(0);
+        await readerSearch.fill('HarborWay');
+        await expect(tableBodyRows(readerPage)).toHaveCount(2);
+        await readerSearch.fill('');
+        await expect(tableBodyRows(readerPage)).toHaveCount(3);
+    });
 });
 
 test('#54 adds a relation property and links records across two databases via the UI', async ({ page, site }) => {
@@ -1028,73 +1064,78 @@ test('#54 opens linked targets by keyboard, reflects renames by stable ID and pr
         { content: '<!-- wp:paragraph --><p>Relaunch hub.</p><!-- /wp:paragraph -->' }
     );
 
-    // Grant reader (user 3) edit access to Website Relaunch only; reader cannot access Private Security Audit.
-    await site.post(`/wp-mem/v1/sharing/pages/${relaunch.id}/grants`, {
-        user_id: 3,
-        level: 'edit',
-    });
-
-    // Open the first linked task directly from the table cell via keyboard, rename it, and verify stable ID resolution.
-    await openDatabase(page, site, projects.id, 'Client Initiatives');
-    const firstOpenLink = page.getByRole('link', { name: 'Open Build header nav', exact: true });
-    await expect(firstOpenLink).toBeVisible();
-    await firstOpenLink.focus();
-    await page.keyboard.press('Enter');
-    await expect(page).toHaveURL(new RegExp(`#/read/${taskAlpha.id}$`));
-    await expect(page.locator('#wm-content h1')).toHaveText('Build header nav');
-
-    await page.getByRole('button', { name: 'Edit properties' }).click();
-    const renameDialog = page.getByRole('dialog', { name: 'Edit properties' });
-    await renameDialog.getByLabel('Title').fill('Ship New Navigation');
-    await renameDialog.getByRole('button', { name: 'Save' }).click();
-    await expect(renameDialog).toBeHidden();
-    await expect(page.locator('#wm-content h1')).toHaveText('Ship New Navigation');
-
-    // Return to Website Relaunch record page, verify the updated title and open the second linked task by keyboard.
-    await site.open(page, `read/${relaunch.id}`);
-    await expect(page.getByRole('link', { name: 'Open Ship New Navigation', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Edit Tasks for Website Relaunch', exact: true })).toBeVisible();
-    const secondOpenLink = page.getByRole('link', { name: 'Open QA checkout flow', exact: true });
-    await expect(secondOpenLink).toBeVisible();
-    await secondOpenLink.focus();
-    await page.keyboard.press('Enter');
-    await expect(page).toHaveURL(new RegExp(`#/read/${taskBeta.id}$`));
-    await expect(page.locator('#wm-content h1')).toHaveText('QA checkout flow');
-
-    // Limited collaborator edits only their visible selection without removing the owner's hidden Private Security Audit link.
-    const collabPage = await site.login('reader');
-    await site.open(collabPage, `read/${relaunch.id}`);
-    await expect(collabPage.getByRole('link', { name: 'Open Ship New Navigation', exact: true })).toBeVisible();
-    await expect(collabPage.locator('#wm-content')).not.toContainText('Private Security Audit');
-
-    await collabPage.getByRole('button', { name: 'Edit properties' }).click();
-    const collabDialog = collabPage.getByRole('dialog', { name: 'Edit properties' });
-    const tasksSelect = collabDialog.getByLabel('Tasks');
-    await expect(tasksSelect.locator(`option[value="${taskGamma.id}"]`)).toBeAttached();
-    await expect(tasksSelect.locator(`option[value="${secretTask.id}"]`)).toHaveCount(0);
-    await tasksSelect.selectOption([String(taskGamma.id)]);
-    await collabDialog.getByRole('button', { name: 'Save' }).click();
-    await expect(collabDialog).toBeHidden();
-
-    await expect(collabPage.getByRole('link', { name: 'Open Publish changelog', exact: true })).toBeVisible();
-    await expect(collabPage.locator('#wm-content')).not.toContainText('Private Security Audit');
-
-    // Verify collaborator REST read omits the hidden link while owner retains both Publish changelog and Private Security Audit.
-    const collabRest = await collabPage.evaluate(async ({ dbId, recId }) => {
-        const nonce = await fetch('/wp-admin/admin-ajax.php?action=rest-nonce').then((r) => r.text());
-        const res = await fetch(`/?rest_route=${encodeURIComponent(`/wp-mem/v1/databases/${dbId}/records/${recId}`)}`, {
-            headers: { 'X-WP-Nonce': nonce },
+    await test.step('Grant reader (user 3) edit access to Website Relaunch only; reader cannot access Private Security Audit.', async () => {
+        await site.post(`/wp-mem/v1/sharing/pages/${relaunch.id}/grants`, {
+            user_id: 3,
+            level: 'edit',
         });
-        return res.json();
-    }, { dbId: projects.id, recId: relaunch.id });
-    expect(collabRest.record.fields.tasks).toEqual([taskGamma.id]);
 
-    await site.open(page, `read/${relaunch.id}`);
-    await expect(page.getByRole('link', { name: 'Open Publish changelog', exact: true })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Open Private Security Audit', exact: true })).toBeVisible();
-    const ownerRest = await site.api('GET', `/wp-mem/v1/databases/${projects.id}/records/${relaunch.id}`);
-    expect(ownerRest.record.fields.tasks).toEqual(expect.arrayContaining([taskGamma.id, secretTask.id]));
-    expect(ownerRest.record.fields.tasks).toHaveLength(2);
+    });
+    await test.step('Open the first linked task directly from the table cell via keyboard, rename it, and verify stable ID resolution.', async () => {
+        await openDatabase(page, site, projects.id, 'Client Initiatives');
+        const firstOpenLink = page.getByRole('link', { name: 'Open Build header nav', exact: true });
+        await expect(firstOpenLink).toBeVisible();
+        await firstOpenLink.focus();
+        await page.keyboard.press('Enter');
+        await expect(page).toHaveURL(new RegExp(`#/read/${taskAlpha.id}$`));
+        await expect(page.locator('#wm-content h1')).toHaveText('Build header nav');
+
+        await page.getByRole('button', { name: 'Edit properties' }).click();
+        const renameDialog = page.getByRole('dialog', { name: 'Edit properties' });
+        await renameDialog.getByLabel('Title').fill('Ship New Navigation');
+        await renameDialog.getByRole('button', { name: 'Save' }).click();
+        await expect(renameDialog).toBeHidden();
+        await expect(page.locator('#wm-content h1')).toHaveText('Ship New Navigation');
+
+        // Return to Website Relaunch record page, verify the updated title and open the second linked task by keyboard.
+        await site.open(page, `read/${relaunch.id}`);
+        await expect(page.getByRole('link', { name: 'Open Ship New Navigation', exact: true })).toBeVisible();
+        await expect(page.getByRole('button', { name: 'Edit Tasks for Website Relaunch', exact: true })).toBeVisible();
+        const secondOpenLink = page.getByRole('link', { name: 'Open QA checkout flow', exact: true });
+        await expect(secondOpenLink).toBeVisible();
+        await secondOpenLink.focus();
+        await page.keyboard.press('Enter');
+        await expect(page).toHaveURL(new RegExp(`#/read/${taskBeta.id}$`));
+        await expect(page.locator('#wm-content h1')).toHaveText('QA checkout flow');
+
+    });
+    let collabPage;
+    await test.step('Limited collaborator edits only their visible selection without removing the owner\'s hidden Private Security Audit link.', async () => {
+        collabPage = await site.login('reader');
+        await site.open(collabPage, `read/${relaunch.id}`);
+        await expect(collabPage.getByRole('link', { name: 'Open Ship New Navigation', exact: true })).toBeVisible();
+        await expect(collabPage.locator('#wm-content')).not.toContainText('Private Security Audit');
+
+        await collabPage.getByRole('button', { name: 'Edit properties' }).click();
+        const collabDialog = collabPage.getByRole('dialog', { name: 'Edit properties' });
+        const tasksSelect = collabDialog.getByLabel('Tasks');
+        await expect(tasksSelect.locator(`option[value="${taskGamma.id}"]`)).toBeAttached();
+        await expect(tasksSelect.locator(`option[value="${secretTask.id}"]`)).toHaveCount(0);
+        await tasksSelect.selectOption([String(taskGamma.id)]);
+        await collabDialog.getByRole('button', { name: 'Save' }).click();
+        await expect(collabDialog).toBeHidden();
+
+        await expect(collabPage.getByRole('link', { name: 'Open Publish changelog', exact: true })).toBeVisible();
+        await expect(collabPage.locator('#wm-content')).not.toContainText('Private Security Audit');
+
+    });
+    await test.step('Verify collaborator REST read omits the hidden link while owner retains both Publish changelog and Private Security Audit.', async () => {
+        const collabRest = await collabPage.evaluate(async ({ dbId, recId }) => {
+            const nonce = await fetch('/wp-admin/admin-ajax.php?action=rest-nonce').then((r) => r.text());
+            const res = await fetch(`/?rest_route=${encodeURIComponent(`/wp-mem/v1/databases/${dbId}/records/${recId}`)}`, {
+                headers: { 'X-WP-Nonce': nonce },
+            });
+            return res.json();
+        }, { dbId: projects.id, recId: relaunch.id });
+        expect(collabRest.record.fields.tasks).toEqual([taskGamma.id]);
+
+        await site.open(page, `read/${relaunch.id}`);
+        await expect(page.getByRole('link', { name: 'Open Publish changelog', exact: true })).toBeVisible();
+        await expect(page.getByRole('link', { name: 'Open Private Security Audit', exact: true })).toBeVisible();
+        const ownerRest = await site.api('GET', `/wp-mem/v1/databases/${projects.id}/records/${relaunch.id}`);
+        expect(ownerRest.record.fields.tasks).toEqual(expect.arrayContaining([taskGamma.id, secretTask.id]));
+        expect(ownerRest.record.fields.tasks).toHaveLength(2);
+    });
 });
 
 test('#55 preserves concurrent target-database schema edits when adding a two-way relation', async ({ page, site }) => {
@@ -1324,114 +1365,119 @@ test('#55 disables unavailable reciprocal setup, rejects one-sided REST pairing 
     const specOne = await createRecord(site, workItems.id, 'Draft API spec', { status: 'To do' });
     const specTwo = await createRecord(site, workItems.id, 'Write migration guide', { status: 'To do' });
 
-    // Reader has edit access on Team Work Items ONLY, and read-only access on Shared Programs.
-    await site.post(`/wp-mem/v1/sharing/pages/${workItems.id}/grants`, {
-        user_id: 3,
-        level: 'edit',
-    });
-
-    const limitedPage = await site.login('reader');
-    await openDatabase(limitedPage, site, workItems.id, 'Team Work Items');
-    await openDbOption(limitedPage, 'Database settings');
-    const limitedSettings = limitedPage.getByRole('dialog', { name: 'Database settings' });
-    await limitedSettings.getByLabel('New property').fill('Program');
-    await limitedSettings.getByLabel('Type').selectOption('relation');
-    await limitedSettings.getByLabel('Related database').selectOption(String(programs.id));
-
-    const reciprocalInput = limitedSettings.getByLabel('Reciprocal field name (optional)');
-    await expect(reciprocalInput).toBeDisabled();
-    await expect(limitedSettings).toContainText('Two-way links require edit access to Shared Programs');
-    await limitedSettings.getByRole('button', { name: 'Cancel' }).click();
-    await expect(limitedSettings).toBeHidden();
-
-    // Direct REST PATCH attempting a one-sided reciprocal setup must fail with 403 and leave both schemas unchanged.
-    const restDenied = await limitedPage.evaluate(async ({ dbId, targetDbId, schemaVersion, fields }) => {
-        const nonceRes = await fetch('/wp-admin/admin-ajax.php?action=rest-nonce');
-        const nonce = await nonceRes.text();
-        const res = await fetch(`/?rest_route=${encodeURIComponent(`/wp-mem/v1/databases/${dbId}`)}`, {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json', 'X-WP-Nonce': nonce },
-            body: JSON.stringify({
-                schemaVersion,
-                fields: [
-                    ...fields,
-                    {
-                        id: 'program',
-                        name: 'Program',
-                        type: 'relation',
-                        targetDb: targetDbId,
-                        reciprocalName: 'Linked work',
-                    },
-                ],
-            }),
+    let limitedPage;
+    await test.step('Reader has edit access on Team Work Items ONLY, and read-only access on Shared Programs.', async () => {
+        await site.post(`/wp-mem/v1/sharing/pages/${workItems.id}/grants`, {
+            user_id: 3,
+            level: 'edit',
         });
-        return { status: res.status, body: await res.json() };
-    }, {
-        dbId: workItems.id,
-        targetDbId: programs.id,
-        schemaVersion: workItems.schemaVersion,
-        fields: workItems.fields,
+
+        limitedPage = await site.login('reader');
+        await openDatabase(limitedPage, site, workItems.id, 'Team Work Items');
+        await openDbOption(limitedPage, 'Database settings');
+        const limitedSettings = limitedPage.getByRole('dialog', { name: 'Database settings' });
+        await limitedSettings.getByLabel('New property').fill('Program');
+        await limitedSettings.getByLabel('Type').selectOption('relation');
+        await limitedSettings.getByLabel('Related database').selectOption(String(programs.id));
+
+        const reciprocalInput = limitedSettings.getByLabel('Reciprocal field name (optional)');
+        await expect(reciprocalInput).toBeDisabled();
+        await expect(limitedSettings).toContainText('Two-way links require edit access to Shared Programs');
+        await limitedSettings.getByRole('button', { name: 'Cancel' }).click();
+        await expect(limitedSettings).toBeHidden();
+
     });
-    expect(restDenied.status).toBe(403);
-    expect(restDenied.body.code).toBe('wp_mem_reciprocal_forbidden');
+    await test.step('Direct REST PATCH attempting a one-sided reciprocal setup must fail with 403 and leave both schemas unchanged.', async () => {
+        const restDenied = await limitedPage.evaluate(async ({ dbId, targetDbId, schemaVersion, fields }) => {
+            const nonceRes = await fetch('/wp-admin/admin-ajax.php?action=rest-nonce');
+            const nonce = await nonceRes.text();
+            const res = await fetch(`/?rest_route=${encodeURIComponent(`/wp-mem/v1/databases/${dbId}`)}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json', 'X-WP-Nonce': nonce },
+                body: JSON.stringify({
+                    schemaVersion,
+                    fields: [
+                        ...fields,
+                        {
+                            id: 'program',
+                            name: 'Program',
+                            type: 'relation',
+                            targetDb: targetDbId,
+                            reciprocalName: 'Linked work',
+                        },
+                    ],
+                }),
+            });
+            return { status: res.status, body: await res.json() };
+        }, {
+            dbId: workItems.id,
+            targetDbId: programs.id,
+            schemaVersion: workItems.schemaVersion,
+            fields: workItems.fields,
+        });
+        expect(restDenied.status).toBe(403);
+        expect(restDenied.body.code).toBe('wp_mem_reciprocal_forbidden');
 
-    const workAfterDenied = await site.api('GET', `/wp-mem/v1/databases/${workItems.id}`);
-    const programsAfterDenied = await site.api('GET', `/wp-mem/v1/databases/${programs.id}`);
-    expect(workAfterDenied.database.fields.some((f) => f.id === 'program')).toBe(false);
-    expect(programsAfterDenied.database.fields.some((f) => f.id === 'linked_work')).toBe(false);
+        const workAfterDenied = await site.api('GET', `/wp-mem/v1/databases/${workItems.id}`);
+        const programsAfterDenied = await site.api('GET', `/wp-mem/v1/databases/${programs.id}`);
+        expect(workAfterDenied.database.fields.some((f) => f.id === 'program')).toBe(false);
+        expect(programsAfterDenied.database.fields.some((f) => f.id === 'linked_work')).toBe(false);
 
-    // As admin (edit access on both DBs), create the two-way relation, deduplicate links, open from Apollo and unlink from Apollo's side.
-    await openDatabase(page, site, workItems.id, 'Team Work Items');
-    await openDbOption(page, 'Database settings');
-    const adminSettings = page.getByRole('dialog', { name: 'Database settings' });
-    await adminSettings.getByLabel('New property').fill('Program');
-    await adminSettings.getByLabel('Type').selectOption('relation');
-    await adminSettings.getByLabel('Related database').selectOption(String(programs.id));
-    await expect(adminSettings.getByLabel('Reciprocal field name (optional)')).toBeEnabled();
-    await adminSettings.getByLabel('Reciprocal field name (optional)').fill('Linked work');
-    await adminSettings.getByRole('button', { name: 'Add property' }).click();
-    await adminSettings.getByRole('button', { name: 'Save' }).click();
-    await expect(adminSettings).toBeHidden();
-
-    // Link both specs with duplicate input to verify deduplication, then open Draft API spec directly from Apollo.
-    const dupRes = await site.api('PATCH', `/wp-mem/v1/databases/${workItems.id}/records/${specOne.id}`, {
-        revision: specOne.revision,
-        fields: { program: [apollo.id, apollo.id] },
     });
-    expect(dupRes.record.fields.program).toEqual([apollo.id]);
-    await site.api('PATCH', `/wp-mem/v1/databases/${workItems.id}/records/${specTwo.id}`, {
-        revision: specTwo.revision,
-        fields: { program: [apollo.id] },
+    await test.step('As admin (edit access on both DBs), create the two-way relation, deduplicate links, open from Apollo and unlink from Apollo\'s side.', async () => {
+        await openDatabase(page, site, workItems.id, 'Team Work Items');
+        await openDbOption(page, 'Database settings');
+        const adminSettings = page.getByRole('dialog', { name: 'Database settings' });
+        await adminSettings.getByLabel('New property').fill('Program');
+        await adminSettings.getByLabel('Type').selectOption('relation');
+        await adminSettings.getByLabel('Related database').selectOption(String(programs.id));
+        await expect(adminSettings.getByLabel('Reciprocal field name (optional)')).toBeEnabled();
+        await adminSettings.getByLabel('Reciprocal field name (optional)').fill('Linked work');
+        await adminSettings.getByRole('button', { name: 'Add property' }).click();
+        await adminSettings.getByRole('button', { name: 'Save' }).click();
+        await expect(adminSettings).toBeHidden();
+
+        // Link both specs with duplicate input to verify deduplication, then open Draft API spec directly from Apollo.
+        const dupRes = await site.api('PATCH', `/wp-mem/v1/databases/${workItems.id}/records/${specOne.id}`, {
+            revision: specOne.revision,
+            fields: { program: [apollo.id, apollo.id] },
+        });
+        expect(dupRes.record.fields.program).toEqual([apollo.id]);
+        await site.api('PATCH', `/wp-mem/v1/databases/${workItems.id}/records/${specTwo.id}`, {
+            revision: specTwo.revision,
+            fields: { program: [apollo.id] },
+        });
+
+        await site.open(page, `read/${apollo.id}`);
+        await expect(page.getByRole('link', { name: 'Open Draft API spec', exact: true })).toBeVisible();
+        await expect(page.getByRole('link', { name: 'Open Write migration guide', exact: true })).toBeVisible();
+
+        // Open Draft API spec from Apollo and confirm Apollo is shown on the reverse side.
+        await page.getByRole('link', { name: 'Open Draft API spec', exact: true }).click();
+        await expect(page).toHaveURL(new RegExp(`#/read/${specOne.id}$`));
+        await expect(page.getByRole('link', { name: 'Open Apollo Program', exact: true })).toBeVisible();
+
     });
+    await test.step('Return to Apollo and unlink Draft API spec from the project side, keeping Write migration guide linked.', async () => {
+        await page.getByRole('link', { name: 'Open Apollo Program', exact: true }).click();
+        await expect(page).toHaveURL(new RegExp(`#/read/${apollo.id}$`));
+        await page.getByRole('button', { name: 'Edit properties' }).click();
+        const apolloEdit = page.getByRole('dialog', { name: 'Edit properties' });
+        const linkedSelect = apolloEdit.getByLabel('Linked work');
+        await expect(linkedSelect.locator(`option[value="${specTwo.id}"]`)).toBeAttached();
+        await linkedSelect.selectOption([String(specTwo.id)]);
+        await apolloEdit.getByRole('button', { name: 'Save' }).click();
+        await expect(apolloEdit).toBeHidden();
 
-    await site.open(page, `read/${apollo.id}`);
-    await expect(page.getByRole('link', { name: 'Open Draft API spec', exact: true })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Open Write migration guide', exact: true })).toBeVisible();
+        await expect(page.locator('#wm-content')).not.toContainText('Draft API spec');
+        await expect(page.getByRole('link', { name: 'Open Write migration guide', exact: true })).toBeVisible();
 
-    // Open Draft API spec from Apollo and confirm Apollo is shown on the reverse side.
-    await page.getByRole('link', { name: 'Open Draft API spec', exact: true }).click();
-    await expect(page).toHaveURL(new RegExp(`#/read/${specOne.id}$`));
-    await expect(page.getByRole('link', { name: 'Open Apollo Program', exact: true })).toBeVisible();
-
-    // Return to Apollo and unlink Draft API spec from the project side, keeping Write migration guide linked.
-    await page.getByRole('link', { name: 'Open Apollo Program', exact: true }).click();
-    await expect(page).toHaveURL(new RegExp(`#/read/${apollo.id}$`));
-    await page.getByRole('button', { name: 'Edit properties' }).click();
-    const apolloEdit = page.getByRole('dialog', { name: 'Edit properties' });
-    const linkedSelect = apolloEdit.getByLabel('Linked work');
-    await expect(linkedSelect.locator(`option[value="${specTwo.id}"]`)).toBeAttached();
-    await linkedSelect.selectOption([String(specTwo.id)]);
-    await apolloEdit.getByRole('button', { name: 'Save' }).click();
-    await expect(apolloEdit).toBeHidden();
-
-    await expect(page.locator('#wm-content')).not.toContainText('Draft API spec');
-    await expect(page.getByRole('link', { name: 'Open Write migration guide', exact: true })).toBeVisible();
-
-    // Confirm Draft API spec's reverse link was removed while Write migration guide stayed linked.
-    await site.open(page, `read/${specOne.id}`);
-    await expect(page.locator('#wm-content')).not.toContainText('Apollo Program');
-    await site.open(page, `read/${specTwo.id}`);
-    await expect(page.getByRole('link', { name: 'Open Apollo Program', exact: true })).toBeVisible();
+        // Confirm Draft API spec's reverse link was removed while Write migration guide stayed linked.
+        await site.open(page, `read/${specOne.id}`);
+        await expect(page.locator('#wm-content')).not.toContainText('Apollo Program');
+        await site.open(page, `read/${specTwo.id}`);
+        await expect(page.getByRole('link', { name: 'Open Apollo Program', exact: true })).toBeVisible();
+    });
 });
 
 test('#55 keeps reciprocal links atomic on denied creates and failed record updates', async ({ page, site }) => {
@@ -1565,14 +1611,15 @@ test('#56 deletes a database template without affecting records already created 
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await expect(dialog).toBeHidden();
 
-    // Reload: existing record stays intact, deleted template is gone from New record.
-    await openDatabase(page, site, db.id, 'Weekly Ops');
-    await expect(page.locator('.dataviews-view-table')).toContainText('Week 1 Standup');
+    await test.step('Reload: existing record stays intact, deleted template is gone from New record.', async () => {
+        await openDatabase(page, site, db.id, 'Weekly Ops');
+        await expect(page.locator('.dataviews-view-table')).toContainText('Week 1 Standup');
 
-    await page.getByRole('button', { name: 'New record' }).click();
-    const newRecord = page.getByRole('dialog', { name: 'New record' });
-    const templateOptions = await newRecord.getByLabel('Template').locator('option').allTextContents();
-    expect(templateOptions).not.toContain('Weekly Standup');
+        await page.getByRole('button', { name: 'New record' }).click();
+        const newRecord = page.getByRole('dialog', { name: 'New record' });
+        const templateOptions = await newRecord.getByLabel('Template').locator('option').allTextContents();
+        expect(templateOptions).not.toContain('Weekly Standup');
+    });
 });
 
 test('#56 reconciles removed properties, repairs templates in the UI, filters restricted defaults and keeps records independent', async ({
@@ -1617,101 +1664,107 @@ test('#56 reconciles removed properties, repairs templates in the UI, filters re
     await tplDialog.getByRole('button', { name: 'Save template' }).click();
     await expect(tplDialog).toBeHidden();
 
-    // Compare owner and limited-reader REST responses: restricted relation default must never leak.
-    const ownerDbRes = await site.api('GET', `/wp-mem/v1/databases/${bugs.id}`);
-    expect(ownerDbRes.database.templates[0].fields.project).toEqual([pubProject.id, secretProject.id]);
+    let readerPage;
+    await test.step('Compare owner and limited-reader REST responses: restricted relation default must never leak.', async () => {
+        const ownerDbRes = await site.api('GET', `/wp-mem/v1/databases/${bugs.id}`);
+        expect(ownerDbRes.database.templates[0].fields.project).toEqual([pubProject.id, secretProject.id]);
 
-    const readerPage = await site.login('reader');
-    await openDatabase(readerPage, site, bugs.id, 'Defect Queue');
-    const readerRest = await readerPage.evaluate(async (dbId) => {
-        const nonce = await fetch('/wp-admin/admin-ajax.php?action=rest-nonce').then((r) => r.text());
-        const headers = { 'X-WP-Nonce': nonce };
-        const dbRes = await fetch(`/?rest_route=${encodeURIComponent(`/wp-mem/v1/databases/${dbId}`)}`, { headers }).then((r) => r.json());
-        const tplRes = await fetch(`/?rest_route=${encodeURIComponent(`/wp-mem/v1/databases/${dbId}/templates`)}`, { headers }).then((r) => r.json());
-        return { dbTemplates: dbRes.database.templates, listTemplates: tplRes.templates };
-    }, bugs.id);
-    expect(readerRest.dbTemplates[0].fields.project).toEqual([pubProject.id]);
-    expect(readerRest.listTemplates[0].fields.project).toEqual([pubProject.id]);
+        readerPage = await site.login('reader');
+        await openDatabase(readerPage, site, bugs.id, 'Defect Queue');
+        const readerRest = await readerPage.evaluate(async (dbId) => {
+            const nonce = await fetch('/wp-admin/admin-ajax.php?action=rest-nonce').then((r) => r.text());
+            const headers = { 'X-WP-Nonce': nonce };
+            const dbRes = await fetch(`/?rest_route=${encodeURIComponent(`/wp-mem/v1/databases/${dbId}`)}`, { headers }).then((r) => r.json());
+            const tplRes = await fetch(`/?rest_route=${encodeURIComponent(`/wp-mem/v1/databases/${dbId}/templates`)}`, { headers }).then((r) => r.json());
+            return { dbTemplates: dbRes.database.templates, listTemplates: tplRes.templates };
+        }, bugs.id);
+        expect(readerRest.dbTemplates[0].fields.project).toEqual([pubProject.id]);
+        expect(readerRest.listTemplates[0].fields.project).toEqual([pubProject.id]);
 
-    // Remove the Severity property used by Bug report via Database settings UI.
-    await openDbOption(page, 'Database settings');
-    const settingsDialog = page.getByRole('dialog', { name: 'Database settings' });
-    await settingsDialog.getByRole('button', { name: 'Remove Severity' }).click();
-    await settingsDialog.getByRole('button', { name: 'Save' }).click();
-    await expect(settingsDialog).toBeHidden();
+        // Remove the Severity property used by Bug report via Database settings UI.
+        await openDbOption(page, 'Database settings');
+        const settingsDialog = page.getByRole('dialog', { name: 'Database settings' });
+        await settingsDialog.getByRole('button', { name: 'Remove Severity' }).click();
+        await settingsDialog.getByRole('button', { name: 'Save' }).click();
+        await expect(settingsDialog).toBeHidden();
 
-    // Creating a row immediately after removing the referenced property succeeds without Unknown field.
-    await page.getByRole('button', { name: 'New record' }).click();
-    let newDialog = page.getByRole('dialog', { name: 'New record' });
-    await newDialog.getByLabel('Title').fill('Bug Before Repair');
-    await newDialog.getByLabel('Template').selectOption({ label: 'Bug report' });
-    await expect(newDialog.getByLabel('Status')).toHaveValue('In progress');
-    await newDialog.getByRole('button', { name: 'Create' }).click();
-    await expect(newDialog).toBeHidden();
-    await expect(page.locator('.dataviews-view-table')).toContainText('Bug Before Repair');
+    });
+    let newDialog;
+    await test.step('Creating a row immediately after removing the referenced property succeeds without Unknown field.', async () => {
+        await page.getByRole('button', { name: 'New record' }).click();
+        newDialog = page.getByRole('dialog', { name: 'New record' });
+        await newDialog.getByLabel('Title').fill('Bug Before Repair');
+        await newDialog.getByLabel('Template').selectOption({ label: 'Bug report' });
+        await expect(newDialog.getByLabel('Status')).toHaveValue('In progress');
+        await newDialog.getByRole('button', { name: 'Create' }).click();
+        await expect(newDialog).toBeHidden();
+        await expect(page.locator('.dataviews-view-table')).toContainText('Bug Before Repair');
 
-    // Edit/repair the template in the UI and confirm unaffected body blocks remain intact.
-    await openDbOption(page, 'Templates');
-    tplDialog = page.getByRole('dialog', { name: 'Templates' });
-    await tplDialog.getByRole('button', { name: 'Edit Bug report' }).click();
-    await expect(tplDialog.getByLabel('Template name')).toHaveValue('Bug report');
-    await expect(tplDialog.getByLabel('Page content')).toHaveValue(templateBody);
-    await tplDialog.getByLabel('Status').selectOption('Review');
-    await tplDialog.getByLabel('Priority').fill('1');
-    await tplDialog.getByLabel('Notes').fill('Repaired triage checklist');
-    await tplDialog.getByRole('button', { name: 'Save template' }).click();
-    await expect(tplDialog).toBeHidden();
+    });
+    await test.step('Edit/repair the template in the UI and confirm unaffected body blocks remain intact.', async () => {
+        await openDbOption(page, 'Templates');
+        tplDialog = page.getByRole('dialog', { name: 'Templates' });
+        await tplDialog.getByRole('button', { name: 'Edit Bug report' }).click();
+        await expect(tplDialog.getByLabel('Template name')).toHaveValue('Bug report');
+        await expect(tplDialog.getByLabel('Page content')).toHaveValue(templateBody);
+        await tplDialog.getByLabel('Status').selectOption('Review');
+        await tplDialog.getByLabel('Priority').fill('1');
+        await tplDialog.getByLabel('Notes').fill('Repaired triage checklist');
+        await tplDialog.getByRole('button', { name: 'Save template' }).click();
+        await expect(tplDialog).toBeHidden();
 
-    // Create two independent records from the repaired template.
-    await page.getByRole('button', { name: 'New record' }).click();
-    newDialog = page.getByRole('dialog', { name: 'New record' });
-    await newDialog.getByLabel('Title').fill('Bug Alpha');
-    await newDialog.getByLabel('Template').selectOption({ label: 'Bug report' });
-    await expect(newDialog.getByLabel('Status')).toHaveValue('Review');
-    await expect(newDialog.getByLabel('Notes')).toHaveValue('Repaired triage checklist');
-    await newDialog.getByRole('button', { name: 'Create' }).click();
-    await expect(newDialog).toBeHidden();
+        // Create two independent records from the repaired template.
+        await page.getByRole('button', { name: 'New record' }).click();
+        newDialog = page.getByRole('dialog', { name: 'New record' });
+        await newDialog.getByLabel('Title').fill('Bug Alpha');
+        await newDialog.getByLabel('Template').selectOption({ label: 'Bug report' });
+        await expect(newDialog.getByLabel('Status')).toHaveValue('Review');
+        await expect(newDialog.getByLabel('Notes')).toHaveValue('Repaired triage checklist');
+        await newDialog.getByRole('button', { name: 'Create' }).click();
+        await expect(newDialog).toBeHidden();
 
-    await page.getByRole('button', { name: 'New record' }).click();
-    newDialog = page.getByRole('dialog', { name: 'New record' });
-    await newDialog.getByLabel('Title').fill('Bug Beta');
-    await newDialog.getByLabel('Template').selectOption({ label: 'Bug report' });
-    await newDialog.getByRole('button', { name: 'Create' }).click();
-    await expect(newDialog).toBeHidden();
+        await page.getByRole('button', { name: 'New record' }).click();
+        newDialog = page.getByRole('dialog', { name: 'New record' });
+        await newDialog.getByLabel('Title').fill('Bug Beta');
+        await newDialog.getByLabel('Template').selectOption({ label: 'Bug report' });
+        await newDialog.getByRole('button', { name: 'Create' }).click();
+        await expect(newDialog).toBeHidden();
 
-    // Edit Bug Alpha's properties AND body in Gutenberg.
-    await page.getByRole('button', { name: 'Bug Alpha', exact: true }).click();
-    await expect(page.locator('#wm-content')).toContainText('Reproduction checklist');
-    await expect(page.locator('#wm-content')).toContainText('Attach failing trace.');
+        // Edit Bug Alpha's properties AND body in Gutenberg.
+        await page.getByRole('button', { name: 'Bug Alpha', exact: true }).click();
+        await expect(page.locator('#wm-content')).toContainText('Reproduction checklist');
+        await expect(page.locator('#wm-content')).toContainText('Attach failing trace.');
 
-    await page.getByRole('button', { name: 'Edit properties' }).click();
-    const editProps = page.getByRole('dialog', { name: 'Edit properties' });
-    await editProps.getByLabel('Status').selectOption('Done');
-    await editProps.getByLabel('Notes').fill('Alpha resolved independently');
-    await editProps.getByRole('button', { name: 'Save' }).click();
-    await expect(editProps).toBeHidden();
+        await page.getByRole('button', { name: 'Edit properties' }).click();
+        const editProps = page.getByRole('dialog', { name: 'Edit properties' });
+        await editProps.getByLabel('Status').selectOption('Done');
+        await editProps.getByLabel('Notes').fill('Alpha resolved independently');
+        await editProps.getByRole('button', { name: 'Save' }).click();
+        await expect(editProps).toBeHidden();
 
-    const bugAlphaId = Number(page.url().match(/#\/read\/(\d+)$/)?.[1]);
-    expect(bugAlphaId).toBeGreaterThan(0);
-    const canvas = await site.editor(page, bugAlphaId);
-    await canvas.locator('p', { hasText: 'Attach failing trace.' }).click();
-    await page.keyboard.type(' Updated only on Alpha.');
-    await saveEditor(page);
+        const bugAlphaId = Number(page.url().match(/#\/read\/(\d+)$/)?.[1]);
+        expect(bugAlphaId).toBeGreaterThan(0);
+        const canvas = await site.editor(page, bugAlphaId);
+        await canvas.locator('p', { hasText: 'Attach failing trace.' }).click();
+        await page.keyboard.type(' Updated only on Alpha.');
+        await saveEditor(page);
 
-    // Verify Bug Beta and the saved template still have the original defaults and body blocks.
-    await openDatabase(page, site, bugs.id, 'Defect Queue');
-    await page.getByRole('button', { name: 'Bug Beta', exact: true }).click();
-    await expect(page.locator('#wm-content')).toContainText('Reproduction checklist');
-    await expect(page.locator('#wm-content')).toContainText('Attach failing trace.');
-    await expect(page.locator('#wm-content')).not.toContainText('Updated only on Alpha.');
-    await expect(page.getByRole('button', { name: 'Edit Status for Bug Beta' })).toHaveText('Review');
-    await expect(page.getByRole('button', { name: 'Edit Notes for Bug Beta' })).toHaveText('Repaired triage checklist');
+    });
+    await test.step('Verify Bug Beta and the saved template still have the original defaults and body blocks.', async () => {
+        await openDatabase(page, site, bugs.id, 'Defect Queue');
+        await page.getByRole('button', { name: 'Bug Beta', exact: true }).click();
+        await expect(page.locator('#wm-content')).toContainText('Reproduction checklist');
+        await expect(page.locator('#wm-content')).toContainText('Attach failing trace.');
+        await expect(page.locator('#wm-content')).not.toContainText('Updated only on Alpha.');
+        await expect(page.getByRole('button', { name: 'Edit Status for Bug Beta' })).toHaveText('Review');
+        await expect(page.getByRole('button', { name: 'Edit Notes for Bug Beta' })).toHaveText('Repaired triage checklist');
 
-    const finalTemplates = (await site.api('GET', `/wp-mem/v1/databases/${bugs.id}/templates`)).templates;
-    expect(finalTemplates).toHaveLength(1);
-    expect(finalTemplates[0].fields.status).toBe('Review');
-    expect(finalTemplates[0].fields.notes).toBe('Repaired triage checklist');
-    expect(finalTemplates[0].content).toBe(templateBody);
+        const finalTemplates = (await site.api('GET', `/wp-mem/v1/databases/${bugs.id}/templates`)).templates;
+        expect(finalTemplates).toHaveLength(1);
+        expect(finalTemplates[0].fields.status).toBe('Review');
+        expect(finalTemplates[0].fields.notes).toBe('Repaired triage checklist');
+        expect(finalTemplates[0].content).toBe(templateBody);
+    });
 });
 
 test('#57 creates a new record from a template with pre-filled properties and page body', async ({ page, site }) => {
@@ -1761,31 +1814,33 @@ test('#57 creates a blank record alongside a templated one and opens the editor 
 
     await openDatabase(page, site, db.id, 'Notes Hub');
 
-    // Create a Blank page record and verify template defaults/content are not applied.
-    await page.getByRole('button', { name: 'New record' }).click();
-    let dialog = page.getByRole('dialog', { name: 'New record' });
-    await dialog.getByLabel('Title').fill('Ad-hoc scratch note');
-    await expect(dialog.getByLabel('Template')).toHaveValue('');
-    await dialog.getByRole('button', { name: 'Create' }).click();
-    await expect(dialog).toBeHidden();
+    let dialog;
+    await test.step('Create a Blank page record and verify template defaults/content are not applied.', async () => {
+        await page.getByRole('button', { name: 'New record' }).click();
+        dialog = page.getByRole('dialog', { name: 'New record' });
+        await dialog.getByLabel('Title').fill('Ad-hoc scratch note');
+        await expect(dialog.getByLabel('Template')).toHaveValue('');
+        await dialog.getByRole('button', { name: 'Create' }).click();
+        await expect(dialog).toBeHidden();
 
-    await page.getByRole('button', { name: 'Ad-hoc scratch note', exact: true }).click();
-    await expect(page.locator('#wm-content')).not.toContainText('Template agenda items.');
-    await expect(page.locator('#wm-content')).not.toContainText('From template');
-    await expect(page.getByRole('button', { name: 'Edit Status for Ad-hoc scratch note' })).toHaveText('To do');
+        await page.getByRole('button', { name: 'Ad-hoc scratch note', exact: true }).click();
+        await expect(page.locator('#wm-content')).not.toContainText('Template agenda items.');
+        await expect(page.locator('#wm-content')).not.toContainText('From template');
+        await expect(page.getByRole('button', { name: 'Edit Status for Ad-hoc scratch note' })).toHaveText('To do');
 
-    // Return to database and create a templated record with "Open editor after creating".
-    await openDatabase(page, site, db.id, 'Notes Hub');
-    await page.getByRole('button', { name: 'New record' }).click();
-    dialog = page.getByRole('dialog', { name: 'New record' });
-    await dialog.getByLabel('Title').fill('Sprint retro');
-    await dialog.getByLabel('Template').selectOption({ label: 'Meeting brief' });
-    await dialog.getByLabel('Open editor after creating').check();
-    await dialog.getByRole('button', { name: 'Create' }).click();
-    await expect(dialog).toBeHidden();
+        // Return to database and create a templated record with "Open editor after creating".
+        await openDatabase(page, site, db.id, 'Notes Hub');
+        await page.getByRole('button', { name: 'New record' }).click();
+        dialog = page.getByRole('dialog', { name: 'New record' });
+        await dialog.getByLabel('Title').fill('Sprint retro');
+        await dialog.getByLabel('Template').selectOption({ label: 'Meeting brief' });
+        await dialog.getByLabel('Open editor after creating').check();
+        await dialog.getByRole('button', { name: 'Create' }).click();
+        await expect(dialog).toBeHidden();
 
-    await expect(page).toHaveURL(/#\/edit\/\d+$/);
-    await expect(page.locator('#wm-content iframe[src*="wp_mem_embed=1"]')).toBeVisible();
+        await expect(page).toHaveURL(/#\/edit\/\d+$/);
+        await expect(page.locator('#wm-content iframe[src*="wp_mem_embed=1"]')).toBeVisible();
+    });
 });
 
 test('#58 paginates a large database view with deterministic ordering and no duplicates or gaps', async ({

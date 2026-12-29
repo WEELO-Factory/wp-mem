@@ -138,7 +138,6 @@ test('#354 configured members policy applies only intended grants and skips self
     assert.match(plan.summary, /Reader \(view\)/);
     assert.match(plan.summary, /Never published publicly/);
 
-    // When every configured grant is stale or self, fail closed to private with zero grants.
     const allStale = runPhp('resolve', {
         users: USERS,
         context: {
@@ -179,8 +178,8 @@ test('#354 parent_collaborators excludes revoked, expired, cross-page, and stale
                 defaultLevel: 'comment',
             },
             parentCollaborators: [
-                { page_id: 20, user_id: 3, level: 'view', revoked_at: 0, expires_at: 0 }, // stays view (no escalation to comment!)
-                { page_id: 20, user_id: 4, level: 'edit', revoked_at: 0, expires_at: now + 3600 }, // capped to comment
+                { page_id: 20, user_id: 3, level: 'view', revoked_at: 0, expires_at: 0 },
+                { page_id: 20, user_id: 4, level: 'edit', revoked_at: 0, expires_at: now + 3600 },
                 { page_id: 20, user_id: 2, level: 'edit', revoked_at: now - 10, expires_at: 0 }, // revoked -> skip
                 { page_id: 20, user_id: 5, level: 'view', revoked_at: 0, expires_at: 0 }, // suspended -> stale
                 { page_id: 20, user_id: 8, level: 'edit', revoked_at: 0, expires_at: now - 5 }, // expired -> skip

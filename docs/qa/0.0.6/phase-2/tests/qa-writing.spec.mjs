@@ -98,9 +98,7 @@ async function insertBlockViaInserter(page, query, optionName) {
     await inserter.getByRole('option', { name: optionName, exact: true }).first().click();
 }
 
-// ---------------------------------------------------------------------------
 // #12 – Select several blocks together
-// ---------------------------------------------------------------------------
 test('#5.3 toggles checklist items interactively in reading view and editor and persists state', async ({
     page,
     site,
@@ -135,38 +133,42 @@ test('#5.3 toggles checklist items interactively in reading view and editor and 
     await roadmapBox.click();
     await toggle2;
 
-    // Reload and confirm persisted states plus intact adjacent callout.
-    await page.reload();
-    await expect(page.locator('#wm-sidebar')).toBeVisible();
-    const reloadedChecklist = page.locator('.wm-doc-body [data-wp-mem-checklist="true"]');
-    await expect(reloadedChecklist.getByRole('checkbox', { name: 'Book conference room' })).not.toBeChecked();
-    await expect(reloadedChecklist.getByRole('checkbox', { name: 'Send meeting summary' })).toBeChecked();
-    await expect(reloadedChecklist.getByRole('checkbox', { name: 'Update roadmap' })).not.toBeChecked();
-    const callout = page.locator('.wm-doc-body aside.wp-mem-callout');
-    await expect(callout).toHaveAttribute('data-tone', 'warning');
-    await expect(callout).toContainText('Budget approval closes Friday.');
+    let callout;
+    await test.step('Reload and confirm persisted states plus intact adjacent callout.', async () => {
+        await page.reload();
+        await expect(page.locator('#wm-sidebar')).toBeVisible();
+        const reloadedChecklist = page.locator('.wm-doc-body [data-wp-mem-checklist="true"]');
+        await expect(reloadedChecklist.getByRole('checkbox', { name: 'Book conference room' })).not.toBeChecked();
+        await expect(reloadedChecklist.getByRole('checkbox', { name: 'Send meeting summary' })).toBeChecked();
+        await expect(reloadedChecklist.getByRole('checkbox', { name: 'Update roadmap' })).not.toBeChecked();
+        callout = page.locator('.wm-doc-body aside.wp-mem-callout');
+        await expect(callout).toHaveAttribute('data-tone', 'warning');
+        await expect(callout).toContainText('Budget approval closes Friday.');
 
-    // Reopen in Gutenberg, verify matching states, add a new item, save, and verify again.
-    const canvas = await site.editor(page, id);
-    await expect(canvas.locator('.wp-mem-callout')).toHaveAttribute('data-tone', 'warning');
-    await expect(canvas.locator('.wp-mem-callout')).toContainText('Budget approval closes Friday.');
-    const editorChecklist = canvas.locator('.wp-mem-checklist');
-    await expect(editorChecklist.getByRole('checkbox', { name: /Book conference room/ })).not.toBeChecked();
-    await expect(editorChecklist.getByRole('checkbox', { name: /Send meeting summary/ })).toBeChecked();
-    await expect(editorChecklist.getByRole('checkbox', { name: /Update roadmap/ })).not.toBeChecked();
+    });
+    let canvas;
+    await test.step('Reopen in Gutenberg, verify matching states, add a new item, save, and verify again.', async () => {
+        canvas = await site.editor(page, id);
+        await expect(canvas.locator('.wp-mem-callout')).toHaveAttribute('data-tone', 'warning');
+        await expect(canvas.locator('.wp-mem-callout')).toContainText('Budget approval closes Friday.');
+        const editorChecklist = canvas.locator('.wp-mem-checklist');
+        await expect(editorChecklist.getByRole('checkbox', { name: /Book conference room/ })).not.toBeChecked();
+        await expect(editorChecklist.getByRole('checkbox', { name: /Send meeting summary/ })).toBeChecked();
+        await expect(editorChecklist.getByRole('checkbox', { name: /Update roadmap/ })).not.toBeChecked();
 
-    await editorChecklist.locator('.wp-mem-checklist__text').first().click();
-    await editorChecklist.getByRole('button', { name: 'Add task' }).click();
-    await page.keyboard.type('Publish recap');
-    await saveEditor(page);
+        await editorChecklist.locator('.wp-mem-checklist__text').first().click();
+        await editorChecklist.getByRole('button', { name: 'Add task' }).click();
+        await page.keyboard.type('Publish recap');
+        await saveEditor(page);
 
-    await site.open(page, `read/${id}`);
-    await expect(page.locator('.wm-doc-body .wp-mem-checklist__text')).toHaveText([
-        'Book conference room',
-        'Send meeting summary',
-        'Update roadmap',
-        'Publish recap',
-    ]);
+        await site.open(page, `read/${id}`);
+        await expect(page.locator('.wm-doc-body .wp-mem-checklist__text')).toHaveText([
+            'Book conference room',
+            'Send meeting summary',
+            'Update roadmap',
+            'Publish recap',
+        ]);
+    });
 });
 test('#6.2 applies bold, italic, highlight, link and inline code in one paragraph and persists them', async ({
     page,
@@ -229,29 +231,31 @@ test('#6.2 applies bold, italic, highlight, link and inline code in one paragrap
 
     await saveEditor(page);
 
-    // Verify all five formats persist inside the single paragraph in reading view.
-    await site.open(page, `read/${id}`);
-    const readP = page.locator('.wm-doc-body p').first();
-    await expect(readP).toHaveText(sentence);
-    await expect(readP.locator('strong')).toHaveText('Review');
-    await expect(readP.locator('em')).toHaveText('launch brief');
-    await expect(readP.locator('mark')).toHaveText('urgent risks');
-    await expect(readP.locator('a')).toHaveText('Design Hub');
-    await expect(readP.locator('a')).toHaveAttribute('href', url);
-    await expect(readP.locator('code')).toHaveText('wp eval');
-    const reopened = await site.editor(page, id);
-    const block = reopened.locator('p[data-type="core/paragraph"]').first();
-    for (const [tag, text] of Object.entries({
-        strong: 'Review',
-        em: 'launch brief',
-        mark: 'urgent risks',
-        a: 'Design Hub',
-        code: 'wp eval',
-    }))
-        await expect(block.locator(tag)).toHaveText(text);
-    await site.open(page, 'read/' + id);
-    await readP.locator('a').click();
-    await expect(page.getByText('Correct target', { exact: true })).toBeVisible();
+    let block;
+    await test.step('Verify all five formats persist inside the single paragraph in reading view.', async () => {
+        await site.open(page, `read/${id}`);
+        const readP = page.locator('.wm-doc-body p').first();
+        await expect(readP).toHaveText(sentence);
+        await expect(readP.locator('strong')).toHaveText('Review');
+        await expect(readP.locator('em')).toHaveText('launch brief');
+        await expect(readP.locator('mark')).toHaveText('urgent risks');
+        await expect(readP.locator('a')).toHaveText('Design Hub');
+        await expect(readP.locator('a')).toHaveAttribute('href', url);
+        await expect(readP.locator('code')).toHaveText('wp eval');
+        const reopened = await site.editor(page, id);
+        block = reopened.locator('p[data-type="core/paragraph"]').first();
+        for (const [tag, text] of Object.entries({
+            strong: 'Review',
+            em: 'launch brief',
+            mark: 'urgent risks',
+            a: 'Design Hub',
+            code: 'wp eval',
+        }))
+            await expect(block.locator(tag)).toHaveText(text);
+        await site.open(page, 'read/' + id);
+        await readP.locator('a').click();
+        await expect(page.getByText('Correct target', { exact: true })).toBeVisible();
+    });
 });
 test('#7.1 inserts a quote and a checklist from the keyboard slash menu and preserves earlier blocks', async ({
     page,
@@ -276,24 +280,26 @@ test('#7.1 inserts a quote and a checklist from the keyboard slash menu and pres
     await expect(canvas.locator('blockquote')).toBeVisible();
     await page.keyboard.type('Stay focused.');
 
-    // Exit quote into a new empty paragraph and insert Checklist via slash command.
-    await page.keyboard.press('Enter');
-    await page.keyboard.press('Enter');
-    await page.keyboard.type('/checkl');
-    const checklistOption = page.getByRole('option', { name: /Checklist/i }).first();
-    await expect(checklistOption).toBeVisible();
-    await page.keyboard.press('Enter');
-    await expect(canvas.locator('.wp-mem-checklist')).toBeVisible();
-    await canvas.locator('.wp-mem-checklist__text').first().click();
-    await page.keyboard.type('Ship milestone');
+    let body;
+    await test.step('Exit quote into a new empty paragraph and insert Checklist via slash command.', async () => {
+        await page.keyboard.press('Enter');
+        await page.keyboard.press('Enter');
+        await page.keyboard.type('/checkl');
+        const checklistOption = page.getByRole('option', { name: /Checklist/i }).first();
+        await expect(checklistOption).toBeVisible();
+        await page.keyboard.press('Enter');
+        await expect(canvas.locator('.wp-mem-checklist')).toBeVisible();
+        await canvas.locator('.wp-mem-checklist__text').first().click();
+        await page.keyboard.type('Ship milestone');
 
-    await saveEditor(page);
+        await saveEditor(page);
 
-    await site.open(page, `read/${id}`);
-    const body = page.locator('.wm-doc-body');
-    await expect(body.locator('h2')).toHaveText('Project Plan');
-    await expect(body.locator('blockquote')).toContainText('Stay focused.');
-    await expect(body.locator('.wp-mem-checklist__text')).toHaveText(['Ship milestone']);
+        await site.open(page, `read/${id}`);
+        body = page.locator('.wm-doc-body');
+        await expect(body.locator('h2')).toHaveText('Project Plan');
+        await expect(body.locator('blockquote')).toContainText('Stay focused.');
+        await expect(body.locator('.wp-mem-checklist__text')).toHaveText(['Ship milestone']);
+    });
 });
 test('#7.2 dismisses the slash menu with Escape and ignores mid-sentence slashes', async ({ page, site }) => {
     const id = await site.createPage(
@@ -317,17 +323,19 @@ test('#7.2 dismisses the slash menu with Escape and ignores mid-sentence slashes
     const remaining = await canvas.locator('p[data-type="core/paragraph"]').last().innerText();
     expect(remaining).toBe('/cal');
     await expect(canvas.locator('h2')).toHaveText('Project Plan');
-    // Clear the aborted query and type a mid-sentence slash that must not open the slash menu.
-    await page.keyboard.press('ControlOrMeta+a');
-    await page.keyboard.type('Check /quote later');
-    await expect(page.getByRole('option', { name: /Quote/i })).toHaveCount(0);
-    await expect(canvas.locator('blockquote')).toHaveCount(0);
+    let body;
+    await test.step('Clear the aborted query and type a mid-sentence slash that must not open the slash menu.', async () => {
+        await page.keyboard.press('ControlOrMeta+a');
+        await page.keyboard.type('Check /quote later');
+        await expect(page.getByRole('option', { name: /Quote/i })).toHaveCount(0);
+        await expect(canvas.locator('blockquote')).toHaveCount(0);
 
-    await saveEditor(page);
+        await saveEditor(page);
 
-    await site.open(page, `read/${id}`);
-    const body = page.locator('.wm-doc-body');
-    await expect(body.locator('h2')).toHaveText('Project Plan');
+        await site.open(page, `read/${id}`);
+        body = page.locator('.wm-doc-body');
+        await expect(body.locator('h2')).toHaveText('Project Plan');
+    });
 });
 
 for (const [prefix, selector] of [

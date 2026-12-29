@@ -9,10 +9,9 @@ foreach ( array( 'create-database' => 'database', 'create-record' => 'record' ) 
 	mcp_assert( isset( $ability->get_output_schema()['properties'][ $key ]['properties']['postStatus'] ), "$slug must describe the actual stored status." );
 }
 
-// Old clients wrote directly to the workspace REST endpoints without visibility.
 $legacy = wp_mem_mcp_request( 'POST', '/databases', array( 'title' => 'Existing database' ) )['database'];
 $old    = wp_mem_mcp_request( 'POST', '/databases/' . $legacy['id'] . '/records', array( 'title' => 'Existing record' ) )['record'];
-mcp_assert( 'publish' === $legacy['postStatus'] && 'publish' === $old['postStatus'], 'Legacy REST clients keep workspace sharing.' );
+mcp_assert( 'publish' === $legacy['postStatus'] && 'publish' === $old['postStatus'], 'Old clients wrote directly to the workspace REST endpoints without visibility. Legacy REST clients keep workspace sharing.');
 
 $vault     = mcp_call( 'create-database', array( 'title' => 'Private vault' ) )['database'];
 $team      = mcp_call( 'create-database', array( 'title' => 'Team board', 'visibility' => 'workspace' ) )['database'];
@@ -34,14 +33,13 @@ $owner_read = mcp_call( 'get-record', $vault_ref + array( 'recordId' => $note['i
 mcp_assert( 'private' === $owner_read['database']['postStatus'] && 'Restricted note' === $owner_read['record']['content'], 'Owner lost access to the private record.' );
 mcp_assert( 2 === mcp_call( 'export-database', $vault_ref )['rowCount'], 'Owner must be able to export both records in the vault.' );
 
-// Neither a core status nor a malformed value can request broader access.
 foreach ( array( 'publish', 'public', '', null, array( 'workspace' ) ) as $bad ) {
 	$input = array( 'title' => 'Invalid', 'visibility' => $bad );
 	mcp_denied( 'create-database', $input, 400 );
 	mcp_denied( 'create-record', $team_ref + $input, 400 );
 	foreach ( array( '/databases', '/databases/' . $team['id'] . '/records' ) as $path ) {
 		$error = wp_mem_mcp_request( 'POST', $path, $input );
-		mcp_assert( is_wp_error( $error ) && 400 === $error->get_error_data()['status'], "$path must validate visibility before insertion." );
+		mcp_assert( is_wp_error( $error ) && 400 === $error->get_error_data()['status'], "Neither a core status nor a malformed value can request broader access. $path must validate visibility before insertion.");
 	}
 }
 
@@ -58,11 +56,10 @@ foreach ( array( $task['id'], $imported, $row ) as $id ) {
 }
 mcp_assert( 4 === mcp_call( 'query-view', $team_ref )['pagination']['total'], 'Owner should see every record in the shared database.' );
 
-// A user allowed to create pages but unable to publish gets an editable draft in either mode.
 $writer = wp_insert_user( array( 'user_login' => 'draft_creator', 'user_pass' => wp_generate_password(), 'role' => 'author' ) );
 ( new WP_User( $writer ) )->add_cap( 'edit_pages' );
 wp_set_current_user( $writer );
-mcp_assert( current_user_can( 'publish_posts' ) && ! current_user_can( 'publish_pages' ), 'The test writer must be able to publish posts only.' );
+mcp_assert( current_user_can( 'publish_posts' ) && ! current_user_can( 'publish_pages' ), 'A user allowed to create pages but unable to publish gets an editable draft in either mode. The test writer must be able to publish posts only.');
 mcp_assert( ! wp_mem_entry_build_config()['canPublishPages'], 'The workspace must tell this writer that either choice would save a draft.' );
 $drafts = array();
 foreach ( array( array(), array( 'visibility' => 'workspace' ) ) as $choice ) {

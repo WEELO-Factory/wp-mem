@@ -10,32 +10,34 @@ test('#348 signs in to the private workspace by username and by email after a fa
     await expect(visitor).toHaveURL(/\/wp-login\.php/);
     await expect(visitor.locator('#loginform input[name="redirect_to"]')).toHaveValue(/127\.0\.0\.1/);
 
-    // Invalid credentials grant no access and allow retry on the same form.
-    await fillFreshLogin(visitor, 'reader', 'wrong-password-348');
-    await visitor.click('#wp-submit');
-    await expect(visitor.locator('#login_error')).toBeVisible();
-    await visitor.goto('/');
-    await expect(visitor).toHaveURL(/\/wp-login\.php/);
+    await test.step('Invalid credentials grant no access and allow retry on the same form.', async () => {
+        await fillFreshLogin(visitor, 'reader', 'wrong-password-348');
+        await visitor.click('#wp-submit');
+        await expect(visitor.locator('#login_error')).toBeVisible();
+        await visitor.goto('/');
+        await expect(visitor).toHaveURL(/\/wp-login\.php/);
 
-    // Retry with valid username reaches the workspace and shows the discoverable recovery link.
-    await fillFreshLogin(visitor, 'reader');
-    await visitor.click('#wp-submit');
-    await expect(visitor.locator('#wm-sidebar')).toBeVisible();
-    const menu = await openAccountMenu(visitor);
-    await expect(menu.getByRole('menuitem', { name: 'Reset password' })).toHaveAttribute('href', /action=lostpassword/);
-    await expect(visitor.locator('#wm-tree')).not.toContainText('Admin only brief');
+        // Retry with valid username reaches the workspace and shows the discoverable recovery link.
+        await fillFreshLogin(visitor, 'reader');
+        await visitor.click('#wp-submit');
+        await expect(visitor.locator('#wm-sidebar')).toBeVisible();
+        const menu = await openAccountMenu(visitor);
+        await expect(menu.getByRole('menuitem', { name: 'Reset password' })).toHaveAttribute('href', /action=lostpassword/);
+        await expect(visitor.locator('#wm-tree')).not.toContainText('Admin only brief');
 
-    // Log out and sign in by email address.
-    await menu.getByRole('menuitem', { name: 'Log out' }).click();
-    await expect(visitor).toHaveURL(/\/wp-login\.php/);
+        // Log out and sign in by email address.
+        await menu.getByRole('menuitem', { name: 'Log out' }).click();
+        await expect(visitor).toHaveURL(/\/wp-login\.php/);
 
-    // Off-site redirect_to must be ignored on the login form and never leave the site.
-    await visitor.goto('/wp-login.php?redirect_to=' + encodeURIComponent('https://evil.example/phish'));
-    await expect(visitor.locator('#loginform input[name="redirect_to"]')).toHaveValue('');
-    await fillFreshLogin(visitor, 'editor@example.test');
-    await visitor.click('#wp-submit');
-    await expect(visitor.locator('#wm-sidebar')).toBeVisible();
-    expect(new URL(visitor.url()).hostname).toBe('127.0.0.1');
+    });
+    await test.step('Off-site redirect_to must be ignored on the login form and never leave the site.', async () => {
+        await visitor.goto('/wp-login.php?redirect_to=' + encodeURIComponent('https://evil.example/phish'));
+        await expect(visitor.locator('#loginform input[name="redirect_to"]')).toHaveValue('');
+        await fillFreshLogin(visitor, 'editor@example.test');
+        await visitor.click('#wp-submit');
+        await expect(visitor.locator('#wm-sidebar')).toBeVisible();
+        expect(new URL(visitor.url()).hostname).toBe('127.0.0.1');
+    });
 });
 
 test('#348 preserves a scoped invitation across logged-out sign-in and failed retry', async ({ site }) => {
@@ -64,18 +66,19 @@ test('#348 preserves a scoped invitation across logged-out sign-in and failed re
     await expect(visitor).toHaveURL(/\/wp-login\.php/);
     await expect(visitor.locator('#loginform input[name="redirect_to"]')).toHaveValue(/wp_mem_invite=/);
 
-    // Failed sign-in attempt keeps the scoped invitation context for retry.
-    await fillFreshLogin(visitor, 'reader@example.test', 'bad-invite-pass');
-    await visitor.click('#wp-submit');
-    await expect(visitor.locator('#login_error')).toBeVisible();
-    await expect(visitor.locator('#loginform input[name="redirect_to"]')).toHaveValue(/wp_mem_invite=/);
+    await test.step('Failed sign-in attempt keeps the scoped invitation context for retry.', async () => {
+        await fillFreshLogin(visitor, 'reader@example.test', 'bad-invite-pass');
+        await visitor.click('#wp-submit');
+        await expect(visitor.locator('#login_error')).toBeVisible();
+        await expect(visitor.locator('#loginform input[name="redirect_to"]')).toHaveValue(/wp_mem_invite=/);
 
-    // Retry with valid email credentials lands in the workspace and redeems the scoped page.
-    await fillFreshLogin(visitor, 'reader@example.test');
-    await visitor.click('#wp-submit');
-    await expect(visitor.locator('#wm-sidebar')).toBeVisible();
-    await expect(visitor.locator('#wm-content')).toContainText('Invitation launch brief');
-    await expect(visitor.locator('#wm-content')).toContainText('Scoped collaborator instructions 348');
+        // Retry with valid email credentials lands in the workspace and redeems the scoped page.
+        await fillFreshLogin(visitor, 'reader@example.test');
+        await visitor.click('#wp-submit');
+        await expect(visitor.locator('#wm-sidebar')).toBeVisible();
+        await expect(visitor.locator('#wm-content')).toContainText('Invitation launch brief');
+        await expect(visitor.locator('#wm-content')).toContainText('Scoped collaborator instructions 348');
+    });
 });
 
 test('#348 recovers access through WordPress mail, invalidates the previous password and rejects reused reset links', async ({ site }) => {
@@ -124,12 +127,13 @@ test('#348 recovers access through WordPress mail, invalidates the previous pass
     await visitor.click('#wp-submit');
     await expect(visitor.locator('#wm-sidebar')).toBeVisible();
 
-    // Reusing the spent reset link fails safely and grants no access.
-    const reuseVisitor = await site.visitor();
-    await reuseVisitor.goto(resetLink);
-    await expect(reuseVisitor).toHaveURL(/action=lostpassword&error=(?:invalidkey|expiredkey)/);
-    await expect(reuseVisitor.locator('#login_error')).toBeVisible();
-    await expect(reuseVisitor.locator('#lostpasswordform')).toBeVisible();
+    await test.step('Reusing the spent reset link fails safely and grants no access.', async () => {
+        const reuseVisitor = await site.visitor();
+        await reuseVisitor.goto(resetLink);
+        await expect(reuseVisitor).toHaveURL(/action=lostpassword&error=(?:invalidkey|expiredkey)/);
+        await expect(reuseVisitor.locator('#login_error')).toBeVisible();
+        await expect(reuseVisitor.locator('#lostpasswordform')).toBeVisible();
+    });
 });
 
 test('#348 discovers and runs sign-in and recovery abilities over Abilities REST with permission boundaries', async ({ site }) => {
@@ -139,55 +143,60 @@ test('#348 discovers and runs sign-in and recovery abilities over Abilities REST
     expect(names).toContain('wp-mem/get-sign-in-options');
     expect(names).toContain('wp-mem/request-password-reset');
 
-    // Authorized read returns safe local destinations and core sign-in methods.
-    const options = await site.api('GET', abilityRoute('get-sign-in-options'));
-    expect(options.methods).toEqual(expect.arrayContaining(['username', 'email']));
-    expect(options.recoveryEnabled).toBe(true);
-    expect(options.destination.surface).toBe('workspace');
-    expect(options.loginUrl).toContain('/wp-login.php');
-    expect(options.recoveryUrl).toContain('action=lostpassword');
-    expect(JSON.stringify(options)).not.toMatch(/wp_mem_invite|wp_mem_share|rp_key|pass1|pwd=/);
+    let options;
+    await test.step('Authorized read returns safe local destinations and core sign-in methods.', async () => {
+        options = await site.api('GET', abilityRoute('get-sign-in-options'));
+        expect(options.methods).toEqual(expect.arrayContaining(['username', 'email']));
+        expect(options.recoveryEnabled).toBe(true);
+        expect(options.destination.surface).toBe('workspace');
+        expect(options.loginUrl).toContain('/wp-login.php');
+        expect(options.recoveryUrl).toContain('action=lostpassword');
+        expect(JSON.stringify(options)).not.toMatch(/wp_mem_invite|wp_mem_share|rp_key|pass1|pwd=/);
 
-    // Reader session: can query options and trigger self recovery, denied for admin user and off-site redirects.
-    const readerPage = await site.login('reader');
-    const nonceRes = await readerPage.request.get('/wp-admin/admin-ajax.php?action=rest-nonce');
-    const readerNonce = await nonceRes.text();
-
-    const badRedirect = await readerPage.request.get('/', {
-        headers: { 'X-WP-Nonce': readerNonce },
-        params: {
-            rest_route: abilityRoute('get-sign-in-options'),
-            'input[redirect]': 'https://evil.example/phish',
-        },
     });
-    expect(badRedirect.status()).toBe(400);
+    let beforeMail;
+    let resetMail;
+    await test.step('Reader session: can query options and trigger self recovery, denied for admin user and off-site redirects.', async () => {
+        const readerPage = await site.login('reader');
+        const nonceRes = await readerPage.request.get('/wp-admin/admin-ajax.php?action=rest-nonce');
+        const readerNonce = await nonceRes.text();
 
-    const beforeMail = site.mail().length;
-    const selfReset = await readerPage.request.post('/?rest_route=' + encodeURIComponent(abilityRoute('request-password-reset')), {
-        headers: { 'X-WP-Nonce': readerNonce },
-        data: { input: {} },
-    });
-    expect(selfReset.status()).toBe(200);
-    const selfBody = await selfReset.json();
-    expect(selfBody.sent).toBe(true);
-    const resetMail = site.mail().slice(beforeMail).find((m) => m.to === 'reader@example.test');
-    expect(resetMail).toBeTruthy();
-    const keyMatch = resetMail.message.match(/[?&]key=([^&\s]+)/);
-    expect(keyMatch).toBeTruthy();
-    expect(JSON.stringify(selfBody)).not.toContain(keyMatch[1]);
+        const badRedirect = await readerPage.request.get('/', {
+            headers: { 'X-WP-Nonce': readerNonce },
+            params: {
+                rest_route: abilityRoute('get-sign-in-options'),
+                'input[redirect]': 'https://evil.example/phish',
+            },
+        });
+        expect(badRedirect.status()).toBe(400);
 
-    const otherReset = await readerPage.request.post('/?rest_route=' + encodeURIComponent(abilityRoute('request-password-reset')), {
-        headers: { 'X-WP-Nonce': readerNonce },
-        data: { input: { userId: 1 } },
-    });
-    expect(otherReset.status()).toBe(403);
+        beforeMail = site.mail().length;
+        const selfReset = await readerPage.request.post('/?rest_route=' + encodeURIComponent(abilityRoute('request-password-reset')), {
+            headers: { 'X-WP-Nonce': readerNonce },
+            data: { input: {} },
+        });
+        expect(selfReset.status()).toBe(200);
+        const selfBody = await selfReset.json();
+        expect(selfBody.sent).toBe(true);
+        resetMail = site.mail().slice(beforeMail).find((m) => m.to === 'reader@example.test');
+        expect(resetMail).toBeTruthy();
+        const keyMatch = resetMail.message.match(/[?&]key=([^&\s]+)/);
+        expect(keyMatch).toBeTruthy();
+        expect(JSON.stringify(selfBody)).not.toContain(keyMatch[1]);
 
-    // Logged-out visitor is denied access to ability execution.
-    const anon = await site.visitor();
-    const anonRun = await anon.request.get('/', {
-        params: { rest_route: abilityRoute('get-sign-in-options') },
+        const otherReset = await readerPage.request.post('/?rest_route=' + encodeURIComponent(abilityRoute('request-password-reset')), {
+            headers: { 'X-WP-Nonce': readerNonce },
+            data: { input: { userId: 1 } },
+        });
+        expect(otherReset.status()).toBe(403);
+
+        // Logged-out visitor is denied access to ability execution.
+        const anon = await site.visitor();
+        const anonRun = await anon.request.get('/', {
+            params: { rest_route: abilityRoute('get-sign-in-options') },
+        });
+        expect(anonRun.status()).toBe(401);
     });
-    expect(anonRun.status()).toBe(401);
 });
 
 test('#348 password reset login honors saved personal opening preferences (WordPress admin, workspace, and site default)', async ({ site }) => {
@@ -210,9 +219,11 @@ test('#348 password reset login honors saved personal opening preferences (WordP
         await visitor.click('#wp-submit');
         await expect(visitor.locator('.message.reset-pass')).toContainText(/password has been reset/i);
 
-        // Confirmation Log in link must not force workspace redirect_to when no explicit return target exists.
         const loginLink = visitor.locator('.message.reset-pass a', { hasText: 'Log in' });
-        await expect(loginLink).not.toHaveAttribute('href', /redirect_to=/);
+        await expect(
+            loginLink,
+            'Confirmation Log in link must not force workspace redirect_to when no explicit return target exists.'
+        ).not.toHaveAttribute('href', /redirect_to=/);
         await loginLink.click();
         await expect(visitor).toHaveURL(/\/wp-login\.php$/);
 
@@ -224,42 +235,47 @@ test('#348 password reset login honors saved personal opening preferences (WordP
         return visitor;
     }
 
-    // 1. Save WordPress admin as personal preference for editor (#347) -> post-reset Log in opens wp-admin.
-    const editorSession = await site.login('editor');
-    const editorNonce = await (await editorSession.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
-    const setNative = await editorSession.request.post('/?rest_route=/wp-mem/v1/account', {
-        headers: { 'X-WP-Nonce': editorNonce },
-        data: { openingPreference: 'native' },
+    let afterNative;
+    await test.step('Save WordPress admin as personal preference for editor (#347) -> post-reset Log in opens wp-admin.', async () => {
+        const editorSession = await site.login('editor');
+        const editorNonce = await (await editorSession.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
+        const setNative = await editorSession.request.post('/?rest_route=/wp-mem/v1/account', {
+            headers: { 'X-WP-Nonce': editorNonce },
+            data: { openingPreference: 'native' },
+        });
+        expect(setNative.status()).toBe(200);
+
+        afterNative = await completeResetAndSignIn('editor', 'editor@example.test', 'Reset-Native-Choice-348!');
+        await expect(afterNative).toHaveURL(/\/wp-admin\//);
+        const prefStillNative = await (await afterNative.request.get('/?rest_route=/wp-mem/v1/account', {
+            headers: { 'X-WP-Nonce': await (await afterNative.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text() },
+        })).json();
+        expect(prefStillNative.openingPreference).toBe('native');
+
     });
-    expect(setNative.status()).toBe(200);
+    let afterWorkspace;
+    await test.step('Set site default to native, but save explicit wp-mem workspace personal preference -> post-reset Log in opens workspace.', async () => {
+        await site.post('/wp-mem/v1/admin/settings', { defaultMode: 'native' });
+        const afterNativeNonce = await (await afterNative.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
+        const setWorkspace = await afterNative.request.post('/?rest_route=/wp-mem/v1/account', {
+            headers: { 'X-WP-Nonce': afterNativeNonce },
+            data: { openingPreference: 'workspace' },
+        });
+        expect(setWorkspace.status()).toBe(200);
 
-    const afterNative = await completeResetAndSignIn('editor', 'editor@example.test', 'Reset-Native-Choice-348!');
-    await expect(afterNative).toHaveURL(/\/wp-admin\//);
-    const prefStillNative = await (await afterNative.request.get('/?rest_route=/wp-mem/v1/account', {
-        headers: { 'X-WP-Nonce': await (await afterNative.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text() },
-    })).json();
-    expect(prefStillNative.openingPreference).toBe('native');
+        afterWorkspace = await completeResetAndSignIn('editor', 'editor@example.test', 'Reset-Workspace-Choice-348!');
+        await expect(afterWorkspace.locator('#wm-sidebar')).toBeVisible();
 
-    // 2. Set site default to native, but save explicit wp-mem workspace personal preference -> post-reset Log in opens workspace.
-    await site.post('/wp-mem/v1/admin/settings', { defaultMode: 'native' });
-    const afterNativeNonce = await (await afterNative.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
-    const setWorkspace = await afterNative.request.post('/?rest_route=/wp-mem/v1/account', {
-        headers: { 'X-WP-Nonce': afterNativeNonce },
-        data: { openingPreference: 'workspace' },
     });
-    expect(setWorkspace.status()).toBe(200);
+    await test.step('Switch personal preference to Site default (while site default is native) -> post-reset Log in opens wp-admin.', async () => {
+        const afterWsNonce = await (await afterWorkspace.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
+        const setDefault = await afterWorkspace.request.post('/?rest_route=/wp-mem/v1/account', {
+            headers: { 'X-WP-Nonce': afterWsNonce },
+            data: { openingPreference: 'default' },
+        });
+        expect(setDefault.status()).toBe(200);
 
-    const afterWorkspace = await completeResetAndSignIn('editor', 'editor@example.test', 'Reset-Workspace-Choice-348!');
-    await expect(afterWorkspace.locator('#wm-sidebar')).toBeVisible();
-
-    // 3. Switch personal preference to Site default (while site default is native) -> post-reset Log in opens wp-admin.
-    const afterWsNonce = await (await afterWorkspace.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
-    const setDefault = await afterWorkspace.request.post('/?rest_route=/wp-mem/v1/account', {
-        headers: { 'X-WP-Nonce': afterWsNonce },
-        data: { openingPreference: 'default' },
+        const afterSiteDefault = await completeResetAndSignIn('editor', 'editor@example.test', 'Reset-Default-Choice-348!');
+        await expect(afterSiteDefault).toHaveURL(/\/wp-admin\//);
     });
-    expect(setDefault.status()).toBe(200);
-
-    const afterSiteDefault = await completeResetAndSignIn('editor', 'editor@example.test', 'Reset-Default-Choice-348!');
-    await expect(afterSiteDefault).toHaveURL(/\/wp-admin\//);
 });

@@ -2478,7 +2478,6 @@ test('#24 an unclosed private link masks the entire label across inline markup (
     assert.ok(prose.endsWith('<em>See <strong>this</strong> note</em></span></p>'));
 });
 
-// #24 – Regression #491: block editor script (assets/features/24.js) mixed merge, fallback vs empty/denial, exclusions, counts, and AbortSignal
 function loadFeature24EditorScript({ sourcePostId = 42 } = {}) {
     const source = readFileSync(new URL('../assets/features/24.js', import.meta.url), 'utf8');
     let middleware = null;
@@ -2580,7 +2579,6 @@ test('#24 editor middleware distinguishes workspace failures from authoritative 
         { id: 701, title: 'Custom Book', url: '/book/custom-book/', type: 'post', subtype: 'book' },
     ];
 
-    // 1. Authoritative empty workspace result (e.g. password-locked pages/posts excluded): drops covered workspace subtypes while preserving non-workspace CPTs.
     const mixedAuthEmpty = await middleware(
         { path: '/wp/v2/search?search=Locked&per_page=10&type=post', method: 'GET' },
         async (opts) => (opts.path.startsWith('/wp-mem/v1/link-targets') ? { pages: [], subtypes: ['page', 'post'] } : coreMixed)
@@ -2588,7 +2586,7 @@ test('#24 editor middleware distinguishes workspace failures from authoritative 
     assert.deepEqual(
         mixedAuthEmpty.map((r) => `${r.subtype}:${r.id}`),
         ['book:701'],
-        'authoritative empty workspace response keeps locked/denied core pages and posts excluded while preserving non-workspace CPTs'
+        'authoritative empty workspace response keeps locked/denied core pages and posts excluded while preserving non-workspace CPTs. Authoritative empty workspace result (e.g. password-locked pages/posts excluded): drops covered workspace subtypes while preserving non-workspace CPTs.'
     );
 
     let coreCalledForPagesOnlyOk = false;
@@ -2605,7 +2603,6 @@ test('#24 editor middleware distinguishes workspace failures from authoritative 
     assert.deepEqual(pagesOnlyAuthEmpty, []);
     assert.equal(coreCalledForPagesOnlyOk, false);
 
-    // 2. Workspace 500 failure: preserves safe core public results for BOTH mixed and pages-only searches.
     const serverError = Object.assign(new Error('Server error'), { data: { status: 500 } });
     const mixedFallback = await middleware(
         { path: '/wp/v2/search?search=Public&per_page=2&type=post&exclude=202', method: 'GET' },
@@ -2619,7 +2616,7 @@ test('#24 editor middleware distinguishes workspace failures from authoritative 
     assert.deepEqual(
         mixedFallback.map((r) => `${r.subtype}:${r.id}`),
         ['page:201', 'post:601'],
-        'mixed search preserves safe core public results when workspace lookup fails'
+        'mixed search preserves safe core public results when workspace lookup fails. Workspace 500 failure: preserves safe core public results for BOTH mixed and pages-only searches.'
     );
 
     const pagesOnlyFallback = await middleware(
@@ -2637,7 +2634,6 @@ test('#24 editor middleware distinguishes workspace failures from authoritative 
         'pages-only search falls back to safe core public pages on workspace failure respecting per_page'
     );
 
-    // 3. Explicit 401/403 denial: respects denial without leaking core page or post results, preserving non-workspace CPTs.
     const deniedError = Object.assign(new Error('Forbidden'), { code: 'rest_forbidden', data: { status: 403 } });
     const pagesOnlyDenied = await middleware(
         { path: '/wp/v2/search?search=Public&per_page=10&type=post&subtype=page', method: 'GET' },
@@ -2665,7 +2661,6 @@ test('#24 editor middleware distinguishes workspace failures from authoritative 
         'explicit 403 denial suppresses core pages and posts while preserving non-workspace CPT results'
     );
 
-    // 4. AbortSignal is forwarded and AbortError propagates instead of falling back or returning [].
     const controller = new AbortController();
     let forwardedSignal = null;
     controller.abort();
@@ -2684,13 +2679,12 @@ test('#24 editor middleware distinguishes workspace failures from authoritative 
     );
     assert.equal(forwardedSignal, controller.signal, 'AbortSignal must be forwarded to /wp-mem/v1/link-targets');
 
-    // 5. parse: false passes straight through untouched.
     const rawResponse = { ok: true, status: 200 };
     const passthrough = await middleware(
         { path: '/wp/v2/search?search=Raw&type=post', method: 'GET', parse: false },
         async () => rawResponse
     );
-    assert.equal(passthrough, rawResponse);
+    assert.equal(passthrough, rawResponse, 'parse: false passes straight through untouched.');
 });
 
 test('#24 editor middleware and [[ completer handle private post link targets safely (#548)', async () => {

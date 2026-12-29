@@ -40,7 +40,6 @@ foreach ( array( 'list-guest-access', 'revoke-guest-item', 'revoke-guest-access'
 	mcp_assert( in_array( 358, (array) $ability->get_meta_item( 'wp_mem_features' ), true ), "Ability $slug must map to #358" );
 }
 
-// Create disposable test users inside this isolated SQLite site:
 // - page_writer owns Page D only (cannot manage Admin's Pages A/B/C)
 // - guest2 is an unrelated collaborator on Page A
 $writer_id = wp_insert_user(
@@ -52,7 +51,7 @@ $writer_id = wp_insert_user(
 		'role'         => 'page_writer',
 	)
 );
-mcp_assert( is_int( $writer_id ) && $writer_id > 0, 'Created page_writer fixture user' );
+mcp_assert( is_int( $writer_id ) && $writer_id > 0, 'Create disposable test users inside this isolated SQLite site:. Created page_writer fixture user');
 
 $guest2_id = wp_insert_user(
 	array(
@@ -110,7 +109,6 @@ wp_set_current_user( 3 );
 mcp_call( 'redeem-share-token', array( 'type' => 'invite', 'token' => $tok_a ) );
 mcp_call( 'redeem-share-token', array( 'type' => 'invite', 'token' => $tok_b ) );
 
-// Admin ALSO adds an independent direct grant for reader on Page B (mixed sources: invite + direct).
 wp_set_current_user( 1 );
 $page_b_grants = get_post_meta( $page_b, '_wp_mem_sharing_grants', true );
 $page_b_grants[] = array(
@@ -129,9 +127,7 @@ $page_b_grants[] = array(
 );
 update_post_meta( $page_b, '_wp_mem_sharing_grants', $page_b_grants );
 
-// =========================================================================
 // Negative & authorization boundary checks (anonymous, subscriber, restricted owner)
-// =========================================================================
 
 // Anonymous caller denied (401).
 wp_set_current_user( 0 );
@@ -146,9 +142,8 @@ mcp_denied( 'list-guest-access', array( 'pageId' => $page_b ), 403 );
 mcp_denied( 'revoke-guest-item', array( 'pageId' => $page_b, 'recordKind' => 'grant', 'recordId' => 'grt_direct_indep_358' ), 403 );
 mcp_denied( 'revoke-guest-access', array( 'email' => 'reader@example.test' ), 403 );
 
-// Being able to edit another person's page is not permission to manage its guests.
 wp_set_current_user( 2 );
-mcp_assert( current_user_can( 'edit_post', $page_c ), 'Editor fixture must have normal content rights' );
+mcp_assert( current_user_can( 'edit_post', $page_c ), 'Admin ALSO adds an independent direct grant for reader on Page B (mixed sources: invite + direct). Being able to edit another person\\\'s page is not permission to manage its guests. Editor fixture must have normal content rights');
 if ( wp_has_ability( 'wp-mem/set-resharing-policy' ) ) {
 	wp_set_current_user( 1 );
 	mcp_call( 'set-resharing-policy', array( 'pageId' => $page_c, 'mode' => 'editors', 'editorMaxLevel' => 'view' ) );
@@ -160,11 +155,10 @@ mcp_denied( 'revoke-guest-item', array( 'pageId' => $page_c, 'recordKind' => 'in
 mcp_assert( empty( mcp_call( 'list-guest-access' )['items'] ), 'Cross-page inventory must omit other owners’ guests' );
 mcp_assert( empty( mcp_call( 'revoke-guest-access', array( 'email' => 'reader@example.test' ) )['revokedPages'] ), 'Bulk revocation must also respect ownership' );
 
-// Restricted owner (page_writer) sees ONLY Page D, is denied on Admin's Page A, and bulk revoke touches ONLY Page D.
 wp_set_current_user( $writer_id );
 $writer_inventory = mcp_call( 'list-guest-access' );
 $writer_page_ids  = array_values( array_unique( array_column( $writer_inventory['items'], 'pageId' ) ) );
-mcp_assert( array( $page_d ) === $writer_page_ids, 'Restricted owner only sees guests on pages they own' );
+mcp_assert( array( $page_d ) === $writer_page_ids, 'Restricted owner (page_writer) sees ONLY Page D, is denied on Admin\'s Page A, and bulk revoke touches ONLY Page D. Restricted owner only sees guests on pages they own');
 mcp_assert( false === strpos( wp_json_encode( $writer_inventory ), 'Client Proposal 358' ), 'Admin page title redacted from restricted owner' );
 mcp_assert( false === strpos( wp_json_encode( $writer_inventory ), 'Trashed Secret 358' ), 'Trashed page redacted from restricted owner' );
 mcp_denied( 'list-guest-access', array( 'pageId' => $page_a ), 403 );
@@ -179,9 +173,7 @@ $reader_shared_after_writer = array_column( mcp_call( 'list-shared-pages' )['pag
 mcp_assert( in_array( $page_a, $reader_shared_after_writer, true ) && in_array( $page_b, $reader_shared_after_writer, true ), 'Admin pages unaffected by restricted owner bulk revoke' );
 mcp_assert( ! in_array( $page_d, $reader_shared_after_writer, true ), 'Writer page revoked from reader shared list' );
 
-// =========================================================================
 // Authorized owner (Admin) inventory, pagination, secret redaction & revocations
-// =========================================================================
 
 wp_set_current_user( 1 );
 $full_inventory = mcp_call( 'list-guest-access' );
@@ -219,7 +211,6 @@ foreach ( $reader_items as $item ) {
 }
 mcp_assert( is_string( $grant_a ) && is_string( $grant_b_inv ), 'Found active invite grants for reader on Page A and Page B' );
 
-// A storage failure must leave the grant in the inventory and allow a safe retry.
 $fail_guest_write = static function ( $result, $id, $key ) use ( $page_b ) {
 	return $page_b === $id && '_wp_mem_sharing_grants' === $key ? false : $result;
 };
@@ -227,11 +218,10 @@ add_filter( 'update_post_metadata', $fail_guest_write, 10, 3 );
 mcp_denied( 'revoke-guest-item', array( 'pageId' => $page_b, 'recordKind' => 'grant', 'recordId' => $grant_b_inv ), 409 );
 remove_filter( 'update_post_metadata', $fail_guest_write, 10 );
 $remaining = mcp_call( 'list-guest-access', array( 'pageId' => $page_b, 'state' => 'open' ) );
-mcp_assert( in_array( $grant_b_inv, array_column( $remaining['items'], 'recordId' ), true ), 'Failed revocation remains visible for retry' );
+mcp_assert( in_array( $grant_b_inv, array_column( $remaining['items'], 'recordId' ), true ), 'A storage failure must leave the grant in the inventory and allow a safe retry. Failed revocation remains visible for retry');
 
-// 1. Revoke reader's invite grant on Page B: independent direct grant grt_direct_indep_358 MUST be retained!
 $revoke_b_inv = mcp_call( 'revoke-guest-item', array( 'pageId' => $page_b, 'recordKind' => 'grant', 'recordId' => $grant_b_inv ) );
-mcp_assert( true === $revoke_b_inv['revoked'] && true === $revoke_b_inv['retainedPageAccess'] && true === $revoke_b_inv['accountPreserved'], 'Single grant revoke preserves independent grant on same page' );
+mcp_assert( true === $revoke_b_inv['revoked'] && true === $revoke_b_inv['retainedPageAccess'] && true === $revoke_b_inv['accountPreserved'], 'Revoke reader\'s invite grant on Page B: independent direct grant grt_direct_indep_358 MUST be retained!. Single grant revoke preserves independent grant on same page');
 
 // Stale retry on same grant is idempotent.
 $retry_b_inv = mcp_call( 'revoke-guest-item', array( 'pageId' => $page_b, 'recordKind' => 'grant', 'recordId' => $grant_b_inv ) );
@@ -258,13 +248,12 @@ wp_set_current_user( $guest2_id );
 $guest2_shared = array_column( mcp_call( 'list-shared-pages' )['pages'], 'id' );
 mcp_assert( in_array( $page_a, $guest2_shared, true ), 'Unrelated guest retains access to Page A' );
 
-// 4. Bulk remove all remaining access for reader (direct grant on Page B + new pending invite on Page A).
 wp_set_current_user( 1 );
 $new_inv_a = mcp_call( 'create-page-invite', array( 'pageId' => $page_a, 'email' => 'reader@example.test', 'level' => 'view' ) );
 $new_tok_a = $extract_token( $new_inv_a['url'], 'wp_mem_invite' );
 
 $bulk_res = mcp_call( 'revoke-guest-access', array( 'guestKey' => 'user:3' ) );
-mcp_assert( true === $bulk_res['complete'] && false === $bulk_res['partial'] && true === $bulk_res['accountPreserved'], 'Bulk revoke completed cleanly' );
+mcp_assert( true === $bulk_res['complete'] && false === $bulk_res['partial'] && true === $bulk_res['accountPreserved'], 'Bulk remove all remaining access for reader (direct grant on Page B + new pending invite on Page A). Bulk revoke completed cleanly');
 mcp_assert( 1 === $bulk_res['revokedGrants'] && 1 === $bulk_res['revokedInvites'] && 2 === $bulk_res['revokedCount'], 'Bulk revoke removed remaining grant and pending invite' );
 
 // Stale retry on bulk revoke reports alreadyEnded cleanly.
@@ -283,10 +272,8 @@ mcp_assert( $preserved_user instanceof WP_User && in_array( 'subscriber', $prese
 wp_set_current_user( $guest2_id );
 mcp_assert( in_array( $page_a, array_column( mcp_call( 'list-shared-pages' )['pages'], 'id' ), true ), 'Unrelated guest still unaffected after bulk revoke' );
 
-// =========================================================================
 // Mixed supported object types (page + post + wp_mem_db + wp_mem_record),
 // distinct guest vs member labels, failure reporting & complete verification
-// =========================================================================
 
 wp_set_current_user( 1 );
 $admin_db = mcp_call( 'create-database', array( 'title' => 'Client Tracker DB 358', 'visibility' => 'private' ) )['database'];
@@ -337,10 +324,9 @@ mcp_call( 'grant-page-access', array( 'pageId' => $admin_post, 'userId' => $mixe
 wp_set_current_user( $writer_id );
 mcp_call( 'grant-page-access', array( 'pageId' => $writer_db['id'], 'userId' => $mixed_guest_id, 'level' => 'view' ) );
 
-// Other managers (editor & writer) cannot see or revoke Admin's database guest entries.
 wp_set_current_user( 2 );
 mcp_denied( 'list-guest-access', array( 'pageId' => $admin_db['id'] ), 403 );
-mcp_assert( empty( mcp_call( 'list-guest-access', array( 'guest' => $mixed_guest_email ) )['items'] ), 'Non-owner editor cannot see Admin database guest entries' );
+mcp_assert( empty( mcp_call( 'list-guest-access', array( 'guest' => $mixed_guest_email ) )['items'] ), 'Other managers (editor & writer) cannot see or revoke Admin\'s database guest entries. Non-owner editor cannot see Admin database guest entries');
 
 wp_set_current_user( $writer_id );
 $writer_mixed = mcp_call( 'list-guest-access', array( 'guest' => $mixed_guest_email ) );
@@ -362,14 +348,13 @@ $member_inv_check = mcp_call( 'list-guest-access', array( 'guest' => 'reader@exa
 $member_summary   = $member_inv_check['guests'][0] ?? array();
 mcp_assert( 'member' === ( $member_summary['accountScope'] ?? '' ) && false === ( $member_summary['isGuestAccount'] ?? true ), 'Existing member summary stays distinct from scoped guest' );
 
-// Single-item revoke on a database grant removes DB access while preserving page and post access.
 $db_grant_entry = array_values(
 	array_filter(
 		$admin_mixed_inv['items'],
 		static fn( $item ) => 'grant' === $item['recordKind'] && (int) $admin_db['id'] === (int) $item['pageId']
 	)
 )[0] ?? null;
-mcp_assert( is_array( $db_grant_entry ), 'Found active database grant entry in inventory' );
+mcp_assert( is_array( $db_grant_entry ), 'Single-item revoke on a database grant removes DB access while preserving page and post access. Found active database grant entry in inventory');
 
 $rev_single_db = mcp_call(
 	'revoke-guest-item',
@@ -387,7 +372,6 @@ mcp_denied( 'get-record', array( 'databaseId' => $admin_db['id'], 'recordId' => 
 mcp_assert( ! in_array( (int) $admin_db['id'], (array) get_user_option( 'wp_mem_shared_pages', $mixed_guest_id ), true ), 'Revoked database removed from shared index immediately' );
 mcp_assert( in_array( $page_a, array_column( mcp_call( 'list-shared-pages' )['pages'], 'id' ), true ), 'Shared page remains usable after single database revoke' );
 
-// Re-grant Client Tracker DB, then simulate persistence failure on the DB during revoke-all:
 // MUST NOT confirm complete removal; must report remaining access instead!
 wp_set_current_user( 1 );
 mcp_call( 'grant-page-access', array( 'pageId' => $admin_db['id'], 'userId' => $mixed_guest_id, 'level' => 'view' ) );
@@ -401,7 +385,7 @@ $partial_req->set_header( 'Content-Type', 'application/json' );
 $partial_req->set_body( wp_json_encode( array( 'email' => $mixed_guest_email ) ) );
 $partial_res = rest_do_request( $partial_req );
 remove_filter( 'update_post_metadata', $fail_db_revoke, 10 );
-mcp_assert( 500 === $partial_res->get_status(), 'Incomplete bulk revocation fails rather than confirming complete removal' );
+mcp_assert( 500 === $partial_res->get_status(), 'Re-grant Client Tracker DB, then simulate persistence failure on the DB during revoke-all:. Incomplete bulk revocation fails rather than confirming complete removal');
 $partial_data = $partial_res->as_error()->get_error_data();
 mcp_assert( false === ( $partial_data['result']['complete'] ?? true ) && (int) ( $partial_data['result']['remainingCount'] ?? 0 ) >= 1, 'Incomplete bulk revocation reports remaining access count' );
 mcp_assert( in_array( (int) $admin_db['id'], array_column( $partial_data['result']['remainingPages'] ?? array(), 'pageId' ), true ), 'Incomplete bulk revocation identifies the remaining database' );

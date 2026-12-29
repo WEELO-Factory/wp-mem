@@ -73,8 +73,7 @@ test('#41 tag validation flags unlisted tags with allowed choices, marks error t
     assert.deepEqual(corrected, { valid: true, invalid: [], message: '' });
     assert.deepEqual(tagTokens(['Docs', 'Engineering'], allowed), [{ value: 'Docs' }, { value: 'Engineering' }]);
 
-    // Clearing tags or using free-form tags (when no options are constrained) is valid.
-    assert.deepEqual(validateTagsValue([], allowed), { valid: true, invalid: [], message: '' });
+    assert.deepEqual(validateTagsValue([], allowed), { valid: true, invalid: [], message: '' }, 'Clearing tags or using free-form tags (when no options are constrained) is valid.');
     assert.deepEqual(validateTagsValue(['Anything'], []), { valid: true, invalid: [], message: '' });
 });
 
@@ -172,11 +171,10 @@ test('#49 Multi-sort editing and direction changes preserve unchanged rules and 
     assert.deepEqual(updateSortRule(flipped, 0, { field: '' }), [{ field: 'priority', direction: 'desc' }]);
     assert.deepEqual(updateSortRule([], 0, { field: 'priority' }), [{ field: 'priority', direction: 'asc' }]);
 
-    // Flipping primary sort direction in DataViews preserves secondary tie-breaker rules.
     assert.deepEqual(mergePrimarySort(initial, [{ field: 'status', direction: 'desc' }]), [
         { field: 'status', direction: 'desc' },
         { field: 'priority', direction: 'desc' },
-    ]);
+    ], 'Flipping primary sort direction in DataViews preserves secondary tie-breaker rules.');
     assert.deepEqual(mergePrimarySort(initial, [{ field: 'title', direction: 'asc' }]), [
         { field: 'title', direction: 'asc' },
     ]);
@@ -414,12 +412,10 @@ test('#45 clearing a numeric or typed property serializes null explicitly while 
     assert.equal(JSON.stringify({ fields: clearedNumber }), '{"fields":{"priority":null}}');
     assert.equal(Object.hasOwn(clearedNumber, 'notes'), false, 'Untouched fields must stay omitted');
 
-    // Explicit zero and false values stay distinct from cleared nulls.
     const zeroAndFalse = changedProperties({ property_priority: 0, property_approved: false }, schema);
-    assert.deepEqual(zeroAndFalse, { priority: 0, approved: false });
+    assert.deepEqual(zeroAndFalse, { priority: 0, approved: false }, 'Explicit zero and false values stay distinct from cleared nulls.');
     assert.equal(JSON.stringify({ fields: zeroAndFalse }), '{"fields":{"priority":0,"approved":false}}');
 
-    // Clearing all supported types produces explicit JSON-serializable empty values.
     const clearedAll = changedProperties(
         {
             property_priority: '',
@@ -436,7 +432,7 @@ test('#45 clearing a numeric or typed property serializes null explicitly while 
         approved: null,
         notes: '',
         tags: [],
-    });
+    }, 'Clearing all supported types produces explicit JSON-serializable empty values.');
     assert.equal(normalizeClearedPropertyValue({ type: 'number' }, 5), 5);
 });
 
@@ -468,13 +464,12 @@ test('#45 RecordForm field descriptors keep static Edit controls and stable sign
     assert.equal(fields.find((f) => f.id === 'property_parent')?.Edit, 'select');
     assert.equal(fields.find((f) => f.id === 'property_tags')?.Edit, tagsEdit);
 
-    // Fresh object/array references from a background GET refresh must keep the exact same signature.
     const refreshedSignature = formFieldsSignature(
         structuredClone(schema),
         structuredClone(people),
         { id: 5, fields: { status: 'Review', notes: 'Draft' } }
     );
-    assert.equal(formFieldsSignature(schema, people, record), refreshedSignature);
+    assert.equal(formFieldsSignature(schema, people, record), refreshedSignature, 'Fresh object/array references from a background GET refresh must keep the exact same signature.');
 
     // Actual schema, people, or record changes must invalidate the signature.
     assert.notEqual(

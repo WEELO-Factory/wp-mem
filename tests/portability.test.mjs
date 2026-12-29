@@ -876,7 +876,6 @@ test('#70 WordPress importer enforces preview/import warning consistency, path a
     assert.ok(out.noUploadCodes.includes('upload_permission_denied'));
     assert.equal(out.canSubscriberImport, false);
 
-    // Bounded size safety: oversized entry is skipped with entry_too_large; excessive total uncompressed bytes returns 413.
     const sizeOut = runTransferPhp(
         `
         $small_zip = build_test_zip([
@@ -905,7 +904,7 @@ test('#70 WordPress importer enforces preview/import warning consistency, path a
             defineLimits: true,
         },
     );
-    assert.equal(sizeOut.onePages, 1);
+    assert.equal(sizeOut.onePages, 1, 'Bounded size safety: oversized entry is skipped with entry_too_large; excessive total uncompressed bytes returns 413.');
     assert.deepStrictEqual(sizeOut.oneWarnings, [['entry_too_large', 'Huge.md']]);
     assert.deepStrictEqual(sizeOut.twoErr, ['wp_mem_zip_uncompressed_limit', 413]);
 });
@@ -1238,13 +1237,11 @@ test('#412 WordPress importer isolates identically named rows across databases, 
     assert.equal(warnMap.get(sameDbUnlinkedChild)?.code, 'ambiguous_parent');
     assert.equal(warnMap.get(dupDbChild)?.code, 'ambiguous_parent');
 
-    // Every unsupported/missing/ambiguous child stays cleanly at post_parent = 0 and never attaches to an unrelated record.
     for (const p of out.imported.pages) {
-        assert.equal(p.parentId, 0, `${p.path} must remain top-level`);
+        assert.equal(p.parentId, 0, `${p.path} must remain top-level. Every unsupported/missing/ambiguous child stays cleanly at post_parent = 0 and never attaches to an unrelated record.`);
         assert.equal(out.posts[p.id].parent, 0, `${p.path} saved post_parent must be 0`);
     }
 
-    // Identically named rows in Alpha Tasks and Beta Tasks each link only to their own child page.
     const byPath = Object.fromEntries(out.imported.pages.map((p) => [p.path, p]));
     const alphaDb = out.imported.databases.find((d) => d.title === 'Alpha Tasks');
     const betaDb = out.imported.databases.find((d) => d.title === 'Beta Tasks');
@@ -1254,7 +1251,7 @@ test('#412 WordPress importer isolates identically named rows across databases, 
     const betaVerify = Object.values(out.posts).find(
         (p) => p.type === 'wp_mem_record' && p.db === betaDb.id && p.title === 'Verify links',
     );
-    assert.ok(alphaVerify.content.includes('#/read/' + byPath[alphaChild].id));
+    assert.ok(alphaVerify.content.includes('#/read/' + byPath[alphaChild].id), 'Identically named rows in Alpha Tasks and Beta Tasks each link only to their own child page.');
     assert.ok(!alphaVerify.content.includes('#/read/' + byPath[betaChild].id));
     assert.ok(betaVerify.content.includes('#/read/' + byPath[betaChild].id));
     assert.ok(!betaVerify.content.includes('#/read/' + byPath[alphaChild].id));

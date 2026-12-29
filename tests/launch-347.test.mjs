@@ -233,32 +233,29 @@ test('#452 updates appearance without resetting unrelated fields and rejects inv
         appearance: 'dark',
     });
 
-    // Updating another field preserves existing appearance.
     const nameOnly = runPhp('wp_mem_account_evaluate_update', {
         current: { ...baseAccount, storedPreference: 'native', storedAppearance: 'dark' },
         input: { displayName: 'Alex Rivera' },
     });
-    assert.equal(nameOnly.ok, true);
+    assert.equal(nameOnly.ok, true, 'Updating another field preserves existing appearance.');
     assert.deepEqual(nameOnly.changed, { displayName: true, openingPreference: false, appearance: false });
     assert.equal(nameOnly.account.appearance, 'dark');
     assert.equal(nameOnly.account.openingPreference, 'native');
 
-    // Idempotent appearance update succeeds with changed.appearance = false.
     const sameAppearance = runPhp('wp_mem_account_evaluate_update', {
         current: { ...baseAccount, storedAppearance: 'dark' },
         input: { appearance: 'dark' },
     });
-    assert.equal(sameAppearance.ok, true);
+    assert.equal(sameAppearance.ok, true, 'Idempotent appearance update succeeds with changed.appearance = false.');
     assert.deepEqual(sameAppearance.changed, { displayName: false, openingPreference: false, appearance: false });
     assert.equal(sameAppearance.account.appearance, 'dark');
 
-    // Invalid appearance values are rejected atomically before mutating other fields.
     for (const bad of ['auto', 'DARK', 'Light', ' dark ', 'high-contrast', '', null, true, false, 1, ['dark']]) {
         const res = runPhp('wp_mem_account_evaluate_update', {
             current: { ...baseAccount, storedPreference: 'native', storedAppearance: 'light' },
             input: { displayName: 'Should Not Apply', openingPreference: 'workspace', appearance: bad },
         });
-        assert.equal(res.ok, false, `Expected rejection for ${JSON.stringify(bad)}`);
+        assert.equal(res.ok, false, `Expected rejection for ${JSON.stringify(bad)}. Invalid appearance values are rejected atomically before mutating other fields.`);
         assert.equal(res.status, 400);
         assert.equal(res.code, 'wp_mem_account_invalid_appearance');
         assert.equal(res.account.displayName, 'Original Name');
@@ -266,7 +263,6 @@ test('#452 updates appearance without resetting unrelated fields and rejects inv
         assert.equal(res.account.appearance, 'light');
     }
 
-    // Invalid sibling field or cross-user override prevents appearance mutation.
     for (const [input, expectedCode] of [
         [{ displayName: '', appearance: 'dark' }, 'wp_mem_account_empty_display_name'],
         [{ openingPreference: 'invalid', appearance: 'dark' }, 'wp_mem_account_invalid_preference'],
@@ -277,7 +273,7 @@ test('#452 updates appearance without resetting unrelated fields and rejects inv
             current: { ...baseAccount, storedAppearance: 'light' },
             input,
         });
-        assert.equal(res.ok, false);
+        assert.equal(res.ok, false, 'Invalid sibling field or cross-user override prevents appearance mutation.');
         assert.equal(res.status, 400);
         assert.equal(res.code, expectedCode);
         assert.equal(res.account.appearance, 'light');

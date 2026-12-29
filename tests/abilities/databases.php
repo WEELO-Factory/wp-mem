@@ -68,10 +68,9 @@ mcp_assert( true === $deleted_temp['deleted'] && $temp_db_id === (int) $deleted_
 mcp_assert( 'trash' === get_post_status( $temp_db_id ), 'delete-database must move database to trash.' );
 mcp_denied( 'get-database', array( 'databaseId' => $temp_db_id ), 403 );
 
-// Admin directory lists readable non-trashed databases; get-database reopens by ID.
 $admin_list = mcp_call( 'list-databases' );
 $admin_ids  = array_column( $admin_list['databases'], 'id' );
-mcp_assert( true === $admin_list['canCreate'], 'Admin must have canCreate=true.' );
+mcp_assert( true === $admin_list['canCreate'], 'Admin directory lists readable non-trashed databases; get-database reopens by ID. Admin must have canCreate=true.');
 mcp_assert( in_array( $projects_id, $admin_ids, true ), 'Admin directory missing Engineering Roadmap.' );
 mcp_assert( in_array( $secret_db_id, $admin_ids, true ), 'Admin directory missing private Executive Vault.' );
 mcp_assert( ! in_array( $temp_db_id, $admin_ids, true ), 'Trashed database leaked into list-databases.' );
@@ -83,7 +82,6 @@ mcp_assert( str_contains( (string) $reopened['database']['link'], '#/database/' 
 mcp_assert( str_ends_with( (string) $reopened['activeView']['link'], '#/database/' . $projects_id . '/' . $reopened['activeView']['id'] ), 'activeView must expose a direct saved-view workspace link.' );
 mcp_assert( ! empty( $reopened['people'] ), 'get-database must return minimal people list.' );
 
-// Owner can create a private board view, inspect its direct link, and reopen it via get-database(viewId).
 $private_board = mcp_call(
 	'create-view',
 	array(
@@ -96,7 +94,7 @@ $private_board = mcp_call(
 	)
 )['view'];
 $private_board_id = (string) $private_board['id'];
-mcp_assert( str_ends_with( (string) $private_board['link'], '#/database/' . $projects_id . '/' . $private_board_id ), 'Private board view must return its direct workspace link.' );
+mcp_assert( str_ends_with( (string) $private_board['link'], '#/database/' . $projects_id . '/' . $private_board_id ), 'Owner can create a private board view, inspect its direct link, and reopen it via get-database(viewId). Private board view must return its direct workspace link.');
 
 $reopened_private = mcp_call(
 	'get-database',
@@ -111,11 +109,10 @@ mcp_assert( str_ends_with( (string) $reopened_private['activeView']['link'], '#/
 mcp_denied( 'get-database', array( 'databaseId' => $projects_id, 'viewId' => 'view_does_not_exist' ), 404 );
 mcp_denied( 'get-database', array( 'databaseId' => $projects_id, 'viewId' => '../bad' ), 422 );
 
-// Subscriber directory omits unauthorized private database and private views, and denies mutations/private view reads.
 wp_set_current_user( 3 );
 $reader_list = mcp_call( 'list-databases' );
 $reader_ids  = array_column( $reader_list['databases'], 'id' );
-mcp_assert( false === $reader_list['canCreate'], 'Subscriber must have canCreate=false.' );
+mcp_assert( false === $reader_list['canCreate'], 'Subscriber directory omits unauthorized private database and private views, and denies mutations/private view reads. Subscriber must have canCreate=false.');
 mcp_assert( in_array( $projects_id, $reader_ids, true ), 'Subscriber should see readable Engineering Roadmap.' );
 mcp_assert( ! in_array( $secret_db_id, $reader_ids, true ), 'Subscriber directory leaked private Executive Vault.' );
 $reader_projects = mcp_call( 'get-database', array( 'databaseId' => $projects_id ) );
@@ -128,7 +125,6 @@ mcp_denied( 'create-database', array( 'title' => 'Unauthorized DB' ), 403 );
 mcp_denied( 'update-database', array( 'databaseId' => $projects_id, 'title' => 'Hijacked' ), 403 );
 mcp_denied( 'delete-database', array( 'databaseId' => $projects_id ), 403 );
 
-// Deleting the private board makes subsequent get-database(viewId) return 404 safely.
 wp_set_current_user( 1 );
 mcp_call( 'delete-view', array( 'databaseId' => $projects_id, 'viewId' => $private_board_id ) );
 mcp_denied( 'get-database', array( 'databaseId' => $projects_id, 'viewId' => $private_board_id ), 404 );
@@ -158,13 +154,12 @@ $alpha_created = mcp_call(
 $alpha_rec = $alpha_created['record'];
 $alpha_rec_id = (int) $alpha_rec['id'];
 
-mcp_assert( true === $alpha_created['ok'], 'create-record must return ok=true.' );
+mcp_assert( true === $alpha_created['ok'], 'Deleting the private board makes subsequent get-database(viewId) return 404 safely. create-record must return ok=true.');
 mcp_assert( $alpha_id === (int) $alpha_rec['dbId'], 'create-record must return owning collection dbId.' );
 mcp_assert( $alpha_rec_id > 0, 'create-record must return new record page ID.' );
 mcp_assert( 'wp_mem_record' === get_post_type( $alpha_rec_id ), 'Collection record must be stored as wp_mem_record, not public page.' );
 mcp_assert( str_contains( (string) $alpha_rec['content'], 'Alpha collection body text.' ), 'Record body content was not stored.' );
 
-// Verify record stays out of public Pages queries and anonymous REST access.
 $public_pages = get_posts(
 	array(
 		'post_type'      => 'page',
@@ -173,7 +168,7 @@ $public_pages = get_posts(
 		'fields'         => 'ids',
 	)
 );
-mcp_assert( ! in_array( $alpha_rec_id, $public_pages, true ), 'Database record must not appear in public Pages query.' );
+mcp_assert( ! in_array( $alpha_rec_id, $public_pages, true ), 'Verify record stays out of public Pages queries and anonymous REST access. Database record must not appear in public Pages query.');
 wp_set_current_user( 0 );
 mcp_assert( 403 === rest_do_request( new WP_REST_Request( 'GET', '/wp/v2/wp_mem_record/' . $alpha_rec_id ) )->get_status(), 'Anonymous REST access to record must be forbidden.' );
 wp_set_current_user( 1 );
@@ -236,9 +231,8 @@ mcp_assert( 'Review' === $alpha_record_again['fields']['status'] && 'Synced note
 mcp_assert( str_contains( (string) $alpha_record_again['content'], 'Updated body copy synced with properties.' ), 'Record read lost updated body.' );
 mcp_assert( 1 === count( $alpha_db_again['records'] ) && 'Review' === $alpha_db_again['records'][0]['fields']['status'], 'Database read did not reflect record update.' );
 
-// Record context distinguishes database records from ordinary pages.
 $ctx_record = mcp_call( 'get-record-context', array( 'recordId' => $alpha_rec_id ) );
-mcp_assert( true === $ctx_record['isRecord'] && $alpha_id === (int) $ctx_record['database']['id'], 'get-record-context must identify database record.' );
+mcp_assert( true === $ctx_record['isRecord'] && $alpha_id === (int) $ctx_record['database']['id'], 'Record context distinguishes database records from ordinary pages. get-record-context must identify database record.');
 
 $ordinary_page_id = wp_insert_post(
 	array(
@@ -264,7 +258,6 @@ mcp_denied(
 	403
 );
 
-// An explicitly permitted guest (subscriber with a page-scoped edit sharing grant) can update the record without edit_pages.
 if ( function_exists( 'wp_mem_sharing_save_grants' ) ) {
 	wp_mem_sharing_save_grants(
 		$alpha_rec_id,
@@ -291,7 +284,7 @@ if ( function_exists( 'wp_mem_sharing_save_grants' ) ) {
 			'fields'     => array( 'notes' => 'Edited by explicitly granted guest' ),
 		)
 	)['record'];
-	mcp_assert( 'Edited by explicitly granted guest' === $guest_edited['fields']['notes'], 'Explicitly granted guest must be able to edit record.' );
+	mcp_assert( 'Edited by explicitly granted guest' === $guest_edited['fields']['notes'], 'An explicitly permitted guest (subscriber with a page-scoped edit sharing grant) can update the record without edit_pages. Explicitly granted guest must be able to edit record.');
 	mcp_assert( 3 === (int) $guest_edited['lastEditor']['id'], 'Guest edit must record subscriber as lastEditor.' );
 
 	// Revoke guest grant and verify subscriber is denied again.
@@ -310,7 +303,6 @@ if ( function_exists( 'wp_mem_sharing_save_grants' ) ) {
 	);
 }
 
-// Private record context and reads are hidden from subscribers.
 wp_set_current_user( 1 );
 $private_rec_id = (int) mcp_call(
 	'create-record',
@@ -319,7 +311,7 @@ $private_rec_id = (int) mcp_call(
 		'title'      => 'Confidential Alpha Row',
 	)
 )['record']['id'];
-mcp_assert( 'private' === get_post_status( $private_rec_id ), 'Creation must persist private status by default.' );
+mcp_assert( 'private' === get_post_status( $private_rec_id ), 'Private record context and reads are hidden from subscribers. Creation must persist private status by default.');
 wp_set_current_user( 3 );
 mcp_denied( 'get-record', array( 'databaseId' => $alpha_id, 'recordId' => $private_rec_id ), 403 );
 mcp_denied( 'get-record-context', array( 'recordId' => $private_rec_id ), 403 );
@@ -361,7 +353,6 @@ $updated_budget = mcp_call(
 mcp_assert( 2 === (int) $updated_budget['schemaVersion'], 'Schema update must increment schemaVersion.' );
 mcp_assert( in_array( 'approved', array_column( $updated_budget['fields'], 'id' ), true ), 'Custom boolean field did not persist.' );
 
-// Stale schemaVersion is rejected with 409 without losing saved schema.
 mcp_denied(
 	'update-database',
 	array(
@@ -372,7 +363,7 @@ mcp_denied(
 	409
 );
 $budget_after_stale = mcp_call( 'get-database', array( 'databaseId' => $budget_id ) )['database'];
-mcp_assert( in_array( 'approved', array_column( $budget_after_stale['fields'], 'id' ), true ), 'Stale schema write clobbered approved field.' );
+mcp_assert( in_array( 'approved', array_column( $budget_after_stale['fields'], 'id' ), true ), 'Stale schemaVersion is rejected with 409 without losing saved schema. Stale schema write clobbered approved field.');
 
 // Create record with every typed field populated.
 $spend_rec = mcp_call(
@@ -399,7 +390,6 @@ mcp_assert( 3.5 === (float) $spend_rec['fields']['priority'], 'Number field did 
 mcp_assert( 2 === (int) $spend_rec['fields']['owner'], 'Person field did not persist.' );
 mcp_assert( '2026-06-15' === $spend_rec['fields']['due_date'], 'Date field did not persist.' );
 
-// Edit as editor (2): creator stays admin (1), lastEditor becomes editor (2).
 wp_set_current_user( 2 );
 $editor_saved = mcp_call(
 	'update-record',
@@ -413,11 +403,10 @@ $editor_saved = mcp_call(
 		),
 	)
 )['record'];
-mcp_assert( 1 === (int) $editor_saved['creator']['id'], 'Editor update must preserve original creator.' );
+mcp_assert( 1 === (int) $editor_saved['creator']['id'], 'Edit as editor (2): creator stays admin (1), lastEditor becomes editor (2). Editor update must preserve original creator.');
 mcp_assert( 2 === (int) $editor_saved['lastEditor']['id'], 'Editor update must set lastEditor to editor (2).' );
 mcp_assert( 2 === (int) $editor_saved['revision'], 'Editor update must advance revision.' );
 
-// Reject invalid values across all six typed properties, missing revision, metadata override, stale revision, and denied subscriber writes.
 wp_set_current_user( 1 );
 $denied_status = mcp_denied(
 	'update-record',
@@ -429,7 +418,7 @@ $denied_status = mcp_denied(
 	),
 	422
 );
-mcp_assert( ! empty( $denied_status['data']['errors']['status'] ), 'Invalid status must return a status field error.' );
+mcp_assert( ! empty( $denied_status['data']['errors']['status'] ), 'Reject invalid values across all six typed properties, missing revision, metadata override, stale revision, and denied subscriber writes. Invalid status must return a status field error.');
 $denied_tags = mcp_denied(
 	'update-record',
 	array(
@@ -543,7 +532,6 @@ mcp_assert( 'Editor verified spend' === $spend_persisted['fields']['notes'], 'St
 mcp_assert( $spend_rec['createdAt'] === $spend_persisted['createdAt'], 'Creation timestamp must stay unchanged.' );
 mcp_assert( 1 === (int) $spend_persisted['creator']['id'] && 2 === (int) $spend_persisted['lastEditor']['id'], 'Metadata corrupted after rejected writes.' );
 
-// Correcting the rejected unlisted tag to a valid tag succeeds and preserves creator metadata.
 $corrected_tags = mcp_call(
 	'update-record',
 	array(
@@ -553,11 +541,10 @@ $corrected_tags = mcp_call(
 		'fields'     => array( 'tags' => array( 'Docs', 'Urgent' ) ),
 	)
 )['record'];
-mcp_assert( array( 'Docs', 'Urgent' ) === $corrected_tags['fields']['tags'], 'Corrected valid tags did not save.' );
+mcp_assert( array( 'Docs', 'Urgent' ) === $corrected_tags['fields']['tags'], 'Correcting the rejected unlisted tag to a valid tag succeeds and preserves creator metadata. Corrected valid tags did not save.');
 mcp_assert( 1 === (int) $corrected_tags['creator']['id'] && $spend_rec['createdAt'] === $corrected_tags['createdAt'], 'Tag correction must preserve creator and createdAt.' );
 $spend_persisted = $corrected_tags;
 
-// A native WordPress editor save also advances revision and rejects stale MCP updates.
 $rev_before_native = (int) $spend_persisted['revision'];
 wp_update_post(
 	array(
@@ -584,7 +571,7 @@ wp_set_current_user( 1 );
 $client_projects_id = (int) mcp_call( 'create-database', array( 'title' => 'Client Projects', 'visibility' => 'workspace' ) )['database']['id'];
 $pub_project_id     = (int) mcp_call( 'create-record', array( 'databaseId' => $client_projects_id, 'title' => 'Public Project', 'visibility' => 'workspace' ) )['record']['id'];
 $secret_project_id  = (int) mcp_call( 'create-record', array( 'databaseId' => $client_projects_id, 'title' => 'Secret Project' ) )['record']['id'];
-mcp_assert( 'private' === get_post_status( $secret_project_id ), 'Creation must persist private status by default.' );
+mcp_assert( 'private' === get_post_status( $secret_project_id ), 'A native WordPress editor save also advances revision and rejects stale MCP updates. Creation must persist private status by default.');
 
 $shared_tasks_db = mcp_call(
 	'create-database',
@@ -642,10 +629,9 @@ mcp_denied(
 	422
 );
 
-// Subscriber sees only Public Project in options, record read, and database read.
 wp_set_current_user( 3 );
 $reader_opts = mcp_call( 'list-relation-options', array( 'databaseId' => $client_projects_id ) )['options'];
-mcp_assert( array( $pub_project_id ) === array_column( $reader_opts, 'id' ), 'Inaccessible target leaked into relation options.' );
+mcp_assert( array( $pub_project_id ) === array_column( $reader_opts, 'id' ), 'Subscriber sees only Public Project in options, record read, and database read. Inaccessible target leaked into relation options.');
 mcp_denied( 'list-relation-options', array( 'databaseId' => $secret_db_id ), 403 );
 
 $reader_handoff = mcp_call(
@@ -661,7 +647,6 @@ mcp_assert( array( $pub_project_id ) === array_column( $reader_handoff['resolved
 $reader_tasks_db = mcp_call( 'get-database', array( 'databaseId' => $shared_tasks_id ) );
 mcp_assert( array( $pub_project_id ) === $reader_tasks_db['records'][0]['fields']['project'], 'Inaccessible relation leaked in get-database.' );
 
-// Limited collaborator with edit grant on Client handoff edits visible relations without dropping owner's hidden Secret Project link (#54).
 wp_set_current_user( 1 );
 $second_pub_project_id = (int) mcp_call(
 	'create-record',
@@ -702,7 +687,6 @@ if ( function_exists( 'wp_mem_sharing_save_grants' ) ) {
 		422
 	);
 
-	// Changing visible selection via MCP omits restricted details in the response while preserving the owner's hidden link.
 	$collab_updated = mcp_call(
 		'update-record',
 		array(
@@ -712,10 +696,9 @@ if ( function_exists( 'wp_mem_sharing_save_grants' ) ) {
 			'fields'     => array( 'project' => array( $second_pub_project_id ) ),
 		)
 	)['record'];
-	mcp_assert( array( $second_pub_project_id ) === $collab_updated['fields']['project'], 'Collaborator update response leaked or dropped visible relation.' );
+	mcp_assert( array( $second_pub_project_id ) === $collab_updated['fields']['project'], 'Limited collaborator with edit grant on Client handoff edits visible relations without dropping owner\'s hidden Secret Project link (#54). Changing visible selection via MCP omits restricted details in the response while preserving the owner\\\'s hidden link. Collaborator update response leaked or dropped visible relation.');
 	mcp_assert( array( $second_pub_project_id ) === array_column( $collab_updated['resolvedRelations']['project'], 'id' ), 'Collaborator resolvedRelations leaked hidden target.' );
 
-	// Also verify direct workspace REST PATCH preserves the hidden link and omits restricted details.
 	$rest_clear_req = new WP_REST_Request( 'PATCH', '/wp-mem/v1/databases/' . $shared_tasks_id . '/records/' . $handoff_id );
 	$rest_clear_req->set_header( 'Content-Type', 'application/json' );
 	$rest_clear_req->set_body(
@@ -727,11 +710,10 @@ if ( function_exists( 'wp_mem_sharing_save_grants' ) ) {
 		)
 	);
 	$rest_clear_res = rest_do_request( $rest_clear_req );
-	mcp_assert( 200 === $rest_clear_res->get_status(), 'Collaborator REST relation clear should succeed.' );
+	mcp_assert( 200 === $rest_clear_res->get_status(), 'Also verify direct workspace REST PATCH preserves the hidden link and omits restricted details. Collaborator REST relation clear should succeed.');
 	$rest_clear_rec = $rest_clear_res->get_data()['record'];
 	mcp_assert( array() === $rest_clear_rec['fields']['project'] && array() === $rest_clear_rec['resolvedRelations']['project'], 'Collaborator REST PATCH leaked hidden target.' );
 
-	// Restore visible link to Second Public Project, rename it by stable ID and confirm owner kept Secret Project throughout.
 	$collab_relinked = mcp_call(
 		'update-record',
 		array(
@@ -750,10 +732,8 @@ if ( function_exists( 'wp_mem_sharing_save_grants' ) ) {
 		in_array( $second_pub_project_id, $owner_handoff['fields']['project'], true )
 		&& in_array( $secret_project_id, $owner_handoff['fields']['project'], true )
 		&& 2 === count( $owner_handoff['fields']['project'] ),
-		'Collaborator edits must preserve owner hidden relation link without losing visible edits.'
-	);
+		'Restore visible link to Second Public Project, rename it by stable ID and confirm owner kept Secret Project throughout. Collaborator edits must preserve owner hidden relation link without losing visible edits.');
 
-	// Rename linked target and verify resolvedRelations updates title by stable ID.
 	$second_pub_rec = mcp_call( 'get-record', array( 'databaseId' => $client_projects_id, 'recordId' => $second_pub_project_id ) )['record'];
 	mcp_call(
 		'update-record',
@@ -766,13 +746,12 @@ if ( function_exists( 'wp_mem_sharing_save_grants' ) ) {
 	);
 	$after_rename = mcp_call( 'get-record', array( 'databaseId' => $shared_tasks_id, 'recordId' => $handoff_id ) )['record'];
 	$renamed_titles = array_column( $after_rename['resolvedRelations']['project'], 'title', 'id' );
-	mcp_assert( 'Renamed Public Project' === ( $renamed_titles[ $second_pub_project_id ] ?? '' ), 'Renamed target title did not update by stable ID.' );
+	mcp_assert( 'Renamed Public Project' === ( $renamed_titles[ $second_pub_project_id ] ?? '' ), 'Rename linked target and verify resolvedRelations updates title by stable ID. Renamed target title did not update by stable ID.');
 	$handoff = $after_rename;
 }
 
 // Admin removes the relation cleanly.
 wp_set_current_user( 1 );
-// A template with a private relation default must not leak the private target ID to subscribers in either REST or MCP.
 $rel_tpl_id = (string) mcp_call(
 	'create-database-template',
 	array(
@@ -783,7 +762,7 @@ $rel_tpl_id = (string) mcp_call(
 )['template']['id'];
 wp_set_current_user( 3 );
 $reader_rel_tpls = mcp_call( 'list-database-templates', array( 'databaseId' => $shared_tasks_id ) )['templates'];
-mcp_assert( array( $pub_project_id ) === $reader_rel_tpls[0]['fields']['project'], 'Private relation default leaked in list-database-templates.' );
+mcp_assert( array( $pub_project_id ) === $reader_rel_tpls[0]['fields']['project'], 'A template with a private relation default must not leak the private target ID to subscribers in either REST or MCP. Private relation default leaked in list-database-templates.');
 $reader_rel_db = mcp_call( 'get-database', array( 'databaseId' => $shared_tasks_id ) )['database'];
 mcp_assert( array( $pub_project_id ) === $reader_rel_db['templates'][0]['fields']['project'], 'Private relation default leaked in get-database templates.' );
 $reader_rest_db = rest_do_request( new WP_REST_Request( 'GET', '/wp-mem/v1/databases/' . $shared_tasks_id ) )->get_data()['database'];
@@ -872,7 +851,6 @@ $spec_id = (int) $spec_rec['id'];
 $apollo_after_link = mcp_call( 'get-record', array( 'databaseId' => $programs_id, 'recordId' => $apollo_id ) )['record'];
 mcp_assert( array( $spec_id ) === $apollo_after_link['fields']['linked_items'], 'Reciprocal link missing on Apollo.' );
 
-// Reassign Draft Spec from Apollo to Gemini and verify both old and new endpoints.
 $spec_reassigned = mcp_call(
 	'update-record',
 	array(
@@ -885,10 +863,9 @@ $spec_reassigned = mcp_call(
 
 $apollo_after_move = mcp_call( 'get-record', array( 'databaseId' => $programs_id, 'recordId' => $apollo_id ) )['record'];
 $gemini_after_move = mcp_call( 'get-record', array( 'databaseId' => $programs_id, 'recordId' => $gemini_id ) )['record'];
-mcp_assert( array() === $apollo_after_move['fields']['linked_items'], 'Old reciprocal endpoint (Apollo) still retained link.' );
+mcp_assert( array() === $apollo_after_move['fields']['linked_items'], 'Reassign Draft Spec from Apollo to Gemini and verify both old and new endpoints. Old reciprocal endpoint (Apollo) still retained link.');
 mcp_assert( array( $spec_id ) === $gemini_after_move['fields']['linked_items'], 'New reciprocal endpoint (Gemini) missing link.' );
 
-// Two-sided permission enforcement on record edits: subscriber with edit grant on Draft Spec ONLY cannot alter reciprocal link.
 if ( function_exists( 'wp_mem_sharing_save_grants' ) ) {
 	wp_mem_sharing_save_grants(
 		$spec_id,
@@ -916,9 +893,8 @@ if ( function_exists( 'wp_mem_sharing_save_grants' ) ) {
 			'fields'     => array( 'notes' => 'Guest note allowed' ),
 		)
 	)['record'];
-	mcp_assert( 'Guest note allowed' === $spec_guest_note['fields']['notes'], 'Guest should be able to edit non-relation field on granted record.' );
+	mcp_assert( 'Guest note allowed' === $spec_guest_note['fields']['notes'], 'Two-sided permission enforcement on record edits: subscriber with edit grant on Draft Spec ONLY cannot alter reciprocal link. Guest should be able to edit non-relation field on granted record.');
 
-	// Attempting to reassign reciprocal relation fails with 403 because subscriber cannot edit Gemini/Apollo.
 	mcp_denied(
 		'update-record',
 		array(
@@ -930,18 +906,16 @@ if ( function_exists( 'wp_mem_sharing_save_grants' ) ) {
 		403
 	);
 
-	// Both sides remain completely unchanged after denied reverse edit.
 	wp_set_current_user( 1 );
 	wp_mem_sharing_save_grants( $spec_id, array() );
 	$spec_check   = mcp_call( 'get-record', array( 'databaseId' => $work_items_id, 'recordId' => $spec_id ) )['record'];
 	$gemini_check = mcp_call( 'get-record', array( 'databaseId' => $programs_id, 'recordId' => $gemini_id ) )['record'];
 	$apollo_check = mcp_call( 'get-record', array( 'databaseId' => $programs_id, 'recordId' => $apollo_id ) )['record'];
-	mcp_assert( array( $gemini_id ) === $spec_check['fields']['program'], 'Denied reverse edit mutated source record.' );
+	mcp_assert( array( $gemini_id ) === $spec_check['fields']['program'], 'Attempting to reassign reciprocal relation fails with 403 because subscriber cannot edit Gemini/Apollo. Both sides remain completely unchanged after denied reverse edit. Denied reverse edit mutated source record.');
 	mcp_assert( array( $spec_id ) === $gemini_check['fields']['linked_items'], 'Denied reverse edit mutated Gemini reciprocal link.' );
 	mcp_assert( array() === $apollo_check['fields']['linked_items'], 'Denied reverse edit mutated Apollo reciprocal link.' );
 }
 
-// Two-sided permission enforcement on schema reciprocal pairing: user who owns Source DB but cannot edit Programs is denied 403.
 wp_set_current_user( 1 );
 $limited_editor_id = wp_insert_user(
 	array(
@@ -975,7 +949,6 @@ mcp_denied(
 	403
 );
 
-// Direct workspace REST PATCH and POST must also reject one-sided reciprocal setup with 403 without silently creating a one-way field (#55).
 $rest_patch_55 = new WP_REST_Request( 'PATCH', '/wp-mem/v1/databases/' . (int) $own_db['id'] );
 $rest_patch_55->set_header( 'Content-Type', 'application/json' );
 $rest_patch_55->set_body(
@@ -987,7 +960,7 @@ $rest_patch_55->set_body(
 	)
 );
 $rest_patch_55_res = rest_do_request( $rest_patch_55 );
-mcp_assert( 403 === $rest_patch_55_res->get_status(), 'Direct REST PATCH must refuse one-sided reciprocal setup with 403.' );
+mcp_assert( 403 === $rest_patch_55_res->get_status(), 'Two-sided permission enforcement on schema reciprocal pairing: user who owns Source DB but cannot edit Programs is denied 403. Direct workspace REST PATCH and POST must also reject one-sided reciprocal setup with 403 without silently creating a one-way field (#55). Direct REST PATCH must refuse one-sided reciprocal setup with 403.');
 
 $own_after_denied = mcp_call( 'get-database', array( 'databaseId' => (int) $own_db['id'] ) )['database'];
 mcp_assert( ! in_array( 'prog', array_column( $own_after_denied['fields'], 'id' ), true ), 'Denied reciprocal REST PATCH must not silently add a one-way relation on source DB.' );
@@ -1016,7 +989,6 @@ mcp_denied(
 	403
 );
 
-// Multi-field update combining an editable target and a read-only target must roll back completely without modifying either DB.
 $own_second_db = mcp_call( 'create-database', array( 'title' => 'Author Second DB', 'visibility' => 'workspace' ) )['database'];
 $multi_fields   = $own_db['fields'];
 $multi_fields[] = array(
@@ -1043,7 +1015,7 @@ $rest_multi_55->set_body(
 		)
 	)
 );
-mcp_assert( 403 === rest_do_request( $rest_multi_55 )->get_status(), 'Multi-field reciprocal update with one read-only target must fail with 403.' );
+mcp_assert( 403 === rest_do_request( $rest_multi_55 )->get_status(), 'Multi-field update combining an editable target and a read-only target must roll back completely without modifying either DB. Multi-field reciprocal update with one read-only target must fail with 403.');
 $own_second_after = mcp_call( 'get-database', array( 'databaseId' => (int) $own_second_db['id'] ) )['database'];
 mcp_assert( ! in_array( 'back_editable', array_column( $own_second_after['fields'], 'id' ), true ), 'Failed multi-field reciprocal update must leave editable target DB unchanged.' );
 
@@ -1051,7 +1023,6 @@ wp_set_current_user( 1 );
 $programs_unchanged = mcp_call( 'get-database', array( 'databaseId' => $programs_id ) )['database'];
 mcp_assert( ! in_array( 'unauthorized_reverse_field', array_column( $programs_unchanged['fields'], 'id' ), true ), 'Denied reciprocal schema edit mutated target database.' );
 
-// Deduplication and unlinking from both directions (#55).
 $second_spec = mcp_call(
 	'create-record',
 	array(
@@ -1061,11 +1032,10 @@ $second_spec = mcp_call(
 	)
 )['record'];
 $second_spec_id = (int) $second_spec['id'];
-mcp_assert( array( $gemini_id ) === $second_spec['fields']['program'], 'Duplicate relation inputs must collapse on creation.' );
+mcp_assert( array( $gemini_id ) === $second_spec['fields']['program'], 'Deduplication and unlinking from both directions (#55). Duplicate relation inputs must collapse on creation.');
 
-// Linking an already-linked pair twice from the reverse side stays deduplicated.
 $gemini_now = mcp_call( 'get-record', array( 'databaseId' => $programs_id, 'recordId' => $gemini_id ) )['record'];
-mcp_assert( array( $spec_id, $second_spec_id ) === $gemini_now['fields']['linked_items'], 'Gemini should list both specs without duplicates.' );
+mcp_assert( array( $spec_id, $second_spec_id ) === $gemini_now['fields']['linked_items'], 'Linking an already-linked pair twice from the reverse side stays deduplicated. Gemini should list both specs without duplicates.');
 $gemini_deduped = mcp_call(
 	'update-record',
 	array(
@@ -1077,7 +1047,6 @@ $gemini_deduped = mcp_call(
 )['record'];
 mcp_assert( array( $spec_id, $second_spec_id ) === $gemini_deduped['fields']['linked_items'], 'Duplicate reverse relation inputs must collapse.' );
 
-// Unlinking Draft Spec from Gemini (project side) automatically removes Gemini from Draft Spec while keeping Second Spec linked.
 $gemini_unlinked = mcp_call(
 	'update-record',
 	array(
@@ -1087,7 +1056,7 @@ $gemini_unlinked = mcp_call(
 		'fields'     => array( 'linked_items' => array( $second_spec_id ) ),
 	)
 )['record'];
-mcp_assert( array( $second_spec_id ) === $gemini_unlinked['fields']['linked_items'], 'Project-side unlink failed on Gemini.' );
+mcp_assert( array( $second_spec_id ) === $gemini_unlinked['fields']['linked_items'], 'Unlinking Draft Spec from Gemini (project side) automatically removes Gemini from Draft Spec while keeping Second Spec linked. Project-side unlink failed on Gemini.');
 $spec_after_reverse_unlink = mcp_call( 'get-record', array( 'databaseId' => $work_items_id, 'recordId' => $spec_id ) )['record'];
 $second_spec_after_unlink  = mcp_call( 'get-record', array( 'databaseId' => $work_items_id, 'recordId' => $second_spec_id ) )['record'];
 mcp_assert( array() === $spec_after_reverse_unlink['fields']['program'], 'Project-side unlink left stale link on Draft Spec.' );
@@ -1106,7 +1075,6 @@ mcp_call(
 $gemini_empty = mcp_call( 'get-record', array( 'databaseId' => $programs_id, 'recordId' => $gemini_id ) )['record'];
 mcp_assert( array() === $gemini_empty['fields']['linked_items'], 'Task-side unlink left stale reverse link on Gemini.' );
 
-// Also verify create-record denies reciprocal link when caller can create in own DB but cannot edit target record.
 $admin_paired_fields   = $own_db['fields'];
 $admin_paired_fields[] = array(
 	'id'             => 'prog',
@@ -1134,12 +1102,11 @@ mcp_denied(
 	403
 );
 wp_set_current_user( 1 );
-mcp_assert( 0 === count( mcp_call( 'get-database', array( 'databaseId' => (int) $own_db['id'] ) )['records'] ), 'Denied reciprocal create-record must not leave an orphan record.' );
+mcp_assert( 0 === count( mcp_call( 'get-database', array( 'databaseId' => (int) $own_db['id'] ) )['records'] ), 'Also verify create-record denies reciprocal link when caller can create in own DB but cannot edit target record. Denied reciprocal create-record must not leave an orphan record.');
 $apollo_still_clean = mcp_call( 'get-record', array( 'databaseId' => $programs_id, 'recordId' => $apollo_id ) )['record'];
 mcp_assert( array() === $apollo_still_clean['fields']['author_items'], 'Denied reciprocal create-record mutated target record.' );
 mcp_feature( 55 );
 
-// A database author may edit their own definitions and templates while a
 // relation target on somebody else's database has become private.
 $source = array( 'databaseId' => (int) $own_db['id'] );
 mcp_call( 'create-database-template', $source + array(
@@ -1151,7 +1118,7 @@ $limited_user->add_cap( 'edit_published_pages' );
 wp_set_current_user( $limited_editor_id );
 mcp_denied( 'get-record', array( 'databaseId' => $programs_id, 'recordId' => $apollo_id ), 403 );
 $updated_source = mcp_call( 'update-database', $source + array( 'title' => 'Updated owner database' ) );
-mcp_assert( array() === $updated_source['database']['templates'][0]['fields']['prog'], 'Updating a database disclosed a private template relation' );
+mcp_assert( array() === $updated_source['database']['templates'][0]['fields']['prog'], 'A database author may edit their own definitions and templates while a. Updating a database disclosed a private template relation');
 $added = mcp_call( 'create-database-template', $source + array( 'name' => 'Another template' ) );
 mcp_assert( array() === $added['templates'][0]['fields']['prog'], 'Creating a template disclosed a private relation' );
 $remaining = mcp_call( 'delete-database-template', $source + array( 'templateId' => $added['template']['id'] ) );
@@ -1202,15 +1169,13 @@ mcp_denied(
 $listed_tpls = mcp_call( 'list-database-templates', array( 'databaseId' => $bugs_id ) );
 mcp_assert( 1 === count( $listed_tpls['templates'] ) && $bug_tpl_id === $listed_tpls['templates'][0]['id'], 'list-database-templates missing saved template.' );
 
-// Subscriber can list readable DB templates (canEdit=false) but cannot create or delete them.
 wp_set_current_user( 3 );
 $reader_tpls = mcp_call( 'list-database-templates', array( 'databaseId' => $bugs_id ) );
-mcp_assert( false === $reader_tpls['canEdit'] && 1 === count( $reader_tpls['templates'] ), 'Subscriber should list templates read-only.' );
+mcp_assert( false === $reader_tpls['canEdit'] && 1 === count( $reader_tpls['templates'] ), 'Subscriber can list readable DB templates (canEdit=false) but cannot create or delete them. Subscriber should list templates read-only.');
 mcp_denied( 'list-database-templates', array( 'databaseId' => $secret_db_id ), 403 );
 mcp_denied( 'create-database-template', array( 'databaseId' => $bugs_id, 'name' => 'Sneaky' ), 403 );
 mcp_denied( 'delete-database-template', array( 'databaseId' => $bugs_id, 'templateId' => $bug_tpl_id ), 403 );
 
-// Create a record from Bug report, then delete Bug report and confirm existing record stays intact.
 wp_set_current_user( 1 );
 $bug_rec_id = (int) mcp_call(
 	'create-record',
@@ -1229,14 +1194,13 @@ $after_delete = mcp_call(
 		'templateId' => $bug_tpl_id,
 	)
 );
-mcp_assert( array() === $after_delete['templates'], 'delete-database-template did not remove template.' );
+mcp_assert( array() === $after_delete['templates'], 'Create a record from Bug report, then delete Bug report and confirm existing record stays intact. delete-database-template did not remove template.');
 
 $bug_rec_after = mcp_call( 'get-record', array( 'databaseId' => $bugs_id, 'recordId' => $bug_rec_id ) )['record'];
 mcp_assert( 'In progress' === $bug_rec_after['fields']['status'], 'Deleting template altered existing record status.' );
 mcp_assert( 'Include reproduction steps' === $bug_rec_after['fields']['notes'], 'Deleting template altered existing record notes.' );
 mcp_assert( str_contains( (string) $bug_rec_after['content'], 'Steps to reproduce the issue.' ), 'Deleting template altered existing record body.' );
 
-// #56 regression: removed schema properties, template editing/repair, preserved body blocks,
 // restricted relation defaults across REST and MCP, and independent created records.
 wp_set_current_user( 1 );
 $triage_db = mcp_call(
@@ -1294,10 +1258,9 @@ $triage_tpl = mcp_call(
 )['template'];
 $triage_tpl_id = (string) $triage_tpl['id'];
 
-// Compare owner vs subscriber across both workspace REST and MCP: no unavailable relation defaults leak.
 $owner_rest_triage = rest_do_request( new WP_REST_Request( 'GET', '/wp-mem/v1/databases/' . $triage_id ) )->get_data()['database'];
 $owner_mcp_triage  = mcp_call( 'list-database-templates', array( 'databaseId' => $triage_id ) )['templates'];
-mcp_assert( array( $pub_project_id, $secret_project_id ) === $owner_rest_triage['templates'][0]['fields']['project'], 'Owner REST missing template relation defaults.' );
+mcp_assert( array( $pub_project_id, $secret_project_id ) === $owner_rest_triage['templates'][0]['fields']['project'], '#56 regression: removed schema properties, template editing/repair, preserved body blocks,. Compare owner vs subscriber across both workspace REST and MCP: no unavailable relation defaults leak. Owner REST missing template relation defaults.');
 mcp_assert( array( $pub_project_id, $secret_project_id ) === $owner_mcp_triage[0]['fields']['project'], 'Owner MCP missing template relation defaults.' );
 
 wp_set_current_user( 3 );
@@ -1311,7 +1274,6 @@ mcp_assert( array( $pub_project_id ) === $reader_mcp_triage['templates'][0]['fie
 mcp_assert( array( $pub_project_id ) === $reader_mcp_triage_tpls[0]['fields']['project'], 'Reader MCP list-database-templates leaked private template default.' );
 mcp_denied( 'update-database-template', array( 'databaseId' => $triage_id, 'templateId' => $triage_tpl_id, 'name' => 'Unauthorized edit' ), 403 );
 
-// Remove the severity property used by the template, then verify creating a record still works and preserves unaffected body blocks.
 wp_set_current_user( 1 );
 $triage_without_severity = array_values(
 	array_filter(
@@ -1328,15 +1290,13 @@ mcp_call(
 	)
 );
 
-// Also inject a legacy stale key directly into postmeta to verify read/create/repair reconciliation for pre-existing stale templates.
 $raw_triage_tpls = wp_mem_databases_get_templates( $triage_id );
 $raw_triage_tpls[0]['fields']['legacy_removed'] = 'stale_value';
 update_post_meta( $triage_id, '_wp_mem_db_templates', $raw_triage_tpls );
 
 $reconciled_list = mcp_call( 'list-database-templates', array( 'databaseId' => $triage_id ) )['templates'];
-mcp_assert( ! array_key_exists( 'severity', $reconciled_list[0]['fields'] ) && ! array_key_exists( 'legacy_removed', $reconciled_list[0]['fields'] ), 'Stale template fields were not reconciled on read.' );
+mcp_assert( ! array_key_exists( 'severity', $reconciled_list[0]['fields'] ) && ! array_key_exists( 'legacy_removed', $reconciled_list[0]['fields'] ), 'Remove the severity property used by the template, then verify creating a record still works and preserves unaffected body blocks. Also inject a legacy stale key directly into postmeta to verify read/create/repair reconciliation for pre-existing stale templates. Stale template fields were not reconciled on read.');
 
-// Repair/edit the template via update-database-template without sending content; unaffected body blocks stay intact.
 mcp_denied( 'update-database-template', array( 'databaseId' => $triage_id, 'templateId' => $triage_tpl_id ), 422 );
 mcp_denied( 'update-database-template', array( 'databaseId' => $triage_id, 'templateId' => 'tpl_missing', 'name' => 'Nope' ), 404 );
 mcp_denied( 'update-database-template', array( 'databaseId' => $triage_id, 'templateId' => $triage_tpl_id, 'fields' => array( 'bogus' => 'x' ) ), 422 );
@@ -1355,13 +1315,12 @@ $repaired_tpl = mcp_call(
 		),
 	)
 )['template'];
-mcp_assert( 'Regression template (repaired)' === $repaired_tpl['name'], 'update-database-template did not update template name.' );
+mcp_assert( 'Regression template (repaired)' === $repaired_tpl['name'], 'Repair/edit the template via update-database-template without sending content; unaffected body blocks stay intact. update-database-template did not update template name.');
 mcp_assert( 'Review' === $repaired_tpl['fields']['status'] && 'Repaired checklist' === $repaired_tpl['fields']['notes'], 'update-database-template did not update template defaults.' );
 mcp_assert( $triage_body === $repaired_tpl['content'], 'update-database-template must preserve unaffected body blocks when content is omitted.' );
 $stored_after_repair = wp_mem_databases_get_templates( $triage_id );
 mcp_assert( ! array_key_exists( 'legacy_removed', $stored_after_repair[0]['fields'] ), 'Repair did not remove stale legacy field from storage.' );
 
-// Limited editor with database edit grant creates a record from the template and edits the template without seeing or deleting Secret Project.
 if ( function_exists( 'wp_mem_sharing_save_grants' ) ) {
 	wp_mem_sharing_save_grants(
 		$triage_id,
@@ -1387,7 +1346,7 @@ if ( function_exists( 'wp_mem_sharing_save_grants' ) ) {
 			'templateId' => $triage_tpl_id,
 		)
 	)['record'];
-	mcp_assert( array( $pub_project_id ) === $limited_created['fields']['project'], 'Limited collaborator record creation should apply only accessible template relations.' );
+	mcp_assert( array( $pub_project_id ) === $limited_created['fields']['project'], 'Limited editor with database edit grant creates a record from the template and edits the template without seeing or deleting Secret Project. Limited collaborator record creation should apply only accessible template relations.');
 	mcp_assert( str_contains( (string) $limited_created['content'], 'Capture trace and logs.' ), 'Template body blocks missing on collaborator record creation.' );
 
 	$limited_edited_tpl = mcp_call(
@@ -1411,7 +1370,6 @@ if ( function_exists( 'wp_mem_sharing_save_grants' ) ) {
 	mcp_assert( $triage_body === $owner_tpl_after['content'], 'Template edit must preserve unaffected body blocks.' );
 }
 
-// Create two independent records from the repaired template; editing one leaves the second record and template unchanged.
 wp_set_current_user( 1 );
 $bug_one = mcp_call(
 	'create-record',
@@ -1441,7 +1399,7 @@ mcp_call(
 );
 $bug_two_check = mcp_call( 'get-record', array( 'databaseId' => $triage_id, 'recordId' => (int) $bug_two['id'] ) )['record'];
 $tpl_check     = mcp_call( 'list-database-templates', array( 'databaseId' => $triage_id ) )['templates'][0];
-mcp_assert( 'Review' === $bug_two_check['fields']['status'] && str_contains( (string) $bug_two_check['content'], 'Capture trace and logs.' ), 'Editing first templated record affected second record.' );
+mcp_assert( 'Review' === $bug_two_check['fields']['status'] && str_contains( (string) $bug_two_check['content'], 'Capture trace and logs.' ), 'Create two independent records from the repaired template; editing one leaves the second record and template unchanged. Editing first templated record affected second record.');
 mcp_assert( 'Review' === $tpl_check['fields']['status'] && $triage_body === $tpl_check['content'], 'Editing first templated record affected saved template.' );
 mcp_feature( 56 );
 
@@ -1488,7 +1446,6 @@ mcp_assert( 'To do' === $blank_rec['fields']['status'], 'Blank record should use
 mcp_assert( '' === $blank_rec['fields']['notes'], 'Blank record must not inherit template notes.' );
 mcp_assert( '' === trim( (string) $blank_rec['content'] ), 'Blank record must not inherit template body.' );
 
-// Templated record merges schema defaults < template defaults < explicit field overrides and keeps template body.
 $templated_rec = mcp_call(
 	'create-record',
 	array(
@@ -1498,12 +1455,11 @@ $templated_rec = mcp_call(
 		'fields'     => array( 'priority' => 2 ),
 	)
 )['record'];
-mcp_assert( 'Review' === $templated_rec['fields']['status'], 'Templated record missing template status.' );
+mcp_assert( 'Review' === $templated_rec['fields']['status'], 'Templated record merges schema defaults < template defaults < explicit field overrides and keeps template body. Templated record missing template status.');
 mcp_assert( 'Postmortem required' === $templated_rec['fields']['notes'], 'Templated record missing template notes.' );
 mcp_assert( 2 === (int) $templated_rec['fields']['priority'], 'Explicit field override must beat template default.' );
 mcp_assert( str_contains( (string) $templated_rec['content'], 'Root cause summary goes here.' ), 'Templated record missing template body content.' );
 
-// Explicit non-empty content overrides template body while preserving template field defaults.
 $overridden_body_rec = mcp_call(
 	'create-record',
 	array(
@@ -1513,7 +1469,7 @@ $overridden_body_rec = mcp_call(
 		'content'    => '<!-- wp:paragraph --><p>Custom incident write-up.</p><!-- /wp:paragraph -->',
 	)
 )['record'];
-mcp_assert( 'Review' === $overridden_body_rec['fields']['status'], 'Template fields must still apply when content is overridden.' );
+mcp_assert( 'Review' === $overridden_body_rec['fields']['status'], 'Explicit non-empty content overrides template body while preserving template field defaults. Template fields must still apply when content is overridden.');
 mcp_assert( str_contains( (string) $overridden_body_rec['content'], 'Custom incident write-up.' ), 'Explicit content must override template body.' );
 mcp_assert( ! str_contains( (string) $overridden_body_rec['content'], 'Root cause summary' ), 'Template body should be replaced by explicit content.' );
 

@@ -342,10 +342,8 @@ try {
     assert(document.body.classList.contains('wp-mem-ready'));
     assert.equal(q('#wm-admin [data-wm-switch="native"]').form, document.querySelector('#wp-mem-switch form'));
     assert.equal(q('#wm-sidebar > .wm-site strong').textContent, config.siteName);
-    // #496 With no configured or accessible wiki, sidebar omits empty wiki shortcuts.
-    assert.equal(q('#wm-sidebar [data-wm-action="wiki"]'), null);
+    assert.equal(q('#wm-sidebar [data-wm-action="wiki"]'), null, '#496 With no configured or accessible wiki, sidebar omits empty wiki shortcuts.');
     assert.equal(q('#wm-sidebar [data-wm-action="wiki-home"]'), null);
-    // Focus returns to Inbox when a focused handbook shortcut disappears.
     wikiHomesState = [{ id: 9, title: 'Review Handbook', kind: 'home', route: { view: 'read', id: 9 } }];
     app.emit('pages-changed');
     await settle();
@@ -363,14 +361,13 @@ try {
         q('#wm-sidebar [data-wm-action="inbox"]'),
         'Focus must move to a usable sidebar control when a focused wiki shortcut disappears'
     );
-    // Two readable handbooks group under Wikis; pinning one moves it to Favorites without duplicating the shortcut.
     wikiHomesState = [
         { id: 2, title: 'Plans', kind: 'home', route: { view: 'read', id: 2 } },
         { id: 9, title: 'Review', kind: 'home', route: { view: 'read', id: 9 } },
     ];
     app.emit('pages-changed');
     await settle();
-    assert.equal(root.querySelectorAll('#wm-sidebar [data-wm-action="wiki-home"]').length, 2);
+    assert.equal(root.querySelectorAll('#wm-sidebar [data-wm-action="wiki-home"]').length, 2, 'Two readable handbooks group under Wikis; pinning one moves it to Favorites without duplicating the shortcut.');
     const handbook = () => q('#wm-sidebar [data-wm-action="wiki-home"][data-wiki-home-id="9"]');
     const oldButton = handbook();
     oldButton.focus();
@@ -402,7 +399,6 @@ try {
     await settle();
     assert.ok(document.activeElement === q('#wm-toggle'), 'Tree updates leave toolbar focus alone');
 
-    // Leaving the wiki cancels the read even when the transport ignores cancellation.
     const obsoleteTree = Promise.withResolvers();
     let treeSignal;
     treeHandler = (signal) => {
@@ -411,7 +407,7 @@ try {
     };
     await app.go('wiki');
     await settle();
-    assert.equal(treeSignal.aborted, false);
+    assert.equal(treeSignal.aborted, false, 'Leaving the wiki cancels the read even when the transport ignores cancellation.');
     await app.go('home');
     await settle();
     assert.equal(treeSignal.aborted, true);
@@ -420,8 +416,6 @@ try {
     const plansRow = '#wm-tree [data-wm-action="tree-open"][data-id="2"]';
     assert(q(plansRow), 'A response from a previous wiki visit must not remove pages');
 
-    // Keep an acknowledged favorite across a page refresh, then let an unpin
-    // started before the next refresh finish against the newly loaded tree.
     const closedTree = { pages, expanded: [], pins: [], pinItems: [], recents: [], wikiHomes: [] };
     const delayedRead = Promise.withResolvers();
     treeHandler = () => delayedRead.promise;
@@ -430,7 +424,7 @@ try {
     q('#wm-tree [aria-label="Add to favorites — Plans"]').click();
     await settle();
     const favorite = '#wm-sidebar [aria-label="Unpin Plans"]';
-    assert(q(favorite), 'A saved pin must appear while the tree is still refreshing');
+    assert(q(favorite), 'A saved pin must appear while the tree is still refreshing. Keep an acknowledged favorite across a page refresh, then let an unpin started before the next refresh finish against the newly loaded tree.');
     delayedRead.resolve(closedTree);
     await settle();
     assert(q(favorite), 'The delayed tree must not undo the pin');
@@ -451,7 +445,6 @@ try {
     await settle();
     assert.equal(q(favorite), null, 'The saved unpin must apply to the refreshed sidebar');
 
-    // A pin acknowledged after access was denied must not recreate the sidebar.
     const deniedTree = Promise.withResolvers();
     const latePin = Promise.withResolvers();
     treeHandler = () => deniedTree.promise;
@@ -462,7 +455,7 @@ try {
     await settle();
     deniedTree.reject({ data: { status: 403 }, message: 'Sidebar access denied.' });
     await settle();
-    assert.match(q('#wm-sidebar').textContent, /Sidebar access denied/);
+    assert.match(q('#wm-sidebar').textContent, /Sidebar access denied/, 'A pin acknowledged after access was denied must not recreate the sidebar.');
     latePin.resolve({ pins: [2], pinItems: [pages[0]] });
     await settle();
     assert.doesNotMatch(q('#wm-sidebar').textContent, /Plans/);
@@ -485,7 +478,6 @@ try {
     // Older WordPress versions supply the menu font without the SVG registry.
     assert(q('#wm-sidebar [data-wm-action="new"] .dashicons-admin-page[aria-hidden="true"]'));
     assert(q('#wm-sidebar [data-wm-action="new-post"] .dashicons-admin-post[aria-hidden="true"]'));
-    // #32 The full title stays in both the tooltip and the label that CSS truncates.
     const recentToggle = [...root.querySelectorAll('#wm-sidebar .components-panel__body-toggle')].find(
         (button) => button.textContent === 'Recent'
     );
@@ -564,8 +556,6 @@ try {
     assert.equal(readerPara.textContent, 'Working document.');
     assert.equal(w.getSelection().toString(), 'document', 'Escape must restore the reader selection after highlights');
     assert.equal(q('#wm-content').scrollTop, 180, 'Escape must restore the reader scroll position');
-    // #452 Appearance picker updates data-wp-mem-appearance, posts only {appearance}, stays focusable while busy,
-    // preserves selection across sidebar unmount and active route, and rolls back cleanly on save failure.
     const appearanceControl = () => q('#wm-admin #wp-mem-appearance-control');
     const pendingAppearance = Promise.withResolvers();
     accountHandler = () => pendingAppearance.promise;
@@ -573,7 +563,7 @@ try {
     appearanceControl().click();
     await settle();
     const appearanceMenu = document.querySelector('[role="menu"][aria-label="Appearance"]');
-    assert(appearanceMenu, 'Appearance menu must open');
+    assert(appearanceMenu, 'Appearance menu must open. #452 Appearance picker updates data-wp-mem-appearance, posts only {appearance}, stays focusable while busy, preserves selection across sidebar unmount and active route, and rolls back cleanly on save failure.');
     const appearanceChoices = [...appearanceMenu.querySelectorAll('[role="menuitemradio"]')];
     assert.deepEqual(
         appearanceChoices.map((item) => item.textContent.trim()),
@@ -599,13 +589,12 @@ try {
     assert.equal(appearanceControl().hasAttribute('aria-disabled'), false);
     assert.equal(appearanceControl().getAttribute('aria-label'), 'Appearance: Dark');
     assert.equal(document.activeElement, appearanceControl());
-    // Save failure rolls back both React state and data-wp-mem-appearance and surfaces an error notice.
     accountHandler = () => Promise.reject(new Error('Could not save appearance.'));
     appearanceControl().click();
     await settle();
     document.querySelector('[role="menu"][aria-label="Appearance"] [data-wm-appearance-option="light"]').click();
     await settle();
-    assert.deepEqual(accountPayloads[1], { appearance: 'light' });
+    assert.deepEqual(accountPayloads[1], { appearance: 'light' }, 'Save failure rolls back both React state and data-wp-mem-appearance and surfaces an error notice.');
     assert.equal(document.documentElement.dataset.wpMemAppearance, 'dark');
     assert.equal(document.documentElement.dataset.wpMemScheme, undefined);
     assert.equal(appearanceControl().getAttribute('aria-label'), 'Appearance: Dark');
@@ -654,8 +643,6 @@ try {
     mq.matches = false;
     mq.dispatchEvent(new Event('change'));
     await settle();
-    // #455 Workspace search shows immediate accessible loading feedback on open and reopen,
-    // aborts/ignores stale responses on close, and recovers cleanly from failures via Retry.
     const firstSearch = Promise.withResolvers();
     let firstSearchSignal = null;
     searchHandler = ({ signal }) => {
@@ -665,7 +652,7 @@ try {
     q('[data-wm-action="search"]').click();
     await settle();
     const initialSearchDialog = document.querySelector('.components-modal__frame');
-    assert(initialSearchDialog.querySelector('.components-search-control input'));
+    assert(initialSearchDialog.querySelector('.components-search-control input'), '#455 Workspace search shows immediate accessible loading feedback on open and reopen, aborts/ignores stale responses on close, and recovers cleanly from failures via Retry.');
     assert.equal(initialSearchDialog.querySelector('[role="status"]')?.textContent, 'Loading accessible results…');
     assert(initialSearchDialog.querySelector('.components-spinner'));
     assert(initialSearchDialog.querySelector('[aria-busy="true"]'));
@@ -678,11 +665,9 @@ try {
     await settle();
     assert.equal(document.querySelector('.components-modal__frame'), null);
     assert.equal(firstSearchSignal?.aborted, true, 'Closing search must abort in-flight request');
-    // Resolving a stale response after closing must not throw or leave stray state.
     firstSearch.resolve({ results: [{ id: 'page:99', type: 'page', title: 'Stale after close' }], authors: [] });
     await settle();
 
-    // Reopen search: shows immediate loading feedback again, handles failure, and recovers on Retry.
     const reopenFail = Promise.withResolvers();
     searchHandler = () => reopenFail.promise;
     q('[data-wm-action="search"]').click();
@@ -754,7 +739,6 @@ try {
     await settle();
     assert.equal(app.route.view, 'inbox');
     assert.equal(requests.filter((path) => path.endsWith('/inbox')).length, 1, 'Opening Inbox fetches follow-ups once');
-    // Clicking a comment search result opens Discuss and focuses the exact reply once.
     await app.go('read', 9, { scope: 'comment', threadId: '44' });
     for (let i = 0; i < 6 && !document.querySelector('[data-wm-discussion-item="comment:44"]'); i += 1) {
         await settle();
@@ -848,7 +832,6 @@ try {
     document.querySelector('.components-modal__frame button.is-tertiary').click();
     await settle();
 
-    // When WordPress native collaborative editing is active, Edit together opens the native block editor first.
     nativeCollabActive = true;
     await app.go('read', 9);
     await settle();
@@ -865,8 +848,6 @@ try {
     await app.go('home');
     await settle();
 
-    // The checkbox remains a native POST when JavaScript is unavailable. The
-    // enhanced switch must submit exactly the same two option values.
     const settings = document.createElement('form');
     settings.innerHTML =
         '<div id="wp-mem-dashboard-setting"><input type="hidden" name="default_mode" value="native">' +
@@ -874,7 +855,7 @@ try {
         '<p class="description">Choose a dashboard</p></div>';
     document.body.append(settings);
     const mode = () => new w.FormData(settings).getAll('default_mode').at(-1);
-    assert.equal(mode(), 'workspace');
+    assert.equal(mode(), 'workspace', 'The checkbox remains a native POST when JavaScript is unavailable. The enhanced switch must submit exactly the same two option values.');
     new Function(readFileSync(new URL('../../assets/admin/settings.js', import.meta.url), 'utf8'))();
     await settle();
     assert.equal(mode(), 'workspace');
@@ -886,7 +867,6 @@ try {
     await settle();
     assert.equal(mode(), 'workspace');
 
-    // Keep Save focusable but prevent another submission while Account is saving.
     const account = { initial: { displayName: 'Test Person', openingPreference: 'default' } };
     const pending = Promise.withResolvers();
     let saves = 0;

@@ -47,8 +47,7 @@ mcp_assert( 'Team onboarding overview.' === $draft['excerpt'], '#20 excerpt shou
 mcp_assert( 'closed' === $draft['commentStatus'], '#20 commentStatus should persist' );
 mcp_assert( isset( $draft['rawContent'] ) && str_contains( $draft['rawContent'], 'Initial draft onboarding notes.' ), '#20 editor should receive rawContent' );
 
-// #20 (#494) A page's sole owner is the credited WordPress author, even outside a wiki.
-mcp_assert( 1 === $draft['ownerId'] && $draft['authorName'] === $draft['ownerName'], '#20 credit the creator of a draft' );
+mcp_assert( 1 === $draft['ownerId'] && $draft['authorName'] === $draft['ownerName'], '#20 (#494) A page\'s sole owner is the credited WordPress author, even outside a wiki. #20 credit the creator of a draft');
 mcp_assert( isset( wp_get_ability( 'wp-mem/update-document' )->get_input_schema()['properties']['authorId'] ), '#20 discover reassignment' );
 $credit = mcp_call( 'create-document', array( 'title' => 'Credited owner' ) );
 $ref    = array( 'pageId' => $credit['id'] );
@@ -95,7 +94,6 @@ wp_set_current_user( 2 );
 $editor_read = mcp_call( 'get-document', array( 'pageId' => $draft_id ) );
 mcp_assert( true === $editor_read['canEdit'] && true === $editor_read['canNativeEdit'], '#20 editor should have native edit access to pages' );
 
-// Admin edits draft and publishes WITHOUT explicit public:true -> defaults to private!
 wp_set_current_user( 1 );
 $private_pub = mcp_call(
 	'update-document',
@@ -105,7 +103,7 @@ $private_pub = mcp_call(
 		'status'  => 'publish',
 	)
 );
-mcp_assert( 'private' === $private_pub['status'], '#20 first publish without public:true must default to private' );
+mcp_assert( 'private' === $private_pub['status'], 'Admin edits draft and publishes WITHOUT explicit public:true -> defaults to private!. #20 first publish without public:true must default to private');
 mcp_assert( false === $private_pub['isPublic'], '#20 private page must report isPublic false' );
 mcp_assert( 'private' === get_post_status( $draft_id ), '#20 private status must persist in DB' );
 
@@ -113,11 +111,10 @@ mcp_assert( 'private' === get_post_status( $draft_id ), '#20 private status must
 wp_set_current_user( 3 );
 mcp_denied( 'get-document', array( 'pageId' => $draft_id ), 403 );
 
-// #20 A site-wide audience never grants editing, bypasses guests, or exposes public REST.
 wp_set_current_user( 1 );
 foreach ( array( 'create-document', 'update-document' ) as $operation ) {
 	$schema = wp_get_ability( 'wp-mem/' . $operation )->get_input_schema();
-	mcp_assert( array( 'private', 'internal', 'public' ) === ( $schema['properties']['visibility']['enum'] ?? null ), 'Discover all three document audiences.' );
+	mcp_assert( array( 'private', 'internal', 'public' ) === ( $schema['properties']['visibility']['enum'] ?? null ), '#20 A site-wide audience never grants editing, bypasses guests, or exposes public REST. Discover all three document audiences.');
 }
 $team_page = mcp_call( 'create-document', array( 'title' => 'BranchRoster20', 'visibility' => 'internal' ) );
 $team_id   = $team_page['id'];
@@ -167,12 +164,11 @@ wp_set_current_user( 1 );
 $team_private = mcp_call( 'update-document', $team_ref + array( 'visibility' => 'private' ) );
 mcp_assert( 'private' === $team_private['visibility'] && ! $team_private['isPublic'], 'Changing the audience must undo public access.' );
 
-// #20 Exercise the editor's actual REST write and cron callback, including changes while scheduled.
 $save_schedule = static function ( $id, array $fields ) {
 	$request = new WP_REST_Request( 'POST', '/wp/v2/posts' . ( $id ? "/$id" : '' ) );
 	$request->set_body_params( $fields );
 	$response = rest_do_request( $request );
-	mcp_assert( ( $id ? 200 : 201 ) === $response->get_status(), 'Native schedule save failed.' );
+	mcp_assert( ( $id ? 200 : 201 ) === $response->get_status(), '#20 Exercise the editor\'s actual REST write and cron callback, including changes while scheduled. Native schedule save failed.');
 	return $response->get_data()['id'];
 };
 $tomorrow = time() + DAY_IN_SECONDS;
@@ -202,14 +198,13 @@ mcp_assert( $later === wp_next_scheduled( $restricted, $schedule_args ) && ! wp_
 $save_schedule( $planned, array( 'title' => 'Updated scheduled post' ) );
 mcp_assert( $later === wp_next_scheduled( $restricted, $schedule_args ), 'Ordinary edits keep the chosen schedule.' );
 
-// Advance this isolated fixture to the due time without sleeping or running other cron jobs.
 $past_gmt = gmdate( 'Y-m-d H:i:s', time() - MINUTE_IN_SECONDS );
 $GLOBALS['wpdb']->update( $GLOBALS['wpdb']->posts, array( 'post_date_gmt' => $past_gmt, 'post_date' => get_date_from_gmt( $past_gmt ) ), array( 'ID' => $planned ) );
 clean_post_cache( $planned );
 $approved_body = get_post( $planned )->post_content;
 wp_set_current_user( 0 );
 do_action( $restricted, $planned );
-mcp_assert( $approved_body === get_post( $planned )->post_content, 'Cron must not refilter the approved content as an anonymous visitor.' );
+mcp_assert( $approved_body === get_post( $planned )->post_content, 'Advance this isolated fixture to the due time without sleeping or running other cron jobs. Cron must not refilter the approved content as an anonymous visitor.');
 mcp_assert( wp_mem_is_internal_document( get_post( $planned ) ) && user_can( 3, 'read_post', $planned ), 'A due Internal post is available to Subscribers.' );
 mcp_assert( ! current_user_can( 'read_post', $planned ) && ! wp_next_scheduled( $restricted, $schedule_args ), 'Publication never exposes Internal to visitors or leaves duplicate events.' );
 wp_set_current_user( 1 );
@@ -257,7 +252,6 @@ mcp_assert( false === $reader_view['canEdit'] && false === $reader_view['canNati
 mcp_assert( ! array_key_exists( 'rawContent', $reader_view ), '#20 reader must not receive rawContent' );
 mcp_assert( '' === $reader_view['editUrl'] && '' === $reader_view['nativeEditUrl'], '#20 reader must not receive editor URLs' );
 
-// Posts are also supported with private-by-default and explicit public choice, and reject page-only parentId/menuOrder.
 wp_set_current_user( 1 );
 $private_post = mcp_call(
 	'create-document',
@@ -268,7 +262,7 @@ $private_post = mcp_call(
 		'status'   => 'publish',
 	)
 );
-mcp_assert( 'post' === $private_post['postType'] && 'private' === $private_post['status'], '#20 post first publish should default to private' );
+mcp_assert( 'post' === $private_post['postType'] && 'private' === $private_post['status'], 'Posts are also supported with private-by-default and explicit public choice, and reject page-only parentId/menuOrder. #20 post first publish should default to private');
 mcp_denied( 'create-document', array( 'postType' => 'post', 'title' => 'Bad Post', 'parentId' => $draft_id ), 400 );
 mcp_denied( 'create-document', array( 'postType' => 'post', 'title' => 'Bad Order', 'menuOrder' => 2 ), 400 );
 $public_post = mcp_call(
@@ -283,7 +277,6 @@ $public_post = mcp_call(
 );
 mcp_assert( 'post' === $public_post['postType'] && 'publish' === $public_post['status'], '#20 explicit public post should publish publicly' );
 
-// Contributor (without publish_posts) can create draft posts but cannot publish or opt into public.
 $contrib_id = wp_insert_user(
 	array(
 		'user_login' => 'pages_contrib',
@@ -292,14 +285,13 @@ $contrib_id = wp_insert_user(
 		'role'       => 'contributor',
 	)
 );
-mcp_assert( ! is_wp_error( $contrib_id ) && $contrib_id > 0, '#20 fixture contributor user should be created' );
+mcp_assert( ! is_wp_error( $contrib_id ) && $contrib_id > 0, 'Contributor (without publish_posts) can create draft posts but cannot publish or opt into public. #20 fixture contributor user should be created');
 wp_set_current_user( $contrib_id );
 $contrib_draft = mcp_call( 'create-document', array( 'postType' => 'post', 'title' => 'Contrib Draft' ) );
 mcp_assert( 'draft' === $contrib_draft['status'], '#20 contributor can create draft post' );
 mcp_denied( 'create-document', array( 'postType' => 'post', 'title' => 'No Pub', 'status' => 'publish', 'public' => true ), 403 );
 mcp_denied( 'update-document', array( 'pageId' => (int) $contrib_draft['id'], 'status' => 'publish', 'public' => true ), 403 );
 
-// Explicitly permitted sharing-grant guest (subscriber without edit_pages) can edit title/content but not visibility or hierarchy.
 wp_set_current_user( 1 );
 $shared_page = mcp_call(
 	'create-document',
@@ -336,7 +328,7 @@ if ( function_exists( 'wp_mem_sharing_save_grants' ) ) {
 
 	wp_set_current_user( 3 );
 	$guest_read = mcp_call( 'get-document', array( 'pageId' => $shared_id ) );
-	mcp_assert( true === $guest_read['canEdit'] && false === $guest_read['canNativeEdit'], '#20 shared edit guest should have canEdit without canNativeEdit' );
+	mcp_assert( true === $guest_read['canEdit'] && false === $guest_read['canNativeEdit'], 'Explicitly permitted sharing-grant guest (subscriber without edit_pages) can edit title/content but not visibility or hierarchy. #20 shared edit guest should have canEdit without canNativeEdit');
 	mcp_assert( isset( $guest_read['rawContent'] ), '#20 shared edit guest should receive rawContent' );
 
 	$guest_edit = mcp_call(
@@ -524,7 +516,6 @@ mcp_denied( 'create-document', array( 'title' => 'Orphan Attempt', 'parentId' =>
 $after_count = (int) wp_count_posts( 'page' )->draft + (int) wp_count_posts( 'page' )->publish + (int) wp_count_posts( 'page' )->private;
 mcp_assert( $before_count === $after_count, '#21 missing parent must fail without silently creating a top-level page' );
 
-// Reject inaccessible private parent for a user who can create pages if restricted (e.g. contributor/custom author).
 $page_author_id = wp_insert_user(
 	array(
 		'user_login' => 'pages_author',
@@ -538,7 +529,7 @@ $page_author->add_cap( 'edit_pages' );
 wp_set_current_user( $page_author_id );
 $own_draft = mcp_call( 'create-document', array( 'title' => 'No transfer rights' ) );
 mcp_denied( 'update-document', array( 'pageId' => $own_draft['id'], 'authorId' => 1 ), 403 );
-mcp_assert( (int) get_post( $own_draft['id'] )->post_author === $page_author_id, '#20 editing one’s own draft grants no reassignment rights' );
+mcp_assert( (int) get_post( $own_draft['id'] )->post_author === $page_author_id, 'Reject inaccessible private parent for a user who can create pages if restricted (e.g. contributor/custom author). #20 editing one’s own draft grants no reassignment rights');
 mcp_denied( 'create-document', array( 'title' => 'Under Secret', 'parentId' => $unshared_id ), 403 );
 
 // Build a 3-level hierarchy with sibling ordering.
@@ -747,7 +738,6 @@ $promoted = mcp_call( 'move-page', array( 'pageId' => (int) $api['id'], 'parentI
 mcp_assert( 0 === $promoted['parentId'] && empty( $promoted['ancestors'] ), '#22 promoted page should be top level with empty ancestors' );
 mcp_assert( array( 'Auth Flow' ) === array_column( $promoted['children'], 'title' ), '#22 subtree must stay intact after promoting to root' );
 
-// Post-name permalinks: descendant paths, duplicate slugs, successive moves, and access changes.
 $prev_permalink_22 = get_option( 'permalink_structure', '' );
 update_option( 'permalink_structure', '/%postname%/' );
 flush_rewrite_rules( false );
@@ -789,7 +779,7 @@ try {
 	);
 	preg_match( '/"wpMemBlockId":"([^"]+)"/', $ov_sub['rawContent'], $sub_blk_m );
 	$sub_block_id = $sub_blk_m[1] ?? '';
-	mcp_assert( '' !== $sub_block_id, '#22 descendant should have a persistent block ID' );
+	mcp_assert( '' !== $sub_block_id, 'Post-name permalinks: descendant paths, duplicate slugs, successive moves, and access changes. #22 descendant should have a persistent block ID');
 	$old_sub_href = home_url( '/hub-alpha/overview/deep-detail/#block-' . $sub_block_id );
 
 	// Move Alpha Overview to Hub Gamma, then to root (successive moves).
@@ -800,12 +790,11 @@ try {
 	$move2 = mcp_call( 'move-page', array( 'pageId' => (int) $ov_a['id'], 'parentId' => 0 ) );
 	mcp_assert( 0 === $move2['parentId'] && empty( $move2['ancestors'] ), '#22 second move promotes to root' );
 
-	// Both original and intermediate paths for moved page and descendant map uniquely to Alpha Overview / Deep Detail (never Beta Overview).
 	$res_ov_old   = wp_mem_feature_22_resolve_old_path( 'hub-alpha/overview' );
 	$res_ov_mid   = wp_mem_feature_22_resolve_old_path( 'hub-gamma/overview' );
 	$res_sub_old  = wp_mem_feature_22_resolve_old_path( 'hub-alpha/overview/deep-detail' );
 	$res_sub_mid  = wp_mem_feature_22_resolve_old_path( 'hub-gamma/overview/deep-detail' );
-	mcp_assert( 'unique' === $res_ov_old['status'] && (int) $ov_a['id'] === $res_ov_old['page_id'], '#22 duplicate-slug old path resolves unambiguously to moved Alpha Overview, not Beta Overview' );
+	mcp_assert( 'unique' === $res_ov_old['status'] && (int) $ov_a['id'] === $res_ov_old['page_id'], 'Both original and intermediate paths for moved page and descendant map uniquely to Alpha Overview / Deep Detail (never Beta Overview). #22 duplicate-slug old path resolves unambiguously to moved Alpha Overview, not Beta Overview');
 	mcp_assert( 'unique' === $res_ov_mid['status'] && (int) $ov_a['id'] === $res_ov_mid['page_id'], '#22 intermediate path after successive moves resolves directly to Alpha Overview' );
 	mcp_assert( 'unique' === $res_sub_old['status'] && (int) $ov_sub['id'] === $res_sub_old['page_id'], '#22 old descendant path resolves unambiguously after parent moves' );
 	mcp_assert( 'unique' === $res_sub_mid['status'] && (int) $ov_sub['id'] === $res_sub_mid['page_id'], '#22 intermediate descendant path resolves unambiguously' );
@@ -915,7 +904,6 @@ mcp_assert( (int) $eng['id'] === $copy_under_eng['parentId'], '#23 duplicate-pag
 $copy_at_root = mcp_call( 'duplicate-page', array( 'pageId' => $salary_id, 'parentId' => 0 ) );
 mcp_assert( 0 === $copy_at_root['parentId'], '#23 duplicate-page should support promoting duplicate to top level (parentId 0)' );
 
-// Verify strict metadata allowlist and isolated sharing/discussion state on duplicate.
 update_post_meta( $salary_id, '_wp_page_template', 'template-brief.php' );
 update_post_meta( $salary_id, '_thumbnail_id', 9991 );
 update_post_meta( $salary_id, '_wp_mem_editorial_notes', array( array( 'id' => 'note_orig', 'body' => 'Private source note' ) ) );
@@ -935,7 +923,7 @@ if ( function_exists( 'wp_mem_sharing_save_links' ) ) {
 }
 
 $isolated_rest = wp_mem_mcp_request( 'POST', '/pages/' . $salary_id . '/duplicate' );
-mcp_assert( ! is_wp_error( $isolated_rest ) && ! empty( $isolated_rest['id'] ), '#23 REST duplicate should succeed' );
+mcp_assert( ! is_wp_error( $isolated_rest ) && ! empty( $isolated_rest['id'] ), 'Verify strict metadata allowlist and isolated sharing/discussion state on duplicate. #23 REST duplicate should succeed');
 mcp_assert( str_contains( (string) ( $isolated_rest['embedEditUrl'] ?? '' ), 'wp_mem_embed=1' ), '#23 REST duplicate exposes embedEditUrl' );
 mcp_assert( str_contains( (string) ( $isolated_rest['workspaceEditUrl'] ?? '' ), '#/edit/' . (int) $isolated_rest['id'] ), '#23 REST duplicate exposes workspaceEditUrl' );
 
@@ -1085,7 +1073,6 @@ wp_set_current_user( 3 );
 $after_unlink_bl = mcp_call( 'get-backlinks', array( 'pageId' => $adr_id ) );
 mcp_assert( 1 === $after_unlink_bl['count'] && array( 'Perf Review' ) === array_column( $after_unlink_bl['backlinks'], 'title' ), '#26 removing link must remove backlink' );
 
-// Regression #26: workspace reader links (#/read/{id}), post-name target moves + source resave, and explicit sharing grants.
 wp_set_current_user( 1 );
 $ws_citer = mcp_call(
 	'create-document',
@@ -1098,7 +1085,7 @@ $ws_citer = mcp_call(
 );
 wp_set_current_user( 3 );
 $ws_bl = mcp_call( 'get-backlinks', array( 'pageId' => $adr_id ) );
-mcp_assert( in_array( (int) $ws_citer['id'], array_column( $ws_bl['backlinks'], 'id' ), true ), '#26 workspace reader #/read/{id} link is indexed in backlinks' );
+mcp_assert( in_array( (int) $ws_citer['id'], array_column( $ws_bl['backlinks'], 'id' ), true ), 'Regression #26: workspace reader links (#/read/{id}), post-name target moves + source resave, and explicit sharing grants. #26 workspace reader #/read/{id} link is indexed in backlinks');
 
 // Share private citing page Executive Budget with reader -> appears in reader backlinks, disappears on revoke.
 wp_set_current_user( 1 );
@@ -1121,7 +1108,6 @@ if ( function_exists( 'wp_mem_sharing_save_grants' ) ) {
 	mcp_assert( ! str_contains( wp_json_encode( $revoked_bl ), 'Executive Budget' ), '#26 revoked private citing title is not disclosed' );
 }
 
-// Moving target under post-name permalinks then saving an unrelated edit on citing source preserves backlink.
 wp_set_current_user( 1 );
 $prev_permalink_26 = get_option( 'permalink_structure', '' );
 update_option( 'permalink_structure', '/%postname%/' );
@@ -1150,14 +1136,13 @@ try {
 	);
 	wp_set_current_user( 3 );
 	$post_move_bl = mcp_call( 'get-backlinks', array( 'pageId' => (int) $bl_target['id'] ) );
-	mcp_assert( array( 'Service Plan' ) === array_column( $post_move_bl['backlinks'], 'title' ), '#26 backlink survives target move and unrelated source resave under post-name permalinks' );
+	mcp_assert( array( 'Service Plan' ) === array_column( $post_move_bl['backlinks'], 'title' ), 'Moving target under post-name permalinks then saving an unrelated edit on citing source preserves backlink. #26 backlink survives target move and unrelated source resave under post-name permalinks');
 	wp_set_current_user( 1 );
 } finally {
 	update_option( 'permalink_structure', $prev_permalink_26 );
 	flush_rewrite_rules( false );
 }
 
-// Regression #379 (mapped to #26/#25): contextual relatedPages on get-document enable reviewing related planning pages without returning to Home.
 $workshop_root = mcp_call( 'create-document', array( 'title' => 'Workshop Ops', 'status' => 'publish', 'public' => true ) );
 $team_handoff  = mcp_call( 'create-document', array( 'title' => 'Team Handoff', 'parentId' => (int) $workshop_root['id'], 'status' => 'publish', 'public' => true ) );
 $working_draft = mcp_call( 'create-document', array( 'title' => 'Working Draft', 'parentId' => (int) $workshop_root['id'], 'status' => 'publish', 'public' => true ) );
@@ -1174,7 +1159,7 @@ $plan_handoff  = mcp_call(
 );
 $admin_handoff_doc = mcp_call( 'get-document', array( 'pageId' => (int) $team_handoff['id'] ) );
 $admin_related_ids = array_column( $admin_handoff_doc['relatedPages'] ?? array(), 'id' );
-mcp_assert( in_array( (int) $plan_handoff['id'], $admin_related_ids, true ) && in_array( (int) $working_draft['id'], $admin_related_ids, true ), '#26 contextual relatedPages expose related planning pages (#379)' );
+mcp_assert( in_array( (int) $plan_handoff['id'], $admin_related_ids, true ) && in_array( (int) $working_draft['id'], $admin_related_ids, true ), 'Regression #379 (mapped to #26/#25): contextual relatedPages on get-document enable reviewing related planning pages without returning to Home. #26 contextual relatedPages expose related planning pages (#379)');
 mcp_assert( in_array( (int) $private_notes['id'], $admin_related_ids, true ), '#26 admin sees readable private sibling in relatedPages (#379)' );
 
 wp_set_current_user( 3 );
@@ -1461,7 +1446,6 @@ $release_id = (int) $release_doc['id'];
 preg_match( '/"wpMemBlockId":"([^"]+)"/', $release_doc['rawContent'], $rel_block_match );
 $rel_block_id = $rel_block_match[1] ?? '';
 
-// Add a private page citing Release Guide to verify auto-backlinks / hidden titles are not searchable.
 mcp_call(
 	'create-document',
 	array(
@@ -1477,7 +1461,7 @@ $before_modified = get_post_field( 'post_modified_gmt', $release_id );
 // Search as reader across blocks with wraparound stepping.
 wp_set_current_user( 3 );
 $found = mcp_call( 'find-in-document', array( 'pageId' => $release_id, 'query' => 'release' ) );
-mcp_assert( 4 === $found['total'] && 4 === $found['returned'] && false === $found['truncated'], '#34 should find 4 case-insensitive occurrences of release across blocks' );
+mcp_assert( 4 === $found['total'] && 4 === $found['returned'] && false === $found['truncated'], 'Add a private page citing Release Guide to verify auto-backlinks / hidden titles are not searchable. #34 should find 4 case-insensitive occurrences of release across blocks');
 mcp_assert( 0 === $found['activeIndex'] && 1 === $found['nextIndex'] && 3 === $found['previousIndex'], '#34 search should initialize active/next/previous wraparound indexes' );
 mcp_assert( 'Release' === $found['matches'][0]['text'] && 1 === $found['matches'][0]['position'], '#34 first match should preserve original case and 1-based position' );
 mcp_assert( 0 === $found['matches'][0]['blockIndex'] && 1 === $found['matches'][1]['blockIndex'] && 1 === $found['matches'][2]['blockIndex'] && 2 === $found['matches'][3]['blockIndex'], '#34 matches should track block indexes accurately' );

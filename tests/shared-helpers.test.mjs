@@ -457,8 +457,6 @@ test('#470 browser helper bundles (IIFE and ESM) match canonical helpers and wir
 	} finally {
 		globalThis.window = origWindow;
 	}
-	// Verify classic scripts load cleanly with assets/admin/helpers.js and call window.wpMemHelpers.
-	// 1) document-editor.js: routes Ctrl+\ to parent via postToParent, blocks on form input & open overlay.
 	{
 		const postedMessages = [];
 		let keydownHandler = null;
@@ -505,7 +503,7 @@ test('#470 browser helper bundles (IIFE and ESM) match canonical helpers and wir
 		const docEditorScript = readFileSync(new URL('../assets/admin/document-editor.js', import.meta.url), 'utf8');
 		runInNewContext(docEditorScript, ctx);
 
-		assert.equal(typeof keydownHandler, 'function');
+		assert.equal(typeof keydownHandler, 'function', 'Verify classic scripts load cleanly with assets/admin/helpers.js and call window.wpMemHelpers. 1) document-editor.js: routes Ctrl+\\ to parent via postToParent, blocks on form input & open overlay.');
 
 		// Form input target is ignored via isFormInputTarget.
 		let prevented = false;
@@ -554,7 +552,6 @@ test('#470 browser helper bundles (IIFE and ESM) match canonical helpers and wir
 		});
 	}
 
-	// 2) sharing-editor.js: posts draft-snapshot to parent via window.wpMemHelpers.postToParent.
 	{
 		const postedMessages = [];
 		let messageHandler = null;
@@ -607,7 +604,6 @@ test('#470 browser helper bundles (IIFE and ESM) match canonical helpers and wir
 		});
 	}
 
-	// 3) assets/features/23.js: uses window.wpMemHelpers.isEmbeddedEditor and postToParent.
 	{
 		const postedMessages = [];
 		const ctx = {
@@ -639,7 +635,7 @@ test('#470 browser helper bundles (IIFE and ESM) match canonical helpers and wir
 		const feat23Script = readFileSync(new URL('../assets/features/23.js', import.meta.url), 'utf8');
 		runInNewContext(feat23Script, ctx);
 		await ctx.window.wpMemDuplicatePage(15);
-		assert.equal(postedMessages.length, 1);
+		assert.equal(postedMessages.length, 1, '3) assets/features/23.js: uses window.wpMemHelpers.isEmbeddedEditor and postToParent.');
 		assert.equal(postedMessages[0].msg.event, 'duplicated');
 		assert.equal(postedMessages[0].msg.postId, 55);
 	}

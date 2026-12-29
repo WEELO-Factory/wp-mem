@@ -54,35 +54,37 @@ test('#350 revokes another signed-in device immediately while keeping the curren
         await expect(dialog).toContainText('Chrome on macOS · This browser');
         await expect(dialog).toContainText('Safari on iPhone');
 
-        // Confirm raw cookie tokens and 64-char hex verifiers are never shown in the dialog.
-        const desktopCookies = await desktop.context.cookies();
-        const mobileCookies = await mobile.context.cookies();
-        const dialogText = await dialog.innerText();
-        for (const cookie of [...desktopCookies, ...mobileCookies]) {
-            if (cookie.name.startsWith('wordpress_logged_in_')) {
-                const rawToken = decodeURIComponent(cookie.value).split('|')[2];
-                expect(rawToken).toBeTruthy();
-                expect(dialogText).not.toContain(rawToken);
+        await test.step('Confirm raw cookie tokens and 64-char hex verifiers are never shown in the dialog.', async () => {
+            const desktopCookies = await desktop.context.cookies();
+            const mobileCookies = await mobile.context.cookies();
+            const dialogText = await dialog.innerText();
+            for (const cookie of [...desktopCookies, ...mobileCookies]) {
+                if (cookie.name.startsWith('wordpress_logged_in_')) {
+                    const rawToken = decodeURIComponent(cookie.value).split('|')[2];
+                    expect(rawToken).toBeTruthy();
+                    expect(dialogText).not.toContain(rawToken);
+                }
             }
-        }
-        expect(dialogText).not.toMatch(/\b[0-9a-f]{64}\b/i);
+            expect(dialogText).not.toMatch(/\b[0-9a-f]{64}\b/i);
 
-        // Revoke only the iPhone session from the macOS desktop session.
-        await dialog.getByRole('button', { name: 'End session for Safari on iPhone' }).click();
-        await expect(dialog).toContainText('Ended session for Safari on iPhone.');
-        await expect(dialog.locator('[data-wm-session]', { hasText: 'Safari on iPhone' })).toHaveCount(0);
-        await expect(dialog.locator('[data-wm-session]', { hasText: 'Chrome on macOS · This browser' })).toHaveCount(1);
+            // Revoke only the iPhone session from the macOS desktop session.
+            await dialog.getByRole('button', { name: 'End session for Safari on iPhone' }).click();
+            await expect(dialog).toContainText('Ended session for Safari on iPhone.');
+            await expect(dialog.locator('[data-wm-session]', { hasText: 'Safari on iPhone' })).toHaveCount(0);
+            await expect(dialog.locator('[data-wm-session]', { hasText: 'Chrome on macOS · This browser' })).toHaveCount(1);
 
-        // The revoked mobile device must require sign-in on its next authenticated request.
-        await mobile.page.goto('/');
-        await expect(mobile.page).toHaveURL(/wp-login\.php/);
+        });
+        await test.step('The revoked mobile device must require sign-in on its next authenticated request.', async () => {
+            await mobile.page.goto('/');
+            await expect(mobile.page).toHaveURL(/wp-login\.php/);
 
-        const revokedRest = await mobile.context.request.get('/?rest_route=/wp-mem/v1/sessions');
-        expect([401, 403]).toContain(revokedRest.status());
+            const revokedRest = await mobile.context.request.get('/?rest_route=/wp-mem/v1/sessions');
+            expect([401, 403]).toContain(revokedRest.status());
 
-        // The desktop browser remains signed in and functional after reload.
-        await desktop.page.reload();
-        await expect(desktop.page.locator('#wm-sidebar')).toBeVisible();
+            // The desktop browser remains signed in and functional after reload.
+            await desktop.page.reload();
+            await expect(desktop.page.locator('#wm-sidebar')).toBeVisible();
+        });
     } finally {
         await Promise.all(contexts.map((ctx) => ctx.close()));
     }
@@ -123,48 +125,51 @@ test('#350 logs out everywhere else, preserves another user session, and ignores
         });
         expect(invalidRes.status()).toBe(400);
 
-        // Foreign handle (reader's session) from admin is a safe no-op and changes nothing.
-        const foreignRes = await adminMac.context.request.post('/?rest_route=/wp-mem/v1/sessions/revoke', {
-            headers: { 'X-WP-Nonce': adminNonce },
-            data: { sessionId: readerHandle },
+        let dialog;
+        await test.step('Foreign handle (reader\'s session) from admin is a safe no-op and changes nothing.', async () => {
+            const foreignRes = await adminMac.context.request.post('/?rest_route=/wp-mem/v1/sessions/revoke', {
+                headers: { 'X-WP-Nonce': adminNonce },
+                data: { sessionId: readerHandle },
+            });
+            await expect(foreignRes).toBeOK();
+            const foreignData = await foreignRes.json();
+            expect(foreignData.status).toBe('noop');
+            expect(foreignData.revoked).toBe(false);
+
+            dialog = await openSessionsDialog(site, adminMac.page);
+            await expect(dialog).toContainText('Chrome on macOS · This browser');
+            await expect(dialog).toContainText('Safari on iPhone');
+            await expect(dialog).toContainText('Firefox on Linux');
+            await expect(dialog).not.toContainText('Edge on Windows');
+
+            // Log out everywhere else from adminMac.
+            const bulkButton = dialog.getByRole('button', { name: 'Log out everywhere else' });
+            await expect(bulkButton).toBeEnabled();
+            await bulkButton.click();
+
+            await expect(dialog).toContainText(/Ended \d+ other sessions?\. This browser remains signed in\./);
+            await expect(dialog.locator('[data-wm-session]')).toHaveCount(1);
+            await expect(dialog.locator('[data-wm-session]', { hasText: 'Chrome on macOS · This browser' })).toHaveCount(1);
+            await expect(dialog.locator('[data-wm-session]', { hasText: 'Safari on iPhone' })).toHaveCount(0);
+            await expect(dialog.locator('[data-wm-session]', { hasText: 'Firefox on Linux' })).toHaveCount(0);
+            await expect(bulkButton).toBeDisabled();
+
+            // Re-open after reload to confirm persisted state.
+            const reopened = await openSessionsDialog(site, adminMac.page);
+            await expect(reopened).toContainText('1 active session');
+            await expect(reopened).toContainText('Chrome on macOS · This browser');
+
+            // Admin's other devices must sign in again.
+            await adminPhone.page.goto('/');
+            await expect(adminPhone.page).toHaveURL(/wp-login\.php/);
+            await adminLinux.page.goto('/');
+            await expect(adminLinux.page).toHaveURL(/wp-login\.php/);
+
         });
-        await expect(foreignRes).toBeOK();
-        const foreignData = await foreignRes.json();
-        expect(foreignData.status).toBe('noop');
-        expect(foreignData.revoked).toBe(false);
-
-        const dialog = await openSessionsDialog(site, adminMac.page);
-        await expect(dialog).toContainText('Chrome on macOS · This browser');
-        await expect(dialog).toContainText('Safari on iPhone');
-        await expect(dialog).toContainText('Firefox on Linux');
-        await expect(dialog).not.toContainText('Edge on Windows');
-
-        // Log out everywhere else from adminMac.
-        const bulkButton = dialog.getByRole('button', { name: 'Log out everywhere else' });
-        await expect(bulkButton).toBeEnabled();
-        await bulkButton.click();
-
-        await expect(dialog).toContainText(/Ended \d+ other sessions?\. This browser remains signed in\./);
-        await expect(dialog.locator('[data-wm-session]')).toHaveCount(1);
-        await expect(dialog.locator('[data-wm-session]', { hasText: 'Chrome on macOS · This browser' })).toHaveCount(1);
-        await expect(dialog.locator('[data-wm-session]', { hasText: 'Safari on iPhone' })).toHaveCount(0);
-        await expect(dialog.locator('[data-wm-session]', { hasText: 'Firefox on Linux' })).toHaveCount(0);
-        await expect(bulkButton).toBeDisabled();
-
-        // Re-open after reload to confirm persisted state.
-        const reopened = await openSessionsDialog(site, adminMac.page);
-        await expect(reopened).toContainText('1 active session');
-        await expect(reopened).toContainText('Chrome on macOS · This browser');
-
-        // Admin's other devices must sign in again.
-        await adminPhone.page.goto('/');
-        await expect(adminPhone.page).toHaveURL(/wp-login\.php/);
-        await adminLinux.page.goto('/');
-        await expect(adminLinux.page).toHaveURL(/wp-login\.php/);
-
-        // Reader's separate user session must remain active.
-        await site.open(readerEdge.page, 'home');
-        await expect(readerEdge.page.locator('#wm-sidebar')).toBeVisible();
+        await test.step('Reader\'s separate user session must remain active.', async () => {
+            await site.open(readerEdge.page, 'home');
+            await expect(readerEdge.page.locator('#wm-sidebar')).toBeVisible();
+        });
     } finally {
         await Promise.all(contexts.map((ctx) => ctx.close()));
     }
@@ -267,36 +272,38 @@ test('#350 discovers and executes session abilities with user permissions and en
         expect(revokeData.revoked).toBe(true);
         expect(revokeData.totalCount).toBe(1);
 
-        // Retrying the stale handle is a safe no-op.
-        const retryRes = await readerMac.context.request.delete(
-            '/?rest_route=/wp-abilities/v1/abilities/wp-mem/revoke-session/run',
-            {
-                headers: { 'X-WP-Nonce': readerNonce },
-                params: { 'input[sessionId]': linuxSession.id },
-            }
-        );
-        await expect(retryRes).toBeOK();
-        const retryData = await retryRes.json();
-        expect(retryData.status).toBe('noop');
-        expect(retryData.revoked).toBe(false);
+        await test.step('Retrying the stale handle is a safe no-op.', async () => {
+            const retryRes = await readerMac.context.request.delete(
+                '/?rest_route=/wp-abilities/v1/abilities/wp-mem/revoke-session/run',
+                {
+                    headers: { 'X-WP-Nonce': readerNonce },
+                    params: { 'input[sessionId]': linuxSession.id },
+                }
+            );
+            await expect(retryRes).toBeOK();
+            const retryData = await retryRes.json();
+            expect(retryData.status).toBe('noop');
+            expect(retryData.revoked).toBe(false);
 
-        // Revoked Linux context now requires login while readerMac and default admin remain signed in.
-        await readerLinux.page.goto('/');
-        await expect(readerLinux.page).toHaveURL(/wp-login\.php/);
-        await site.open(readerMac.page, 'home');
+        });
+        await test.step('Revoked Linux context now requires login while readerMac and default admin remain signed in.', async () => {
+            await readerLinux.page.goto('/');
+            await expect(readerLinux.page).toHaveURL(/wp-login\.php/);
+            await site.open(readerMac.page, 'home');
 
-        const adminCheck = await site.api('GET', '/wp-abilities/v1/abilities/wp-mem/list-sessions/run');
-        expect(adminCheck.hasCurrentSession).toBe(true);
+            const adminCheck = await site.api('GET', '/wp-abilities/v1/abilities/wp-mem/list-sessions/run');
+            expect(adminCheck.hasCurrentSession).toBe(true);
 
-        // Anonymous visitor is denied access to session abilities.
-        const visitor = await site.visitor();
-        const anonList = await visitor.request.get('/?rest_route=/wp-abilities/v1/abilities/wp-mem/list-sessions/run');
-        expect(anonList.status()).toBe(401);
-        const anonRevoke = await visitor.request.delete(
-            '/?rest_route=/wp-abilities/v1/abilities/wp-mem/revoke-session/run',
-            { params: { 'input[sessionId]': linuxSession.id } }
-        );
-        expect(anonRevoke.status()).toBe(401);
+            // Anonymous visitor is denied access to session abilities.
+            const visitor = await site.visitor();
+            const anonList = await visitor.request.get('/?rest_route=/wp-abilities/v1/abilities/wp-mem/list-sessions/run');
+            expect(anonList.status()).toBe(401);
+            const anonRevoke = await visitor.request.delete(
+                '/?rest_route=/wp-abilities/v1/abilities/wp-mem/revoke-session/run',
+                { params: { 'input[sessionId]': linuxSession.id } }
+            );
+            expect(anonRevoke.status()).toBe(401);
+        });
     } finally {
         await Promise.all(contexts.map((ctx) => ctx.close()));
     }

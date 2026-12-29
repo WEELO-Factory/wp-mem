@@ -313,7 +313,6 @@ test('#352 UI helpers gate administration access and compute minimal settings di
     assert.equal(validateMemberDraft({ login: '', email: 'alice@example.test' }).valid, false);
     assert.equal(validateMemberDraft({ login: 'alice', email: 'bad' }).valid, false);
 
-    // #69 workspace and WordPress Discussion email delivery switches validate strictly and diff cleanly.
     const emailValid = callPhp(
         'wp_mem_admin_validate_settings_update',
         {
@@ -340,7 +339,7 @@ test('#352 UI helpers gate administration access and compute minimal settings di
             commentsNotify: false,
             notesNotify: true,
         },
-    });
+    }, '#69 workspace and WordPress Discussion email delivery switches validate strictly and diff cleanly.');
     assert.equal(
         callPhp(
             'wp_mem_admin_validate_settings_update',
@@ -353,9 +352,8 @@ test('#352 UI helpers gate administration access and compute minimal settings di
         settingsChanges(initial, { ...initial, workspaceEmailsEnabled: false, notesNotify: false }),
         { workspaceEmailsEnabled: false, notesNotify: false }
     );
-    // Narrow custom roles: every role with canAccess gets a real panel without granting additional access.
     const removeOnlyCaps = adminCapabilities({ admin: { canRemoveUsers: true } });
-    assert.equal(removeOnlyCaps.canAccess, true);
+    assert.equal(removeOnlyCaps.canAccess, true, 'Narrow custom roles: every role with canAccess gets a real panel without granting additional access.');
     assert.deepStrictEqual(adminPanels(removeOnlyCaps), {
         showSettings: false,
         showMemberDirectory: false,

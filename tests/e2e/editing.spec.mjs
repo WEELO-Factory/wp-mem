@@ -63,9 +63,7 @@ async function transformBlockTo(page, currentBlockLabel, targetBlockLabel) {
     await menu.getByRole('menuitem', { name: new RegExp(`(?:^|\\s)${targetBlockLabel}$`) }).click();
 }
 
-// ---------------------------------------------------------------------------
 // #4 – Create a page inside a collection
-// ---------------------------------------------------------------------------
 
 test('#4 creates a record inside a database without affecting sibling databases', async ({ page, site }) => {
     const { database: sprintDb } = await site.post('/wp-mem/v1/databases', { title: 'Sprint Tasks' });
@@ -144,9 +142,7 @@ test('#4 creates a database record with open editor enabled and persists body co
     await expect(page.locator('#wm-content').getByRole('button', { name: 'Release Checklist', exact: true })).toBeVisible();
 });
 
-// ---------------------------------------------------------------------------
 // #5 – Headings, lists, checklists, toggles, quotes, dividers and callouts
-// ---------------------------------------------------------------------------
 
 test('#5 authors and persists headings, lists, toggles, quotes, dividers, checklists and callouts', async ({ page, site }) => {
     const seedContent = [
@@ -251,36 +247,41 @@ test('#5 toggles checklist items interactively in reading view and editor and pe
     await roadmapBox.click();
     await toggle2;
 
-    // Reload and confirm persisted states plus intact adjacent callout.
-    await page.reload();
-    await expect(page.locator('#wm-sidebar')).toBeVisible();
-    const reloadedChecklist = page.locator('.wm-doc-body [data-wp-mem-checklist="true"]');
-    await expect(reloadedChecklist.getByRole('checkbox', { name: 'Book conference room' })).not.toBeChecked();
-    await expect(reloadedChecklist.getByRole('checkbox', { name: 'Send meeting summary' })).toBeChecked();
-    await expect(reloadedChecklist.getByRole('checkbox', { name: 'Update roadmap' })).not.toBeChecked();
-    const callout = page.locator('.wm-doc-body aside.wp-mem-callout');
-    await expect(callout).toHaveAttribute('data-tone', 'warning');
-    await expect(callout).toContainText('Budget approval closes Friday.');
+    let callout;
+    await test.step('Reload and confirm persisted states plus intact adjacent callout.', async () => {
+        await page.reload();
+        await expect(page.locator('#wm-sidebar')).toBeVisible();
+        const reloadedChecklist = page.locator('.wm-doc-body [data-wp-mem-checklist="true"]');
+        await expect(reloadedChecklist.getByRole('checkbox', { name: 'Book conference room' })).not.toBeChecked();
+        await expect(reloadedChecklist.getByRole('checkbox', { name: 'Send meeting summary' })).toBeChecked();
+        await expect(reloadedChecklist.getByRole('checkbox', { name: 'Update roadmap' })).not.toBeChecked();
+        callout = page.locator('.wm-doc-body aside.wp-mem-callout');
+        await expect(callout).toHaveAttribute('data-tone', 'warning');
+        await expect(callout).toContainText('Budget approval closes Friday.');
 
-    // Reopen in Gutenberg, verify matching states, add a new item, save, and verify again.
-    const canvas = await site.editor(page, id);
-    const editorChecklist = canvas.locator('.wp-mem-checklist');
-    await expect(editorChecklist.getByRole('checkbox', { name: /Book conference room/ })).not.toBeChecked();
-    await expect(editorChecklist.getByRole('checkbox', { name: /Send meeting summary/ })).toBeChecked();
-    await expect(editorChecklist.getByRole('checkbox', { name: /Update roadmap/ })).not.toBeChecked();
+    });
+    let canvas;
+    let editorChecklist;
+    await test.step('Reopen in Gutenberg, verify matching states, add a new item, save, and verify again.', async () => {
+        canvas = await site.editor(page, id);
+        editorChecklist = canvas.locator('.wp-mem-checklist');
+        await expect(editorChecklist.getByRole('checkbox', { name: /Book conference room/ })).not.toBeChecked();
+        await expect(editorChecklist.getByRole('checkbox', { name: /Send meeting summary/ })).toBeChecked();
+        await expect(editorChecklist.getByRole('checkbox', { name: /Update roadmap/ })).not.toBeChecked();
 
-    await editorChecklist.locator('.wp-mem-checklist__text').first().click();
-    await editorChecklist.getByRole('button', { name: 'Add task' }).click();
-    await page.keyboard.type('Publish recap');
-    await saveEditor(page);
+        await editorChecklist.locator('.wp-mem-checklist__text').first().click();
+        await editorChecklist.getByRole('button', { name: 'Add task' }).click();
+        await page.keyboard.type('Publish recap');
+        await saveEditor(page);
 
-    await site.open(page, `read/${id}`);
-    await expect(page.locator('.wm-doc-body .wp-mem-checklist__text')).toHaveText([
-        'Book conference room',
-        'Send meeting summary',
-        'Update roadmap',
-        'Publish recap',
-    ]);
+        await site.open(page, `read/${id}`);
+        await expect(page.locator('.wm-doc-body .wp-mem-checklist__text')).toHaveText([
+            'Book conference room',
+            'Send meeting summary',
+            'Update roadmap',
+            'Publish recap',
+        ]);
+    });
 });
 
 test('#5 renders checklists as read-only for a subscriber and sanitizes unsafe checklist HTML in the editor (#549)', async ({ site }) => {
@@ -459,107 +460,112 @@ test('#5 preserves callout icons, custom colors, nested callout content, and che
     const editorCallouts = canvas.locator('.wp-mem-callout');
     await expect(editorCallouts).toHaveCount(2);
 
-    // Every block should open cleanly without Gutenberg recovery.
-    const validStates = await page.evaluate(() =>
-        wp.data.select('core/block-editor').getBlocks().map((b) => ({ name: b.name, valid: b.isValid }))
-    );
-    expect(validStates).toEqual([
-        { name: 'wp-mem/callout', valid: true },
-        { name: 'wp-mem/callout', valid: true },
-        { name: 'wp-mem/checklist', valid: true },
-    ]);
+    await test.step('Every block should open cleanly without Gutenberg recovery.', async () => {
+        const validStates = await page.evaluate(() =>
+            wp.data.select('core/block-editor').getBlocks().map((b) => ({ name: b.name, valid: b.isValid }))
+        );
+        expect(validStates).toEqual([
+            { name: 'wp-mem/callout', valid: true },
+            { name: 'wp-mem/callout', valid: true },
+            { name: 'wp-mem/checklist', valid: true },
+        ]);
 
-    // Both callouts render visible SVG icons in the editor, and custom colors are applied.
-    for (let i = 0; i < 2; i++) {
-        const iconSvg = editorCallouts.nth(i).locator('.wp-mem-callout__icon svg');
-        await expect(iconSvg).toBeVisible();
-        const box = await iconSvg.boundingBox();
-        expect(box && box.width > 0 && box.height > 0).toBe(true);
-    }
-    const editorColors = await editorCallouts.nth(1).evaluate((el) => {
-        const s = el.ownerDocument.defaultView.getComputedStyle(el);
-        return { backgroundColor: s.backgroundColor, color: s.color };
     });
-    expect(editorColors.backgroundColor).toBe('rgb(224, 242, 254)');
-    expect(editorColors.color).toBe('rgb(20, 83, 45)');
-    await expect(editorCallouts.nth(0).locator('ul li')).toHaveText(['Notify release lead']);
-
-    // Split "Draft launch notes" at the caret after "Draft " with Enter.
-    const checklist = canvas.locator('.wp-mem-checklist');
-    const firstRow = checklist.locator('.wp-mem-checklist__text').first();
-    await firstRow.click();
-    await firstRow.evaluate((el) => {
-        const doc = el.ownerDocument;
-        const walker = doc.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-        const node = walker.nextNode();
-        const range = doc.createRange();
-        range.setStart(node, 6);
-        range.collapse(true);
-        const sel = doc.defaultView.getSelection();
-        sel.removeAllRanges();
-        sel.addRange(range);
-        doc.dispatchEvent(new Event('selectionchange'));
-    });
-    await page.keyboard.press('Enter');
-    await expect(checklist.locator('.wp-mem-checklist__text')).toHaveText(['Draft', 'launch notes']);
-
-    // Press End + Enter (new empty task) + Enter (remove blank row and exit into a paragraph).
-    await page.keyboard.press('End');
-    await page.keyboard.press('Enter');
-    await expect(checklist.locator('.wp-mem-checklist__item')).toHaveCount(3);
-    await page.keyboard.press('Enter');
-    await expect(checklist.locator('.wp-mem-checklist__item')).toHaveCount(2);
-    await page.keyboard.type('After checklist');
-    await expect(canvas.locator('p[data-type="core/paragraph"]', { hasText: 'After checklist' })).toBeVisible();
-
-    await saveEditor(page);
-
-    const assertRendered = async (targetPage, rootSelector, expectReadOnly = false) => {
-        const root = targetPage.locator(rootSelector);
-        const callouts = root.locator('aside.wp-mem-callout');
-        await expect(callouts).toHaveCount(2);
-        await expect(callouts.nth(0)).toHaveAttribute('data-tone', 'warning');
-        await expect(callouts.nth(0)).toContainText('Freeze starts Thursday.');
-        await expect(callouts.nth(0).locator('ul li')).toHaveText(['Notify release lead']);
-
+    let editorColors;
+    let checklist;
+    await test.step('Both callouts render visible SVG icons in the editor, and custom colors are applied.', async () => {
         for (let i = 0; i < 2; i++) {
-            const svg = callouts.nth(i).locator('.wp-mem-callout__icon svg');
-            await expect(svg).toBeVisible();
-            const box = await svg.boundingBox();
+            const iconSvg = editorCallouts.nth(i).locator('.wp-mem-callout__icon svg');
+            await expect(iconSvg).toBeVisible();
+            const box = await iconSvg.boundingBox();
             expect(box && box.width > 0 && box.height > 0).toBe(true);
         }
-
-        const renderedColors = await callouts.nth(1).evaluate((el) => {
+        editorColors = await editorCallouts.nth(1).evaluate((el) => {
             const s = el.ownerDocument.defaultView.getComputedStyle(el);
             return { backgroundColor: s.backgroundColor, color: s.color };
         });
-        expect(renderedColors).toEqual(editorColors);
+        expect(editorColors.backgroundColor).toBe('rgb(224, 242, 254)');
+        expect(editorColors.color).toBe('rgb(20, 83, 45)');
+        await expect(editorCallouts.nth(0).locator('ul li')).toHaveText(['Notify release lead']);
 
-        await expect(root.locator('.wp-mem-checklist__text')).toHaveText(['Draft', 'launch notes']);
-        await expect(root.locator('> p, .wp-mem-checklist + p')).toContainText('After checklist');
-        if (expectReadOnly) {
-            await expect(root.locator('[data-wp-mem-checklist="true"] input[type="checkbox"]').first()).toBeDisabled();
-        }
-    };
+        // Split "Draft launch notes" at the caret after "Draft " with Enter.
+        checklist = canvas.locator('.wp-mem-checklist');
+        const firstRow = checklist.locator('.wp-mem-checklist__text').first();
+        await firstRow.click();
+        await firstRow.evaluate((el) => {
+            const doc = el.ownerDocument;
+            const walker = doc.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+            const node = walker.nextNode();
+            const range = doc.createRange();
+            range.setStart(node, 6);
+            range.collapse(true);
+            const sel = doc.defaultView.getSelection();
+            sel.removeAllRanges();
+            sel.addRange(range);
+            doc.dispatchEvent(new Event('selectionchange'));
+        });
+        await page.keyboard.press('Enter');
+        await expect(checklist.locator('.wp-mem-checklist__text')).toHaveText(['Draft', 'launch notes']);
 
-    // Signed-in editor workspace reader.
-    await site.open(page, `read/${id}`);
-    await assertRendered(page, '.wm-doc-body');
+    });
+    let readerPage;
+    let visitor;
+    await test.step('Press End + Enter (new empty task) + Enter (remove blank row and exit into a paragraph).', async () => {
+        await page.keyboard.press('End');
+        await page.keyboard.press('Enter');
+        await expect(checklist.locator('.wp-mem-checklist__item')).toHaveCount(3);
+        await page.keyboard.press('Enter');
+        await expect(checklist.locator('.wp-mem-checklist__item')).toHaveCount(2);
+        await page.keyboard.type('After checklist');
+        await expect(canvas.locator('p[data-type="core/paragraph"]', { hasText: 'After checklist' })).toBeVisible();
 
-    // Signed-in read-only subscriber workspace reader.
-    const readerPage = await site.login('reader');
-    await site.open(readerPage, `read/${id}`);
-    await assertRendered(readerPage, '.wm-doc-body', true);
+        await saveEditor(page);
 
-    // Logged-out published page.
-    const visitor = await site.visitor();
-    await visitor.goto('/?page_id=' + id);
-    await assertRendered(visitor, '.entry-content, main');
+        const assertRendered = async (targetPage, rootSelector, expectReadOnly = false) => {
+            const root = targetPage.locator(rootSelector);
+            const callouts = root.locator('aside.wp-mem-callout');
+            await expect(callouts).toHaveCount(2);
+            await expect(callouts.nth(0)).toHaveAttribute('data-tone', 'warning');
+            await expect(callouts.nth(0)).toContainText('Freeze starts Thursday.');
+            await expect(callouts.nth(0).locator('ul li')).toHaveText(['Notify release lead']);
+
+            for (let i = 0; i < 2; i++) {
+                const svg = callouts.nth(i).locator('.wp-mem-callout__icon svg');
+                await expect(svg).toBeVisible();
+                const box = await svg.boundingBox();
+                expect(box && box.width > 0 && box.height > 0).toBe(true);
+            }
+
+            const renderedColors = await callouts.nth(1).evaluate((el) => {
+                const s = el.ownerDocument.defaultView.getComputedStyle(el);
+                return { backgroundColor: s.backgroundColor, color: s.color };
+            });
+            expect(renderedColors).toEqual(editorColors);
+
+            await expect(root.locator('.wp-mem-checklist__text')).toHaveText(['Draft', 'launch notes']);
+            await expect(root.locator('> p, .wp-mem-checklist + p')).toContainText('After checklist');
+            if (expectReadOnly) {
+                await expect(root.locator('[data-wp-mem-checklist="true"] input[type="checkbox"]').first()).toBeDisabled();
+            }
+        };
+
+        // Signed-in editor workspace reader.
+        await site.open(page, `read/${id}`);
+        await assertRendered(page, '.wm-doc-body');
+
+        // Signed-in read-only subscriber workspace reader.
+        readerPage = await site.login('reader');
+        await site.open(readerPage, `read/${id}`);
+        await assertRendered(readerPage, '.wm-doc-body', true);
+
+        // Logged-out published page.
+        visitor = await site.visitor();
+        await visitor.goto('/?page_id=' + id);
+        await assertRendered(visitor, '.entry-content, main');
+    });
 });
 
-// ---------------------------------------------------------------------------
 // #6 – Inline text styles, links and code
-// ---------------------------------------------------------------------------
 
 test('#6 applies bold, italic, highlight, link and inline code in one paragraph and persists them', async ({ page, site }) => {
     const sentence = 'Review the launch brief, check urgent risks, open Design Hub, and run wp eval.';
@@ -602,16 +608,18 @@ test('#6 applies bold, italic, highlight, link and inline code in one paragraph 
 
     await saveEditor(page);
 
-    // Verify all five formats persist inside the single paragraph in reading view.
-    await site.open(page, `read/${id}`);
-    const readP = page.locator('.wm-doc-body p').first();
-    await expect(readP).toHaveText(sentence);
-    await expect(readP.locator('strong')).toHaveText('Review');
-    await expect(readP.locator('em')).toHaveText('launch brief');
-    await expect(readP.locator('mark')).toHaveText('urgent risks');
-    await expect(readP.locator('a')).toHaveText('Design Hub');
-    await expect(readP.locator('a')).toHaveAttribute('href', 'https://docs.example.com/design');
-    await expect(readP.locator('code')).toHaveText('wp eval');
+    let readP;
+    await test.step('Verify all five formats persist inside the single paragraph in reading view.', async () => {
+        await site.open(page, `read/${id}`);
+        readP = page.locator('.wm-doc-body p').first();
+        await expect(readP).toHaveText(sentence);
+        await expect(readP.locator('strong')).toHaveText('Review');
+        await expect(readP.locator('em')).toHaveText('launch brief');
+        await expect(readP.locator('mark')).toHaveText('urgent risks');
+        await expect(readP.locator('a')).toHaveText('Design Hub');
+        await expect(readP.locator('a')).toHaveAttribute('href', 'https://docs.example.com/design');
+        await expect(readP.locator('code')).toHaveText('wp eval');
+    });
 });
 
 test('#6 edits and removes an inline link without disturbing adjacent bold and code formatting', async ({ page, site }) => {
@@ -673,74 +681,76 @@ test('#6 preserves distinct highlight background colors and text-color-only styl
         await page.keyboard.press('Escape');
     };
 
-    // Two distinct background highlights plus one text-color-only palette highlight.
-    await applyHighlightSwatch('amber alert', 'Background', 3);
-    await applyHighlightSwatch('ocean note', 'Background', 5);
-    await applyHighlightSwatch('crimson ink', 'Text', 3);
+    let readerPage;
+    await test.step('Two distinct background highlights plus one text-color-only palette highlight.', async () => {
+        await applyHighlightSwatch('amber alert', 'Background', 3);
+        await applyHighlightSwatch('ocean note', 'Background', 5);
+        await applyHighlightSwatch('crimson ink', 'Text', 3);
 
-    // Adjacent link.
-    await selectTextIn(paragraph, 'Release Docs');
-    await toolbar.getByRole('button', { name: 'Link' }).click();
-    const urlInput = page.locator('.block-editor-link-control input[type="text"], .block-editor-url-input input').first();
-    await expect(urlInput).toBeVisible();
-    await urlInput.fill('https://docs.example.com/release');
-    await page.keyboard.press('Enter');
+        // Adjacent link.
+        await selectTextIn(paragraph, 'Release Docs');
+        await toolbar.getByRole('button', { name: 'Link' }).click();
+        const urlInput = page.locator('.block-editor-link-control input[type="text"], .block-editor-url-input input').first();
+        await expect(urlInput).toBeVisible();
+        await urlInput.fill('https://docs.example.com/release');
+        await page.keyboard.press('Enter');
 
-    const readMarkStyles = async (container) =>
-        container.evaluate((el) => {
-            const view = el.ownerDocument.defaultView;
-            const pColor = view.getComputedStyle(el).color;
-            const marks = Array.from(el.querySelectorAll('mark')).map((m) => {
-                const s = view.getComputedStyle(m);
-                return {
-                    text: m.textContent,
-                    backgroundColor: s.backgroundColor,
-                    color: s.color,
-                };
+        const readMarkStyles = async (container) =>
+            container.evaluate((el) => {
+                const view = el.ownerDocument.defaultView;
+                const pColor = view.getComputedStyle(el).color;
+                const marks = Array.from(el.querySelectorAll('mark')).map((m) => {
+                    const s = view.getComputedStyle(m);
+                    return {
+                        text: m.textContent,
+                        backgroundColor: s.backgroundColor,
+                        color: s.color,
+                    };
+                });
+                const link = el.querySelector('a');
+                return { pColor, marks, href: link ? link.getAttribute('href') : null };
             });
-            const link = el.querySelector('a');
-            return { pColor, marks, href: link ? link.getAttribute('href') : null };
-        });
 
-    const editorStyles = await readMarkStyles(paragraph);
-    expect(editorStyles.marks).toHaveLength(3);
-    expect(editorStyles.marks[0].text).toBe('amber alert');
-    expect(editorStyles.marks[1].text).toBe('ocean note');
-    expect(editorStyles.marks[2].text).toBe('crimson ink');
-    expect(editorStyles.marks[0].backgroundColor).not.toBe('rgba(0, 0, 0, 0)');
-    expect(editorStyles.marks[1].backgroundColor).not.toBe('rgba(0, 0, 0, 0)');
-    expect(editorStyles.marks[0].backgroundColor).not.toBe(editorStyles.marks[1].backgroundColor);
-    expect(editorStyles.marks[2].backgroundColor).toBe('rgba(0, 0, 0, 0)');
-    expect(editorStyles.marks[2].color).not.toBe(editorStyles.pColor);
-    expect(editorStyles.href).toBe('https://docs.example.com/release');
+        const editorStyles = await readMarkStyles(paragraph);
+        expect(editorStyles.marks).toHaveLength(3);
+        expect(editorStyles.marks[0].text).toBe('amber alert');
+        expect(editorStyles.marks[1].text).toBe('ocean note');
+        expect(editorStyles.marks[2].text).toBe('crimson ink');
+        expect(editorStyles.marks[0].backgroundColor).not.toBe('rgba(0, 0, 0, 0)');
+        expect(editorStyles.marks[1].backgroundColor).not.toBe('rgba(0, 0, 0, 0)');
+        expect(editorStyles.marks[0].backgroundColor).not.toBe(editorStyles.marks[1].backgroundColor);
+        expect(editorStyles.marks[2].backgroundColor).toBe('rgba(0, 0, 0, 0)');
+        expect(editorStyles.marks[2].color).not.toBe(editorStyles.pColor);
+        expect(editorStyles.href).toBe('https://docs.example.com/release');
 
-    await saveEditor(page);
+        await saveEditor(page);
 
-    const assertColorsMatch = async (targetParagraph) => {
-        await expect(targetParagraph).toHaveText(sentence);
-        const actual = await readMarkStyles(targetParagraph);
-        expect(actual.marks).toHaveLength(3);
-        expect(actual.marks[0].backgroundColor).toBe(editorStyles.marks[0].backgroundColor);
-        expect(actual.marks[1].backgroundColor).toBe(editorStyles.marks[1].backgroundColor);
-        expect(actual.marks[0].backgroundColor).not.toBe(actual.marks[1].backgroundColor);
-        expect(actual.marks[2].backgroundColor).toBe('rgba(0, 0, 0, 0)');
-        expect(actual.marks[2].color).toBe(editorStyles.marks[2].color);
-        expect(actual.href).toBe('https://docs.example.com/release');
-    };
+        const assertColorsMatch = async (targetParagraph) => {
+            await expect(targetParagraph).toHaveText(sentence);
+            const actual = await readMarkStyles(targetParagraph);
+            expect(actual.marks).toHaveLength(3);
+            expect(actual.marks[0].backgroundColor).toBe(editorStyles.marks[0].backgroundColor);
+            expect(actual.marks[1].backgroundColor).toBe(editorStyles.marks[1].backgroundColor);
+            expect(actual.marks[0].backgroundColor).not.toBe(actual.marks[1].backgroundColor);
+            expect(actual.marks[2].backgroundColor).toBe('rgba(0, 0, 0, 0)');
+            expect(actual.marks[2].color).toBe(editorStyles.marks[2].color);
+            expect(actual.href).toBe('https://docs.example.com/release');
+        };
 
-    // Signed-in workspace reader (admin).
-    await site.open(page, `read/${id}`);
-    await assertColorsMatch(page.locator('.wm-doc-body p').first());
+        // Signed-in workspace reader (admin).
+        await site.open(page, `read/${id}`);
+        await assertColorsMatch(page.locator('.wm-doc-body p').first());
 
-    // Signed-in workspace reader (read-only subscriber).
-    const readerPage = await site.login('reader');
-    await site.open(readerPage, `read/${id}`);
-    await assertColorsMatch(readerPage.locator('.wm-doc-body p').first());
+        // Signed-in workspace reader (read-only subscriber).
+        readerPage = await site.login('reader');
+        await site.open(readerPage, `read/${id}`);
+        await assertColorsMatch(readerPage.locator('.wm-doc-body p').first());
 
-    // Logged-out published page.
-    const visitor = await site.visitor();
-    await visitor.goto('/?page_id=' + id);
-    await assertColorsMatch(visitor.locator('p', { hasText: 'Compare amber alert' }).first());
+        // Logged-out published page.
+        const visitor = await site.visitor();
+        await visitor.goto('/?page_id=' + id);
+        await assertColorsMatch(visitor.locator('p', { hasText: 'Compare amber alert' }).first());
+    });
 });
 
 test('#6 workspace reader strips backslash and protocol-relative hrefs while preserving safe links (#550)', async ({ site }) => {
@@ -813,9 +823,7 @@ test('#6 workspace reader strips backslash and protocol-relative hrefs while pre
     expect(deniedStatus).toBe(403);
 });
 
-// ---------------------------------------------------------------------------
 // #7 – Insert blocks with a slash menu
-// ---------------------------------------------------------------------------
 
 test('#7 inserts a quote and a checklist from the keyboard slash menu and preserves earlier blocks', async ({ page, site }) => {
     const id = await site.createPage(
@@ -876,23 +884,23 @@ test('#7 dismisses the slash menu with Escape and ignores mid-sentence slashes',
     await expect(calloutOption).toBeHidden();
     await expect(canvas.locator('.wp-mem-callout')).toHaveCount(0);
 
-    // Clear the aborted query and type a mid-sentence slash that must not open the slash menu.
-    await page.keyboard.press('ControlOrMeta+a');
-    await page.keyboard.type('Check /quote later');
-    await expect(page.getByRole('option', { name: /Quote/i })).toHaveCount(0);
-    await expect(canvas.locator('blockquote')).toHaveCount(0);
+    let body;
+    await test.step('Clear the aborted query and type a mid-sentence slash that must not open the slash menu.', async () => {
+        await page.keyboard.press('ControlOrMeta+a');
+        await page.keyboard.type('Check /quote later');
+        await expect(page.getByRole('option', { name: /Quote/i })).toHaveCount(0);
+        await expect(canvas.locator('blockquote')).toHaveCount(0);
 
-    await saveEditor(page);
+        await saveEditor(page);
 
-    await site.open(page, `read/${id}`);
-    const body = page.locator('.wm-doc-body');
-    await expect(body.locator('h2')).toHaveText('Project Plan');
-    await expect(body.locator('p')).toHaveText('Check /quote later');
+        await site.open(page, `read/${id}`);
+        body = page.locator('.wm-doc-body');
+        await expect(body.locator('h2')).toHaveText('Project Plan');
+        await expect(body.locator('p')).toHaveText('Check /quote later');
+    });
 });
 
-// ---------------------------------------------------------------------------
 // #8 – Type Markdown to format a block
-// ---------------------------------------------------------------------------
 
 test('#8 transforms Markdown prefixes into heading, bullet list, numbered list and quote blocks', async ({ page, site }) => {
     const id = await site.createPage('Markdown Shortcuts', '<!-- wp:paragraph --><p></p><!-- /wp:paragraph -->');
@@ -968,90 +976,96 @@ test('#8 transforms task Markdown shortcuts with undo and matches task blocks in
     const canvas = await site.editor(page, id);
     await focusEmptyParagraph(canvas);
 
-    // Typing "[] " converts to a checklist, and Undo restores the literal prefix.
-    await page.keyboard.type('[] ');
-    await expect(canvas.locator('.wp-mem-checklist')).toHaveCount(1);
-    const undoButton = page.getByRole('button', { name: 'Undo', exact: true });
-    await expect(undoButton).toHaveAttribute('aria-disabled', 'false');
-    await undoButton.click();
-    await expect(canvas.locator('.wp-mem-checklist')).toHaveCount(0);
-    await expect(canvas.locator('p[data-type="core/paragraph"]').first()).toContainText('[]');
+    await test.step('Typing "[] " converts to a checklist, and Undo restores the literal prefix.', async () => {
+        await page.keyboard.type('[] ');
+        await expect(canvas.locator('.wp-mem-checklist')).toHaveCount(1);
+        const undoButton = page.getByRole('button', { name: 'Undo', exact: true });
+        await expect(undoButton).toHaveAttribute('aria-disabled', 'false');
+        await undoButton.click();
+        await expect(canvas.locator('.wp-mem-checklist')).toHaveCount(0);
+        await expect(canvas.locator('p[data-type="core/paragraph"]').first()).toContainText('[]');
 
-    // Clear and test unchecked [] shortcut, checked [x] shortcut, inline literal, and no-space literal.
-    await canvas.locator('p[data-type="core/paragraph"]').first().click();
-    await page.keyboard.press('ControlOrMeta+a');
-    await page.keyboard.press('Backspace');
-    await page.keyboard.type('[] Open task');
-    await expect(canvas.locator('.wp-mem-checklist')).toHaveCount(1);
-    await expect(canvas.locator('.wp-mem-checklist').first().locator('.wp-mem-checklist__text')).toHaveText(['Open task']);
-    await expect(canvas.locator('.wp-mem-checklist').first().locator('input[type="checkbox"]')).not.toBeChecked();
-
-    // Exit first checklist into a paragraph, then type [x] shortcut.
-    await page.keyboard.press('Enter');
-    await page.keyboard.press('Enter');
-    await page.keyboard.type('[x] Done task');
-    await expect(canvas.locator('.wp-mem-checklist')).toHaveCount(2);
-    await expect(canvas.locator('.wp-mem-checklist').nth(1).locator('.wp-mem-checklist__text')).toHaveText(['Done task']);
-    await expect(canvas.locator('.wp-mem-checklist').nth(1).locator('input[type="checkbox"]')).toBeChecked();
-
-    // Exit second checklist and verify inline and no-space markers stay plain paragraphs.
-    await page.keyboard.press('Enter');
-    await page.keyboard.press('Enter');
-    await page.keyboard.type('Keep [] inline');
-    await page.keyboard.press('Enter');
-    await page.keyboard.type('[]NoSpace');
-
-    await saveEditor(page);
-
-    await site.open(page, `read/${id}`);
-    const body = page.locator('.wm-doc-body');
-    const lists = body.locator('[data-wp-mem-checklist="true"]');
-    await expect(lists).toHaveCount(2);
-    await expect(lists.nth(0).getByRole('checkbox', { name: 'Open task' })).not.toBeChecked();
-    await expect(lists.nth(1).getByRole('checkbox', { name: 'Done task' })).toBeChecked();
-    await expect(body.locator('p', { hasText: 'Keep [] inline' })).toBeVisible();
-    await expect(body.locator('p', { hasText: '[]NoSpace' })).toBeVisible();
-
-    // Agent equivalent: insert-markdown-blocks maps - [ ] and - [x] to valid wp-mem/checklist blocks.
-    const abilityPageId = await site.createPage('Markdown Ability Tasks');
-    await site.post('/wp-abilities/v1/abilities/wp-mem/insert-markdown-blocks/run', {
-        input: {
-            pageId: abilityPageId,
-            markdown: '- [ ] Review checklist\n- [x] Ship release\n\n\\[] Escaped line\n\n> Native quote',
-        },
     });
+    await test.step('Clear and test unchecked [] shortcut, checked [x] shortcut, inline literal, and no-space literal.', async () => {
+        await canvas.locator('p[data-type="core/paragraph"]').first().click();
+        await page.keyboard.press('ControlOrMeta+a');
+        await page.keyboard.press('Backspace');
+        await page.keyboard.type('[] Open task');
+        await expect(canvas.locator('.wp-mem-checklist')).toHaveCount(1);
+        await expect(canvas.locator('.wp-mem-checklist').first().locator('.wp-mem-checklist__text')).toHaveText(['Open task']);
+        await expect(canvas.locator('.wp-mem-checklist').first().locator('input[type="checkbox"]')).not.toBeChecked();
 
-    await site.editor(page, abilityPageId);
-    const abilityBlocks = await page.evaluate(() =>
-        wp.data.select('core/block-editor').getBlocks().map((b) => ({ name: b.name, valid: b.isValid }))
-    );
-    expect(abilityBlocks).toEqual([
-        { name: 'wp-mem/checklist', valid: true },
-        { name: 'core/paragraph', valid: true },
-        { name: 'core/quote', valid: true },
-    ]);
+        // Exit first checklist into a paragraph, then type [x] shortcut.
+        await page.keyboard.press('Enter');
+        await page.keyboard.press('Enter');
+        await page.keyboard.type('[x] Done task');
+        await expect(canvas.locator('.wp-mem-checklist')).toHaveCount(2);
+        await expect(canvas.locator('.wp-mem-checklist').nth(1).locator('.wp-mem-checklist__text')).toHaveText(['Done task']);
+        await expect(canvas.locator('.wp-mem-checklist').nth(1).locator('input[type="checkbox"]')).toBeChecked();
 
-    await site.open(page, `read/${abilityPageId}`);
-    const abilityBody = page.locator('.wm-doc-body');
-    await expect(abilityBody.getByRole('checkbox', { name: 'Review checklist' })).not.toBeChecked();
-    await expect(abilityBody.getByRole('checkbox', { name: 'Ship release' })).toBeChecked();
-    await expect(abilityBody.locator('p', { hasText: '[] Escaped line' })).toBeVisible();
-    await expect(abilityBody.locator('blockquote')).toContainText('Native quote');
-
-    // Subscriber without edit permission is denied insert-markdown-blocks.
-    const readerPage = await site.login('reader');
-    const readerNonce = await (await readerPage.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
-    const denied = await readerPage.request.post('/', {
-        params: { rest_route: '/wp-abilities/v1/abilities/wp-mem/insert-markdown-blocks/run' },
-        headers: { 'X-WP-Nonce': readerNonce },
-        data: { input: { pageId: abilityPageId, markdown: '- [ ] Blocked' } },
     });
-    expect(denied.status()).toBe(403);
+    let body;
+    let lists;
+    await test.step('Exit second checklist and verify inline and no-space markers stay plain paragraphs.', async () => {
+        await page.keyboard.press('Enter');
+        await page.keyboard.press('Enter');
+        await page.keyboard.type('Keep [] inline');
+        await page.keyboard.press('Enter');
+        await page.keyboard.type('[]NoSpace');
+
+        await saveEditor(page);
+
+        await site.open(page, `read/${id}`);
+        body = page.locator('.wm-doc-body');
+        lists = body.locator('[data-wp-mem-checklist="true"]');
+        await expect(lists).toHaveCount(2);
+        await expect(lists.nth(0).getByRole('checkbox', { name: 'Open task' })).not.toBeChecked();
+        await expect(lists.nth(1).getByRole('checkbox', { name: 'Done task' })).toBeChecked();
+        await expect(body.locator('p', { hasText: 'Keep [] inline' })).toBeVisible();
+        await expect(body.locator('p', { hasText: '[]NoSpace' })).toBeVisible();
+
+    });
+    let abilityPageId;
+    await test.step('Agent equivalent: insert-markdown-blocks maps - [ ] and - [x] to valid wp-mem/checklist blocks.', async () => {
+        abilityPageId = await site.createPage('Markdown Ability Tasks');
+        await site.post('/wp-abilities/v1/abilities/wp-mem/insert-markdown-blocks/run', {
+            input: {
+                pageId: abilityPageId,
+                markdown: '- [ ] Review checklist\n- [x] Ship release\n\n\\[] Escaped line\n\n> Native quote',
+            },
+        });
+
+        await site.editor(page, abilityPageId);
+        const abilityBlocks = await page.evaluate(() =>
+            wp.data.select('core/block-editor').getBlocks().map((b) => ({ name: b.name, valid: b.isValid }))
+        );
+        expect(abilityBlocks).toEqual([
+            { name: 'wp-mem/checklist', valid: true },
+            { name: 'core/paragraph', valid: true },
+            { name: 'core/quote', valid: true },
+        ]);
+
+        await site.open(page, `read/${abilityPageId}`);
+        const abilityBody = page.locator('.wm-doc-body');
+        await expect(abilityBody.getByRole('checkbox', { name: 'Review checklist' })).not.toBeChecked();
+        await expect(abilityBody.getByRole('checkbox', { name: 'Ship release' })).toBeChecked();
+        await expect(abilityBody.locator('p', { hasText: '[] Escaped line' })).toBeVisible();
+        await expect(abilityBody.locator('blockquote')).toContainText('Native quote');
+
+    });
+    await test.step('Subscriber without edit permission is denied insert-markdown-blocks.', async () => {
+        const readerPage = await site.login('reader');
+        const readerNonce = await (await readerPage.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
+        const denied = await readerPage.request.post('/', {
+            params: { rest_route: '/wp-abilities/v1/abilities/wp-mem/insert-markdown-blocks/run' },
+            headers: { 'X-WP-Nonce': readerNonce },
+            data: { input: { pageId: abilityPageId, markdown: '- [ ] Blocked' } },
+        });
+        expect(denied.status()).toBe(403);
+    });
 });
 
-// ---------------------------------------------------------------------------
 // #9 – Actions on individual blocks
-// ---------------------------------------------------------------------------
 
 test('#9 duplicates, moves and deletes individual blocks from the block toolbar', async ({ page, site }) => {
     const content = [
@@ -1128,9 +1142,7 @@ test('#9 copies a block from the block options menu and pastes it elsewhere in t
     await expect(body.locator('ul').nth(1).locator('li')).toHaveText(['QA signoff', 'Publish']);
 });
 
-// ---------------------------------------------------------------------------
 // #10 – Convert one block type to another
-// ---------------------------------------------------------------------------
 
 test('#10 converts a paragraph to a heading and back while preserving text and inline links', async ({ page, site }) => {
     const content =
@@ -1248,82 +1260,82 @@ test('#10 preserves quote citations, nested lists and ordered lists across block
 
     let canvas = await site.editor(page, id);
 
-    // Quote -> Callout preserves both paragraphs, emphasis, link, and citation; Undo restores Quote.
-    await canvas.locator('blockquote p', { hasText: 'Second point.' }).click();
-    await page.getByRole('button', { name: 'Select parent block: Quote' }).click();
-    await transformBlockTo(page, 'Quote', 'Callout');
+    let body;
+    await test.step('Quote -> Callout preserves both paragraphs, emphasis, link, and citation; Undo restores Quote.', async () => {
+        await canvas.locator('blockquote p', { hasText: 'Second point.' }).click();
+        await page.getByRole('button', { name: 'Select parent block: Quote' }).click();
+        await transformBlockTo(page, 'Quote', 'Callout');
 
-    let callout = canvas.locator('.wp-mem-callout');
-    await expect(callout).toContainText('Read core Guide.');
-    await expect(callout).toContainText('Second point.');
-    await expect(callout.locator('strong')).toHaveText('core');
-    await expect(callout.locator('a', { hasText: 'Guide' })).toHaveAttribute('href', 'https://docs.example.com/guide');
-    await expect(callout.locator('cite')).toHaveText('Team Handbook');
+        let callout = canvas.locator('.wp-mem-callout');
+        await expect(callout).toContainText('Read core Guide.');
+        await expect(callout).toContainText('Second point.');
+        await expect(callout.locator('strong')).toHaveText('core');
+        await expect(callout.locator('a', { hasText: 'Guide' })).toHaveAttribute('href', 'https://docs.example.com/guide');
+        await expect(callout.locator('cite')).toHaveText('Team Handbook');
 
-    await page.getByRole('button', { name: 'Undo', exact: true }).click();
-    await expect(canvas.locator('blockquote[data-type="core/quote"] cite')).toHaveText('Team Handbook');
+        await page.getByRole('button', { name: 'Undo', exact: true }).click();
+        await expect(canvas.locator('blockquote[data-type="core/quote"] cite')).toHaveText('Team Handbook');
 
-    // Transform Quote -> Callout again, and Ordered Nested List -> Checklist.
-    await canvas.locator('blockquote p', { hasText: 'Second point.' }).click();
-    await page.getByRole('button', { name: 'Select parent block: Quote' }).click();
-    await transformBlockTo(page, 'Quote', 'Callout');
-    await expect(canvas.locator('.wp-mem-callout cite')).toHaveText('Team Handbook');
+        // Transform Quote -> Callout again, and Ordered Nested List -> Checklist.
+        await canvas.locator('blockquote p', { hasText: 'Second point.' }).click();
+        await page.getByRole('button', { name: 'Select parent block: Quote' }).click();
+        await transformBlockTo(page, 'Quote', 'Callout');
+        await expect(canvas.locator('.wp-mem-callout cite')).toHaveText('Team Handbook');
 
-    await canvas.locator('ol > li', { hasText: 'Step one' }).first().click();
-    await page.getByRole('button', { name: 'Select parent block: List' }).click();
-    await transformBlockTo(page, 'List', 'Checklist');
+        await canvas.locator('ol > li', { hasText: 'Step one' }).first().click();
+        await page.getByRole('button', { name: 'Select parent block: List' }).click();
+        await transformBlockTo(page, 'List', 'Checklist');
 
-    const checklist = canvas.locator('.wp-mem-checklist');
-    await expect(checklist.locator('.wp-mem-checklist__sublist')).toBeVisible();
-    await expect(checklist.locator('.wp-mem-checklist__sublist a', { hasText: 'Spec' })).toHaveAttribute(
-        'href',
-        'https://docs.example.com/sub'
-    );
+        const checklist = canvas.locator('.wp-mem-checklist');
+        await expect(checklist.locator('.wp-mem-checklist__sublist')).toBeVisible();
+        await expect(checklist.locator('.wp-mem-checklist__sublist a', { hasText: 'Spec' })).toHaveAttribute(
+            'href',
+            'https://docs.example.com/sub'
+        );
 
-    await saveEditor(page);
+        await saveEditor(page);
 
-    // Verify Callout (citation + nested paragraphs) and nested Checklist in workspace reader.
-    await site.open(page, `read/${id}`);
-    let body = page.locator('.wm-doc-body');
-    await expect(body.locator('aside.wp-mem-callout cite')).toHaveText('Team Handbook');
-    await expect(body.locator('aside.wp-mem-callout')).toContainText('Second point.');
-    await expect(body.locator('aside.wp-mem-callout a', { hasText: 'Guide' })).toHaveAttribute('href', 'https://docs.example.com/guide');
-    await expect(body.locator('.wp-mem-checklist__sublist a', { hasText: 'Spec' })).toHaveAttribute('href', 'https://docs.example.com/sub');
+        // Verify Callout (citation + nested paragraphs) and nested Checklist in workspace reader.
+        await site.open(page, `read/${id}`);
+        body = page.locator('.wm-doc-body');
+        await expect(body.locator('aside.wp-mem-callout cite')).toHaveText('Team Handbook');
+        await expect(body.locator('aside.wp-mem-callout')).toContainText('Second point.');
+        await expect(body.locator('aside.wp-mem-callout a', { hasText: 'Guide' })).toHaveAttribute('href', 'https://docs.example.com/guide');
+        await expect(body.locator('.wp-mem-checklist__sublist a', { hasText: 'Spec' })).toHaveAttribute('href', 'https://docs.example.com/sub');
 
-    // Reopen in editor and round-trip Callout -> Quote and Checklist -> List.
-    canvas = await site.editor(page, id);
-    await canvas.locator('.wp-mem-callout p', { hasText: 'Second point.' }).click();
-    await page.getByRole('button', { name: 'Select parent block: Callout' }).click();
-    await transformBlockTo(page, 'Callout', 'Quote');
+        // Reopen in editor and round-trip Callout -> Quote and Checklist -> List.
+        canvas = await site.editor(page, id);
+        await canvas.locator('.wp-mem-callout p', { hasText: 'Second point.' }).click();
+        await page.getByRole('button', { name: 'Select parent block: Callout' }).click();
+        await transformBlockTo(page, 'Callout', 'Quote');
 
-    const restoredQuote = canvas.locator('blockquote[data-type="core/quote"]');
-    await expect(restoredQuote).toContainText('Read core Guide.');
-    await expect(restoredQuote).toContainText('Second point.');
-    await expect(restoredQuote.locator('strong')).toHaveText('core');
-    await expect(restoredQuote.locator('a', { hasText: 'Guide' })).toHaveAttribute('href', 'https://docs.example.com/guide');
-    await expect(restoredQuote.locator('cite')).toHaveText('Team Handbook');
+        const restoredQuote = canvas.locator('blockquote[data-type="core/quote"]');
+        await expect(restoredQuote).toContainText('Read core Guide.');
+        await expect(restoredQuote).toContainText('Second point.');
+        await expect(restoredQuote.locator('strong')).toHaveText('core');
+        await expect(restoredQuote.locator('a', { hasText: 'Guide' })).toHaveAttribute('href', 'https://docs.example.com/guide');
+        await expect(restoredQuote.locator('cite')).toHaveText('Team Handbook');
 
-    await canvas.locator('.wp-mem-checklist__text', { hasText: 'Step one' }).click();
-    await transformBlockTo(page, 'Checklist', 'List');
+        await canvas.locator('.wp-mem-checklist__text', { hasText: 'Step one' }).click();
+        await transformBlockTo(page, 'Checklist', 'List');
 
-    const restoredList = canvas.locator('ol[data-type="core/list"]');
-    await expect(restoredList).toBeVisible();
-    await expect(restoredList.locator('ul a', { hasText: 'Spec' })).toHaveAttribute('href', 'https://docs.example.com/sub');
-    await expect(restoredList).toContainText('Step two');
+        const restoredList = canvas.locator('ol[data-type="core/list"]');
+        await expect(restoredList).toBeVisible();
+        await expect(restoredList.locator('ul a', { hasText: 'Spec' })).toHaveAttribute('href', 'https://docs.example.com/sub');
+        await expect(restoredList).toContainText('Step two');
 
-    await saveEditor(page);
+        await saveEditor(page);
 
-    // Verify round-tripped Quote and Ordered Nested List in workspace reader.
-    await site.open(page, `read/${id}`);
-    body = page.locator('.wm-doc-body');
-    await expect(body.locator('blockquote cite')).toHaveText('Team Handbook');
-    await expect(body.locator('blockquote a', { hasText: 'Guide' })).toHaveAttribute('href', 'https://docs.example.com/guide');
-    await expect(body.locator('ol > li > ul > li a', { hasText: 'Spec' })).toHaveAttribute('href', 'https://docs.example.com/sub');
+        // Verify round-tripped Quote and Ordered Nested List in workspace reader.
+        await site.open(page, `read/${id}`);
+        body = page.locator('.wm-doc-body');
+        await expect(body.locator('blockquote cite')).toHaveText('Team Handbook');
+        await expect(body.locator('blockquote a', { hasText: 'Guide' })).toHaveAttribute('href', 'https://docs.example.com/guide');
+        await expect(body.locator('ol > li > ul > li a', { hasText: 'Spec' })).toHaveAttribute('href', 'https://docs.example.com/sub');
+    });
 });
 
-// ---------------------------------------------------------------------------
 // #11 – Drag blocks into a new order
-// ---------------------------------------------------------------------------
 
 test('#11 drags a block to a new position on the editor canvas and persists the order', async ({ page, site }) => {
     const content = [

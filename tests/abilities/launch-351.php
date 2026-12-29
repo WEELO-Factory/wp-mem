@@ -78,9 +78,7 @@ $revoke_page_grant = static function ( int $page_id, string $grant_id ): void {
 	mcp_assert( ! $res->is_error(), 'Failed to revoke page grant fixture.' );
 };
 
-// =========================================================================
 // 1. Discovery, schemas, and default preferences for connected users
-// =========================================================================
 wp_set_current_user( 3 ); // reader (subscriber)
 
 if ( function_exists( 'mcp_adapter_tool' ) ) {
@@ -108,14 +106,11 @@ mcp_assert(
 	'#351 existing accounts default to all channels enabled when site defaults are enabled.'
 );
 
-// =========================================================================
 // 2. Opposite channels for mentions vs replies + mention/reply overlap
-// =========================================================================
 wp_set_current_user( 1 );
 $public_page = $create_page( 'Release Notes 351', 'Notification preference verification page.' );
 $grant_page_access( $public_page, 3, 'comment' );
 
-// Reader starts a thread so reader is a participant on that root comment.
 wp_set_current_user( 3 );
 $root_comment = mcp_call(
 	'add-comment',
@@ -125,13 +120,12 @@ $root_comment = mcp_call(
 	)
 );
 $reader_root_id = (int) ( $root_comment['commentId'] ?? 0 );
-mcp_assert( $reader_root_id > 0, '#351 reader fixture comment created.' );
+mcp_assert( $reader_root_id > 0, 'Reader starts a thread so reader is a participant on that root comment. #351 reader fixture comment created.');
 
 // Clear inboxes before testing delivery.
 delete_user_option( 2, 'wp_mem_inbox' );
 delete_user_option( 3, 'wp_mem_inbox' );
 
-// Reader sets opposite channels: mentions -> inbox only; replies -> email only.
 wp_set_current_user( 3 );
 $opposite = mcp_call(
 	'set-notification-preferences',
@@ -145,8 +139,7 @@ mcp_assert(
 		&& false === $opposite['preferences']['mentions']['email']
 		&& false === $opposite['preferences']['replies']['inbox']
 		&& true === $opposite['preferences']['replies']['email'],
-	'#351 set-notification-preferences persists opposite mention and reply choices.'
-);
+	'Reader sets opposite channels: mentions -> inbox only; replies -> email only. #351 set-notification-preferences persists opposite mention and reply choices.');
 
 $reread = mcp_call( 'get-notification-preferences' );
 mcp_assert( $reread['preferences'] === $opposite['preferences'], '#351 saved preferences persist on readback.' );
@@ -162,7 +155,6 @@ mcp_assert(
 
 $mail_cursor = count( $read_mail() );
 
-// Collaborator (admin) triggers:
 // A) Mention-only comment to reader & editor.
 wp_set_current_user( 1 );
 mcp_call(
@@ -177,7 +169,6 @@ mcp_call(
 	)
 );
 
-// B) Reply-only to reader's thread (no @mention).
 mcp_call(
 	'add-comment',
 	array(
@@ -190,7 +181,7 @@ mcp_call(
 // Inspect reader inbox & intercepted mail.
 wp_set_current_user( 3 );
 $reader_inbox = mcp_call( 'get-inbox' );
-mcp_assert( 1 === count( $reader_inbox['items'] ?? array() ), '#351 reader inbox receives only the mention, not the reply.' );
+mcp_assert( 1 === count( $reader_inbox['items'] ?? array() ), 'Collaborator (admin) triggers:. B) Reply-only to reader\\\'s thread (no @mention). #351 reader inbox receives only the mention, not the reply.');
 mcp_assert( false !== strpos( (string) $reader_inbox['items'][0]['message'], 'Heads up @reader' ), '#351 reader inbox contains mention alert.' );
 
 $mails_round_1  = array_slice( $read_mail(), $mail_cursor );
@@ -204,7 +195,6 @@ wp_set_current_user( 2 );
 $editor_inbox = mcp_call( 'get-inbox' );
 mcp_assert( 1 === count( $editor_inbox['items'] ?? array() ), '#351 editor still receives mention inbox alert.' );
 
-// C) Mention + reply overlap in the same event: reader has mentions.inbox=true and replies.email=true.
 // Neither enabled channel may be dropped, and neither may duplicate.
 $mail_cursor = count( $read_mail() );
 wp_set_current_user( 1 );
@@ -220,7 +210,7 @@ mcp_call(
 
 wp_set_current_user( 3 );
 $reader_inbox_overlap = mcp_call( 'get-inbox' );
-mcp_assert( 2 === count( $reader_inbox_overlap['items'] ?? array() ), '#351 overlap adds exactly one inbox alert.' );
+mcp_assert( 2 === count( $reader_inbox_overlap['items'] ?? array() ), 'C) Mention + reply overlap in the same event: reader has mentions.inbox=true and replies.email=true. #351 overlap adds exactly one inbox alert.');
 mcp_assert( false !== strpos( (string) $reader_inbox_overlap['items'][0]['message'], 'mentioned you' ), '#351 overlap inbox prefers mention.' );
 $reader_overlap_mails = array_values(
 	array_filter( array_slice( $read_mail(), $mail_cursor ), static fn( $m ) => 'reader@example.test' === ( $m['to'] ?? '' ) )
@@ -228,9 +218,7 @@ $reader_overlap_mails = array_values(
 mcp_assert( 1 === count( $reader_overlap_mails ), '#351 overlap still sends one email via enabled replies.email channel.' );
 mcp_assert( false !== strpos( (string) $reader_overlap_mails[0]['subject'], 'New reply' ), '#351 overlap email uses enabled reply channel.' );
 
-// =========================================================================
 // 3. Change preferences again, verify next events & invitation emails
-// =========================================================================
 wp_set_current_user( 3 );
 $flipped = mcp_call(
 	'set-notification-preferences',
@@ -277,7 +265,6 @@ $reader_mails_flipped = array_values(
 mcp_assert( 1 === count( $reader_mails_flipped ), '#351 flipped prefs deliver mention by email and skip reply by email.' );
 mcp_assert( false !== strpos( (string) $reader_mails_flipped[0]['subject'], 'mentioned you' ), '#351 email after flip is the mention.' );
 
-// Disable ALL discussion emails for reader, then verify invitation emails are STILL sent.
 wp_set_current_user( 3 );
 mcp_call(
 	'set-notification-preferences',
@@ -300,12 +287,9 @@ mcp_call(
 $invite_mails = array_values(
 	array_filter( array_slice( $read_mail(), $mail_cursor ), static fn( $m ) => 'reader@example.test' === ( $m['to'] ?? '' ) )
 );
-mcp_assert( 1 === count( $invite_mails ) && false !== strpos( (string) $invite_mails[0]['subject'], 'invited you' ), '#351 invitation emails remain unaffected by discussion notification opt-outs.' );
+mcp_assert( 1 === count( $invite_mails ) && false !== strpos( (string) $invite_mails[0]['subject'], 'invited you' ), 'Disable ALL discussion emails for reader, then verify invitation emails are STILL sent. #351 invitation emails remain unaffected by discussion notification opt-outs.');
 
-// =========================================================================
 // 4. Legacy opt-outs, site-level reply/email suppression, and revocation
-// =========================================================================
-// Create a fresh subscriber to verify legacy opt-out preservation.
 $legacy_uid = wp_insert_user(
 	array(
 		'user_login' => 'legacy351',
@@ -314,7 +298,7 @@ $legacy_uid = wp_insert_user(
 		'role'       => 'subscriber',
 	)
 );
-mcp_assert( ! is_wp_error( $legacy_uid ) && $legacy_uid > 0, '#351 legacy fixture user created.' );
+mcp_assert( ! is_wp_error( $legacy_uid ) && $legacy_uid > 0, 'Create a fresh subscriber to verify legacy opt-out preservation. #351 legacy fixture user created.');
 update_user_option( $legacy_uid, 'wp_mem_sharing_reply_emails', '0', false );
 
 wp_set_current_user( $legacy_uid );
@@ -329,7 +313,6 @@ mcp_assert(
 	'#351 partial update preserves prior legacy opt-out.'
 );
 
-// Site-level legacy reply-email opt-out gates reply emails while keeping mention emails & reply inbox active.
 update_option( 'wp_mem_sharing_reply_emails', '0' );
 try {
 	wp_set_current_user( 3 );
@@ -345,8 +328,7 @@ try {
 		false === $site_reply_off['site']['replyEmailsEnabled']
 			&& true === $site_reply_off['effective']['mentions']['email']
 			&& false === $site_reply_off['effective']['replies']['email'],
-		'#351 site legacy reply-email setting suppresses effective reply emails while keeping mention emails enabled.'
-	);
+		'Site-level legacy reply-email opt-out gates reply emails while keeping mention emails & reply inbox active. #351 site legacy reply-email setting suppresses effective reply emails while keeping mention emails enabled.');
 	$mail_cursor = count( $read_mail() );
 	wp_set_current_user( 1 );
 	mcp_call(
@@ -365,7 +347,6 @@ try {
 	delete_option( 'wp_mem_sharing_reply_emails' );
 }
 
-// Site-level email suppression overrides effective delivery without erasing user choices.
 wp_set_current_user( 3 );
 mcp_call(
 	'set-notification-preferences',
@@ -381,8 +362,7 @@ try {
 		false === $suppressed_read['site']['emailEnabled']
 			&& true === $suppressed_read['preferences']['mentions']['email']
 			&& false === $suppressed_read['effective']['mentions']['email'],
-		'#351 site email suppression reflects in effective delivery without erasing saved user choice.'
-	);
+		'Site-level email suppression overrides effective delivery without erasing user choices. #351 site email suppression reflects in effective delivery without erasing saved user choice.');
 	$mail_cursor = count( $read_mail() );
 	wp_set_current_user( 1 );
 	mcp_call(
@@ -401,7 +381,6 @@ try {
 	delete_option( 'wp_mem_sharing_email_enabled' );
 }
 
-// Private page revocation: no inbox item and no email after access is revoked.
 wp_set_current_user( 1 );
 $private_page  = $create_page( 'Private Strategy 351', 'Restricted body.', array( 'post_status' => 'private' ) );
 $private_grant = $grant_page_access( $private_page, 3, 'comment' );
@@ -417,7 +396,7 @@ mcp_call(
 $priv_mails = array_values(
 	array_filter( array_slice( $read_mail(), $mail_cursor ), static fn( $m ) => 'reader@example.test' === ( $m['to'] ?? '' ) )
 );
-mcp_assert( 1 === count( $priv_mails ), '#351 granted reader gets redacted private email.' );
+mcp_assert( 1 === count( $priv_mails ), 'Private page revocation: no inbox item and no email after access is revoked. #351 granted reader gets redacted private email.');
 mcp_assert( false === strpos( (string) $priv_mails[0]['message'], 'PrivateSecretToken351' ), '#351 private email redacts sensitive text.' );
 
 $revoke_page_grant( $private_page, $private_grant );
@@ -441,13 +420,10 @@ $inbox_after_revoke = mcp_call( 'get-inbox' );
 mcp_assert( ! in_array( $private_page, $inbox_after_revoke['visiblePageIds'] ?? array(), true ), '#351 revoked private page never appears in inbox.' );
 mcp_assert( false === strpos( wp_json_encode( $inbox_after_revoke ), 'PostRevokeSecret351' ), '#351 revoked private alert never leaks in inbox.' );
 
-// =========================================================================
 // 5. Negative REST and MCP checks (self-only, invalid inputs, unauth/no-cap)
-// =========================================================================
 wp_set_current_user( 3 );
 $before_denied = mcp_call( 'get-notification-preferences' );
 
-// Cannot target another user or pass invalid keys/values.
 mcp_denied( 'get-notification-preferences', array( 'userId' => 1 ), 400 );
 mcp_denied( 'set-notification-preferences', array(), 400 );
 mcp_denied( 'set-notification-preferences', array( 'mentions' => array() ), 400 );
@@ -458,21 +434,19 @@ mcp_denied( 'set-notification-preferences', array( 'mentions' => array( 'email' 
 mcp_denied( 'set-notification-preferences', array( 'replies' => array( 'inbox' => 2 ) ), 400 );
 
 // Wrong HTTP verbs rejected.
-mcp_assert( 405 === mcp_response( 'get-notification-preferences', array(), 'POST' )->get_status(), '#351 GET ability rejects POST.' );
+mcp_assert( 405 === mcp_response( 'get-notification-preferences', array(), 'POST' )->get_status(), 'Cannot target another user or pass invalid keys/values. #351 GET ability rejects POST.');
 mcp_assert( 405 === mcp_response( 'set-notification-preferences', array(), 'GET' )->get_status(), '#351 set ability rejects GET.' );
 
-// Direct REST self-only and strict boolean guards reject userId overrides and string/int booleans.
 $rest_bad_get = new WP_REST_Request( 'GET', '/wp-mem/v1/notifications/preferences' );
 $rest_bad_get->set_query_params( array( 'userId' => 1 ) );
-mcp_assert( 400 === rest_do_request( $rest_bad_get )->get_status(), '#351 REST GET rejects userId override.' );
+mcp_assert( 400 === rest_do_request( $rest_bad_get )->get_status(), 'Direct REST self-only and strict boolean guards reject userId overrides and string/int booleans. #351 REST GET rejects userId override.');
 
-// Direct REST POST also rejects extraneous account selectors in query string (#351 alignment with #347).
 foreach ( array( 'userId', 'user_id', 'accountId' ) as $selector_key ) {
 	$rest_bad_post_q = new WP_REST_Request( 'POST', '/wp-mem/v1/notifications/preferences' );
 	$rest_bad_post_q->set_query_params( array( $selector_key => 1 ) );
 	$rest_bad_post_q->set_header( 'Content-Type', 'application/json' );
 	$rest_bad_post_q->set_body( wp_json_encode( array( 'mentions' => array( 'email' => false ) ) ) );
-	mcp_assert( 400 === rest_do_request( $rest_bad_post_q )->get_status(), "#351 REST POST rejects query selector $selector_key." );
+	mcp_assert( 400 === rest_do_request( $rest_bad_post_q )->get_status(), "Direct REST POST also rejects extraneous account selectors in query string (#351 alignment with #347). #351 REST POST rejects query selector $selector_key.");
 }
 
 $rest_bad_account_get = new WP_REST_Request( 'GET', '/wp-mem/v1/account' );
@@ -495,15 +469,12 @@ foreach (
 $after_denied = mcp_call( 'get-notification-preferences' );
 mcp_assert( $before_denied['preferences'] === $after_denied['preferences'], '#351 rejected inputs do not modify preferences.' );
 
-// =========================================================================
 // 6. Top-level mention vs threaded reply for page author, explicit pageOwner,
 //    real boolean + core schema boolean-string conversion (#351)
-// =========================================================================
 wp_set_current_user( 2 ); // editor owns the page.
 $author_page = $create_page( 'Author Classification 351', 'Top-level mention vs reply check.', array( 'post_author' => 2 ) );
 delete_user_option( 2, 'wp_mem_inbox' );
 
-// Real boolean update via ability: mentions -> inbox only (email=false); replies -> email only (inbox=false); pageOwner -> enabled.
 $author_prefs = mcp_call(
 	'set-notification-preferences',
 	array(
@@ -516,8 +487,7 @@ mcp_assert(
 	false === $author_prefs['preferences']['mentions']['email']
 		&& true === $author_prefs['preferences']['replies']['email']
 		&& true === ( $author_prefs['pageOwner']['email'] ?? null ),
-	'#351 author real-boolean preferences persisted including explicit pageOwner.'
-);
+	'Real boolean update via ability: mentions -> inbox only (email=false); replies -> email only (inbox=false); pageOwner -> enabled. #351 author real-boolean preferences persisted including explicit pageOwner.');
 
 // Documented WordPress core Abilities schema boolean-string conversion ("false" -> false) on Abilities REST / MCP.
 $bool_str_res = mcp_call(
@@ -531,7 +501,6 @@ mcp_assert(
 	'#351 WordPress core schema validation normalizes boolean string "false" to false on Abilities REST/MCP.'
 );
 
-// A) Top-level comment mentioning page author (editor): NO parent comment -> 1 mention in inbox, 0 emails (never "New reply").
 $mail_cursor = count( $read_mail() );
 wp_set_current_user( 1 );
 mcp_call(
@@ -545,12 +514,11 @@ mcp_call(
 $top_mention_mails = array_values(
 	array_filter( array_slice( $read_mail(), $mail_cursor ), static fn( $m ) => 'editor@example.test' === ( $m['to'] ?? '' ) )
 );
-mcp_assert( 0 === count( $top_mention_mails ), '#351 top-level mention of page author with mentions.email=false sends ZERO emails (no New reply fallback).' );
+mcp_assert( 0 === count( $top_mention_mails ), 'A) Top-level comment mentioning page author (editor): NO parent comment -> 1 mention in inbox, 0 emails (never "New reply"). #351 top-level mention of page author with mentions.email=false sends ZERO emails (no New reply fallback).');
 wp_set_current_user( 2 );
 $author_inbox_top = mcp_call( 'get-inbox' );
 mcp_assert( 1 === count( $author_inbox_top['items'] ?? array() ) && false !== strpos( (string) $author_inbox_top['items'][0]['message'], 'mentioned you' ), '#351 top-level mention still delivers to enabled mentions.inbox.' );
 
-// B) Top-level comment WITHOUT mentioning page author -> explicit pageOwner delivers "New comment" (not "New reply").
 $mail_cursor = count( $read_mail() );
 wp_set_current_user( 1 );
 mcp_call(
@@ -563,12 +531,11 @@ mcp_call(
 $owner_mails = array_values(
 	array_filter( array_slice( $read_mail(), $mail_cursor ), static fn( $m ) => 'editor@example.test' === ( $m['to'] ?? '' ) )
 );
-mcp_assert( 1 === count( $owner_mails ) && false !== strpos( (string) $owner_mails[0]['subject'], 'New comment' ), '#351 unmentioned comment notifies page author via explicit pageOwner as New comment.' );
+mcp_assert( 1 === count( $owner_mails ) && false !== strpos( (string) $owner_mails[0]['subject'], 'New comment' ), 'B) Top-level comment WITHOUT mentioning page author -> explicit pageOwner delivers "New comment" (not "New reply"). #351 unmentioned comment notifies page author via explicit pageOwner as New comment.');
 
-// Opt out of pageOwner.email immediately -> next unmentioned comment sends 0 emails.
 wp_set_current_user( 2 );
 $owner_off = mcp_call( 'set-notification-preferences', array( 'pageOwner' => array( 'email' => false ) ) );
-mcp_assert( false === ( $owner_off['pageOwner']['email'] ?? null ), '#351 pageOwner email opt-out takes effect immediately.' );
+mcp_assert( false === ( $owner_off['pageOwner']['email'] ?? null ), 'Opt out of pageOwner.email immediately -> next unmentioned comment sends 0 emails. #351 pageOwner email opt-out takes effect immediately.');
 
 $mail_cursor = count( $read_mail() );
 wp_set_current_user( 1 );
@@ -584,7 +551,6 @@ $owner_off_mails = array_values(
 );
 mcp_assert( 0 === count( $owner_off_mails ), '#351 opted-out pageOwner receives zero emails for unmentioned comment.' );
 
-// C) Editor starts a real thread, then admin replies mentioning editor -> genuine overlap: inbox=mention, email=New reply.
 wp_set_current_user( 2 );
 $editor_thread = mcp_call(
 	'add-comment',
@@ -608,7 +574,7 @@ mcp_call(
 $thread_reply_mails = array_values(
 	array_filter( array_slice( $read_mail(), $mail_cursor ), static fn( $m ) => 'editor@example.test' === ( $m['to'] ?? '' ) )
 );
-mcp_assert( 1 === count( $thread_reply_mails ) && false !== strpos( (string) $thread_reply_mails[0]['subject'], 'New reply' ), '#351 real threaded reply still delivers New reply email via enabled replies.email.' );
+mcp_assert( 1 === count( $thread_reply_mails ) && false !== strpos( (string) $thread_reply_mails[0]['subject'], 'New reply' ), 'C) Editor starts a real thread, then admin replies mentioning editor -> genuine overlap: inbox=mention, email=New reply. #351 real threaded reply still delivers New reply email via enabled replies.email.');
 mcp_assert( false !== strpos( (string) $thread_reply_mails[0]['message'], 'wp_mem_scope=comment' ), '#351/#69 reply email links to authorized comment thread.' );
 
 // Restore editor defaults before #419 replay checks.
@@ -622,10 +588,8 @@ mcp_call(
 	)
 );
 
-// =========================================================================
 // 7. Existing 0.0.9 options without pageOwner inherit each saved reply channel
 //    across partial saves, overrides, fresh defaults, isolation, and revocation (#419)
-// =========================================================================
 $fresh419_uid = wp_insert_user(
 	array(
 		'user_login' => 'fresh419',
@@ -643,7 +607,6 @@ mcp_assert(
 		&& true === ( $fresh419_initial['pageOwner']['email'] ?? null ),
 	'#419 fresh account defaults both pageOwner channels to enabled.'
 );
-// Partial update of replies on a fresh account must retain fresh pageOwner defaults.
 $fresh419_after_replies = mcp_call(
 	'set-notification-preferences',
 	array(
@@ -653,8 +616,7 @@ $fresh419_after_replies = mcp_call(
 mcp_assert(
 	true === ( $fresh419_after_replies['pageOwner']['inbox'] ?? null )
 		&& true === ( $fresh419_after_replies['pageOwner']['email'] ?? null ),
-	'#419 fresh account retains pageOwner defaults after disabling replies.'
-);
+	'Partial update of replies on a fresh account must retain fresh pageOwner defaults. #419 fresh account retains pageOwner defaults after disabling replies.');
 // Cross-account write is rejected and leaves editor untouched.
 mcp_denied( 'set-notification-preferences', array( 'userId' => 2, 'pageOwner' => array( 'email' => false ) ), 400 );
 
@@ -721,7 +683,6 @@ foreach (
 		}
 	}
 
-	// Unrelated partial save preserves inherited pageOwner channels on write and readback.
 	wp_set_current_user( 2 );
 	$partial_009 = mcp_call( 'set-notification-preferences', array( 'mentions' => array( 'inbox' => true ) ) );
 	$reload_009  = mcp_call( 'get-notification-preferences' );
@@ -730,11 +691,9 @@ foreach (
 			&& $legacy_replies['email'] === ( $partial_009['pageOwner']['email'] ?? null )
 			&& $legacy_replies['inbox'] === ( $reload_009['pageOwner']['inbox'] ?? null )
 			&& $legacy_replies['email'] === ( $reload_009['pageOwner']['email'] ?? null ),
-		"#419 0.0.9 {$combo} preserves inherited pageOwner across unrelated partial save and reload."
-	);
+		"Unrelated partial save preserves inherited pageOwner channels on write and readback. #419 0.0.9 {$combo} preserves inherited pageOwner across unrelated partial save and reload.");
 }
 
-// Re-enabling replies on a 0.0.9 00 opt-out never silently turns pageOwner on, while explicit overrides win per channel.
 update_user_option(
 	2,
 	'wp_mem_notification_preferences',
@@ -749,10 +708,8 @@ $after_replies_on = mcp_call( 'set-notification-preferences', array( 'replies' =
 mcp_assert(
 	false === ( $after_replies_on['pageOwner']['inbox'] ?? null )
 		&& false === ( $after_replies_on['pageOwner']['email'] ?? null ),
-	'#419 re-enabling replies on a 0.0.9 opt-out never silently enables pageOwner.'
-);
+	'Re-enabling replies on a 0.0.9 00 opt-out never silently turns pageOwner on, while explicit overrides win per channel. #419 re-enabling replies on a 0.0.9 opt-out never silently enables pageOwner.');
 
-// Single-channel explicit override on a 0.0.9 00 option updates only that channel.
 update_user_option(
 	2,
 	'wp_mem_notification_preferences',
@@ -766,10 +723,8 @@ $single_override = mcp_call( 'set-notification-preferences', array( 'pageOwner' 
 mcp_assert(
 	false === ( $single_override['pageOwner']['inbox'] ?? null )
 		&& true === ( $single_override['pageOwner']['email'] ?? null ),
-	'#419 explicit single-channel pageOwner override wins while preserving inherited opt-out on the other channel.'
-);
+	'Single-channel explicit override on a 0.0.9 00 option updates only that channel. #419 explicit single-channel pageOwner override wins while preserving inherited opt-out on the other channel.');
 
-// Explicit pageOwner override governs delivery without affecting another account (fresh419).
 $override_page = $create_page( 'Explicit Override 419', 'Override check.', array( 'post_author' => 2 ) );
 delete_user_option( 2, 'wp_mem_inbox' );
 $mail_cursor = count( $read_mail() );
@@ -780,7 +735,7 @@ $override_inbox = mcp_call( 'get-inbox' );
 $override_mails = array_values(
 	array_filter( array_slice( $read_mail(), $mail_cursor ), static fn( $m ) => 'editor@example.test' === ( $m['to'] ?? '' ) )
 );
-mcp_assert( 0 === count( $override_inbox['items'] ?? array() ) && 1 === count( $override_mails ), '#419 explicit pageOwner override delivers only email and skips inbox.' );
+mcp_assert( 0 === count( $override_inbox['items'] ?? array() ) && 1 === count( $override_mails ), 'Explicit pageOwner override governs delivery without affecting another account (fresh419). #419 explicit pageOwner override delivers only email and skips inbox.');
 
 wp_set_current_user( $fresh419_uid );
 $fresh419_isolated = mcp_call( 'get-notification-preferences' );
@@ -790,7 +745,6 @@ mcp_assert(
 	'#419 second account preferences stay isolated from editor updates.'
 );
 
-// Revocation on a private page suppresses both inbox and email for pageOwner/mention/reply.
 $revoked_author_uid = wp_insert_user(
 	array(
 		'user_login' => 'revokedauthor419',
@@ -799,7 +753,7 @@ $revoked_author_uid = wp_insert_user(
 		'role'       => 'author',
 	)
 );
-mcp_assert( ! is_wp_error( $revoked_author_uid ) && $revoked_author_uid > 0, '#419 author fixture created.' );
+mcp_assert( ! is_wp_error( $revoked_author_uid ) && $revoked_author_uid > 0, 'Revocation on a private page suppresses both inbox and email for pageOwner/mention/reply. #419 author fixture created.');
 wp_set_current_user( 1 );
 $revoked_private_page = $create_page(
 	'Revoked Author Private 419',
@@ -847,7 +801,6 @@ mcp_call(
 );
 wp_set_current_user( 3 );
 
-// User without read capability is denied (403) on Abilities REST, plugin REST, and MCP server.
 $nocap_uid = wp_insert_user(
 	array(
 		'user_login' => 'nocap351',
@@ -856,7 +809,7 @@ $nocap_uid = wp_insert_user(
 		'role'       => '',
 	)
 );
-mcp_assert( ! is_wp_error( $nocap_uid ) && $nocap_uid > 0, '#351 no-capability fixture user created.' );
+mcp_assert( ! is_wp_error( $nocap_uid ) && $nocap_uid > 0, 'User without read capability is denied (403) on Abilities REST, plugin REST, and MCP server. #351 no-capability fixture user created.');
 wp_set_current_user( $nocap_uid );
 mcp_assert( 403 === mcp_response( 'get-notification-preferences', array() )->get_status(), '#351 no-cap user denied get-notification-preferences.' );
 mcp_assert( 403 === mcp_response( 'set-notification-preferences', array( 'mentions' => array( 'email' => false ) ) )->get_status(), '#351 no-cap user denied set-notification-preferences.' );

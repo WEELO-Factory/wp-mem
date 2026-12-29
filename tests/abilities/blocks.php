@@ -55,9 +55,8 @@ mcp_call( 'insert-block', array( 'pageId' => $p5, 'type' => 'quote', 'text' => '
 mcp_call( 'insert-block', array( 'pageId' => $p5, 'type' => 'separator' ) );
 mcp_call( 'insert-block', array( 'pageId' => $p5, 'type' => 'callout', 'tone' => 'warning', 'text' => 'Next release freezes Thursday.' ) );
 
-// Reopen and verify every listed block persisted with plugin attributes.
 $read5 = mcp_call( 'get-document-blocks', array( 'pageId' => $p5 ) );
-mcp_assert( 7 === $read5['blockCount'], '#5 expected 7 blocks persisted' );
+mcp_assert( 7 === $read5['blockCount'], 'Reopen and verify every listed block persisted with plugin attributes. #5 expected 7 blocks persisted');
 $names5 = array_column( $read5['blocks'], 'blockName' );
 mcp_assert(
 	array( 'core/heading', 'core/list', 'wp-mem/checklist', 'core/details', 'core/quote', 'core/separator', 'wp-mem/callout' ) === $names5,
@@ -92,14 +91,12 @@ $cl_items_after = $read5_after['blocks'][2]['attrs']['items'];
 mcp_assert( false === $cl_items_after[0]['checked'] && true === $cl_items_after[1]['checked'] && true === $cl_items_after[2]['checked'], '#5 checklist item state must persist' );
 mcp_assert( 'warning' === $read5_after['blocks'][6]['attrs']['tone'], '#5 adjacent callout must remain intact' );
 
-// Reject checklist change and block insertion for a read-only subscriber (ID 3).
 wp_set_current_user( 3 );
 // Readers get rendered documents. Serialized block source can include private attributes.
 mcp_denied( 'get-document-blocks', array( 'pageId' => $p5, 'includeMarkup' => true ), 403 );
 mcp_denied( 'set-checklist-item', array( 'pageId' => $p5, 'itemId' => 't1', 'checked' => true ), 403 );
 mcp_denied( 'insert-block', array( 'pageId' => $p5, 'type' => 'paragraph', 'text' => 'Unauthorized' ), 403 );
 
-// Verify explicit guest sharing edit grant allows subscriber ID 3 to toggle checklist without blanket edit_pages cap.
 wp_set_current_user( 1 );
 wp_mem_sharing_save_grants(
 	$p5,
@@ -115,11 +112,10 @@ wp_mem_sharing_save_grants(
 );
 wp_set_current_user( 3 );
 $guest_toggle = mcp_call( 'set-checklist-item', array( 'pageId' => $p5, 'itemId' => 't1', 'checked' => true ) );
-mcp_assert( true === $guest_toggle['checked'] && true === $guest_toggle['items'][0]['checked'], '#5 explicit sharing edit grant must allow checklist update' );
+mcp_assert( true === $guest_toggle['checked'] && true === $guest_toggle['items'][0]['checked'], 'Reject checklist change and block insertion for a read-only subscriber (ID 3). Verify explicit guest sharing edit grant allows subscriber ID 3 to toggle checklist without blanket edit_pages cap. #5 explicit sharing edit grant must allow checklist update');
 wp_set_current_user( 1 );
 wp_mem_sharing_save_grants( $p5, array() );
 
-// Regression #5: colored multi-paragraph callout with citation, palette callout, and strict reader sanitization.
 $p5_callout = $blocks_make_page( 'Styled Callouts' );
 $c5_custom  = mcp_call(
 	'insert-block',
@@ -157,7 +153,7 @@ mcp_denied(
 );
 
 $r5_callout = mcp_call( 'get-document-blocks', array( 'pageId' => $p5_callout ) );
-mcp_assert( 2 === $r5_callout['blockCount'], '#5 both styled callouts persisted' );
+mcp_assert( 2 === $r5_callout['blockCount'], 'Regression #5: colored multi-paragraph callout with citation, palette callout, and strict reader sanitization. #5 both styled callouts persisted');
 mcp_assert( 'warning' === $r5_callout['blocks'][0]['attrs']['tone'] && 'alert' === $r5_callout['blocks'][0]['attrs']['icon'], '#5 warning callout icon persisted' );
 mcp_assert( 'Ops Handbook' === $r5_callout['blocks'][0]['attrs']['citation'], '#5 callout citation persisted' );
 mcp_assert( '#e0f2fe' === $r5_callout['blocks'][0]['attrs']['backgroundColor'] && '#14532d' === $r5_callout['blocks'][0]['attrs']['textColor'], '#5 custom callout colors persisted' );
@@ -354,7 +350,6 @@ $f3 = mcp_call( 'format-inline-text', array( 'pageId' => $p6, 'blockRef' => $b6,
 $f4 = mcp_call( 'format-inline-text', array( 'pageId' => $p6, 'blockRef' => $b6, 'action' => 'add', 'format' => 'link', 'text' => 'Design Hub', 'url' => 'https://docs.example.com/design', 'version' => $f3['version'] ) );
 $f5 = mcp_call( 'format-inline-text', array( 'pageId' => $p6, 'blockRef' => $b6, 'action' => 'add', 'format' => 'code', 'text' => 'wp eval', 'version' => $f4['version'] ) );
 
-// Verify unsafe URLs and stale version / stale selection are rejected without altering saved content.
 $before_bad_url = get_post( $p6 )->post_content;
 mcp_denied( 'format-inline-text', array( 'pageId' => $p6, 'blockRef' => $b6, 'action' => 'update', 'format' => 'link', 'text' => 'Design Hub', 'url' => 'javascript:alert(1)' ), 400 );
 mcp_denied( 'format-inline-text', array( 'pageId' => $p6, 'blockRef' => $b6, 'action' => 'update', 'format' => 'link', 'text' => 'Design Hub', 'url' => 'data:text/html,<script>alert(1)</script>' ), 400 );
@@ -362,11 +357,10 @@ mcp_denied( 'format-inline-text', array( 'pageId' => $p6, 'blockRef' => $b6, 'ac
 mcp_denied( 'format-inline-text', array( 'pageId' => $p6, 'blockRef' => $b6, 'action' => 'add', 'format' => 'bold', 'text' => 'nonexistent phrase' ), 409 );
 mcp_denied( 'format-inline-text', array( 'pageId' => $p6, 'blockRef' => $b6, 'action' => 'add', 'format' => 'bold', 'text' => 'check', 'start' => 0, 'end' => 5 ), 409 );
 mcp_denied( 'format-inline-text', array( 'pageId' => $p6, 'blockRef' => $b6, 'action' => 'add', 'format' => 'bold', 'text' => 'check', 'version' => $v6 ), 409 );
-mcp_assert( get_post( $p6 )->post_content === $before_bad_url, '#6 rejected inline edits must leave saved document untouched' );
+mcp_assert( get_post( $p6 )->post_content === $before_bad_url, 'Verify unsafe URLs and stale version / stale selection are rejected without altering saved content. #6 rejected inline edits must leave saved document untouched');
 
-// Retarget link to v2, then remove link, and verify adjacent strong, em, mark, and code survive reload.
 $f6 = mcp_call( 'format-inline-text', array( 'pageId' => $p6, 'blockRef' => $b6, 'action' => 'update', 'format' => 'link', 'text' => 'Design Hub', 'url' => 'https://docs.example.com/v2', 'version' => $f5['version'] ) );
-mcp_assert( false !== strpos( $f6['block']['innerHtml'], 'href="https://docs.example.com/v2"' ), '#6 link retarget should update href' );
+mcp_assert( false !== strpos( $f6['block']['innerHtml'], 'href="https://docs.example.com/v2"' ), 'Retarget link to v2, then remove link, and verify adjacent strong, em, mark, and code survive reload. #6 link retarget should update href');
 mcp_assert( false !== strpos( $f6['block']['innerHtml'], '<strong>Review</strong>' ), '#6 adjacent bold survives link retarget' );
 mcp_assert( false !== strpos( $f6['block']['innerHtml'], '<em>launch brief</em>' ), '#6 adjacent italic survives link retarget' );
 mcp_assert( false !== strpos( $f6['block']['innerHtml'], '<code>wp eval</code>' ), '#6 adjacent code survives link retarget' );
@@ -380,16 +374,14 @@ mcp_assert( false !== strpos( $html6, '<strong>Review</strong>' ), '#6 bold surv
 mcp_assert( false !== strpos( $html6, '<em>launch brief</em>' ), '#6 italic survives link removal' );
 mcp_assert( false !== strpos( $html6, '<mark' ) && false !== strpos( $html6, 'urgent risks</mark>' ), '#6 highlight survives link removal' );
 mcp_assert( false !== strpos( $html6, '<code>wp eval</code>' ), '#6 inline code survives link removal' );
-// Verify partial bold removal and inline formatting across <br> line breaks.
 $p6_partial = $blocks_make_page( 'Partial Inline', "<!-- wp:paragraph -->\n<p><strong>foo bar baz</strong><br />second line</p>\n<!-- /wp:paragraph -->" );
 $r6p = mcp_call( 'get-document-blocks', array( 'pageId' => $p6_partial ) );
 $b6p = $r6p['blocks'][0]['blockRef'];
 $rm_mid = mcp_call( 'format-inline-text', array( 'pageId' => $p6_partial, 'blockRef' => $b6p, 'action' => 'remove', 'format' => 'bold', 'text' => 'bar' ) );
-mcp_assert( false !== strpos( $rm_mid['block']['innerHtml'], '<strong>foo </strong>bar<strong> baz</strong>' ), '#6 partial bold removal keeps surrounding bold slices' );
+mcp_assert( false !== strpos( $rm_mid['block']['innerHtml'], '<strong>foo </strong>bar<strong> baz</strong>' ), 'Verify partial bold removal and inline formatting across <br> line breaks. #6 partial bold removal keeps surrounding bold slices');
 $add_after_br = mcp_call( 'format-inline-text', array( 'pageId' => $p6_partial, 'blockRef' => $b6p, 'action' => 'add', 'format' => 'italic', 'text' => 'second' ) );
 mcp_assert( false !== strpos( $add_after_br['block']['innerHtml'], '<em>second</em> line' ), '#6 inline formatting works accurately after <br />' );
 
-// Regression #6: distinct highlight background colors, text-color-only palette/custom marks, unsafe CSS rejection, and reader rendering.
 $p6_colors = $blocks_make_page( 'Inline Color Matrix', "<!-- wp:paragraph -->\n<p>Alpha beta gamma delta epsilon.</p>\n<!-- /wp:paragraph -->" );
 $r6c       = mcp_call( 'get-document-blocks', array( 'pageId' => $p6_colors ) );
 $b6c       = $r6c['blocks'][0]['blockRef'];
@@ -404,7 +396,7 @@ $raw6_colors = get_post( $p6_colors )->post_content;
 mcp_denied( 'format-inline-text', array( 'pageId' => $p6_colors, 'blockRef' => $b6c, 'action' => 'add', 'format' => 'highlight', 'text' => 'Alpha', 'backgroundColor' => 'red;position:fixed' ), 400 );
 mcp_denied( 'format-inline-text', array( 'pageId' => $p6_colors, 'blockRef' => $b6c, 'action' => 'add', 'format' => 'highlight', 'text' => 'beta', 'textColor' => 'url(https://evil.invalid)' ), 400 );
 mcp_denied( 'format-inline-text', array( 'pageId' => $p6_colors, 'blockRef' => $b6c, 'action' => 'add', 'format' => 'highlight', 'text' => 'gamma', 'color' => '#fcb900', 'backgroundColor' => '#00d084' ), 400 );
-mcp_assert( get_post( $p6_colors )->post_content === $raw6_colors, '#6 invalid color values leave saved document untouched' );
+mcp_assert( get_post( $p6_colors )->post_content === $raw6_colors, 'Regression #6: distinct highlight background colors, text-color-only palette/custom marks, unsafe CSS rejection, and reader rendering. #6 invalid color values leave saved document untouched');
 
 wp_set_current_user( 3 );
 mcp_denied( 'format-inline-text', array( 'pageId' => $p6_colors, 'blockRef' => $b6c, 'action' => 'add', 'format' => 'bold', 'text' => 'Alpha' ), 403 );
@@ -499,10 +491,9 @@ mcp_assert( 'core/quote' === $ins_q['block']['blockName'], '#7 /quote command in
 $ins_c = mcp_call( 'insert-block', array( 'pageId' => $p7, 'command' => '/checklist', 'items' => array( 'Ship milestone' ), 'position' => 2 ) );
 mcp_assert( 'wp-mem/checklist' === $ins_c['block']['blockName'], '#7 /checklist command inserts wp-mem/checklist' );
 
-// Unknown slash command must fail without modifying the saved post.
 $raw7_before = get_post( $p7 )->post_content;
 mcp_denied( 'insert-block', array( 'pageId' => $p7, 'command' => '/nonexistent-widget', 'text' => 'Nope' ), 400 );
-mcp_assert( get_post( $p7 )->post_content === $raw7_before, '#7 unknown slash command must leave document untouched' );
+mcp_assert( get_post( $p7 )->post_content === $raw7_before, 'Unknown slash command must fail without modifying the saved post. #7 unknown slash command must leave document untouched');
 
 $r7 = mcp_call( 'get-document-blocks', array( 'pageId' => $p7 ) );
 mcp_assert(
@@ -510,9 +501,8 @@ mcp_assert(
 	'#7 earlier heading preserved and quote + checklist inserted in order'
 );
 mcp_assert( 'Project Plan' === $r7['blocks'][0]['text'] && 'Stay focused.' === $r7['blocks'][1]['text'] && 'Ship milestone' === $r7['blocks'][2]['text'], '#7 block texts match' );
-// Verify additional slash command aliases (/h3, /ol, /warning).
 $ins_h3 = mcp_call( 'insert-block', array( 'pageId' => $p7, 'command' => '/h3', 'text' => 'Subheading', 'position' => 3 ) );
-mcp_assert( 'core/heading' === $ins_h3['block']['blockName'] && 3 === $ins_h3['block']['attrs']['level'], '#7 /h3 alias creates level-3 heading' );
+mcp_assert( 'core/heading' === $ins_h3['block']['blockName'] && 3 === $ins_h3['block']['attrs']['level'], 'Verify additional slash command aliases (/h3, /ol, /warning). #7 /h3 alias creates level-3 heading');
 $ins_ol = mcp_call( 'insert-block', array( 'pageId' => $p7, 'command' => '/ol', 'items' => array( 'Step 1', 'Step 2' ), 'position' => 4 ) );
 mcp_assert( 'core/list' === $ins_ol['block']['blockName'] && true === $ins_ol['block']['attrs']['ordered'], '#7 /ol alias creates ordered list' );
 mcp_feature( 7 );
@@ -543,7 +533,6 @@ mcp_assert( 'core/list' === $r8['blocks'][3]['blockName'] && true === $r8['block
 mcp_assert( 'core/quote' === $r8['blocks'][4]['blockName'] && 'Ship small increments.' === $r8['blocks'][4]['text'], '#8 quote converted' );
 mcp_assert( 'core/paragraph' === $r8['blocks'][5]['blockName'] && '##NoSpace' === $r8['blocks'][5]['text'], '#8 hash with no space stays literal paragraph' );
 
-// Regression #8: Markdown task-list items (- [ ], - [x], * [X], [] , [x] ), literal edge cases, fenced code, and read-only denial.
 $p8_tasks = $blocks_make_page( 'Markdown Task Lists' );
 $md_tasks = implode(
 	"\n\n",
@@ -563,7 +552,7 @@ $md_tasks = implode(
 	)
 );
 $md_task_res = mcp_call( 'insert-markdown-blocks', array( 'pageId' => $p8_tasks, 'markdown' => $md_tasks ) );
-mcp_assert( 12 === $md_task_res['insertedCount'], '#8 expected 12 blocks from task-list and edge-case Markdown' );
+mcp_assert( 12 === $md_task_res['insertedCount'], 'Regression #8: Markdown task-list items (- [ ], - [x], * [X], [] , [x] ), literal edge cases, fenced code, and read-only denial. #8 expected 12 blocks from task-list and edge-case Markdown');
 
 $r8t = mcp_call( 'get-document-blocks', array( 'pageId' => $p8_tasks ) );
 mcp_assert( 'wp-mem/checklist' === $r8t['blocks'][0]['blockName'], '#8 GFM task list maps to wp-mem/checklist' );
@@ -627,9 +616,8 @@ $scratch_ref = $r9['blocks'][2]['blockRef'];
 $copy_read = mcp_call( 'get-document-blocks', array( 'pageId' => $p9, 'blockRef' => $para_ref, 'includeMarkup' => true ) );
 mcp_assert( 1 === count( $copy_read['blocks'] ) && false !== strpos( $copy_read['blocks'][0]['markup'], '<strong>Launch</strong>' ), '#9 single block read returns markup for copying' );
 
-// Duplicate the formatted paragraph and verify fresh unique identity and deep link.
 $dup9 = mcp_call( 'duplicate-blocks', array( 'pageId' => $p9, 'blockRef' => $para_ref, 'version' => $r9['version'] ) );
-mcp_assert( 1 === $dup9['duplicatedCount'], '#9 duplicate count is 1' );
+mcp_assert( 1 === $dup9['duplicatedCount'], 'Duplicate the formatted paragraph and verify fresh unique identity and deep link. #9 duplicate count is 1');
 $dup_block = $dup9['duplicatedBlocks'][0];
 mcp_assert( $dup_block['blockId'] !== $r9['blocks'][0]['blockId'], '#9 duplicated block must get a fresh wpMemBlockId' );
 mcp_assert( $dup_block['anchor'] !== $r9['blocks'][0]['anchor'], '#9 duplicated block must get a unique anchor/deep link' );
@@ -651,13 +639,11 @@ mcp_assert( array( 'core/paragraph', 'core/list', 'core/paragraph' ) === array_c
 mcp_assert( array( 'QA signoff', 'Publish' ) === $r9_final['blocks'][1]['attrs']['items'], '#9 nested list items survived move' );
 mcp_assert( 'launch-plan' === $r9_final['blocks'][0]['anchor'], '#9 original manual anchor preserved' );
 mcp_assert( $r9_final['blocks'][0]['deepLink'] !== $r9_final['blocks'][2]['deepLink'], '#9 original and duplicate retain unique deep links after reload' );
-// Verify read without markup over GET query coercion works.
 $no_markup9 = mcp_call( 'get-document-blocks', array( 'pageId' => $p9, 'includeMarkup' => false ) );
-mcp_assert( '' === $no_markup9['blocks'][0]['markup'], '#9 includeMarkup=false omits serialized markup' );
+mcp_assert( '' === $no_markup9['blocks'][0]['markup'], 'Verify read without markup over GET query coercion works. #9 includeMarkup=false omits serialized markup');
 
-// Copy (duplicate) list block to end of document and verify fresh nested identity.
 $copy_to_end = mcp_call( 'duplicate-blocks', array( 'pageId' => $p9, 'blockRef' => $list_ref, 'position' => 3, 'version' => $r9_final['version'] ) );
-mcp_assert( 4 === $copy_to_end['blockCount'] && $copy_to_end['duplicatedBlocks'][0]['blockId'] !== $r9_final['blocks'][1]['blockId'], '#9 copy-to-position creates distinct block ID' );
+mcp_assert( 4 === $copy_to_end['blockCount'] && $copy_to_end['duplicatedBlocks'][0]['blockId'] !== $r9_final['blocks'][1]['blockId'], 'Copy (duplicate) list block to end of document and verify fresh nested identity. #9 copy-to-position creates distinct block ID');
 mcp_feature( 9 );
 
 // ============================================================================
@@ -676,9 +662,8 @@ $p10 = $blocks_make_page( 'Transform Blocks', $p10_content );
 $r10 = mcp_call( 'get-document-blocks', array( 'pageId' => $p10 ) );
 $p_id_before = $r10['blocks'][0]['blockId'];
 
-// Paragraph -> Heading (retains inline link + wpMemBlockId) -> back to Paragraph.
 $t1 = mcp_call( 'transform-block', array( 'pageId' => $p10, 'blockRef' => $r10['blocks'][0]['blockRef'], 'targetType' => 'heading', 'level' => 2 ) );
-mcp_assert( 'core/heading' === $t1['toBlockName'], '#10 paragraph converted to heading' );
+mcp_assert( 'core/heading' === $t1['toBlockName'], 'Paragraph -> Heading (retains inline link + wpMemBlockId) -> back to Paragraph. #10 paragraph converted to heading');
 mcp_assert( false !== strpos( $t1['block']['innerHtml'], 'href="https://docs.example.com/api"' ), '#10 inline link preserved on paragraph->heading' );
 mcp_assert( $p_id_before === $t1['block']['blockId'], '#10 stable wpMemBlockId preserved on paragraph->heading' );
 
@@ -695,12 +680,10 @@ mcp_assert( false !== strpos( $t2['block']['attrs']['items'][1]['html'], 'https:
 $t3 = mcp_call( 'transform-block', array( 'pageId' => $p10, 'blockRef' => $r10['blocks'][2]['blockRef'], 'targetType' => 'callout' ) );
 mcp_assert( 'wp-mem/callout' === $t3['toBlockName'] && 'Keep customer feedback visible.' === $t3['block']['text'], '#10 quote converted to callout preserving text' );
 
-// Incompatible separator -> heading conversion must fail without saving.
 $raw10_before = get_post( $p10 )->post_content;
 mcp_denied( 'transform-block', array( 'pageId' => $p10, 'blockRef' => 'pos:3', 'targetType' => 'heading' ), 400 );
-mcp_assert( get_post( $p10 )->post_content === $raw10_before, '#10 incompatible separator conversion must not alter saved document' );
+mcp_assert( get_post( $p10 )->post_content === $raw10_before, 'Incompatible separator -> heading conversion must fail without saving. #10 incompatible separator conversion must not alter saved document');
 
-// Regression #10: lossless Quote <-> Callout (multi-paragraph + link + emphasis + citation), ordered nested List <-> Checklist, lossy decline, and read-only denial.
 $p10_lossless_content = implode(
 	"\n\n",
 	array(
@@ -712,9 +695,8 @@ $p10_lossless_content = implode(
 $p10_ll = $blocks_make_page( 'Lossless Transforms', $p10_lossless_content );
 $r10_ll = mcp_call( 'get-document-blocks', array( 'pageId' => $p10_ll ) );
 
-// Quote -> Callout -> Quote preserves both paragraphs, link, emphasis, and citation.
 $q_to_c = mcp_call( 'transform-block', array( 'pageId' => $p10_ll, 'blockRef' => $r10_ll['blocks'][0]['blockRef'], 'targetType' => 'callout', 'version' => $r10_ll['version'] ) );
-mcp_assert( 'wp-mem/callout' === $q_to_c['toBlockName'], '#10 quote converted to callout' );
+mcp_assert( 'wp-mem/callout' === $q_to_c['toBlockName'], 'Regression #10: lossless Quote <-> Callout (multi-paragraph + link + emphasis + citation), ordered nested List <-> Checklist, lossy decline, and read-only denial. Quote -> Callout -> Quote preserves both paragraphs, link, emphasis, and citation. #10 quote converted to callout');
 mcp_assert( 'Team Handbook' === $q_to_c['block']['attrs']['citation'], '#10 quote citation preserved on quote->callout' );
 mcp_assert( 2 === count( $q_to_c['block']['innerBlocks'] ), '#10 multi-paragraph quote innerBlocks preserved on quote->callout' );
 mcp_assert( false !== strpos( $q_to_c['block']['innerBlocks'][0]['innerHtml'], '<strong>core</strong>' ) && false !== strpos( $q_to_c['block']['innerBlocks'][0]['innerHtml'], 'https://docs.example.com/guide' ), '#10 inline emphasis and link preserved on quote->callout' );
@@ -724,9 +706,8 @@ mcp_assert( 'core/quote' === $c_to_q['toBlockName'] && 'Team Handbook' === $c_to
 mcp_assert( 2 === count( $c_to_q['block']['innerBlocks'] ) && 'Follow rollout steps.' === $c_to_q['block']['innerBlocks'][1]['text'], '#10 all paragraphs preserved on callout->quote round-trip' );
 mcp_assert( false !== strpos( $c_to_q['block']['innerBlocks'][0]['innerHtml'], 'https://docs.example.com/guide' ), '#10 link preserved on callout->quote round-trip' );
 
-// Ordered nested List -> Checklist -> List preserves ordered flag, nesting depth, and inline link/emphasis.
 $l_to_cl = mcp_call( 'transform-block', array( 'pageId' => $p10_ll, 'blockRef' => $r10_ll['blocks'][1]['blockRef'], 'targetType' => 'checklist', 'version' => $c_to_q['version'] ) );
-mcp_assert( 'wp-mem/checklist' === $l_to_cl['toBlockName'] && true === ( $l_to_cl['block']['attrs']['ordered'] ?? false ), '#10 ordered list flag preserved on list->checklist' );
+mcp_assert( 'wp-mem/checklist' === $l_to_cl['toBlockName'] && true === ( $l_to_cl['block']['attrs']['ordered'] ?? false ), 'Ordered nested List -> Checklist -> List preserves ordered flag, nesting depth, and inline link/emphasis. #10 ordered list flag preserved on list->checklist');
 mcp_assert( 3 === count( $l_to_cl['block']['attrs']['items'] ), '#10 nested list flattened with depth on list->checklist' );
 mcp_assert( 1 === ( $l_to_cl['block']['attrs']['items'][1]['depth'] ?? 0 ), '#10 nested sublist item depth preserved on list->checklist' );
 mcp_assert( false !== strpos( $l_to_cl['block']['attrs']['items'][1]['html'], '<em>check</em>' ) && false !== strpos( $l_to_cl['block']['attrs']['items'][1]['html'], 'https://docs.example.com/sub' ), '#10 nested sublist emphasis and link preserved on list->checklist' );
@@ -737,10 +718,9 @@ mcp_assert( 2 === count( $cl_to_l['block']['innerBlocks'] ) && 1 === count( $cl_
 mcp_assert( 'core/list' === $cl_to_l['block']['innerBlocks'][0]['innerBlocks'][0]['blockName'], '#10 nested sublist restored as core/list' );
 mcp_assert( false !== strpos( $cl_to_l['block']['innerBlocks'][0]['innerBlocks'][0]['innerBlocks'][0]['innerHtml'], 'https://docs.example.com/sub' ), '#10 nested sublist link restored on checklist->list' );
 
-// Lossy callout (contains nested non-paragraph block) -> paragraph must be declined cleanly without altering post.
 $raw10_ll = get_post( $p10_ll )->post_content;
 mcp_denied( 'transform-block', array( 'pageId' => $p10_ll, 'blockRef' => $r10_ll['blocks'][2]['blockRef'], 'targetType' => 'paragraph', 'version' => $cl_to_l['version'] ), 400 );
-mcp_assert( get_post( $p10_ll )->post_content === $raw10_ll, '#10 lossy callout->paragraph rejected without altering saved content' );
+mcp_assert( get_post( $p10_ll )->post_content === $raw10_ll, 'Lossy callout (contains nested non-paragraph block) -> paragraph must be declined cleanly without altering post. #10 lossy callout->paragraph rejected without altering saved content');
 
 wp_set_current_user( 3 );
 mcp_denied( 'transform-block', array( 'pageId' => $p10_ll, 'blockRef' => $c_to_q['block']['blockRef'], 'targetType' => 'callout' ), 403 );
@@ -779,7 +759,6 @@ mcp_assert(
 	'#11 list moved past nested toggle and closing note'
 );
 
-// Guard against moving stale positions using the outdated version token.
 mcp_denied(
 	'move-blocks',
 	array(
@@ -791,7 +770,6 @@ mcp_denied(
 	409
 );
 
-// Move list back to index 1 and verify persisted order, nested toggle text, anchors, and original identities.
 $mv11_back = mcp_call(
 	'move-blocks',
 	array(
@@ -802,7 +780,7 @@ $mv11_back = mcp_call(
 	)
 );
 $r11_after = mcp_call( 'get-document-blocks', array( 'pageId' => $p11 ) );
-mcp_assert( array( 'core/heading', 'core/list', 'core/details', 'core/paragraph' ) === array_column( $r11_after['blocks'], 'blockName' ), '#11 original order restored' );
+mcp_assert( array( 'core/heading', 'core/list', 'core/details', 'core/paragraph' ) === array_column( $r11_after['blocks'], 'blockName' ), 'Guard against moving stale positions using the outdated version token. Move list back to index 1 and verify persisted order, nested toggle text, anchors, and original identities. #11 original order restored');
 mcp_assert( $ids_before === array_column( $r11_after['blocks'], 'blockId' ), '#11 original block identities preserved across moves' );
 mcp_assert( 'annual-report' === $r11_after['blocks'][0]['anchor'], '#11 manual anchor preserved' );
 mcp_assert( 'Notes' === $r11_after['blocks'][2]['attrs']['summary'] && 'Nested detail.' === $r11_after['blocks'][2]['innerBlocks'][0]['text'], '#11 nested toggle content intact' );
@@ -826,7 +804,6 @@ $alpha_ref   = $r12['blocks'][1]['blockRef'];
 $beta_ref    = $r12['blocks'][2]['blockRef'];
 $closing_ref = $r12['blocks'][3]['blockRef'];
 
-// Reject range with an invalid endpoint without any partial save.
 $raw12_before = get_post( $p12 )->post_content;
 mcp_denied(
 	'delete-blocks',
@@ -845,7 +822,7 @@ mcp_denied(
 	),
 	404
 );
-mcp_assert( get_post( $p12 )->post_content === $raw12_before, '#12 invalid selection endpoint must not cause partial save' );
+mcp_assert( get_post( $p12 )->post_content === $raw12_before, 'Reject range with an invalid endpoint without any partial save. #12 invalid selection endpoint must not cause partial save');
 
 // Move the two-block range [Alpha heading, Beta body] after Closing block.
 $mv12 = mcp_call(
@@ -862,7 +839,6 @@ mcp_assert(
 	'#12 two-block range moved together after Closing block'
 );
 
-// Duplicate the two-block range and verify fresh identities on duplicates.
 $dup12 = mcp_call(
 	'duplicate-blocks',
 	array(
@@ -871,7 +847,7 @@ $dup12 = mcp_call(
 		'version' => $mv12['version'],
 	)
 );
-mcp_assert( 2 === $dup12['duplicatedCount'] && 6 === $dup12['blockCount'], '#12 duplicated two-block range' );
+mcp_assert( 2 === $dup12['duplicatedCount'] && 6 === $dup12['blockCount'], 'Duplicate the two-block range and verify fresh identities on duplicates. #12 duplicated two-block range');
 mcp_assert(
 	$dup12['duplicatedBlocks'][0]['blockId'] !== $r12['blocks'][1]['blockId'] &&
 	$dup12['duplicatedBlocks'][1]['blockId'] !== $r12['blocks'][2]['blockId'],
@@ -895,7 +871,6 @@ mcp_assert(
 	array( 'Intro block', 'Closing block', 'Alpha heading', 'Beta body' ) === array_column( $del12['blocks'], 'text' ),
 	'#12 untouched neighbors intact after range delete'
 );
-// Reject reversed range (start > end) without touching document.
 $raw12_after_del = get_post( $p12 )->post_content;
 mcp_denied(
 	'delete-blocks',
@@ -905,7 +880,7 @@ mcp_denied(
 	),
 	400
 );
-mcp_assert( get_post( $p12 )->post_content === $raw12_after_del, '#12 reversed range rejected without saving' );
+mcp_assert( get_post( $p12 )->post_content === $raw12_after_del, 'Reject reversed range (start > end) without touching document. #12 reversed range rejected without saving');
 mcp_feature( 12 );
 
 // ============================================================================
@@ -925,14 +900,13 @@ $rendered13 = wp_mem_document_render_content( get_post( $p13 ) );
 mcp_assert( false === strpos( $raw13, '<script>' ) && false === strpos( $rendered13, '<script>' ), '#13 snippet must never become executable markup' );
 mcp_assert( false !== strpos( $raw13, '&amp;amp;' ), '#13 literal &amp; entity must be escaped in storage' );
 
-// Verify long line, Gutenberg numeric entities, and <br> line breaks round-trip verbatim through REST/MCP reads.
 $long_line_snippet = "const url = \"https://example.test/api[0]\";\n  const payload = \"" . str_repeat( 'a', 200 ) . "\";";
 $p13_long = $blocks_make_page(
 	'Long Code Snippet',
 	'<!-- wp:code --><pre class="wp-block-code"><code>const url = "https:&#47;&#47;example.test/api&#91;0&#93;";<br />  const payload = "' . str_repeat( 'a', 200 ) . '";</code></pre><!-- /wp:code -->'
 );
 $r13_long = mcp_call( 'get-document-blocks', array( 'pageId' => $p13_long ) );
-mcp_assert( $long_line_snippet === $r13_long['blocks'][0]['text'], '#13 long line with Gutenberg numeric entities and <br> extracts verbatim' );
+mcp_assert( $long_line_snippet === $r13_long['blocks'][0]['text'], 'Verify long line, Gutenberg numeric entities, and <br> line breaks round-trip verbatim through REST/MCP reads. #13 long line with Gutenberg numeric entities and <br> extracts verbatim');
 
 $p13_private = $blocks_make_page( 'Private Code', "<!-- wp:code --><pre class=\"wp-block-code\"><code>secret()</code></pre><!-- /wp:code -->", 'private' );
 wp_set_current_user( 3 );
@@ -953,7 +927,6 @@ mcp_feature( 13 );
 // ============================================================================
 $p14 = $blocks_make_page( 'Comparison Grid' );
 
-// Reject non-rectangular table input before saving.
 $raw14_empty = get_post( $p14 )->post_content;
 mcp_denied(
 	'edit-table-block',
@@ -965,9 +938,8 @@ mcp_denied(
 	),
 	400
 );
-mcp_assert( get_post( $p14 )->post_content === $raw14_empty, '#14 malformed non-rectangular table rejected before saving' );
+mcp_assert( get_post( $p14 )->post_content === $raw14_empty, 'Reject non-rectangular table input before saving. #14 malformed non-rectangular table rejected before saving');
 
-// Create structured table with head, body, foot and special HTML characters in a cell.
 $tbl_create = mcp_call(
 	'edit-table-block',
 	array(
@@ -982,7 +954,7 @@ $tbl_create = mcp_call(
 	)
 );
 $tbl_ref = $tbl_create['blockRef'];
-mcp_assert( 3 === $tbl_create['table']['columnCount'] && 2 === $tbl_create['table']['rowCount'], '#14 table created with 3 columns and 2 body rows' );
+mcp_assert( 3 === $tbl_create['table']['columnCount'] && 2 === $tbl_create['table']['rowCount'], 'Create structured table with head, body, foot and special HTML characters in a cell. #14 table created with 3 columns and 2 body rows');
 
 // Reject inserting a row with wrong column count.
 mcp_denied(
@@ -1037,7 +1009,6 @@ mcp_assert(
 );
 mcp_assert( array( array( 'Summary', '$25' ) ) === $final_table['foot'], '#14 foot aligned after column deletion' );
 mcp_assert( false !== strpos( get_post( $p14 )->post_content, 'Business &lt;Pro&gt;' ), '#14 cell HTML characters must be escaped in persisted markup' );
-// Update a cell, insert a column, and verify last-column / last-body-row protections.
 $tbl_cell = mcp_call(
 	'edit-table-block',
 	array(
@@ -1051,7 +1022,7 @@ $tbl_cell = mcp_call(
 		'version'     => $tbl_del_col['version'],
 	)
 );
-mcp_assert( 'Free' === $tbl_cell['table']['body'][0][1], '#14 update-cell updates targeted cell' );
+mcp_assert( 'Free' === $tbl_cell['table']['body'][0][1], 'Update a cell, insert a column, and verify last-column / last-body-row protections. #14 update-cell updates targeted cell');
 
 $tbl_add_col = mcp_call(
 	'edit-table-block',
@@ -1083,13 +1054,11 @@ mcp_assert( 2 === $tbl_del_row['table']['rowCount'], '#14 delete-row removes tar
 
 mcp_denied( 'edit-table-block', array( 'pageId' => $p14, 'operation' => 'delete-column', 'blockRef' => $tbl_ref, 'columnIndex' => 99 ), 400 );
 
-// Verify rendered document retains thead/tbody/tfoot markup and enforces capability restrictions.
 $doc14 = mcp_call( 'get-document', array( 'pageId' => $p14 ) );
 mcp_assert(
 	str_contains( $doc14['html'], '<thead><tr><th>Plan</th><th>Price</th><th>SLA</th></tr></thead>' )
 	&& str_contains( $doc14['html'], '<tfoot><tr><td>Summary</td><td>$25</td><td>N/A</td></tr></tfoot>' ),
-	'#14 get-document preserves table header and footer markup'
-);
+	'Verify rendered document retains thead/tbody/tfoot markup and enforces capability restrictions. #14 get-document preserves table header and footer markup');
 $p14_private = $blocks_make_page( 'Private Table', get_post( $p14 )->post_content, 'private' );
 wp_set_current_user( 3 );
 $reader_doc14 = mcp_call( 'get-document', array( 'pageId' => $p14 ) );
@@ -1109,10 +1078,9 @@ $trashed_p = $blocks_make_page( 'Old Release Plan Target', '<!-- wp:paragraph --
 wp_trash_post( $trashed_p );
 $private_p = $blocks_make_page( 'Secret Release Budget', '<!-- wp:paragraph --><p>Confidential.</p><!-- /wp:paragraph -->', 'private', 1 );
 
-// Verify search-link-targets excludes trashed pages for admin and private pages for subscriber.
 $lookup_admin = mcp_call( 'search-link-targets', array( 'query' => 'Release' ) );
 $admin_ids    = array_column( $lookup_admin['pages'], 'id' );
-mcp_assert( in_array( $target_a, $admin_ids, true ), '#24 readable target included in lookup' );
+mcp_assert( in_array( $target_a, $admin_ids, true ), 'Verify search-link-targets excludes trashed pages for admin and private pages for subscriber. #24 readable target included in lookup');
 mcp_assert( ! in_array( $trashed_p, $admin_ids, true ), '#24 trashed page excluded from lookup' );
 
 wp_set_current_user( 3 );
@@ -1122,7 +1090,6 @@ mcp_assert( in_array( $target_a, $reader_ids, true ), '#24 published target visi
 mcp_assert( ! in_array( $private_p, $reader_ids, true ), '#24 private page hidden from subscriber lookup' );
 mcp_assert( ! in_array( $trashed_p, $reader_ids, true ), '#24 trashed page hidden from subscriber lookup' );
 
-// Link phrase "release guide" to Release Checklist Target, verify visible label and backlinks.
 wp_set_current_user( 1 );
 $guide = $blocks_make_page( 'Shipping Guide', '<!-- wp:paragraph --><p>Read the release guide before shipping.</p><!-- /wp:paragraph -->' );
 $rg    = mcp_call( 'get-document-blocks', array( 'pageId' => $guide ) );
@@ -1154,12 +1121,11 @@ $linked = mcp_call(
 		'version'      => $rg['version'],
 	)
 );
-mcp_assert( $target_a === $linked['targetPageId'], '#24 linked phrase to target_a' );
+mcp_assert( $target_a === $linked['targetPageId'], 'Link phrase "release guide" to Release Checklist Target, verify visible label and backlinks. #24 linked phrase to target_a');
 mcp_assert( 'Read the release guide before shipping.' === $linked['block']['text'], '#24 visible text preserved when linking' );
 $bl_a1 = wp_mem_feature_26_get_visible_backlinks( $target_a, 1 );
 mcp_assert( in_array( $guide, array_column( $bl_a1, 'id' ), true ), '#24 backlinks index updated for target_a on save' );
 
-// Retarget link to Hotfix Runbook Target without losing label; verify backlinks move from target_a to target_b.
 $retargeted = mcp_call(
 	'format-inline-text',
 	array(
@@ -1172,7 +1138,7 @@ $retargeted = mcp_call(
 		'version'      => $linked['version'],
 	)
 );
-mcp_assert( $target_b === $retargeted['targetPageId'], '#24 retargeted link to target_b' );
+mcp_assert( $target_b === $retargeted['targetPageId'], 'Retarget link to Hotfix Runbook Target without losing label; verify backlinks move from target_a to target_b. #24 retargeted link to target_b');
 mcp_assert( 'Read the release guide before shipping.' === $retargeted['block']['text'], '#24 visible label preserved on retarget' );
 mcp_assert( false !== strpos( $retargeted['block']['innerHtml'], get_permalink( $target_b ) ), '#24 href updated to target_b permalink' );
 
@@ -1181,7 +1147,6 @@ $bl_b2 = wp_mem_feature_26_get_visible_backlinks( $target_b, 1 );
 mcp_assert( ! in_array( $guide, array_column( $bl_a2, 'id' ), true ), '#24 old target_a backlink removed after retarget' );
 mcp_assert( in_array( $guide, array_column( $bl_b2, 'id' ), true ), '#24 new target_b backlink added after retarget' );
 
-// Guest editor (subscriber with edit grant on $guide) cannot link to inaccessible private page.
 wp_mem_sharing_save_grants(
 	$guide,
 	array(
@@ -1209,7 +1174,6 @@ mcp_denied(
 );
 wp_set_current_user( 1 );
 
-// Regression #491: search-link-targets finds Internal, Private, Draft, and granted pages,
 // enforces password locks, trash, revocation, public search isolation, many inaccessible
 // matches ordered before a readable one, and protects wider-audience labels/paths/counts.
 $prefix_internal = wp_insert_post(
@@ -1240,12 +1204,11 @@ $prefix_locked  = wp_insert_post(
 $prefix_trashed = $blocks_make_page( 'Link491 Trashed Doc', '<!-- wp:paragraph --><p>Trashed body.</p><!-- /wp:paragraph -->', 'publish', 1 );
 wp_trash_post( $prefix_trashed );
 
-// Editor (user 2) finds Internal, Private, Draft, and Locked (can edit_post), excludes Trashed,
 // and receives ID-based URLs for non-public targets.
 wp_set_current_user( 2 );
 $ed_491     = mcp_call( 'search-link-targets', array( 'query' => 'Link491' ) );
 $ed_491_ids = array_column( $ed_491['pages'], 'id' );
-mcp_assert( in_array( $prefix_internal, $ed_491_ids, true ), '#491 editor finds Internal page via search-link-targets' );
+mcp_assert( in_array( $prefix_internal, $ed_491_ids, true ), 'Guest editor (subscriber with edit grant on $guide) cannot link to inaccessible private page. Regression #491: search-link-targets finds Internal, Private, Draft, and granted pages,. Editor (user 2) finds Internal, Private, Draft, and Locked (can edit_post), excludes Trashed,. #491 editor finds Internal page via search-link-targets');
 mcp_assert( in_array( $prefix_private, $ed_491_ids, true ), '#491 editor finds Private page via search-link-targets' );
 mcp_assert( in_array( $prefix_draft, $ed_491_ids, true ), '#491 editor finds Draft page via search-link-targets' );
 mcp_assert( ! in_array( $prefix_trashed, $ed_491_ids, true ), '#491 trashed page excluded from search-link-targets' );
@@ -1253,17 +1216,15 @@ $ed_491_by_id = array_column( $ed_491['pages'], null, 'id' );
 mcp_assert( str_contains( $ed_491_by_id[ $prefix_internal ]['url'], 'page_id=' . $prefix_internal ), '#491 Internal target uses ID-based URL' );
 mcp_assert( str_contains( $ed_491_by_id[ $prefix_private ]['url'], 'page_id=' . $prefix_private ), '#491 Private target uses ID-based URL' );
 
-// Restricted subscriber (user 3) finds Internal page, hides Private, Draft, Password-locked, and Trashed.
 wp_set_current_user( 3 );
 $rd_491     = mcp_call( 'search-link-targets', array( 'query' => 'Link491' ) );
 $rd_491_ids = array_column( $rd_491['pages'], 'id' );
-mcp_assert( in_array( $prefix_internal, $rd_491_ids, true ), '#491 site member finds Internal page via search-link-targets' );
+mcp_assert( in_array( $prefix_internal, $rd_491_ids, true ), 'Restricted subscriber (user 3) finds Internal page, hides Private, Draft, Password-locked, and Trashed. #491 site member finds Internal page via search-link-targets');
 mcp_assert( ! in_array( $prefix_private, $rd_491_ids, true ), '#491 restricted reader cannot see Private page in search-link-targets' );
 mcp_assert( ! in_array( $prefix_draft, $rd_491_ids, true ), '#491 restricted reader cannot see Draft page in search-link-targets' );
 mcp_assert( ! in_array( $prefix_locked, $rd_491_ids, true ), '#491 restricted reader cannot see password-locked page in search-link-targets' );
 mcp_assert( ! in_array( $prefix_trashed, $rd_491_ids, true ), '#491 restricted reader cannot see trashed page in search-link-targets' );
 
-// Individual grant exposes Private + Draft targets; revocation hides them again immediately.
 wp_set_current_user( 1 );
 wp_mem_sharing_save_grants(
 	$prefix_private,
@@ -1280,7 +1241,7 @@ wp_mem_sharing_save_grants(
 wp_set_current_user( 3 );
 $rd_491_granted     = mcp_call( 'search-link-targets', array( 'query' => 'Link491' ) );
 $rd_491_granted_ids = array_column( $rd_491_granted['pages'], 'id' );
-mcp_assert( in_array( $prefix_private, $rd_491_granted_ids, true ), '#491 granted Private page appears in search-link-targets' );
+mcp_assert( in_array( $prefix_private, $rd_491_granted_ids, true ), 'Individual grant exposes Private + Draft targets; revocation hides them again immediately. #491 granted Private page appears in search-link-targets');
 mcp_assert( in_array( $prefix_draft, $rd_491_granted_ids, true ), '#491 granted Draft page appears in search-link-targets' );
 
 wp_set_current_user( 1 );
@@ -1292,14 +1253,13 @@ $rd_491_revoked_ids = array_column( $rd_491_revoked['pages'], 'id' );
 mcp_assert( ! in_array( $prefix_private, $rd_491_revoked_ids, true ), '#491 revoked Private page hidden from search-link-targets' );
 mcp_assert( ! in_array( $prefix_draft, $rd_491_revoked_ids, true ), '#491 revoked Draft page hidden from search-link-targets' );
 
-// Verify public /wp/v2/search is NOT broadened and /wp-mem/v1/link-targets requires auth.
 wp_set_current_user( 0 );
 $pub_search_req = new WP_REST_Request( 'GET', '/wp/v2/search' );
 $pub_search_req->set_param( 'search', 'Link491' );
 $pub_search_req->set_param( 'type', 'post' );
 $pub_search_res  = rest_do_request( $pub_search_req );
 $pub_search_ids  = is_array( $pub_search_res->get_data() ) ? array_column( $pub_search_res->get_data(), 'id' ) : array();
-mcp_assert( ! in_array( $prefix_internal, $pub_search_ids, true ), '#491 public /wp/v2/search never exposes Internal pages' );
+mcp_assert( ! in_array( $prefix_internal, $pub_search_ids, true ), 'Verify public /wp/v2/search is NOT broadened and /wp-mem/v1/link-targets requires auth. #491 public /wp/v2/search never exposes Internal pages');
 mcp_assert( ! in_array( $prefix_private, $pub_search_ids, true ), '#491 public /wp/v2/search never exposes Private pages' );
 mcp_assert( ! in_array( $prefix_draft, $pub_search_ids, true ), '#491 public /wp/v2/search never exposes Draft pages' );
 
@@ -1308,7 +1268,6 @@ $anon_targets_req->set_param( 'search', 'Link491' );
 $anon_targets_res = rest_do_request( $anon_targets_req );
 mcp_assert( 401 === $anon_targets_res->get_status(), '#491 unauthenticated /wp-mem/v1/link-targets returns 401' );
 
-// Verify many inaccessible matches (> 100 batch size) ordered before a readable match still surface the readable match.
 wp_set_current_user( 1 );
 for ( $i = 1; $i <= 110; $i++ ) {
 	$blocks_make_page( sprintf( 'A%03d Flood491 Secret', $i ), '<!-- wp:paragraph --><p>Hidden.</p><!-- /wp:paragraph -->', 'private', 1 );
@@ -1326,9 +1285,8 @@ $flood_readable = wp_insert_post(
 );
 wp_set_current_user( 3 );
 $flood_res = mcp_call( 'search-link-targets', array( 'query' => 'Flood491', 'limit' => 5 ) );
-mcp_assert( 1 === $flood_res['count'] && array( $flood_readable ) === array_column( $flood_res['pages'], 'id' ), '#491 search-link-targets finds readable match after 110 inaccessible matches without leaking count' );
+mcp_assert( 1 === $flood_res['count'] && array( $flood_readable ) === array_column( $flood_res['pages'], 'id' ), 'Verify many inaccessible matches (> 100 batch size) ordered before a readable match still surface the readable match. #491 search-link-targets finds readable match after 110 inaccessible matches without leaking count');
 
-// Verify wider-audience source protects generated labels, paths, backlinks, and Related pages with no wiki configured.
 wp_set_current_user( 1 );
 $pub_491_src = $blocks_make_page(
 	'Public 491 Hub',
@@ -1343,7 +1301,7 @@ $pub_491_src = $blocks_make_page(
 	1
 );
 $pub_491_raw = get_post( $pub_491_src )->post_content;
-mcp_assert( ! str_contains( $pub_491_raw, 'Link491 Private Plan' ), '#491 wider-audience public source does not persist restricted target generated title' );
+mcp_assert( ! str_contains( $pub_491_raw, 'Link491 Private Plan' ), 'Verify wider-audience source protects generated labels, paths, backlinks, and Related pages with no wiki configured. #491 wider-audience public source does not persist restricted target generated title');
 mcp_assert( ! str_contains( $pub_491_raw, 'Link491 Internal Guide' ), '#491 wider-audience public source does not persist internal target generated title' );
 
 $pub_491_blocks = mcp_call( 'get-document-blocks', array( 'pageId' => $pub_491_src ) );
@@ -1360,18 +1318,16 @@ mcp_call(
 	)
 );
 
-// Admin sees live titles, links, and both targets in Related pages, plus deduplicated backlink on private/internal targets.
 $admin_491_doc = mcp_call( 'get-document', array( 'pageId' => $pub_491_src ) );
-mcp_assert( str_contains( $admin_491_doc['html'], 'Link491 Private Plan' ), '#491 authorized editor sees live Private target title on render' );
+mcp_assert( str_contains( $admin_491_doc['html'], 'Link491 Private Plan' ), 'Admin sees live titles, links, and both targets in Related pages, plus deduplicated backlink on private/internal targets. #491 authorized editor sees live Private target title on render');
 mcp_assert( str_contains( $admin_491_doc['html'], 'Link491 Internal Guide' ), '#491 authorized editor sees live Internal target title on render' );
 mcp_assert( str_contains( $admin_491_doc['html'], 'custom pointer' ), '#491 custom link text preserved' );
 $admin_491_bl = mcp_call( 'get-backlinks', array( 'pageId' => $prefix_private ) );
 mcp_assert( 1 === $admin_491_bl['count'] && array( $pub_491_src ) === array_column( $admin_491_bl['backlinks'], 'id' ), '#491 deduplicated backlink indexed on Private target with no wiki' );
 
-// Reader sees Internal target live title + link + Related page, but NEVER Private target title, href, or Related page.
 wp_set_current_user( 3 );
 $reader_491_doc = mcp_call( 'get-document', array( 'pageId' => $pub_491_src ) );
-mcp_assert( str_contains( $reader_491_doc['html'], 'Link491 Internal Guide' ), '#491 site member sees live Internal target title on render' );
+mcp_assert( str_contains( $reader_491_doc['html'], 'Link491 Internal Guide' ), 'Reader sees Internal target live title + link + Related page, but NEVER Private target title, href, or Related page. #491 site member sees live Internal target title on render');
 mcp_assert( ! str_contains( $reader_491_doc['html'], 'Link491 Private Plan' ), '#491 restricted reader never sees Private target generated title' );
 mcp_assert( ! str_contains( $reader_491_doc['html'], 'page_id=' . $prefix_private ), '#491 restricted reader never receives href to unreadable Private target' );
 mcp_assert( str_contains( $reader_491_doc['html'], 'custom pointer' ), '#491 custom prose kept without href for unauthorized reader' );
@@ -1383,7 +1339,6 @@ mcp_denied( 'get-backlinks', array( 'pageId' => $prefix_private ), 403 );
 $reader_int_bl = mcp_call( 'get-backlinks', array( 'pageId' => $prefix_internal ) );
 mcp_assert( 1 === $reader_int_bl['count'] && array( $pub_491_src ) === array_column( $reader_int_bl['backlinks'], 'id' ), '#491 site member sees backlink on Internal target with no wiki' );
 
-// Regression #491 review fixes:
 // (a) Auto-draft source context accepted ONLY for its authenticated author (never as a link target or for other users).
 wp_set_current_user( 2 );
 $ed_autodraft = wp_insert_post(
@@ -1400,25 +1355,23 @@ $ad_req_author->set_param( 'search', 'Link491' );
 $ad_req_author->set_param( 'source_id', $ed_autodraft );
 $ad_res_author = rest_do_request( $ad_req_author )->get_data();
 $ad_by_id      = array_column( $ad_res_author['pages'] ?? array(), null, 'id' );
-mcp_assert( ! isset( $ad_by_id[ $ed_autodraft ] ), '#491 auto-draft must never appear as a link target' );
+mcp_assert( ! isset( $ad_by_id[ $ed_autodraft ] ), 'Regression #491 review fixes:. #491 auto-draft must never appear as a link target');
 mcp_assert( 'Link491 Internal Guide' === ( $ad_by_id[ $prefix_internal ]['completionLabel'] ?? '' ), '#491 author editable auto-draft keeps real completionLabel for Internal target' );
 mcp_assert( 'Link491 Private Plan' === ( $ad_by_id[ $prefix_private ]['completionLabel'] ?? '' ), '#491 author editable auto-draft keeps real completionLabel for Private target' );
 
-// Planned public visibility on the auto-draft still protects restricted labels.
 update_post_meta( $ed_autodraft, '_wp_mem_audience', 'public' );
 $ad_res_planned = rest_do_request( $ad_req_author )->get_data();
 $ad_planned_map = array_column( $ad_res_planned['pages'] ?? array(), null, 'id' );
-mcp_assert( 'Restricted page' === ( $ad_planned_map[ $prefix_private ]['completionLabel'] ?? '' ), '#491 auto-draft with planned public visibility protects restricted completionLabel' );
+mcp_assert( 'Restricted page' === ( $ad_planned_map[ $prefix_private ]['completionLabel'] ?? '' ), 'Planned public visibility on the auto-draft still protects restricted labels. #491 auto-draft with planned public visibility protects restricted completionLabel');
 delete_post_meta( $ed_autodraft, '_wp_mem_audience' );
 
-// Another user (admin, user 1) passing user 2's auto-draft ID cannot use it as source context.
 wp_set_current_user( 1 );
 $ad_req_other = new WP_REST_Request( 'GET', '/wp-mem/v1/link-targets' );
 $ad_req_other->set_param( 'search', 'Link491' );
 $ad_req_other->set_param( 'source_id', $ed_autodraft );
 $ad_res_other = rest_do_request( $ad_req_other )->get_data();
 $ad_other_map = array_column( $ad_res_other['pages'] ?? array(), null, 'id' );
-mcp_assert( ! isset( $ad_other_map[ $ed_autodraft ] ), '#491 another user auto-draft never appears as link target' );
+mcp_assert( ! isset( $ad_other_map[ $ed_autodraft ] ), 'Another user (admin, user 1) passing user 2\'s auto-draft ID cannot use it as source context. #491 another user auto-draft never appears as link target');
 mcp_assert( 'Restricted page' === ( $ad_other_map[ $prefix_private ]['completionLabel'] ?? '' ), '#491 another user auto-draft source_id is rejected conservatively' );
 
 // Comma-separated exclude parameter on /wp-mem/v1/link-targets excludes all specified IDs.
@@ -1428,7 +1381,6 @@ $excl_req->set_param( 'exclude', $prefix_internal . ',' . $prefix_private );
 $excl_ids = array_column( rest_do_request( $excl_req )->get_data()['pages'] ?? array(), 'id' );
 mcp_assert( ! in_array( $prefix_internal, $excl_ids, true ) && ! in_array( $prefix_private, $excl_ids, true ), '#491 comma-separated exclude removes all specified page IDs' );
 
-// (b) Legacy _wp_mem_allowed_user_ids follows actual workspace read permissions (editor can read, subscriber denied until granted, denied on revocation).
 wp_set_current_user( 1 );
 $legacy_priv = $blocks_make_page( 'Link491 Legacy Allowlist', '<!-- wp:paragraph --><p>Legacy allowlist private content.</p><!-- /wp:paragraph -->', 'private', 1 );
 update_post_meta( $legacy_priv, '_wp_mem_allowed_user_ids', array( 1 ) );
@@ -1442,20 +1394,18 @@ $legacy_src = $blocks_make_page(
 	'publish',
 	1
 );
-// Editor (user 2) can read via workspace despite not being in legacy _wp_mem_allowed_user_ids.
 wp_set_current_user( 2 );
 $ed_legacy_doc = mcp_call( 'get-document', array( 'pageId' => $legacy_priv ) );
-mcp_assert( 'Link491 Legacy Allowlist' === $ed_legacy_doc['title'], '#491 editor can read legacy-allowlist private page in workspace' );
+mcp_assert( 'Link491 Legacy Allowlist' === $ed_legacy_doc['title'], '(b) Legacy _wp_mem_allowed_user_ids follows actual workspace read permissions (editor can read, subscriber denied until granted, denied on revocation). Editor (user 2) can read via workspace despite not being in legacy _wp_mem_allowed_user_ids. #491 editor can read legacy-allowlist private page in workspace');
 $ed_legacy_lookup = mcp_call( 'search-link-targets', array( 'query' => 'Legacy Allowlist' ) );
 mcp_assert( in_array( $legacy_priv, array_column( $ed_legacy_lookup['pages'], 'id' ), true ), '#491 editor finds legacy-allowlist private page via search-link-targets' );
 $ed_legacy_host = mcp_call( 'get-document', array( 'pageId' => $legacy_src ) );
 mcp_assert( str_contains( $ed_legacy_host['html'], 'Link491 Legacy Allowlist' ), '#491 editor sees resolved live link for legacy-allowlist private page' );
 
-// Subscriber (user 3) cannot read via workspace -> denied lookup and render until granted, and denied again on revocation.
 wp_set_current_user( 3 );
 mcp_denied( 'get-document', array( 'pageId' => $legacy_priv ), 403 );
 $rd_legacy_before = mcp_call( 'search-link-targets', array( 'query' => 'Legacy Allowlist' ) );
-mcp_assert( ! in_array( $legacy_priv, array_column( $rd_legacy_before['pages'], 'id' ), true ), '#491 subscriber without grant cannot find legacy-allowlist private page' );
+mcp_assert( ! in_array( $legacy_priv, array_column( $rd_legacy_before['pages'], 'id' ), true ), 'Subscriber (user 3) cannot read via workspace -> denied lookup and render until granted, and denied again on revocation. #491 subscriber without grant cannot find legacy-allowlist private page');
 $rd_legacy_host_before = mcp_call( 'get-document', array( 'pageId' => $legacy_src ) );
 mcp_assert( ! str_contains( $rd_legacy_host_before['html'], 'Link491 Legacy Allowlist' ), '#491 subscriber without grant cannot see legacy-allowlist title on render' );
 
@@ -1481,7 +1431,6 @@ mcp_assert( ! in_array( $legacy_priv, array_column( $rd_legacy_revoked['pages'],
 $rd_legacy_host_revoked = mcp_call( 'get-document', array( 'pageId' => $legacy_src ) );
 mcp_assert( ! str_contains( $rd_legacy_host_revoked['html'], 'Link491 Legacy Allowlist' ), '#491 revoked subscriber no longer sees legacy-allowlist title on render' );
 
-// (c) Custom link labels that merely contain `/slug` are preserved, and `>` inside preceding quoted attributes never breaks save or render rewriting.
 wp_set_current_user( 1 );
 $attr_target = wp_insert_post(
 	array(
@@ -1510,12 +1459,11 @@ $attr_pub_src = $blocks_make_page(
 	1
 );
 $attr_saved_raw = get_post( $attr_pub_src )->post_content;
-mcp_assert( ! str_contains( $attr_saved_raw, 'Budget 491 Secret' ), '#491 save rewrites generated title even when preceding attribute contains >' );
+mcp_assert( ! str_contains( $attr_saved_raw, 'Budget 491 Secret' ), '(c) Custom link labels that merely contain `/slug` are preserved, and `>` inside preceding quoted attributes never breaks save or render rewriting. #491 save rewrites generated title even when preceding attribute contains >');
 mcp_assert( ! str_contains( $attr_saved_raw, 'href="' . home_url( '/budget-491/' ) ), '#491 save rewrites pretty slug href even when preceding attribute contains >' );
 mcp_assert( str_contains( $attr_saved_raw, 'Compare /budget-491 options' ), '#491 save preserves deliberate custom label that merely contains /slug' );
 mcp_assert( ! str_contains( $attr_saved_raw, '>/budget-491/<' ), '#491 save masks bare target path label' );
 
-// Verify direct render-time protection with > in preceding attribute for both unauthorized reader and authorized editor.
 $raw_gt_html = sprintf(
 	'<p><a title="a > b" href="%1$s" data-type="page" data-id="%2$d">Budget 491 Secret</a> and <a title="c > d" href="%1$s" data-type="page" data-id="%2$d">Compare /budget-491 options</a></p>',
 	esc_url( home_url( '/budget-491/' ) ),
@@ -1523,7 +1471,7 @@ $raw_gt_html = sprintf(
 );
 wp_set_current_user( 3 );
 $rendered_gt_denied = wp_mem_feature_24_resolve_inline_links_html( $raw_gt_html, 3 );
-mcp_assert( ! str_contains( $rendered_gt_denied, 'Budget 491 Secret' ) && ! str_contains( $rendered_gt_denied, 'href=' ) && ! str_contains( $rendered_gt_denied, 'title="a > b"' ), '#491 render strips entire restricted anchor even with > inside preceding attribute' );
+mcp_assert( ! str_contains( $rendered_gt_denied, 'Budget 491 Secret' ) && ! str_contains( $rendered_gt_denied, 'href=' ) && ! str_contains( $rendered_gt_denied, 'title="a > b"' ), 'Verify direct render-time protection with > in preceding attribute for both unauthorized reader and authorized editor. #491 render strips entire restricted anchor even with > inside preceding attribute');
 mcp_assert( str_contains( $rendered_gt_denied, 'Compare /budget-491 options' ), '#491 render keeps deliberate custom /slug prose without href for unauthorized reader' );
 
 $reader_attr_doc = mcp_call( 'get-document', array( 'pageId' => $attr_pub_src ) );
@@ -1534,12 +1482,11 @@ wp_set_current_user( 1 );
 $rendered_gt_allowed = wp_mem_feature_24_resolve_inline_links_html( $raw_gt_html, 1 );
 mcp_assert( str_contains( $rendered_gt_allowed, 'Budget 491 Secret' ) && str_contains( $rendered_gt_allowed, 'title="a > b"' ) && str_contains( $rendered_gt_allowed, 'Compare /budget-491 options' ), '#491 render preserves attributes and live links for authorized viewer' );
 
-// An unclosed link must not consume later blocks or prevent checking the next link.
 $open_491  = sprintf( '<a href="/budget-491/" data-type="page" data-id="%d">', $attr_target );
 $raw_491   = '<p>' . $open_491 . 'Budget 491 Secret</p><p><strong>Keep me</strong> ' . $open_491 . 'budget-491</a></p>';
 $edge_491  = $blocks_make_page( 'Unclosed private link', '<!-- wp:html -->' . $raw_491 . '<!-- /wp:html -->' );
 $saved_491 = get_post( $edge_491 )->post_content;
-mcp_assert( str_contains( $saved_491, 'Restricted page</a></p><p><strong>Keep me</strong>' ), '#491 save closes an unclosed private link before the next paragraph' );
+mcp_assert( str_contains( $saved_491, 'Restricted page</a></p><p><strong>Keep me</strong>' ), 'An unclosed link must not consume later blocks or prevent checking the next link. #491 save closes an unclosed private link before the next paragraph');
 mcp_assert( ! str_contains( $saved_491, 'budget-491' ) && 2 === substr_count( $saved_491, 'Restricted page</a>' ), '#491 save masks a later bare slug and both paths' );
 $admin_edge_491 = mcp_call( 'get-document', array( 'pageId' => $edge_491 ) );
 mcp_assert( 2 === substr_count( $admin_edge_491['html'], 'Budget 491 Secret</a>' ), '#491 authorized reader sees both live link titles' );
@@ -1624,7 +1571,6 @@ $percent_saved_491 = get_post( $percent_src_491 )->post_content;
 mcp_assert( ! preg_match( '/Ops|notes/i', $percent_saved_491 ) && str_contains( $percent_saved_491, 'alt="Overview"' ) && str_contains( $percent_saved_491, '?page_id=' . $percent_target_491 ), '#491 wider saves mask URL-encoded literal escapes in current and previous titles, including fragments' );
 mcp_assert( str_contains( wp_mem_feature_24_resolve_inline_links_html( $percent_491, 1 ), 'src="/Ops%252Fplan.jpg"' ), '#491 authorized reads keep the original image with literal percent escapes' );
 
-// Route actions and page IDs are structural even if they coincide with a title or slug.
 $route_target_491 = $blocks_make_page( 'Read', '', 'private' );
 wp_update_post( array( 'ID' => $route_target_491, 'post_name' => 'edit' ) );
 $number_target_491 = $blocks_make_page( 'Numeric route', '', 'private' );
@@ -1655,7 +1601,7 @@ $route_html_491 .= '<a href="' . esc_attr( admin_url( 'admin.php?caption=Atlas&p
 $route_src_491 = $blocks_make_page( 'Workspace action links', '<!-- wp:html -->' . $route_html_491 . '<!-- /wp:html -->' );
 $route_saved_491 = get_post( $route_src_491 )->post_content;
 $route_repeat_491 = wp_mem_feature_24_protect_saved_links( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_content' => wp_slash( $route_saved_491 ) ), array( 'ID' => $route_src_491 ) );
-mcp_assert( wp_unslash( $route_repeat_491['post_content'] ) === $route_saved_491, '#491 saving protected workspace links again keeps their exact addresses' );
+mcp_assert( wp_unslash( $route_repeat_491['post_content'] ) === $route_saved_491, 'Route actions and page IDs are structural even if they coincide with a title or slug. #491 saving protected workspace links again keeps their exact addresses');
 $route_admin_491 = mcp_call( 'get-document', array( 'pageId' => $route_src_491 ) );
 foreach ( $routes_491 as $route_491 ) {
 	$expected_href_491 = 'href="' . $route_491 . '"';
@@ -1748,7 +1694,6 @@ mcp_assert( array( 'core/heading', 'core/navigation', 'core/buttons' ) === array
 mcp_assert( $target_a === $r25['blocks'][1]['attrs']['references'][0]['targetPageId'], '#25 first reference targets target_a' );
 mcp_assert( 'Open Rollout Plan' === $r25['blocks'][2]['attrs']['references'][0]['label'] && get_permalink( $target_b ) === $r25['blocks'][2]['attrs']['references'][0]['url'], '#25 second reference button points to target_b' );
 
-// Verify caller with edit grant on index page CANNOT insert a standalone reference to a private page they cannot read.
 wp_mem_sharing_save_grants(
 	$index_page,
 	array(
@@ -1765,12 +1710,11 @@ wp_set_current_user( 3 );
 $raw25_before = get_post( $index_page )->post_content;
 mcp_denied( 'insert-page-reference', array( 'pageId' => $index_page, 'targetPageId' => $private_p, 'kind' => 'page-link' ), 403 );
 mcp_denied( 'insert-page-reference', array( 'pageId' => $index_page, 'targetPageId' => $trashed_p, 'kind' => 'button' ), 403 );
-mcp_assert( get_post( $index_page )->post_content === $raw25_before, '#25 denied references must not modify saved document' );
+mcp_assert( get_post( $index_page )->post_content === $raw25_before, 'Verify caller with edit grant on index page CANNOT insert a standalone reference to a private page they cannot read. #25 denied references must not modify saved document');
 
 // Private document read isolation check.
 mcp_denied( 'get-document-blocks', array( 'pageId' => $private_p ), 403 );
 
-// Verify default label fallback (when label omitted) and backlinks index registration for standalone references.
 wp_set_current_user( 1 );
 $ref3 = mcp_call(
 	'insert-page-reference',
@@ -1780,14 +1724,13 @@ $ref3 = mcp_call(
 		'kind'         => 'button',
 	)
 );
-mcp_assert( 'Release Checklist Target' === $ref3['label'], '#25 omitted label defaults to safe target page title' );
+mcp_assert( 'Release Checklist Target' === $ref3['label'], 'Verify default label fallback (when label omitted) and backlinks index registration for standalone references. #25 omitted label defaults to safe target page title');
 $bl_ref = wp_mem_feature_26_get_visible_backlinks( $target_a, 1 );
 mcp_assert( in_array( $index_page, array_column( $bl_ref, 'id' ), true ), '#25 standalone page reference updates backlinks index' );
 
-// Verify editor (user ID 2) can edit pages and subscriber cannot read private pages.
 wp_set_current_user( 2 );
 $ed_ins = mcp_call( 'insert-block', array( 'pageId' => $index_page, 'type' => 'paragraph', 'text' => 'Editor note' ) );
-mcp_assert( 'Editor note' === $ed_ins['block']['text'], '#25 editor user can append blocks to editable page' );
+mcp_assert( 'Editor note' === $ed_ins['block']['text'], 'Verify editor (user ID 2) can edit pages and subscriber cannot read private pages. #25 editor user can append blocks to editable page');
 
 // A reference is stored once and rendered to readers with different access.
 // Never copy a restricted target's title or pretty slug into a public page.
@@ -1823,7 +1766,6 @@ $visible = mcp_call( 'get-document', array( 'pageId' => $public_index ) );
 mcp_assert( ! str_contains( $visible['html'], 'Secret Release Budget' ), 'Public reference discloses a private title' );
 mcp_assert( ! str_contains( $visible['html'], 'secret-release-budget' ), 'Public reference discloses a private slug' );
 
-// Regression #25: default labels update on rename while custom button text stays intact,
 // trashed targets are omitted, external buttons remain untouched, and grant changes toggle visibility.
 wp_set_current_user( 1 );
 $dyn_target  = $blocks_make_page( 'Initial Architecture', '<!-- wp:paragraph --><p>Arch body.</p><!-- /wp:paragraph -->' );
@@ -1841,7 +1783,7 @@ mcp_call( 'update-document', array( 'pageId' => $dyn_target, 'title' => 'Renamed
 wp_trash_post( $trash_btn_p );
 
 $dyn_blocks = mcp_call( 'get-document-blocks', array( 'pageId' => $dyn_index ) );
-mcp_assert( 'Renamed Platform Architecture' === $dyn_blocks['blocks'][1]['attrs']['references'][0]['label'], '#25 default page-link label updates automatically on rename in MCP blocks' );
+mcp_assert( 'Renamed Platform Architecture' === $dyn_blocks['blocks'][1]['attrs']['references'][0]['label'], 'Regression #25: default labels update on rename while custom button text stays intact,. #25 default page-link label updates automatically on rename in MCP blocks');
 mcp_assert( 'Open Custom Arch' === $dyn_blocks['blocks'][2]['attrs']['references'][0]['label'], '#25 deliberate custom button label is preserved after rename' );
 mcp_assert( empty( $dyn_blocks['blocks'][3]['attrs']['references'] ), '#25 trashed button reference is omitted from resolved MCP references' );
 mcp_assert( 'External Guide' === $dyn_blocks['blocks'][0]['attrs']['references'][0]['label'], '#25 external button link stays untouched' );
@@ -1854,7 +1796,6 @@ mcp_assert( str_contains( $dyn_reader_doc['html'], 'Open Custom Arch' ), '#25 re
 mcp_assert( ! str_contains( $dyn_reader_doc['html'], 'Read Retired Playbook' ), '#25 reader HTML omits trashed static button reference' );
 mcp_assert( str_contains( $dyn_reader_doc['html'], 'External Guide' ), '#25 reader HTML keeps arbitrary external button link intact' );
 
-// Granting then revoking access to a private target toggles standalone reference visibility for reader.
 wp_set_current_user( 1 );
 wp_mem_sharing_save_grants(
 	$private_p,
@@ -1864,7 +1805,7 @@ wp_mem_sharing_save_grants(
 );
 wp_set_current_user( 3 );
 $granted_ref_doc = mcp_call( 'get-document', array( 'pageId' => $public_index ) );
-mcp_assert( str_contains( $granted_ref_doc['html'], 'Secret Release Budget' ), '#25 granted reader sees live title of shared private page reference' );
+mcp_assert( str_contains( $granted_ref_doc['html'], 'Secret Release Budget' ), 'Granting then revoking access to a private target toggles standalone reference visibility for reader. #25 granted reader sees live title of shared private page reference');
 
 wp_set_current_user( 1 );
 wp_mem_sharing_save_grants( $private_p, array() );

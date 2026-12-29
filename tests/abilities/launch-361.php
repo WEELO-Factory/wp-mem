@@ -38,7 +38,6 @@ $upload_fixture = static function ( string $filename, string $bytes, int $parent
 	);
 };
 
-// 1. Build a rich workspace fixture: hierarchy, Unicode, private/draft, trashed, excluded, secrets,
 //    two related databases, typed rows, two same-named uploads, and a shared attachment.
 $parent_id = wp_insert_post(
 	array(
@@ -50,9 +49,8 @@ $parent_id = wp_insert_post(
 		'wp_mem_public' => true,
 	)
 );
-mcp_assert( $parent_id > 0, 'Could not create parent page.' );
+mcp_assert( $parent_id > 0, 'Build a rich workspace fixture: hierarchy, Unicode, private/draft, trashed, excluded, secrets,. Could not create parent page.');
 update_post_meta( $parent_id, '_wp_mem_explicit_public', '1' );
-// Attach secret-like post meta that MUST be stripped from export.
 update_post_meta( $parent_id, '_wp_mem_sharing_links', array( array( 'tokenHash' => 'super-secret-token-361' ) ) );
 update_post_meta( $parent_id, '_custom_api_token', 'super-secret-token-361' );
 
@@ -71,7 +69,7 @@ $child_id = wp_insert_post(
 		'post_author'  => 1,
 	)
 );
-mcp_assert( $child_id > 0, 'Could not create nested private child page.' );
+mcp_assert( $child_id > 0, 'Attach secret-like post meta that MUST be stripped from export. Could not create nested private child page.');
 
 $draft_id = wp_insert_post(
 	array(
@@ -227,12 +225,11 @@ try {
 	mcp_assert( str_contains( $index_html, 'wp-mem-workspace-export' ), 'index.html must identify the portable export archive format.' );
 	mcp_assert( ! str_contains( $index_html, 'Private: 日本語 Architecture Spec' ), 'index.html must not inject WordPress Private: title prefix.' );
 
-	// Verify nested child page path, canonical unfiltered title, visibility metadata, Unicode preservation, and relative offline links.
 	$pages_by_id = array();
 	foreach ( $manifest['pages'] as $p ) {
 		$pages_by_id[ (int) $p['id'] ] = $p;
 	}
-	mcp_assert( isset( $pages_by_id[ $parent_id ], $pages_by_id[ $child_id ], $pages_by_id[ $draft_id ] ), 'Parent, nested private child, and draft pages must be exported.' );
+	mcp_assert( isset( $pages_by_id[ $parent_id ], $pages_by_id[ $child_id ], $pages_by_id[ $draft_id ] ), 'Verify nested child page path, canonical unfiltered title, visibility metadata, Unicode preservation, and relative offline links. Parent, nested private child, and draft pages must be exported.');
 	mcp_assert( ! isset( $pages_by_id[ $trashed_id ] ) && ! isset( $pages_by_id[ $denied_obj_id ] ), 'Trashed and per-object denied pages must be excluded.' );
 	mcp_assert( (int) $pages_by_id[ $child_id ]['parentId'] === $parent_id, 'Child page hierarchy parentId must be preserved.' );
 	mcp_assert( '日本語 Architecture Spec' === $pages_by_id[ $child_id ]['title'], 'Private page manifest title must match unfiltered stored title without Private: prefix.' );
@@ -252,12 +249,11 @@ try {
 	mcp_assert( is_string( $child_html ) && str_contains( $child_html, '<h1>日本語 Architecture Spec</h1>' ) && ! str_contains( $child_html, 'Private: 日本語 Architecture Spec' ), 'Nested private HTML heading must use canonical unfiltered title.' );
 	mcp_assert( str_contains( $child_html, '<meta name="wp-mem-visibility" content="private">' ), 'Nested private HTML must record visibility in metadata.' );
 
-	// Verify database schema, views, canonical directory/title, typed CSV escaping, and relations.
 	$dbs_by_id = array();
 	foreach ( $manifest['databases'] as $d ) {
 		$dbs_by_id[ (int) $d['id'] ] = $d;
 	}
-	mcp_assert( isset( $dbs_by_id[ $projects_db_id ], $dbs_by_id[ $tasks_db_id ] ), 'Both databases must be in manifest.' );
+	mcp_assert( isset( $dbs_by_id[ $projects_db_id ], $dbs_by_id[ $tasks_db_id ] ), 'Verify database schema, views, canonical directory/title, typed CSV escaping, and relations. Both databases must be in manifest.');
 	mcp_assert( 'Launch Tasks' === $dbs_by_id[ $tasks_db_id ]['title'] && 'private' === ( $dbs_by_id[ $tasks_db_id ]['visibility'] ?? '' ), 'Private database manifest title must stay canonical with private visibility metadata.' );
 	mcp_assert( 'databases/Launch Tasks/records.csv' === $dbs_by_id[ $tasks_db_id ]['paths']['csv'], 'Private database archive directory must not contain a Private- prefix.' );
 	$tasks_csv    = $zip->getFromName( $dbs_by_id[ $tasks_db_id ]['paths']['csv'] );
@@ -269,12 +265,11 @@ try {
 	mcp_assert( ! empty( $tasks_recs[0]['resolvedRelations']['project'][0]['htmlPath'] ), 'Records JSON must map relation target archive path.' );
 	mcp_assert( ! empty( $manifest['relationships']['databaseRelations'] ), 'Manifest must map cross-database relations.' );
 
-	// Verify shared attachment deduplication and byte-for-byte integrity for all 3 attachments.
 	$atts_by_id = array();
 	foreach ( $manifest['attachments'] as $a ) {
 		$atts_by_id[ (int) $a['id'] ] = $a;
 	}
-	mcp_assert( isset( $atts_by_id[ $att_shared['id'] ], $atts_by_id[ $att_dup_1['id'] ], $atts_by_id[ $att_dup_2['id'] ] ), 'All 3 attachments must be packaged.' );
+	mcp_assert( isset( $atts_by_id[ $att_shared['id'] ], $atts_by_id[ $att_dup_1['id'] ], $atts_by_id[ $att_dup_2['id'] ] ), 'Verify shared attachment deduplication and byte-for-byte integrity for all 3 attachments. All 3 attachments must be packaged.');
 	mcp_assert( $atts_by_id[ $att_dup_1['id'] ]['archivePath'] !== $atts_by_id[ $att_dup_2['id'] ]['archivePath'], 'Duplicate-named uploads must have distinct archive paths.' );
 	mcp_assert( count( $atts_by_id[ $att_shared['id'] ]['referencedBy'] ) >= 2, 'Shared attachment must record all referencing pages.' );
 	foreach ( array( $att_shared, $att_dup_1, $att_dup_2 ) as $fixture ) {
@@ -282,12 +277,11 @@ try {
 		mcp_assert( $packed === $fixture['bytes'], 'Attachment bytes in ZIP must match original upload byte-for-byte.' );
 	}
 
-	// Verify secrets, tokens, emails, and excluded content never leak anywhere in text entries.
 	for ( $i = 0; $i < $zip->numFiles; $i++ ) {
 		$name = $zip->getNameIndex( $i );
 		if ( ! str_starts_with( $name, 'attachments/' ) ) {
 			$text = (string) $zip->getFromIndex( $i );
-			mcp_assert( ! str_contains( $text, 'super-secret-token-361' ), "Secret token leaked into $name." );
+			mcp_assert( ! str_contains( $text, 'super-secret-token-361' ), "Verify secrets, tokens, emails, and excluded content never leak anywhere in text entries. Secret token leaked into $name.");
 			mcp_assert( ! str_contains( $text, 'admin@example.test' ), "Admin email leaked into $name." );
 			mcp_assert( ! str_contains( $text, 'Policy Excluded Page' ), "Excluded page title leaked into $name." );
 			mcp_assert( ! str_contains( $text, 'Deleted Trashed Page' ), "Trashed page leaked into $name." );
@@ -300,7 +294,6 @@ try {
 	}
 }
 
-// 2b. Guard against accidentally importing this wp-mem portable export through the Notion ZIP importer.
 $preview_err = mcp_denied(
 	'preview-import',
 	array(
@@ -312,8 +305,7 @@ $preview_err = mcp_denied(
 mcp_assert(
 	'wp_mem_wrong_archive_format' === ( $preview_err['code'] ?? '' )
 	&& str_contains( (string) ( $preview_err['message'] ?? '' ), 'wp-mem-workspace-export' ),
-	'preview-import must reject wp-mem portable export archives with clear format guidance.'
-);
+	'2b. Guard against accidentally importing this wp-mem portable export through the Notion ZIP importer. preview-import must reject wp-mem portable export archives with clear format guidance.');
 $import_err = mcp_denied(
 	'import-content',
 	array(
@@ -338,10 +330,9 @@ $fetched   = mcp_call(
 );
 mcp_assert( $fetched['exportId'] === $export_id && $fetched['sha256'] === $exported['sha256'], 'Owner get-workspace-export must return matching staged archive.' );
 
-// 4. Denied workflows: editor (member), reader (subscriber), and a different admin cannot initiate/retrieve/delete owner 1's export.
 $editor = get_user_by( 'login', 'editor' );
 $reader = get_user_by( 'login', 'reader' );
-mcp_assert( $editor instanceof WP_User && $reader instanceof WP_User, 'Fixture member users must exist.' );
+mcp_assert( $editor instanceof WP_User && $reader instanceof WP_User, 'Denied workflows: editor (member), reader (subscriber), and a different admin cannot initiate/retrieve/delete owner 1\'s export. Fixture member users must exist.');
 
 wp_set_current_user( $editor->ID );
 mcp_denied( 'export-workspace', array(), 403 );
@@ -374,8 +365,7 @@ mcp_assert( false === ( $deleted_again['deleted'] ?? true ), 'Second delete-work
 mcp_denied( 'get-workspace-export', array( 'exportId' => $export_id ), 404 );
 mcp_denied( 'get-workspace-export', array( 'exportId' => '../invalid' ), 400 );
 
-// 6. Missing attachment file produces an explicitly incomplete archive (cannot be mistaken for complete).
-mcp_assert( file_exists( $att_dup_2['file'] ) && unlink( $att_dup_2['file'] ), 'Could not remove fixture attachment file to simulate missing asset.' );
+mcp_assert( file_exists( $att_dup_2['file'] ) && unlink( $att_dup_2['file'] ), 'Missing attachment file produces an explicitly incomplete archive (cannot be mistaken for complete). Could not remove fixture attachment file to simulate missing asset.');
 $incomplete = mcp_call(
 	'export-workspace',
 	array(
@@ -407,23 +397,21 @@ try {
 }
 mcp_call( 'delete-workspace-export', array( 'exportId' => (string) $incomplete['exportId'] ) );
 
-// 7. Size limit handling reports truncation explicitly.
 $tiny_limit = static fn() => 10;
 add_filter( 'wp_mem_workspace_export_max_file_bytes', $tiny_limit );
 $limited = mcp_call( 'export-workspace', array( 'includeDrafts' => true, 'includePrivate' => true ) );
 remove_filter( 'wp_mem_workspace_export_max_file_bytes', $tiny_limit );
-mcp_assert( false === ( $limited['complete'] ?? true ) && true === ( $limited['limits']['truncated'] ?? false ), 'Size limit must mark export truncated and incomplete.' );
+mcp_assert( false === ( $limited['complete'] ?? true ) && true === ( $limited['limits']['truncated'] ?? false ), 'Size limit handling reports truncation explicitly. Size limit must mark export truncated and incomplete.');
 mcp_assert( in_array( 'maxFileBytes', (array) ( $limited['limits']['reached'] ?? array() ), true ), 'Size limit must report maxFileBytes.' );
 mcp_call( 'delete-workspace-export', array( 'exportId' => (string) $limited['exportId'] ) );
 
-// 8. Interrupted generation cleans up working temporary files immediately.
 $crash_hook = static function () {
 	throw new RuntimeException( 'Simulated mid-export crash' );
 };
 add_action( 'wp_mem_workspace_export_before_finalize', $crash_hook );
 $failed = wp_mem_workspace_export_generate();
 remove_action( 'wp_mem_workspace_export_before_finalize', $crash_hook );
-mcp_assert( is_wp_error( $failed ) && 'wp_mem_export_failed' === $failed->get_error_code(), 'Interrupted export must fail cleanly.' );
+mcp_assert( is_wp_error( $failed ) && 'wp_mem_export_failed' === $failed->get_error_code(), 'Interrupted generation cleans up working temporary files immediately. Interrupted export must fail cleanly.');
 $tdir      = wp_mem_workspace_export_temp_dir();
 $leftovers = is_string( $tdir ) && is_dir( $tdir ) ? array_values( array_diff( scandir( $tdir ), array( '.', '..' ) ) ) : array();
 mcp_assert( empty( $leftovers ), 'Interrupted generation must leave zero temporary files behind.' );

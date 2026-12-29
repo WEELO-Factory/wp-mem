@@ -32,7 +32,6 @@ mcp_assert( 'Revised agenda' === $invoke( 'open-selected', $page )['title'], 'Sa
 $invoke( 'undo', $page + array( 'revisionId' => $history['revisions'][0]['id'] ), 1 );
 mcp_assert( 'Launch agenda' === $invoke( 'open-selected', $page )['title'], 'Shortcut undo failed' );
 
-// The same subscriber moves through edit, view and revocation without changing site role.
 $grant = mcp_call( 'grant-page-access', $page + array( 'level' => 'edit', 'userId' => 3 ) );
 $grant_ref = $page + array( 'grantId' => $grant['grants'][0]['id'] );
 wp_set_current_user( 3 );
@@ -42,7 +41,7 @@ wp_set_current_user( 1 );
 mcp_call( 'update-page-grant', $grant_ref + array( 'level' => 'view' ) );
 wp_set_current_user( 3 );
 $guest = mcp_call( 'get-document', $page );
-mcp_assert( str_contains( $guest['html'], 'Guest draft' ) && ! isset( $guest['rawContent'] ), 'Read-only content leaked source or lost the edit' );
+mcp_assert( str_contains( $guest['html'], 'Guest draft' ) && ! isset( $guest['rawContent'] ), 'The same subscriber moves through edit, view and revocation without changing site role. Read-only content leaked source or lost the edit');
 mcp_assert( ! str_contains( wp_json_encode( mcp_call( 'get-discussions', $page ) ), 'Editorial only' ), 'Private note survived downgrade' );
 foreach ( array( 'get-document-blocks', 'get-live-session', 'get-page-presence' ) as $private_action ) {
 	mcp_denied( $private_action, $page, 403 );
@@ -55,7 +54,6 @@ mcp_denied( 'export-page', $page + array( 'format' => 'markdown' ), 403 );
 mcp_denied( 'find-in-document', $page + array( 'query' => 'Guest' ), 403 );
 wp_set_current_user( 1 );
 
-// A record can be moved on a board, rescheduled, edited inline and exported
 // without writing a second copy, including when its view lives on another page.
 $db = mcp_call( 'create-database', array(
 	'title'  => 'Review schedule',
@@ -76,7 +74,7 @@ $changed = mcp_call( 'update-record', $record_ref + array(
 mcp_denied( 'update-record', $record_ref + array( 'revision' => $record['revision'], 'title' => 'Stale' ), 409 );
 $board = mcp_call( 'query-view', $collection + array( 'layout' => 'board' ) );
 $lanes = array_column( $board['projection']['lanes'], 'recordIds', 'key' );
-mcp_assert( array( $record['id'] ) === $lanes['Done'], 'Status edit did not move the card' );
+mcp_assert( array( $record['id'] ) === $lanes['Done'], 'A record can be moved on a board, rescheduled, edited inline and exported. Status edit did not move the card');
 $calendar = mcp_call( 'query-view', $collection + array( 'layout' => 'calendar', 'month' => '2027-02' ) );
 $days = array_column( $calendar['projection']['days'], 'recordIds', 'date' );
 mcp_assert( array( $record['id'] ) === $days['2027-02-07'], 'Calendar lost the rescheduled card' );

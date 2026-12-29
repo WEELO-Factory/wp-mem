@@ -69,7 +69,6 @@
 		return $walk( parse_blocks( $content ) );
 	};
 
-	// Create auxiliary roles (contributor & author) for fine-grained permission separation tests.
 	wp_set_current_user( 1 );
 	$contributor_id = wp_insert_user(
 		array(
@@ -79,7 +78,7 @@
 			'role'       => 'contributor',
 		)
 	);
-	mcp_assert( ! is_wp_error( $contributor_id ) && $contributor_id > 0, 'Contributor fixture user created' );
+	mcp_assert( ! is_wp_error( $contributor_id ) && $contributor_id > 0, 'Create auxiliary roles (contributor & author) for fine-grained permission separation tests. Contributor fixture user created');
 
 	$author_id = wp_insert_user(
 		array(
@@ -108,7 +107,6 @@
 	);
 	mcp_assert( ! is_wp_error( $attach_page_id ) && $attach_page_id > 0, 'Attachment target page created' );
 
-	// 15.1 Upload an existing library PDF via upload-media, then attach without duplicating.
 	$uploaded_pdf = mcp_call(
 		'upload-media',
 		array(
@@ -119,7 +117,7 @@
 			'pageId'        => $attach_page_id,
 		)
 	);
-	mcp_assert( $uploaded_pdf['id'] > 0, 'upload-media returns positive attachment ID' );
+	mcp_assert( $uploaded_pdf['id'] > 0, '1 Upload an existing library PDF via upload-media, then attach without duplicating. upload-media returns positive attachment ID');
 	mcp_assert( 'application/pdf' === $uploaded_pdf['mimeType'], 'upload-media detects application/pdf' );
 	mcp_assert( 'pdf' === $uploaded_pdf['mediaKind'], 'upload-media classifies pdf mediaKind' );
 	mcp_assert( hash( 'sha256', $pdf_raw ) === $uploaded_pdf['sha256'], 'upload-media sha256 matches uploaded bytes' );
@@ -147,7 +145,6 @@
 	mcp_assert( true === $attached_existing['showDownloadButton'], 'attach-file enables download button by default' );
 	mcp_assert( true === $attached_existing['displayPreview'], 'attach-file enables inline PDF preview for admin by default' );
 
-	// 15.2 Attach a newly uploaded local file directly via attach-file upload payload.
 	$attached_upload = mcp_call(
 		'attach-file',
 		array(
@@ -162,7 +159,7 @@
 			'displayPreview'     => false,
 		)
 	);
-	mcp_assert( true === $attached_upload['createdMedia'], 'attach-file with upload creates a new Media Library item' );
+	mcp_assert( true === $attached_upload['createdMedia'], '2 Attach a newly uploaded local file directly via attach-file upload payload. attach-file with upload creates a new Media Library item');
 	mcp_assert( $count_attachments() === $media_count_before + 1, 'Media Library count increments by 1 on new upload' );
 	mcp_assert( false === $attached_upload['displayPreview'], 'Explicit displayPreview=false respected' );
 	mcp_assert( 3 === $attached_upload['blockCount'], 'Page now contains intro paragraph + 2 file blocks' );
@@ -183,13 +180,11 @@
 	mcp_assert( str_contains( $parsed_attach_blocks[1]['innerHTML'], '<object class="wp-block-file__embed"' ), 'PDF embed object present when displayPreview=true' );
 	mcp_assert( ! str_contains( $parsed_attach_blocks[2]['innerHTML'], '<object' ), 'No object tag when displayPreview=false' );
 
-	// Workspace reader strips <object> safely while keeping download links intact.
 	$reader_html = wp_mem_document_render_content( $reloaded_attach_page );
-	mcp_assert( ! str_contains( $reader_html, '<object' ), 'Workspace reader strips <object> from rendered HTML' );
+	mcp_assert( ! str_contains( $reader_html, '<object' ), 'Workspace reader strips <object> safely while keeping download links intact. Workspace reader strips <object> from rendered HTML');
 	mcp_assert( str_contains( $reader_html, $uploaded_pdf['url'] ), 'Workspace reader preserves existing file download URL' );
 	mcp_assert( str_contains( $reader_html, $attached_upload['downloadUrl'] ), 'Workspace reader preserves uploaded file download URL' );
 
-	// 15.3 Security & validation denials for upload-media and attach-file.
 	mcp_denied( 'upload-media', array( 'filename' => '../secret.pdf', 'contentBase64' => $pdf_b64 ), 400 );
 	mcp_denied( 'upload-media', array( 'filename' => '/etc/passwd', 'contentBase64' => $pdf_b64 ), 400 );
 	mcp_denied( 'upload-media', array( 'filename' => 'https://example.test/file.pdf', 'contentBase64' => $pdf_b64 ), 400 );
@@ -215,7 +210,6 @@
 	);
 	mcp_denied( 'attach-file', array( 'pageId' => $attach_page_id, 'attachmentId' => $attach_page_id ), 403 );
 
-	// 15.4 Guest editor (Subscriber with explicit wp-mem edit grant) + inaccessible attachment isolation.
 	$guest_page_id = wp_insert_post(
 		array(
 			'post_type'    => 'page',
@@ -303,7 +297,6 @@
 	);
 
 	wp_set_current_user( 3 );
-	// Reader without edit access cannot attach files to Admin's public page.
 	mcp_denied( 'attach-file', array( 'pageId' => $attach_page_id, 'attachmentId' => $uploaded_pdf['id'] ), 403 );
 	// Subscriber cannot upload new media (lacks upload_files).
 	mcp_denied( 'upload-media', array( 'filename' => 'reader.pdf', 'contentBase64' => $pdf_b64 ), 403 );
@@ -315,14 +308,12 @@
 		),
 		403
 	);
-	// Subscriber with edit grant on $guest_page_id CANNOT attach Admin's secret, password-locked, or unattached PDFs.
 	$guest_before = get_post( $guest_page_id )->post_content;
 	mcp_denied( 'attach-file', array( 'pageId' => $guest_page_id, 'attachmentId' => $secret_pdf['id'] ), 403 );
 	mcp_denied( 'attach-file', array( 'pageId' => $guest_page_id, 'attachmentId' => $locked_pdf['id'] ), 403 );
 	mcp_denied( 'attach-file', array( 'pageId' => $guest_page_id, 'attachmentId' => $unattached_pdf['id'] ), 403 );
-	mcp_assert( get_post( $guest_page_id )->post_content === $guest_before, 'Denied attachment attempts leave page untouched' );
+	mcp_assert( get_post( $guest_page_id )->post_content === $guest_before, '3 Security & validation denials for upload-media and attach-file. 4 Guest editor (Subscriber with explicit wp-mem edit grant) + inaccessible attachment isolation. Reader without edit access cannot attach files to Admin\\\\\\\'s public page. Subscriber with edit grant on $guest_page_id CANNOT attach Admin\\\\\\\\\\\\\\\'s secret, password-locked, or unattached PDFs. Denied attachment attempts leave page untouched');
 
-	// Subscriber with edit grant CAN attach the PDF belonging to their shared page (no blanket edit_pages check),
 	// and without unfiltered_html no privileged <object> markup is injected.
 	$guest_attached = mcp_call(
 		'attach-file',
@@ -332,11 +323,10 @@
 			'displayPreview' => true,
 		)
 	);
-	mcp_assert( false === $guest_attached['displayPreview'], 'Unprivileged guest editor does not inject <object> preview' );
+	mcp_assert( false === $guest_attached['displayPreview'], 'Subscriber with edit grant CAN attach the PDF belonging to their shared page (no blanket edit_pages check),. Unprivileged guest editor does not inject <object> preview');
 	mcp_assert( ! str_contains( get_post( $guest_page_id )->post_content, '<object' ), 'Saved guest page contains no <object> markup' );
 	mcp_assert( str_contains( get_post( $guest_page_id )->post_content, $guest_pdf['url'] ), 'Saved guest page contains accessible download link' );
 
-	// Guest editor can also insert accessible inline image on shared page and is denied inaccessible media.
 	$guest_inserted = mcp_call(
 		'insert-media',
 		array(
@@ -345,19 +335,17 @@
 			'attachmentId' => $guest_img['id'],
 		)
 	);
-	mcp_assert( 'image' === $guest_inserted['kind'] && 'core/image' === $guest_inserted['blockName'], 'Guest editor inserts auto-detected image on shared page' );
+	mcp_assert( 'image' === $guest_inserted['kind'] && 'core/image' === $guest_inserted['blockName'], 'Guest editor can also insert accessible inline image on shared page and is denied inaccessible media. Guest editor inserts auto-detected image on shared page');
 	mcp_denied( 'insert-media', array( 'pageId' => $guest_page_id, 'kind' => 'file', 'attachmentId' => $secret_pdf['id'] ), 403 );
 
-	// 15.5 Protected storage isolation, byte delivery, get-media, revocation, fail-closed, and visibility transitions.
 	wp_set_current_user( 1 );
 	$uploads_base_norm = rtrim( str_replace( '\\', '/', (string) realpath( wp_upload_dir()['basedir'] ) ), '/' ) . '/';
 	$private_storage   = wp_mem_media_private_storage_dir();
-	mcp_assert( is_array( $private_storage ) && ! empty( $private_storage['outsideWebroot'] ), 'Private media storage is outside webroot' );
+	mcp_assert( is_array( $private_storage ) && ! empty( $private_storage['outsideWebroot'] ), '5 Protected storage isolation, byte delivery, get-media, revocation, fail-closed, and visibility transitions. Private media storage is outside webroot');
 	mcp_assert( defined( 'WP_MEM_PRIVATE_MEDIA_DIR' ) && realpath( (string) WP_MEM_PRIVATE_MEDIA_DIR ) === realpath( $private_storage['dir'] ), 'Uses the configured wp-config.php directory' );
 	$private_base_norm = rtrim( str_replace( '\\', '/', (string) realpath( $private_storage['dir'] ) ), '/' ) . '/';
 
-	// Public page upload stays in standard public uploads; private/locked/unattached workspace uploads stay strictly outside webroot.
-	mcp_assert( 'public' === $uploaded_pdf['storage'] && false === $uploaded_pdf['isPrivate'] && true === $uploaded_pdf['publiclyRetrievable'], 'Public page PDF reports public storage' );
+	mcp_assert( 'public' === $uploaded_pdf['storage'] && false === $uploaded_pdf['isPrivate'] && true === $uploaded_pdf['publiclyRetrievable'], 'Public page upload stays in standard public uploads; private/locked/unattached workspace uploads stay strictly outside webroot. Public page PDF reports public storage');
 	mcp_assert( str_starts_with( str_replace( '\\', '/', (string) realpath( get_attached_file( $uploaded_pdf['id'] ) ) ), $uploads_base_norm ), 'Public page PDF resides in standard uploads' );
 
 	foreach ( array( $guest_pdf, $secret_pdf, $locked_pdf, $unattached_pdf ) as $priv_item ) {
@@ -369,9 +357,8 @@
 		mcp_assert( ! str_starts_with( str_replace( '\\', '/', $priv_path ), $uploads_base_norm ), 'Private upload never resides inside public uploads' );
 	}
 
-	// Verify real protected byte delivery policy & byte ranges for owner, shared reader, unrelated reader, and signed-out visitor.
 	$deliver_owner = wp_mem_media_prepare_delivery( $guest_pdf['id'], array( 'userId' => 1 ) );
-	mcp_assert( true === $deliver_owner['ok'] && 200 === $deliver_owner['status'], 'Owner receives 200 for private PDF' );
+	mcp_assert( true === $deliver_owner['ok'] && 200 === $deliver_owner['status'], 'Verify real protected byte delivery policy & byte ranges for owner, shared reader, unrelated reader, and signed-out visitor. Owner receives 200 for private PDF');
 	mcp_assert( $pdf_raw === (string) file_get_contents( $deliver_owner['filePath'] ), 'Owner delivered bytes match original PDF exactly' );
 	mcp_assert( str_contains( $deliver_owner['headers']['Cache-Control'], 'no-store' ), 'Private delivery forbids proxy caching' );
 	mcp_assert( 'nosniff' === $deliver_owner['headers']['X-Content-Type-Options'], 'Private delivery sets nosniff' );
@@ -388,21 +375,18 @@
 	$deliver_anon = wp_mem_media_prepare_delivery( $guest_pdf['id'], array( 'userId' => 0 ) );
 	mcp_assert( false === $deliver_anon['ok'] && 401 === $deliver_anon['status'] && null === $deliver_anon['filename'], 'Signed-out visitor gets 401 and no metadata for private PDF' );
 
-	// REST /wp/v2/media collection and single item must exclude unattached private & secret private attachments for unauthorized/anonymous callers.
 	wp_set_current_user( 0 );
 	$anon_media_single = rest_do_request( new WP_REST_Request( 'GET', '/wp/v2/media/' . $unattached_pdf['id'] ) );
-	mcp_assert( 401 === $anon_media_single->get_status(), 'Signed-out visitor denied /wp/v2/media/{id} for unattached private workspace upload' );
+	mcp_assert( 401 === $anon_media_single->get_status(), 'REST /wp/v2/media collection and single item must exclude unattached private & secret private attachments for unauthorized/anonymous callers. Signed-out visitor denied /wp/v2/media/{id} for unattached private workspace upload');
 	$anon_media_list = rest_do_request( new WP_REST_Request( 'GET', '/wp/v2/media' ) );
 	$anon_media_ids  = is_array( $anon_media_list->get_data() ) ? array_column( $anon_media_list->get_data(), 'id' ) : array();
 	mcp_assert( ! in_array( $unattached_pdf['id'], $anon_media_ids, true ) && ! in_array( $secret_pdf['id'], $anon_media_ids, true ), 'Signed-out /wp/v2/media collection omits private workspace files' );
 
-	// Verify get-media ability (REST & MCP) for owner, shared reader, and denial after revocation.
 	wp_set_current_user( 1 );
 	$media_got_owner = mcp_call( 'get-media', array( 'attachmentId' => $guest_pdf['id'], 'includeContentBase64' => true ) );
-	mcp_assert( true === $media_got_owner['contentIncluded'] && $pdf_raw === base64_decode( $media_got_owner['contentBase64'], true ), 'get-media returns exact PDF bytes to owner' );
+	mcp_assert( true === $media_got_owner['contentIncluded'] && $pdf_raw === base64_decode( $media_got_owner['contentBase64'], true ), 'Verify get-media ability (REST & MCP) for owner, shared reader, and denial after revocation. get-media returns exact PDF bytes to owner');
 	mcp_assert( 'protected' === $media_got_owner['storage'] && true === $media_got_owner['isPrivate'] && true === $media_got_owner['canPreviewPdf'] && true === $media_got_owner['storageProtected'], 'get-media reports accurate storage and PDF preview truth' );
 
-	// Dedicated revocation fixture page so $guest_page_id remains intact for later #19 checks.
 	$revoke_page_id = wp_insert_post(
 		array(
 			'post_type'    => 'page',
@@ -425,7 +409,7 @@
 		)
 	);
 	$revoke_att_id = (int) $revoke_attached['attachment']['id'];
-	mcp_assert( 'protected' === $revoke_attached['storage'] && true === $revoke_attached['isPrivate'], 'attach-file upload to private page uses protected storage' );
+	mcp_assert( 'protected' === $revoke_attached['storage'] && true === $revoke_attached['isPrivate'], 'Dedicated revocation fixture page so $guest_page_id remains intact for later #19 checks. attach-file upload to private page uses protected storage');
 
 	wp_mem_sharing_save_grants(
 		$revoke_page_id,
@@ -449,21 +433,19 @@
 	mcp_denied( 'get-media', array( 'attachmentId' => $locked_pdf['id'] ), 403 );
 	mcp_denied( 'get-media', array( 'attachmentId' => $unattached_pdf['id'] ), 403 );
 
-	// Revoke grant -> immediate 403 on BOTH get-media AND direct byte delivery!
 	wp_set_current_user( 1 );
 	wp_mem_sharing_save_grants( $revoke_page_id, array() );
 	wp_set_current_user( 3 );
 	mcp_denied( 'get-media', array( 'attachmentId' => $revoke_att_id, 'includeContentBase64' => true ), 403 );
 	$deliver_revoked = wp_mem_media_prepare_delivery( $revoke_att_id, array( 'userId' => 3 ) );
-	mcp_assert( false === $deliver_revoked['ok'] && 403 === $deliver_revoked['status'] && null === $deliver_revoked['filename'], 'Revoked reader is immediately denied byte delivery (403)' );
+	mcp_assert( false === $deliver_revoked['ok'] && 403 === $deliver_revoked['status'] && null === $deliver_revoked['filename'], 'Revoke grant -> immediate 403 on BOTH get-media AND direct byte delivery!. Revoked reader is immediately denied byte delivery (403)');
 
-	// Fail closed when protected storage is unconfigured or points inside the webroot; public uploads continue working.
 	wp_set_current_user( 1 );
 	$unconfigured_filter = static fn() => '';
 	add_filter( 'wp_mem_private_media_dir', $unconfigured_filter, 99 );
 	try {
 		$unconf_res = mcp_response( 'upload-media', array( 'pageId' => $secret_page_id, 'filename' => 'blocked-unconf.pdf', 'contentBase64' => $pdf_b64 ) );
-		mcp_assert( 503 === $unconf_res->get_status(), 'Private upload fails closed (503) when private storage is unconfigured' );
+		mcp_assert( 503 === $unconf_res->get_status(), 'Fail closed when protected storage is unconfigured or points inside the webroot; public uploads continue working. Private upload fails closed (503) when private storage is unconfigured');
 		$pub_still_ok = mcp_call( 'upload-media', array( 'pageId' => $attach_page_id, 'filename' => 'public-still-works.pdf', 'contentBase64' => $pdf_b64 ) );
 		mcp_assert( 'public' === $pub_still_ok['storage'], 'Public page upload still succeeds when private storage is unconfigured' );
 	} finally {
@@ -479,7 +461,6 @@
 		remove_filter( 'wp_mem_private_media_dir', $in_webroot_filter, 99 );
 	}
 
-	// Visibility transition: Public -> Private migrates exclusive child file out of public uploads; Private -> Public allows visitor delivery.
 	$trans_page_id = wp_insert_post(
 		array(
 			'post_type'     => 'page',
@@ -503,7 +484,7 @@
 	);
 	$trans_att_id    = (int) $trans_file['attachment']['id'];
 	$old_public_path = (string) get_attached_file( $trans_att_id );
-	mcp_assert( 'public' === $trans_file['storage'] && is_file( $old_public_path ), 'File on public page starts in public uploads' );
+	mcp_assert( 'public' === $trans_file['storage'] && is_file( $old_public_path ), 'Visibility transition: Public -> Private migrates exclusive child file out of public uploads; Private -> Public allows visitor delivery. File on public page starts in public uploads');
 
 	// Core keeps image-editor backup files outside the normal list of image sizes.
 	$backup_name = wp_unique_filename( dirname( $old_public_path ), 'transition-original.jpg' );
@@ -522,9 +503,8 @@
 	wp_update_post( array( 'ID' => $trans_page_id, 'post_status' => 'private' ) );
 	mcp_assert( 401 === wp_mem_media_prepare_delivery( $trans_att_id, array( 'userId' => 0 ) )['status'], 'Signed-out visitor immediately denied again when reverted to private' );
 
-	// Public reuse on a private page preserves public bytes and never falsely labels them as private.
 	$reused_on_private = mcp_call( 'attach-file', array( 'pageId' => $revoke_page_id, 'attachmentId' => $uploaded_pdf['id'] ) );
-	mcp_assert( false === $reused_on_private['createdMedia'] && 'public' === $reused_on_private['storage'] && false === $reused_on_private['isPrivate'] && true === $reused_on_private['publiclyRetrievable'], 'Public library item reused on private page honestly reports public storage' );
+	mcp_assert( false === $reused_on_private['createdMedia'] && 'public' === $reused_on_private['storage'] && false === $reused_on_private['isPrivate'] && true === $reused_on_private['publiclyRetrievable'], 'Public reuse on a private page preserves public bytes and never falsely labels them as private. Public library item reused on private page honestly reports public storage');
 
 	// ========================================================================
 	// #16 – Display images, files, audio and video in the page
@@ -602,7 +582,6 @@
 		)
 	);
 
-	// Insert every media block kind: image, gallery, audio, video, file/PDF, plus auto-detection.
 	$res_img = mcp_call(
 		'insert-media',
 		array(
@@ -613,7 +592,7 @@
 		)
 	);
 	mcp_feature( 16 );
-	mcp_assert( 'core/image' === $res_img['blockName'] && 'inline-image' === $res_img['display'], 'Image block inserted' );
+	mcp_assert( 'core/image' === $res_img['blockName'] && 'inline-image' === $res_img['display'], 'Insert every media block kind: image, gallery, audio, video, file/PDF, plus auto-detection. Image block inserted');
 
 	$res_gallery = mcp_call(
 		'insert-media',
@@ -664,9 +643,8 @@
 	mcp_assert( 'core/file' === $res_pdf['blockName'] && 'inline-pdf' === $res_pdf['display'], 'PDF file block inserted with inline-pdf display' );
 	mcp_assert( true === $res_pdf['downloadable'] && true === $res_pdf['displayPreview'], 'PDF block is downloadable with preview enabled' );
 
-	// Reopen persisted media via list-page-media and inspect raw + rendered markup.
 	$listed_media = mcp_call( 'list-page-media', array( 'pageId' => $media_page_id ) );
-	mcp_assert( 5 === $listed_media['count'], 'list-page-media returns all 5 persisted media blocks' );
+	mcp_assert( 5 === $listed_media['count'], 'Reopen persisted media via list-page-media and inspect raw + rendered markup. list-page-media returns all 5 persisted media blocks');
 	mcp_assert(
 		array( 'image', 'gallery', 'audio', 'video', 'file' ) === array_column( $listed_media['media'], 'kind' ),
 		'Persisted media blocks retain exact document order'
@@ -691,7 +669,6 @@
 	mcp_assert( ! str_contains( $reader_out, '<object' ) && str_contains( $reader_out, 'wp-block-file__button' ), 'Workspace reader strips <object> and keeps PDF download button' );
 	mcp_assert( str_contains( $reader_out, '<audio' ) && str_contains( $reader_out, '<video' ), 'Workspace reader keeps safe audio and video players' );
 
-	// Incompatible MIME types and unauthorized attachment IDs must fail without changing the page.
 	$snapshot_media_content = $media_post->post_content;
 	mcp_denied( 'insert-media', array( 'pageId' => $media_page_id, 'kind' => 'image', 'attachmentId' => $pdf_item['id'] ), 400 );
 	mcp_denied( 'insert-media', array( 'pageId' => $media_page_id, 'kind' => 'audio', 'attachmentId' => $img_main['id'] ), 400 );
@@ -699,9 +676,8 @@
 	mcp_denied( 'insert-media', array( 'pageId' => $media_page_id, 'kind' => 'gallery', 'attachmentIds' => array( $img_step1['id'], $pdf_item['id'] ) ), 400 );
 	mcp_denied( 'insert-media', array( 'pageId' => $media_page_id, 'kind' => 'image', 'attachmentIds' => array( $img_step1['id'], $img_step2['id'] ) ), 400 );
 	mcp_denied( 'insert-media', array( 'pageId' => $media_page_id, 'kind' => 'image', 'attachmentId' => $img_main['id'], 'position' => 99 ), 400 );
-	mcp_assert( get_post( $media_page_id )->post_content === $snapshot_media_content, 'Incompatible media rejections do not modify saved document' );
+	mcp_assert( get_post( $media_page_id )->post_content === $snapshot_media_content, 'Incompatible MIME types and unauthorized attachment IDs must fail without changing the page. Incompatible media rejections do not modify saved document');
 
-	// Verify auto-detection and explicit position insertion (position=0 inserts ahead of existing blocks).
 	$auto_page_id = wp_insert_post(
 		array(
 			'post_type'    => 'page',
@@ -719,7 +695,7 @@
 			'position'      => 0,
 		)
 	);
-	mcp_assert( 'gallery' === $auto_gallery['kind'] && 0 === $auto_gallery['blockIndex'], 'Auto-detection selects gallery for multiple images at position 0' );
+	mcp_assert( 'gallery' === $auto_gallery['kind'] && 0 === $auto_gallery['blockIndex'], 'Verify auto-detection and explicit position insertion (position=0 inserts ahead of existing blocks). Auto-detection selects gallery for multiple images at position 0');
 	$auto_pdf = mcp_call(
 		'insert-media',
 		array(
@@ -729,20 +705,17 @@
 	);
 	mcp_assert( 'file' === $auto_pdf['kind'] && 2 === $auto_pdf['blockIndex'], 'Auto-detection selects file for PDF and appends at end' );
 
-	// Unauthorized reader cannot insert media or read media on Admin's private secret page.
 	wp_set_current_user( 3 );
 	mcp_denied( 'insert-media', array( 'pageId' => $media_page_id, 'kind' => 'image', 'attachmentId' => $img_main['id'] ), 403 );
 	mcp_denied( 'list-page-media', array( 'pageId' => $secret_page_id ), 403 );
-	// Reader CAN inspect media on a published readable page, and REST/MCP preview metadata matches what reader can open.
 	$reader_media = mcp_call( 'list-page-media', array( 'pageId' => $media_page_id ) );
-	mcp_assert( 5 === $reader_media['count'], 'Authorized reader can inspect media blocks on published page' );
+	mcp_assert( 5 === $reader_media['count'], 'Unauthorized reader cannot insert media or read media on Admin\'s private secret page. Reader CAN inspect media on a published readable page, and REST/MCP preview metadata matches what reader can open. Authorized reader can inspect media blocks on published page');
 	mcp_assert( 'inline-pdf' === $reader_media['media'][4]['display'] && true === $reader_media['media'][4]['displayPreview'], 'list-page-media reports inline-pdf for validated PDF' );
 	$reader_doc_payload = mcp_call( 'get-document', array( 'pageId' => $media_page_id ) );
 	mcp_assert( 1 === count( $reader_doc_payload['pdfPreviews'] ) && $pdf_item['id'] === (int) $reader_doc_payload['pdfPreviews'][0]['attachmentId'], 'get-document pdfPreviews matches validated PDF preview' );
 	mcp_assert( str_contains( $reader_doc_payload['html'], 'data-wp-mem-pdf-preview="' . $reader_doc_payload['pdfPreviews'][0]['slotId'] . '"' ), 'Sanitized reader HTML includes matching PDF preview slot' );
 	mcp_assert( ! str_contains( $reader_doc_payload['html'], '<object' ), 'Sanitized reader HTML still strips raw <object> tags' );
 
-	// 16.2 Safe attachment PDF preview enforcement: valid private PDF previews, while disabled preview, non-PDF,
 	// external unvalidated File URLs, arbitrary raw embeds, and denied sibling PDFs never produce a preview.
 	wp_set_current_user( 1 );
 	$preview_test_page = wp_insert_post(
@@ -789,7 +762,6 @@
 			'mimeType'      => 'text/plain',
 		)
 	);
-	// Append: tampered non-PDF with displayPreview=true, unvalidated external File block (id=0),
 	// raw injected <object>/<iframe>, and unauthorized sibling secret PDF block.
 	$extra_blocks = implode(
 		"\n\n",
@@ -834,15 +806,14 @@
 	wp_set_current_user( 3 );
 	$shared_doc_16   = mcp_call( 'get-document', array( 'pageId' => $preview_test_page ) );
 	$shared_media_16 = mcp_call( 'list-page-media', array( 'pageId' => $preview_test_page ) );
-	mcp_assert( ! str_contains( $shared_doc_16['html'], '<object' ) && ! str_contains( $shared_doc_16['html'], '<iframe' ), 'Arbitrary <object> and <iframe> embeds are stripped from reader HTML' );
+	mcp_assert( ! str_contains( $shared_doc_16['html'], '<object' ) && ! str_contains( $shared_doc_16['html'], '<iframe' ), '2 Safe attachment PDF preview enforcement: valid private PDF previews, while disabled preview, non-PDF,. Append: tampered non-PDF with displayPreview=true, unvalidated external File block (id=0),. Arbitrary <object> and <iframe> embeds are stripped from reader HTML');
 	mcp_assert( ! str_contains( $shared_doc_16['html'], 'Secret Sibling PDF' ), 'Denied sibling private PDF block is stripped from reader HTML' );
 	mcp_assert( 1 === count( $shared_doc_16['pdfPreviews'] ), 'Only the 1 validated, authorized core File PDF receives a reader preview' );
 	mcp_assert( $valid_priv_pdf['attachment']['id'] === (int) $shared_doc_16['pdfPreviews'][0]['attachmentId'], 'Preview matches the authorized private PDF attachment' );
 	mcp_assert( 'protected' === $shared_doc_16['pdfPreviews'][0]['storage'] && true === $shared_doc_16['pdfPreviews'][0]['isPrivate'], 'Private PDF preview preserves protected storage status' );
 
-	// Match list-page-media 1-to-1 with what the same shared account can open.
 	$inline_entries = array_values( array_filter( $shared_media_16['media'], static fn( $m ) => 'inline-pdf' === $m['display'] ) );
-	mcp_assert( 1 === count( $inline_entries ) && $valid_priv_pdf['attachment']['id'] === (int) $inline_entries[0]['attachmentId'], 'list-page-media reports inline-pdf only for the validated authorized PDF' );
+	mcp_assert( 1 === count( $inline_entries ) && $valid_priv_pdf['attachment']['id'] === (int) $inline_entries[0]['attachmentId'], 'Match list-page-media 1-to-1 with what the same shared account can open. list-page-media reports inline-pdf only for the validated authorized PDF');
 	$listed_att_ids = array_column( $shared_media_16['media'], 'attachmentId' );
 	mcp_assert( ! in_array( $secret_pdf['id'], $listed_att_ids, true ), 'list-page-media omits denied sibling private PDF' );
 	$disabled_entry = array_values( array_filter( $shared_media_16['media'], static fn( $m ) => (int) $m['attachmentId'] === (int) $disabled_priv_pdf['attachment']['id'] ) );
@@ -921,16 +892,14 @@
 	$sub_on = mcp_call( 'set-contrast', array( 'enabled' => true ) );
 	mcp_assert( true === $sub_on['enabled'], 'Subscriber enables their own high-contrast preference' );
 
-	// Admin turns contrast back off; Subscriber stays enabled, Editor stays disabled, page unchanged.
 	wp_set_current_user( 1 );
 	$c_off = mcp_call( 'set-contrast', array( 'enabled' => false ) );
-	mcp_assert( false === $c_off['enabled'] && 'standard' === $c_off['mode'], 'Admin disables high-contrast mode' );
+	mcp_assert( false === $c_off['enabled'] && 'standard' === $c_off['mode'], 'Admin turns contrast back off; Subscriber stays enabled, Editor stays disabled, page unchanged. Admin disables high-contrast mode');
 	mcp_assert( false === mcp_call( 'get-contrast' )['enabled'], 'Persisted state reads back as false for admin' );
 	mcp_assert( true === wp_mem_feature_18_is_high_contrast_enabled( 3 ), 'Subscriber contrast remains enabled after admin toggles off' );
 	mcp_assert( false === wp_mem_feature_18_is_high_contrast_enabled( 2 ), 'Editor contrast remains disabled' );
 	mcp_assert( get_post( $media_page_id )->post_content === $contrast_page_content_before, 'Toggling contrast never alters saved documents' );
 
-	// Reject caller-supplied userId override (additionalProperties: false) and unauthenticated calls.
 	mcp_denied( 'get-contrast', array( 'userId' => 2 ), 400 );
 	mcp_denied( 'set-contrast', array( 'enabled' => true, 'userId' => 2 ), 400 );
 	wp_set_current_user( 0 );
@@ -942,7 +911,6 @@
 	// ========================================================================
 	wp_set_current_user( 1 );
 
-	// Seed a synced pattern and a trashed unsynced pattern to verify strict filtering.
 	$synced_pattern_id = wp_insert_post(
 		array(
 			'post_type'    => 'wp_block',
@@ -963,7 +931,6 @@
 	);
 	update_post_meta( $trashed_pattern_id, 'wp_pattern_sync_status', 'unsynced' );
 
-	// 19.1 Create an unsynced pattern template from native Gutenberg block markup.
 	$brief_v1_markup = "<!-- wp:heading -->\n<h2 class=\"wp-block-heading\">Original Brief</h2>\n<!-- /wp:heading -->\n\n"
 		. "<!-- wp:paragraph -->\n<p>Initial summary prompt.</p>\n<!-- /wp:paragraph -->\n\n"
 		. "<!-- wp:list -->\n<ul class=\"wp-block-list\"><li>Wins</li><li>Blockers</li></ul>\n<!-- /wp:list -->";
@@ -976,12 +943,11 @@
 		)
 	);
 	mcp_feature( 19 );
-	mcp_assert( $tpl['id'] > 0 && false === $tpl['synced'], 'create-page-template creates unsynced pattern' );
+	mcp_assert( $tpl['id'] > 0 && false === $tpl['synced'], 'Reject caller-supplied userId override (additionalProperties: false) and unauthenticated calls. Seed a synced pattern and a trashed unsynced pattern to verify strict filtering. 1 Create an unsynced pattern template from native Gutenberg block markup. create-page-template creates unsynced pattern');
 	mcp_assert( 'wp_block' === get_post_type( $tpl['id'] ), 'Template stored as native wp_block post' );
 	mcp_assert( 'unsynced' === get_post_meta( $tpl['id'], 'wp_pattern_sync_status', true ), 'wp_pattern_sync_status meta set to unsynced' );
 	mcp_assert( 3 === $tpl['blockCount'], 'Template contains 3 top-level blocks' );
 
-	// 19.2 Create a second template from an existing readable source page.
 	$source_page_id = wp_insert_post(
 		array(
 			'post_type'    => 'page',
@@ -1000,14 +966,13 @@
 			'status'       => 'private',
 		)
 	);
-	mcp_assert( 'private' === $tpl_from_page['status'] && false === $tpl_from_page['synced'], 'Private template created from source page' );
+	mcp_assert( 'private' === $tpl_from_page['status'] && false === $tpl_from_page['synced'], '2 Create a second template from an existing readable source page. Private template created from source page');
 	$tpl_from_page_ids = $extract_block_ids( $tpl_from_page['content'] );
 	mcp_assert( ! empty( $tpl_from_page_ids ) && empty( array_intersect( $source_block_ids, $tpl_from_page_ids ) ), 'Template copied from source page gets fresh block IDs' );
 
-	// 19.3 List and read templates; synced & trashed patterns must be excluded.
 	$tpl_list     = mcp_call( 'list-page-templates' );
 	$listed_ids   = array_column( $tpl_list['templates'], 'id' );
-	mcp_assert( in_array( $tpl['id'], $listed_ids, true ), 'Published unsynced template appears in list' );
+	mcp_assert( in_array( $tpl['id'], $listed_ids, true ), '3 List and read templates; synced & trashed patterns must be excluded. Published unsynced template appears in list');
 	mcp_assert( in_array( $tpl_from_page['id'], $listed_ids, true ), 'Private unsynced template visible to owner' );
 	mcp_assert( ! in_array( $synced_pattern_id, $listed_ids, true ), 'Synced pattern excluded from page templates list' );
 	mcp_assert( ! in_array( $trashed_pattern_id, $listed_ids, true ), 'Trashed pattern excluded from page templates list' );
@@ -1020,14 +985,12 @@
 	mcp_assert( str_contains( $tpl_read['content'], 'Original Brief' ), 'get-page-template returns stored block markup' );
 	$template_v1_ids = $extract_block_ids( $tpl_read['content'] );
 
-	// Synced, trashed, and non-pattern IDs are rejected on get/update/apply.
 	mcp_denied( 'get-page-template', array( 'templateId' => $synced_pattern_id ), 403 );
 	mcp_denied( 'get-page-template', array( 'templateId' => $trashed_pattern_id ), 403 );
 	mcp_denied( 'get-page-template', array( 'templateId' => $attach_page_id ), 403 );
 	mcp_denied( 'update-page-template', array( 'templateId' => $synced_pattern_id, 'title' => 'Nope' ), 403 );
 	mcp_denied( 'apply-page-template', array( 'templateId' => $synced_pattern_id ), 403 );
 
-	// 19.4 Create Page 1 from v1 template, update template to v2, then create Page 2.
 	$early = mcp_call(
 		'apply-page-template',
 		array(
@@ -1036,7 +999,7 @@
 			'parentId'   => $attach_page_id,
 		)
 	);
-	mcp_assert( true === $early['created'] && 'draft' === $early['status'], 'apply-page-template creates private draft page by default' );
+	mcp_assert( true === $early['created'] && 'draft' === $early['status'], 'Synced, trashed, and non-pattern IDs are rejected on get/update/apply. 4 Create Page 1 from v1 template, update template to v2, then create Page 2. apply-page-template creates private draft page by default');
 	mcp_assert( $attach_page_id === $early['parentId'], 'apply-page-template honors validated parentId' );
 	mcp_assert( false === $early['synced'], 'Applied page is independent (synced=false)' );
 	mcp_assert( ! empty( $early['blockIds'] ) && empty( array_intersect( $template_v1_ids, $early['blockIds'] ) ), 'Page 1 receives fresh block IDs distinct from template' );
@@ -1074,7 +1037,6 @@
 	mcp_assert( str_contains( $early_after->post_content, 'Original Brief' ) && ! str_contains( $early_after->post_content, 'Revised Brief' ), 'Page 1 remains independent and unaffected by template update' );
 	mcp_assert( str_contains( $later_after->post_content, 'Revised Brief' ) && ! str_contains( $later_after->post_content, 'Original Brief' ), 'Page 2 includes the new template defaults' );
 
-	// Apply template into an existing page with append mode.
 	$existing_target_id = wp_insert_post(
 		array(
 			'post_type'    => 'page',
@@ -1093,12 +1055,11 @@
 			'insertMode' => 'append',
 		)
 	);
-	mcp_assert( false === $appended['created'] && 3 === $appended['blockCount'], 'Template appended into existing page' );
+	mcp_assert( false === $appended['created'] && 3 === $appended['blockCount'], 'Apply template into an existing page with append mode. Template appended into existing page');
 	mcp_assert( empty( array_intersect( $existing_ids_before, $appended['blockIds'] ) ), 'Appended blocks have fresh non-colliding block IDs' );
 	$appended_content = get_post( $existing_target_id )->post_content;
 	mcp_assert( str_contains( $appended_content, 'Existing intro.' ) && str_contains( $appended_content, 'Revised Brief' ), 'Existing content preserved alongside applied template blocks' );
 
-	// 19.5 Reject missing/inaccessible parentId instead of silently creating a top-level page.
 	$trashed_parent = wp_insert_post(
 		array(
 			'post_type'   => 'page',
@@ -1110,7 +1071,6 @@
 	mcp_denied( 'apply-page-template', array( 'templateId' => $tpl['id'], 'parentId' => $trashed_parent ), 403 );
 	mcp_denied( 'apply-page-template', array( 'templateId' => $tpl['id'], 'parentId' => 999999 ), 403 );
 
-	// 19.6 Reject privileged/unsafe markup in template create & update.
 	mcp_denied( 'create-page-template', array( 'title' => 'Bad Script', 'content' => '<!-- wp:paragraph --><p><script>alert(1)</script></p><!-- /wp:paragraph -->' ), 400 );
 	mcp_denied( 'create-page-template', array( 'title' => 'Bad HTML Block', 'content' => '<!-- wp:html --><div>raw</div><!-- /wp:html -->' ), 400 );
 	mcp_denied( 'create-page-template', array( 'title' => 'Bad Shortcode', 'content' => '<!-- wp:shortcode -->[gallery]<!-- /wp:shortcode -->' ), 400 );
@@ -1120,9 +1080,8 @@
 	mcp_denied( 'update-page-template', array( 'templateId' => $tpl['id'], 'content' => '<!-- wp:paragraph --><p onclick="alert(1)">hi</p><!-- /wp:paragraph -->' ), 400 );
 	mcp_denied( 'update-page-template', array( 'templateId' => $tpl['id'] ), 400 );
 	$tpl_renamed = mcp_call( 'update-page-template', array( 'templateId' => $tpl['id'], 'title' => 'Project Brief Template v2' ) );
-	mcp_assert( 'Project Brief Template v2' === $tpl_renamed['title'], 'update-page-template supports title-only updates' );
+	mcp_assert( 'Project Brief Template v2' === $tpl_renamed['title'], '5 Reject missing/inaccessible parentId instead of silently creating a top-level page. 6 Reject privileged/unsafe markup in template create & update. update-page-template supports title-only updates');
 
-	// 19.7 Separate pattern & page permission enforcement across roles.
 	// Subscriber (ID 3) lacks wp_block read capability -> denied all template operations, even on a page they can edit!
 	wp_set_current_user( 3 );
 	mcp_denied( 'list-page-templates', array(), 403 );
@@ -1132,27 +1091,23 @@
 	mcp_denied( 'apply-page-template', array( 'templateId' => $tpl['id'] ), 403 );
 	mcp_denied( 'apply-page-template', array( 'templateId' => $tpl['id'], 'pageId' => $guest_page_id ), 403 );
 
-	// Contributor has edit_posts (can read published patterns) but lacks publish_posts and page creation!
 	wp_set_current_user( $contributor_id );
 	$contrib_list = mcp_call( 'list-page-templates' );
 	$contrib_ids  = array_column( $contrib_list['templates'], 'id' );
-	mcp_assert( in_array( $tpl['id'], $contrib_ids, true ), 'Contributor can list published unsynced template' );
+	mcp_assert( in_array( $tpl['id'], $contrib_ids, true ), '7 Separate pattern & page permission enforcement across roles. Contributor has edit_posts (can read published patterns) but lacks publish_posts and page creation!. Contributor can list published unsynced template');
 	mcp_assert( ! in_array( $tpl_from_page['id'], $contrib_ids, true ), 'Contributor cannot see Admin private template in list' );
 	$contrib_read = mcp_call( 'get-page-template', array( 'templateId' => $tpl['id'] ) );
 	mcp_assert( false === $contrib_read['canEdit'], 'Contributor sees canEdit=false on Admin template' );
 	mcp_denied( 'get-page-template', array( 'templateId' => $tpl_from_page['id'] ), 403 );
 	mcp_denied( 'create-page-template', array( 'title' => 'Contrib Tpl', 'content' => $brief_v1_markup ), 403 );
 	mcp_denied( 'update-page-template', array( 'templateId' => $tpl['id'], 'title' => 'No' ), 403 );
-	// Contributor can read the pattern, yet MUST be denied creating a page from it (separate page permission check!).
 	mcp_denied( 'apply-page-template', array( 'templateId' => $tpl['id'], 'title' => 'Blocked Page' ), 403 );
 
-	// Author has publish_posts (can create patterns) but cannot edit Admin's pattern or copy Admin's private page!
 	wp_set_current_user( $author_id );
 	mcp_denied( 'update-page-template', array( 'templateId' => $tpl['id'], 'title' => 'Author Override' ), 403 );
 	mcp_denied( 'create-page-template', array( 'title' => 'Stolen Private', 'sourcePageId' => $secret_page_id ), 403 );
 	mcp_denied( 'apply-page-template', array( 'templateId' => $tpl['id'], 'title' => 'No Page Cap' ), 403 );
 
-	// Editor (ID 2) can read, update, and apply published unsynced templates into new workspace pages.
 	wp_set_current_user( 2 );
 	$editor_applied = mcp_call(
 		'apply-page-template',
@@ -1161,10 +1116,9 @@
 			'title'      => 'Editor Brief',
 		)
 	);
-	mcp_assert( true === $editor_applied['created'] && 'draft' === $editor_applied['status'], 'Editor creates draft page from template' );
+	mcp_assert( true === $editor_applied['created'] && 'draft' === $editor_applied['status'], 'Contributor can read the pattern, yet MUST be denied creating a page from it (separate page permission check!). Author has publish_posts (can create patterns) but cannot edit Admin\\\'s pattern or copy Admin\\\'s private page!. Editor (ID 2) can read, update, and apply published unsynced templates into new workspace pages. Editor creates draft page from template');
 	mcp_assert( 2 === (int) get_post( $editor_applied['pageId'] )->post_author, 'Created page authored by current user (editor)' );
 
-	// 19.8 Core PDF File blocks with default inline preview in reusable page templates (#19).
 	wp_set_current_user( 1 );
 	$pdf_template_source_id = wp_insert_post(
 		array(
@@ -1185,9 +1139,8 @@
 			'displayPreview' => true,
 		)
 	);
-	mcp_assert( true === $pdf_tpl_attach['displayPreview'], '#19 source page contains core PDF File block with inline preview' );
+	mcp_assert( true === $pdf_tpl_attach['displayPreview'], '8 Core PDF File blocks with default inline preview in reusable page templates (#19). #19 source page contains core PDF File block with inline preview');
 
-	// Creating a template from the page with a PDF File block must succeed and retain the checked PDF preview.
 	$pdf_tpl = mcp_call(
 		'create-page-template',
 		array(
@@ -1195,10 +1148,9 @@
 			'sourcePageId' => $pdf_template_source_id,
 		)
 	);
-	mcp_assert( $pdf_tpl['id'] > 0 && false === $pdf_tpl['synced'], '#19 create-page-template accepts page with core PDF File block' );
+	mcp_assert( $pdf_tpl['id'] > 0 && false === $pdf_tpl['synced'], 'Creating a template from the page with a PDF File block must succeed and retain the checked PDF preview. #19 create-page-template accepts page with core PDF File block');
 	mcp_assert( str_contains( $pdf_tpl['content'], '<object class="wp-block-file__embed"' ) && str_contains( $pdf_tpl['content'], $pdf_item['url'] ), '#19 template retains validated inline PDF preview' );
 
-	// Also accept a Gutenberg-created unsynced pattern wrapping a PDF File block inside a core/group.
 	$grouped_pdf_pattern_id = wp_insert_post(
 		wp_slash(
 			array(
@@ -1226,7 +1178,7 @@
 			'title'      => 'PDF Brief Instance B',
 		)
 	);
-	mcp_assert( $pdf_copy_a['pageId'] !== $pdf_copy_b['pageId'], '#19 applying PDF template twice creates distinct pages' );
+	mcp_assert( $pdf_copy_a['pageId'] !== $pdf_copy_b['pageId'], 'Also accept a Gutenberg-created unsynced pattern wrapping a PDF File block inside a core/group. #19 applying PDF template twice creates distinct pages');
 	mcp_assert( ! empty( $pdf_copy_a['blockIds'] ) && empty( array_intersect( $pdf_copy_a['blockIds'], $pdf_copy_b['blockIds'] ) ), '#19 PDF template instances receive fresh distinct block IDs' );
 	$pdf_content_a = get_post( $pdf_copy_a['pageId'] )->post_content;
 	$pdf_content_b = get_post( $pdf_copy_b['pageId'] )->post_content;
@@ -1245,7 +1197,6 @@
 	);
 	mcp_assert( true === $grouped_applied['created'] && str_contains( get_post( $grouped_applied['pageId'] )->post_content, 'Grouped Spec' ), '#19 applying grouped PDF unsynced pattern succeeds' );
 
-	// Author (without unfiltered_html) creating a template from the public PDF source gets the safe core/file download-link equivalent.
 	wp_set_current_user( $author_id );
 	$author_pdf_tpl = mcp_call(
 		'create-page-template',
@@ -1254,14 +1205,13 @@
 			'sourcePageId' => $pdf_template_source_id,
 		)
 	);
-	mcp_assert( $author_pdf_tpl['id'] > 0 && ! str_contains( $author_pdf_tpl['content'], '<object' ) && str_contains( $author_pdf_tpl['content'], $pdf_item['url'] ), '#19 user without unfiltered_html gets safe core/file download equivalent' );
+	mcp_assert( $author_pdf_tpl['id'] > 0 && ! str_contains( $author_pdf_tpl['content'], '<object' ) && str_contains( $author_pdf_tpl['content'], $pdf_item['url'] ), 'Author (without unfiltered_html) creating a template from the public PDF source gets the safe core/file download-link equivalent. #19 user without unfiltered_html gets safe core/file download equivalent');
 
 	// Subscriber is still denied creating or applying the PDF template.
 	wp_set_current_user( 3 );
 	mcp_denied( 'create-page-template', array( 'title' => 'Sub PDF', 'sourcePageId' => $pdf_template_source_id ), 403 );
 	mcp_denied( 'apply-page-template', array( 'templateId' => $pdf_tpl['id'], 'title' => 'Sub PDF Copy' ), 403 );
 
-	// Reject unavailable/trashed/unauthorized PDF attachments and all arbitrary/invalid object embeds.
 	wp_set_current_user( 1 );
 	$trashed_pdf = mcp_call(
 		'upload-media',
@@ -1303,7 +1253,6 @@
 		403
 	);
 
-	// Admin attempting invalid embeds must still be rejected (400).
 	wp_set_current_user( 1 );
 	// Missing attachment id on object embed.
 	mcp_denied(
@@ -1317,7 +1266,6 @@
 		),
 		400
 	);
-	// Non-PDF attachment (PNG) masquerading as PDF object.
 	mcp_denied(
 		'create-page-template',
 		array(
@@ -1330,7 +1278,6 @@
 		),
 		400
 	);
-	// External mismatched data URL with valid PDF id.
 	mcp_denied(
 		'create-page-template',
 		array(
@@ -1343,7 +1290,6 @@
 		),
 		400
 	);
-	// Wrong MIME type / disallowed style / nested param / object inside paragraph / iframe / embed.
 	mcp_denied(
 		'create-page-template',
 		array(

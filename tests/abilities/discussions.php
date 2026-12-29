@@ -98,10 +98,9 @@ mcp_denied( 'add-comment', array( 'pageId' => $launch_page, 'content' => '   ' )
 // Cross-page parentId rejected.
 mcp_denied( 'add-comment', array( 'pageId' => $other_page, 'content' => 'Cross-page reply', 'parentId' => $root_cid ), 400 );
 
-// Reader (ID 3) reads discussion, posts a threaded reply, cannot change settings.
 wp_set_current_user( 3 );
 $reader_disc = mcp_call( 'get-discussions', array( 'pageId' => $launch_page ) );
-mcp_assert( true === $reader_disc['commentsOpen'], '#63 reader sees commentsOpen=true.' );
+mcp_assert( true === $reader_disc['commentsOpen'], 'Reader (ID 3) reads discussion, posts a threaded reply, cannot change settings. #63 reader sees commentsOpen=true.');
 mcp_assert( true === $reader_disc['canComment'], '#63 reader can comment on open published page.' );
 mcp_assert( false === $reader_disc['canEdit'], '#63 reader cannot edit.' );
 mcp_assert( empty( $reader_disc['notes'] ), '#63 reader must never receive private notes.' );
@@ -118,23 +117,20 @@ mcp_assert( (int) ( $reply_res['commentId'] ?? 0 ) > 0, '#63 reader reply return
 mcp_assert( 1 === count( $reply_res['comments'][0]['replies'] ?? array() ), '#63 reply is nested under root comment.' );
 mcp_assert( 'Yes, let us add revenue and churn.' === ( $reply_res['comments'][0]['replies'][0]['content'] ?? '' ), '#63 reply content persisted.' );
 
-// Reader cannot close/open discussion settings or read unshared private page discussions.
 mcp_denied( 'set-discussion-settings', array( 'pageId' => $launch_page, 'commentsOpen' => false ), 403 );
 mcp_denied( 'get-discussions', array( 'pageId' => $priv_page ), 403 );
 mcp_denied( 'add-comment', array( 'pageId' => $priv_page, 'content' => 'Unauthorized private comment' ), 403 );
 
-// Explicitly granted commenter on a private page CAN read & comment, still cannot change settings.
 $priv_comment_grant = $grant_page_access( $priv_page, 3, 'comment' );
 wp_set_current_user( 3 );
 $priv_comment_res = mcp_call( 'add-comment', array( 'pageId' => $priv_page, 'content' => 'Collaborator comment on private brief.' ) );
-mcp_assert( (int) ( $priv_comment_res['commentId'] ?? 0 ) > 0, '#63 granted commenter can comment on private page.' );
+mcp_assert( (int) ( $priv_comment_res['commentId'] ?? 0 ) > 0, 'Reader cannot close/open discussion settings or read unshared private page discussions. Explicitly granted commenter on a private page CAN read & comment, still cannot change settings. #63 granted commenter can comment on private page.');
 mcp_denied( 'set-discussion-settings', array( 'pageId' => $priv_page, 'commentsOpen' => false ), 403 );
 $revoke_page_grant( $priv_page, $priv_comment_grant );
 
-// Admin closes discussion; new replies fail while prior comments remain readable.
 wp_set_current_user( 1 );
 $closed = mcp_call( 'set-discussion-settings', array( 'pageId' => $launch_page, 'commentsOpen' => false ) );
-mcp_assert( false === $closed['commentsOpen'], '#63 admin closes comments.' );
+mcp_assert( false === $closed['commentsOpen'], 'Admin closes discussion; new replies fail while prior comments remain readable. #63 admin closes comments.');
 
 wp_set_current_user( 3 );
 mcp_denied( 'add-comment', array( 'pageId' => $launch_page, 'parentId' => $root_cid, 'content' => 'Reply after close' ), 403 );
@@ -150,7 +146,6 @@ wp_set_current_user( 3 );
 $reply_after_reopen = mcp_call( 'add-comment', array( 'pageId' => $launch_page, 'parentId' => $root_cid, 'content' => 'Confirmed after reopen.' ) );
 mcp_assert( 2 === count( $reply_after_reopen['comments'][0]['replies'] ?? array() ), '#63 replying works again after reopening.' );
 
-// #63/#378 draft page starts with comments closed; editor enables comments and threads replies.
 wp_set_current_user( 1 );
 $draft_plan = $create_page(
 	'Draft Planning Notes',
@@ -161,7 +156,7 @@ $draft_plan = $create_page(
 	)
 );
 $draft_disc = mcp_call( 'get-discussions', array( 'pageId' => $draft_plan ) );
-mcp_assert( 'draft' === ( $draft_disc['postStatus'] ?? '' ), '#63/#378 get-discussions exposes draft postStatus.' );
+mcp_assert( 'draft' === ( $draft_disc['postStatus'] ?? '' ), '#63/#378 draft page starts with comments closed; editor enables comments and threads replies. #63/#378 get-discussions exposes draft postStatus.');
 mcp_assert( false === ( $draft_disc['commentsOpen'] ?? true ), '#63/#378 draft page reports commentsOpen=false before enabling.' );
 mcp_denied( 'add-comment', array( 'pageId' => $draft_plan, 'content' => 'Blocked while closed' ), 403 );
 $draft_opened = mcp_call( 'set-discussion-settings', array( 'pageId' => $draft_plan, 'commentsOpen' => true ) );
@@ -172,7 +167,6 @@ wp_set_current_user( 2 );
 $draft_reply = mcp_call( 'add-comment', array( 'pageId' => $draft_plan, 'parentId' => $draft_cid, 'content' => 'Yes, sending reminders today.' ) );
 mcp_assert( 1 === count( $draft_reply['comments'][0]['replies'] ?? array() ), '#63/#378 draft comment reply nests cleanly.' );
 
-// #63 WordPress manual moderation holds non-moderator comments until approved, and core Notes stay isolated.
 wp_set_current_user( 1 );
 $core_note_boundary = (int) wp_insert_comment(
 	array(
@@ -189,7 +183,7 @@ try {
 	wp_set_current_user( 3 );
 	$held_res = mcp_call( 'add-comment', array( 'pageId' => $launch_page, 'content' => 'Awaiting moderator approval.' ) );
 	$held_cid = (int) ( $held_res['commentId'] ?? 0 );
-	mcp_assert( 'hold' === ( $held_res['status'] ?? '' ), '#63 manual moderation holds subscriber comment.' );
+	mcp_assert( 'hold' === ( $held_res['status'] ?? '' ), '#63 WordPress manual moderation holds non-moderator comments until approved, and core Notes stay isolated. #63 manual moderation holds subscriber comment.');
 	mcp_assert( false === strpos( wp_json_encode( $held_res['comments'] ?? array() ), 'Awaiting moderator approval.' ), '#63 unapproved comment stays hidden from discussion list.' );
 	mcp_denied( 'add-comment', array( 'pageId' => $launch_page, 'parentId' => $core_note_boundary, 'content' => 'Cannot reply to core note' ), 400 );
 	$core_note_req = new WP_REST_Request( 'GET', '/wp/v2/comments' );
@@ -208,7 +202,6 @@ try {
 	wp_delete_comment( $core_note_boundary, true );
 }
 
-// No impersonation or arbitrary extra params accepted.
 wp_set_current_user( 3 );
 mcp_denied( 'add-comment', array( 'pageId' => $launch_page, 'content' => 'Spoof attempt', 'userId' => 1 ), 400 );
 
@@ -232,7 +225,7 @@ $kses_page_579    = wp_insert_post(
 	),
 	true
 );
-mcp_assert( is_int( $kses_page_579 ) && $kses_page_579 > 0, '#579 created private page with KSES-sensitive HTML block.' );
+mcp_assert( is_int( $kses_page_579 ) && $kses_page_579 > 0, 'No impersonation or arbitrary extra params accepted. #579 created private page with KSES-sensitive HTML block.');
 $page_579_before         = get_post( $kses_page_579 );
 $page_579_content_before = (string) $page_579_before->post_content;
 $page_579_excerpt_before = (string) $page_579_before->post_excerpt;
@@ -440,15 +433,13 @@ $note_reply = mcp_call(
 mcp_assert( '' !== (string) ( $note_reply['replyId'] ?? '' ), '#64 reply-note returns replyId.' );
 mcp_assert( 1 === count( $note_reply['notes'][0]['replies'] ?? array() ), '#64 note reply persisted.' );
 
-// Reader (non-editor) cannot see, add, or reply to private notes.
 wp_set_current_user( 3 );
 $reader_rev = mcp_call( 'get-discussions', array( 'pageId' => $revenue_page ) );
-mcp_assert( empty( $reader_rev['notes'] ), '#64 non-editor must never see private notes.' );
+mcp_assert( empty( $reader_rev['notes'] ), 'Reader (non-editor) cannot see, add, or reply to private notes. #64 non-editor must never see private notes.');
 mcp_assert( false === strpos( wp_json_encode( $reader_rev ), 'finance spreadsheet' ), '#64 private note text absent from non-editor response.' );
 mcp_denied( 'add-note', array( 'pageId' => $revenue_page, 'content' => 'Unauthorized note' ), 403 );
 mcp_denied( 'reply-note', array( 'pageId' => $revenue_page, 'noteId' => $note_id, 'content' => 'Unauthorized reply' ), 403 );
 
-// Guest editor (subscriber with explicit page edit grant) CAN add & read private notes on THAT page.
 $guest_edit_page  = $create_page( 'Guest Editable Brief', 'Shared section text for guest review.', array( 'post_status' => 'private' ) );
 $guest_edit_grant = $grant_page_access( $guest_edit_page, 3, 'edit' );
 wp_set_current_user( 3 );
@@ -460,11 +451,10 @@ $guest_note = mcp_call(
 		'anchor'  => array( 'quote' => 'Shared section text' ),
 	)
 );
-mcp_assert( '' !== (string) ( $guest_note['noteId'] ?? '' ), '#64 guest editor with edit grant can add private notes without global edit_pages.' );
+mcp_assert( '' !== (string) ( $guest_note['noteId'] ?? '' ), 'Guest editor (subscriber with explicit page edit grant) CAN add & read private notes on THAT page. #64 guest editor with edit grant can add private notes without global edit_pages.');
 $revoke_page_grant( $guest_edit_page, $guest_edit_grant );
 mcp_denied( 'get-discussions', array( 'pageId' => $guest_edit_page ), 403 );
 
-// Change quoted passage on page -> anchor becomes orphaned while note and reply remain intact.
 wp_set_current_user( 1 );
 wp_update_post(
 	array(
@@ -474,14 +464,13 @@ wp_update_post(
 );
 wp_set_current_user( 2 );
 $after_edit_disc = mcp_call( 'get-discussions', array( 'pageId' => $revenue_page ) );
-mcp_assert( true === ( $after_edit_disc['notes'][0]['anchor']['orphaned'] ?? false ), '#64 anchor flagged orphaned when quoted passage changes.' );
+mcp_assert( true === ( $after_edit_disc['notes'][0]['anchor']['orphaned'] ?? false ), 'Change quoted passage on page -> anchor becomes orphaned while note and reply remain intact. #64 anchor flagged orphaned when quoted passage changes.');
 mcp_assert( false === ( $after_edit_disc['notes'][0]['anchor']['ambiguous'] ?? true ), '#64 orphaned anchor is not marked ambiguous.' );
 mcp_assert( 0 === (int) ( $after_edit_disc['notes'][0]['anchor']['matchCount'] ?? -1 ), '#64 orphaned anchor reports zero matches.' );
 mcp_assert( array_key_exists( 'startOffset', $after_edit_disc['notes'][0]['anchor'] ) && null === $after_edit_disc['notes'][0]['anchor']['startOffset'], '#64 orphaned anchor startOffset is null.' );
 mcp_assert( '42 percent year over year' === ( $after_edit_disc['notes'][0]['anchor']['quote'] ?? '' ), '#64 orphaned anchor keeps original quote.' );
 mcp_assert( 1 === count( $after_edit_disc['notes'][0]['replies'] ?? array() ), '#64 note reply preserved after passage edit.' );
 
-// Repeated quotes: context prefix/suffix disambiguates across nearby edits; missing context fails safely as ambiguous.
 wp_set_current_user( 1 );
 $repeated_page = $create_page(
 	'Repeated Budget Plan',
@@ -504,7 +493,7 @@ $contextual_note = mcp_call(
 );
 $contextual_id = (string) ( $contextual_note['noteId'] ?? '' );
 $ctx_anchor_before = $contextual_note['notes'][0]['anchor'] ?? array();
-mcp_assert( false === ( $ctx_anchor_before['orphaned'] ?? true ) && false === ( $ctx_anchor_before['ambiguous'] ?? true ), '#64 contextual anchor resolves uniquely among repeated words.' );
+mcp_assert( false === ( $ctx_anchor_before['orphaned'] ?? true ) && false === ( $ctx_anchor_before['ambiguous'] ?? true ), 'Repeated quotes: context prefix/suffix disambiguates across nearby edits; missing context fails safely as ambiguous. #64 contextual anchor resolves uniquely among repeated words.');
 mcp_assert( 2 === (int) ( $ctx_anchor_before['matchCount'] ?? 0 ), '#64 contextual anchor reports repeated matchCount.' );
 $offset_before = (int) ( $ctx_anchor_before['startOffset'] ?? -1 );
 mcp_assert( $offset_before > 20, '#64 contextual anchor resolves to the second occurrence, not the first.' );
@@ -526,7 +515,6 @@ mcp_assert(
 );
 mcp_assert( 2 === (int) ( $ambig_anchor['matchCount'] ?? 0 ), '#64 ambiguous anchor reports matchCount.' );
 
-// Nearby edit shifts offsets; another editor reads shifted unique offset and replies.
 wp_update_post(
 	array(
 		'ID'           => $repeated_page,
@@ -536,7 +524,7 @@ wp_update_post(
 wp_set_current_user( 2 );
 $shifted_disc = mcp_call( 'get-discussions', array( 'pageId' => $repeated_page ) );
 $shifted_ctx  = $shifted_disc['notes'][0]['anchor'] ?? array();
-mcp_assert( false === ( $shifted_ctx['orphaned'] ?? true ) && false === ( $shifted_ctx['ambiguous'] ?? true ), '#64 contextual anchor survives nearby edits.' );
+mcp_assert( false === ( $shifted_ctx['orphaned'] ?? true ) && false === ( $shifted_ctx['ambiguous'] ?? true ), 'Nearby edit shifts offsets; another editor reads shifted unique offset and replies. #64 contextual anchor survives nearby edits.');
 mcp_assert( (int) ( $shifted_ctx['startOffset'] ?? -1 ) > $offset_before, '#64 contextual anchor startOffset shifts with nearby edits.' );
 mcp_assert( true === ( $shifted_disc['notes'][1]['anchor']['ambiguous'] ?? false ), '#64 unscoped repeated quote stays ambiguous after nearby edits.' );
 $ctx_reply = mcp_call(
@@ -593,7 +581,6 @@ mcp_assert( 'open' === ( $reopened_note['notes'][0]['status'] ?? '' ), '#65 anot
 mcp_assert( array_key_exists( 'resolvedAt', $reopened_note['notes'][0] ) && null === $reopened_note['notes'][0]['resolvedAt'], '#65 reopening clears resolvedAt.' );
 mcp_assert( 1 === count( $reopened_note['notes'][0]['replies'] ?? array() ), '#65 reopening preserves replies.' );
 
-// #65 Core Notes end-to-end: two threads, marker stripped on resolve, preserved quote on reopen,
 // orphaned after owning-block edit (never reattaching to unrelated block), and reader mutation denial.
 wp_set_current_user( 1 );
 $core_notes_page = $create_page(
@@ -636,7 +623,7 @@ $cn2_id = 'note_core_' . $cn2;
 
 wp_set_current_user( 2 );
 $cn_reply = mcp_call( 'reply-note', array( 'pageId' => $core_notes_page, 'noteId' => $cn1_id, 'content' => 'Ops confirmed March 15.' ) );
-mcp_assert( 1 === count( $cn_reply['notes'][0]['replies'] ?? array() ), '#65 second editor replies to core Note thread.' );
+mcp_assert( 1 === count( $cn_reply['notes'][0]['replies'] ?? array() ), '#65 Core Notes end-to-end: two threads, marker stripped on resolve, preserved quote on reopen,. #65 second editor replies to core Note thread.');
 
 // Resolve thread 1 and simulate WP 7.2 removing <mark class="wp-note" data-id="cn1"> while leaving metadata.noteId and thread 2 untouched.
 wp_set_current_user( 1 );
@@ -665,7 +652,6 @@ mcp_assert( 'open' === ( $cn_reopened['notes'][0]['status'] ?? '' ) && array_key
 mcp_assert( 'March 15' === ( $cn_reopened['notes'][0]['anchor']['quote'] ?? '' ) && false === ( $cn_reopened['notes'][0]['anchor']['orphaned'] ?? true ), '#65 reopened core Note 1 preserves exact quote.' );
 mcp_assert( 1 === count( $cn_reopened['notes'][0]['replies'] ?? array() ), '#65 reopened core Note 1 preserves replies.' );
 
-// Edit thread 1's owning block to replace "March 15" with "April 2", while placing "March 15" in an unrelated third block.
 wp_set_current_user( 1 );
 wp_update_post(
 	array(
@@ -681,7 +667,7 @@ wp_update_post(
 );
 wp_set_current_user( 2 );
 $cn_after_edit = mcp_call( 'get-discussions', array( 'pageId' => $core_notes_page ) );
-mcp_assert( true === ( $cn_after_edit['notes'][0]['anchor']['orphaned'] ?? false ), '#65 edited owning block orphans core Note 1 without reattaching to unrelated paragraph.' );
+mcp_assert( true === ( $cn_after_edit['notes'][0]['anchor']['orphaned'] ?? false ), 'Edit thread 1\'s owning block to replace "March 15" with "April 2", while placing "March 15" in an unrelated third block. #65 edited owning block orphans core Note 1 without reattaching to unrelated paragraph.');
 mcp_assert( array_key_exists( 'startOffset', $cn_after_edit['notes'][0]['anchor'] ) && null === $cn_after_edit['notes'][0]['anchor']['startOffset'], '#65 orphaned core Note 1 clears startOffset.' );
 mcp_assert( 'March 15' === ( $cn_after_edit['notes'][0]['anchor']['quote'] ?? '' ), '#65 orphaned core Note 1 preserves original quote.' );
 mcp_assert( false === ( $cn_after_edit['notes'][1]['anchor']['orphaned'] ?? true ), '#65 core Note 2 remains anchored after editing block 1.' );
@@ -733,9 +719,8 @@ $private_rec_id = (int) wp_insert_post(
 );
 update_post_meta( $private_rec_id, '_wp_mem_db', $private_db_id );
 
-// Admin suggestions (global block-editor mode, without pageId).
 $sugg_people = mcp_call( 'suggest-mentions', array( 'query' => 'editor' ) );
-mcp_assert( count( $sugg_people['people'] ?? array() ) >= 1, '#66 global suggest-mentions returns editor.' );
+mcp_assert( count( $sugg_people['people'] ?? array() ) >= 1, 'Admin suggestions (global block-editor mode, without pageId). #66 global suggest-mentions returns editor.');
 mcp_assert( false === strpos( wp_json_encode( $sugg_people ), '@example.test' ), '#66 suggestions must never leak email addresses.' );
 
 $sugg_exec = mcp_call( 'suggest-mentions', array( 'query' => 'Executive' ) );
@@ -755,7 +740,6 @@ mcp_assert( '2026-12-19' === ( $sugg_date['dates'][0]['value'] ?? '' ), '#66 rel
 $sugg_bad_date = mcp_call( 'suggest-mentions', array( 'query' => '2027-02-31', 'today' => '2026-12-18' ) );
 mcp_assert( empty( $sugg_bad_date['dates'] ), '#66 invalid calendar date is not suggested.' );
 
-// Reader suggestions: global without pageId denied; page-scoped hides private pages and records.
 wp_set_current_user( 3 );
 mcp_denied( 'suggest-mentions', array( 'query' => 'Roadmap' ), 403 );
 mcp_denied( 'suggest-mentions', array( 'pageId' => $private_target, 'query' => 'Roadmap' ), 403 );
@@ -765,15 +749,13 @@ mcp_denied( 'get-discussions', array( 'pageId' => $private_rec_id ), 403 );
 $reader_sugg_pub = mcp_call( 'suggest-mentions', array( 'pageId' => $kickoff_page, 'query' => 'Roadmap' ) );
 mcp_assert(
 	in_array( $public_target, array_column( $reader_sugg_pub['pages'] ?? array(), 'id' ), true ),
-	'#66 reader sees accessible public page in page-scoped suggestions.'
-);
+	'Reader suggestions: global without pageId denied; page-scoped hides private pages and records. #66 reader sees accessible public page in page-scoped suggestions.');
 $reader_sugg_priv = mcp_call( 'suggest-mentions', array( 'pageId' => $kickoff_page, 'query' => 'Executive' ) );
 mcp_assert(
 	false === strpos( wp_json_encode( $reader_sugg_priv ), 'Executive Compensation Secret' ),
 	'#66 reader never sees inaccessible private page in suggestions.'
 );
 
-// Admin inserts person, public page, private page, and relative/ISO dates into page blocks.
 wp_set_current_user( 1 );
 $ins_person = mcp_call(
 	'insert-page-mention',
@@ -784,7 +766,7 @@ $ins_person = mcp_call(
 		'blockIndex' => 0,
 	)
 );
-mcp_assert( 'person' === ( $ins_person['mention']['type'] ?? '' ) && 2 === (int) ( $ins_person['mention']['id'] ?? 0 ), '#66 person mention inserted.' );
+mcp_assert( 'person' === ( $ins_person['mention']['type'] ?? '' ) && 2 === (int) ( $ins_person['mention']['id'] ?? 0 ), 'Admin inserts person, public page, private page, and relative/ISO dates into page blocks. #66 person mention inserted.');
 
 $ins_pub_page = mcp_call(
 	'insert-page-mention',
@@ -861,7 +843,6 @@ $replaced_res = mcp_call(
 mcp_assert( false !== strpos( $replaced_res['html'], 'Assigned to' ) && false !== strpos( $replaced_res['html'], 'for review.' ), '#66 replaceText preserves surrounding text.' );
 mcp_assert( false === strpos( $replaced_res['html'], '@owner' ), '#66 replaceText replaces placeholder.' );
 
-// Password-protected and trashed pages fail closed for non-editors.
 $pw_page      = $create_page( 'Locked Page', 'Protected text.', array( 'post_password' => 'secret-pass' ) );
 $trashed_page = $create_page( 'Trashed Page', 'Deleted text.' );
 wp_trash_post( $trashed_page );
@@ -873,9 +854,8 @@ mcp_denied( 'get-discussions', array( 'pageId' => $trashed_page ), 403 );
 mcp_denied( 'get-page-mentions', array( 'pageId' => $private_rec_id ), 403 );
 wp_set_current_user( 1 );
 mcp_denied( 'get-discussions', array( 'pageId' => $trashed_page ), 403 );
-// Admin (who owns private DB) CAN discuss the private record, while reader remains denied.
 $rec_disc = mcp_call( 'get-discussions', array( 'pageId' => $private_rec_id ) );
-mcp_assert( $private_rec_id === (int) ( $rec_disc['pageId'] ?? 0 ), '#66 authorized DB editor can read record discussions.' );
+mcp_assert( $private_rec_id === (int) ( $rec_disc['pageId'] ?? 0 ), 'Password-protected and trashed pages fail closed for non-editors. Admin (who owns private DB) CAN discuss the private record, while reader remains denied. #66 authorized DB editor can read record discussions.');
 
 // Read page mentions from two accounts: admin sees private target, reader sees masked Restricted page.
 $admin_page_mentions = mcp_call( 'get-page-mentions', array( 'pageId' => $kickoff_page ) );
@@ -900,16 +880,14 @@ foreach ( (array) ( $reader_page_mentions['mentions'] ?? array() ) as $pm ) {
 }
 mcp_assert( $masked_found, '#66 reader metadata includes masked entry for private page.' );
 
-// Guest editor (subscriber with edit grant) can insert mentions into granted page, but NOT mention inaccessible private pages.
 $guest_mention_page  = $create_page( 'Guest Mention Page', 'Notes:' );
 $guest_mention_grant = $grant_page_access( $guest_mention_page, 3, 'edit' );
 wp_set_current_user( 3 );
 mcp_denied( 'insert-page-mention', array( 'pageId' => $guest_mention_page, 'type' => 'page', 'targetId' => $private_target ), 403 );
 $guest_ins = mcp_call( 'insert-page-mention', array( 'pageId' => $guest_mention_page, 'type' => 'date', 'date' => '2027-07-04', 'blockIndex' => 0 ) );
-mcp_assert( 1 === count( $guest_ins['mentions'] ?? array() ) && '2027-07-04' === ( $guest_ins['mentions'][0]['value'] ?? '' ), '#66 guest editor date mention survives KSES.' );
+mcp_assert( 1 === count( $guest_ins['mentions'] ?? array() ) && '2027-07-04' === ( $guest_ins['mentions'][0]['value'] ?? '' ), 'Guest editor (subscriber with edit grant) can insert mentions into granted page, but NOT mention inaccessible private pages. #66 guest editor date mention survives KSES.');
 $revoke_page_grant( $guest_mention_page, $guest_mention_grant );
 
-// Discussion mentions: admin mentions reader + private page + date in a comment on Kickoff Notes.
 wp_set_current_user( 1 );
 $mail_before_masked = count( $read_mail() );
 $disc_mention_res   = mcp_call(
@@ -928,17 +906,15 @@ $disc_mention_cid = (int) ( $disc_mention_res['commentId'] ?? 0 );
 $raw_comment      = get_comment( $disc_mention_cid );
 mcp_assert(
 	$raw_comment instanceof WP_Comment && false === strpos( (string) $raw_comment->comment_content, 'Executive Compensation Secret' ),
-	'#66 stored raw comment tokenizes private page title instead of persisting plain text.'
-);
+	'Discussion mentions: admin mentions reader + private page + date in a comment on Kickoff Notes. #66 stored raw comment tokenizes private page title instead of persisting plain text.');
 mcp_assert(
 	false !== strpos( (string) ( $disc_mention_res['comments'][0]['content'] ?? '' ), 'Executive Compensation Secret' ),
 	'#66 admin sees resolved private page title in discussion.'
 );
 
-// Reader sees masked Private page in discussion, inbox, and email, and cannot forge or mention private page.
 wp_set_current_user( 3 );
 $reader_kickoff_disc = mcp_call( 'get-discussions', array( 'pageId' => $kickoff_page ) );
-mcp_assert( false === strpos( wp_json_encode( $reader_kickoff_disc ), 'Executive Compensation Secret' ), '#66 reader discussion never discloses private page title.' );
+mcp_assert( false === strpos( wp_json_encode( $reader_kickoff_disc ), 'Executive Compensation Secret' ), 'Reader sees masked Private page in discussion, inbox, and email, and cannot forge or mention private page. #66 reader discussion never discloses private page title.');
 mcp_assert( false !== strpos( (string) ( $reader_kickoff_disc['comments'][0]['content'] ?? '' ), 'Private page' ), '#66 reader comment text masks private page as Private page.' );
 mcp_denied(
 	'add-comment',
@@ -975,28 +951,25 @@ foreach ( $mails_after_masked as $m ) {
 mcp_assert( null !== $masked_mail, '#66/#69 reader received mention email.' );
 mcp_assert( false !== strpos( (string) $masked_mail['message'], 'Private page' ), '#66/#69 email masks private page as Private page.' );
 mcp_assert( false === strpos( (string) $masked_mail['message'], 'Executive Compensation Secret' ), '#66/#69 email never leaks private page title.' );
-// #66 Multiword spaced relative dates, private-note suggestion scope, grant/revocation body consistency,
 // and deduplicated new body person mention notifications for eligible vs ineligible accounts.
 wp_set_current_user( 1 );
 $sugg_next_week = mcp_call( 'suggest-mentions', array( 'query' => 'next week', 'today' => '2026-12-21' ) );
-mcp_assert( '2026-12-28' === ( $sugg_next_week['dates'][0]['value'] ?? '' ), '#66 multiword next week resolves to 2026-12-28.' );
+mcp_assert( '2026-12-28' === ( $sugg_next_week['dates'][0]['value'] ?? '' ), '#66 Multiword spaced relative dates, private-note suggestion scope, grant/revocation body consistency,. #66 multiword next week resolves to 2026-12-28.');
 $sugg_next_space = mcp_call( 'suggest-mentions', array( 'query' => 'next ', 'today' => '2026-12-21' ) );
 mcp_assert( in_array( '2026-12-28', array_column( $sugg_next_space['dates'] ?? array(), 'value' ), true ), '#66 partial spaced date prefix "next " returns Next week / Next Monday.' );
 $sugg_in_days = mcp_call( 'suggest-mentions', array( 'query' => 'in 3 days', 'today' => '2026-12-21' ) );
 mcp_assert( '2026-12-24' === ( $sugg_in_days['dates'][0]['value'] ?? '' ), '#66 multiword "in 3 days" resolves to 2026-12-24.' );
 
-// Private-note mention scope excludes ineligible reader and denies non-editors.
 $note_scope_sugg = mcp_call( 'suggest-mentions', array( 'pageId' => $kickoff_page, 'scope' => 'note', 'query' => '' ) );
 $note_people_ids = array_column( $note_scope_sugg['people'] ?? array(), 'id' );
-mcp_assert( in_array( 2, $note_people_ids, true ) && ! in_array( 3, $note_people_ids, true ), '#66 private-note suggestions include editors and exclude ineligible readers.' );
+mcp_assert( in_array( 2, $note_people_ids, true ) && ! in_array( 3, $note_people_ids, true ), 'Private-note mention scope excludes ineligible reader and denies non-editors. #66 private-note suggestions include editors and exclude ineligible readers.');
 wp_set_current_user( 3 );
 mcp_denied( 'suggest-mentions', array( 'pageId' => $kickoff_page, 'scope' => 'note', 'query' => '' ), 403 );
 
-// Granted private page mention resolves consistently in body HTML + metadata and masks immediately upon revocation.
 $priv_mention_grant = $grant_page_access( $private_target, 3, 'view' );
 wp_set_current_user( 3 );
 $reader_granted_pm = mcp_call( 'get-page-mentions', array( 'pageId' => $kickoff_page ) );
-mcp_assert( false !== strpos( (string) ( $reader_granted_pm['html'] ?? '' ), 'Executive Compensation Secret' ), '#66 granted private page mention resolves in rendered body HTML.' );
+mcp_assert( false !== strpos( (string) ( $reader_granted_pm['html'] ?? '' ), 'Executive Compensation Secret' ), 'Granted private page mention resolves consistently in body HTML + metadata and masks immediately upon revocation. #66 granted private page mention resolves in rendered body HTML.');
 $granted_meta_ok = false;
 foreach ( (array) ( $reader_granted_pm['mentions'] ?? array() ) as $pm ) {
 	if ( 'page' === ( $pm['type'] ?? '' ) && $private_target === (int) ( $pm['id'] ?? 0 ) && ! empty( $pm['accessible'] ) ) {
@@ -1009,7 +982,6 @@ wp_set_current_user( 3 );
 $reader_revoked_pm = mcp_call( 'get-page-mentions', array( 'pageId' => $kickoff_page ) );
 mcp_assert( false === strpos( wp_json_encode( $reader_revoked_pm ), 'Executive Compensation Secret' ), '#66 revoked grant immediately re-masks body HTML and metadata.' );
 
-// Body person mention notifications: eligible notified once, duplicate saves suppressed, ineligible skipped.
 delete_user_option( 2, 'wp_mem_inbox' );
 delete_user_option( 3, 'wp_mem_inbox' );
 wp_set_current_user( 1 );
@@ -1018,14 +990,12 @@ $body_priv_page = $create_page( 'Body Mention Private Host', 'Secret owner:', ar
 $mail_before_bm = count( $read_mail() );
 
 mcp_call( 'insert-page-mention', array( 'pageId' => $body_pub_page, 'type' => 'person', 'targetId' => 3, 'blockIndex' => 0 ) );
-// Duplicate save with unrelated text must NOT emit a second inbox item or email.
 wp_update_post(
 	array(
 		'ID'           => $body_pub_page,
 		'post_content' => (string) get_post_field( 'post_content', $body_pub_page ) . "\n<!-- wp:paragraph --><p>Follow-up edit.</p><!-- /wp:paragraph -->",
 	)
 );
-// Unshared private page: reader (ineligible) gets ZERO inbox/email, editor (eligible) gets 1 redacted inbox/email (none on re-save).
 mcp_call( 'insert-page-mention', array( 'pageId' => $body_priv_page, 'type' => 'person', 'targetId' => 3, 'blockIndex' => 0 ) );
 mcp_call( 'insert-page-mention', array( 'pageId' => $body_priv_page, 'type' => 'person', 'targetId' => 2, 'blockIndex' => 0 ) );
 wp_update_post(
@@ -1037,7 +1007,7 @@ wp_update_post(
 
 wp_set_current_user( 3 );
 $reader_bm_inbox = mcp_call( 'get-inbox' );
-mcp_assert( 1 === count( $reader_bm_inbox['items'] ?? array() ) && $body_pub_page === (int) ( $reader_bm_inbox['items'][0]['pageId'] ?? 0 ), '#66 eligible body mention notifies reader once and skips ineligible private page and duplicate save.' );
+mcp_assert( 1 === count( $reader_bm_inbox['items'] ?? array() ) && $body_pub_page === (int) ( $reader_bm_inbox['items'][0]['pageId'] ?? 0 ), 'Body person mention notifications: eligible notified once, duplicate saves suppressed, ineligible skipped. Duplicate save with unrelated text must NOT emit a second inbox item or email. Unshared private page: reader (ineligible) gets ZERO inbox/email, editor (eligible) gets 1 redacted inbox/email (none on re-save). #66 eligible body mention notifies reader once and skips ineligible private page and duplicate save.');
 
 wp_set_current_user( 2 );
 $editor_bm_inbox = mcp_call( 'get-inbox' );
@@ -1065,7 +1035,6 @@ $critique_page  = $create_page( 'Design Critique', 'Typography and spacing notes
 
 $mail_before_67 = count( $read_mail() );
 
-// Admin mentions editor (ID 2), who is ALSO the page author -> deduplicated into 1 mention notification, zero self-notifications.
 $checklist_mention = mcp_call(
 	'add-comment',
 	array(
@@ -1077,7 +1046,7 @@ $checklist_mention = mcp_call(
 $checklist_cid = (int) ( $checklist_mention['commentId'] ?? 0 );
 
 $admin_inbox = mcp_call( 'get-inbox' );
-mcp_assert( 0 === (int) ( $admin_inbox['unread'] ?? -1 ), '#67 sender receives no self-notification.' );
+mcp_assert( 0 === (int) ( $admin_inbox['unread'] ?? -1 ), 'Admin mentions editor (ID 2), who is ALSO the page author -> deduplicated into 1 mention notification, zero self-notifications. #67 sender receives no self-notification.');
 
 wp_set_current_user( 2 );
 $editor_inbox_67 = mcp_call( 'get-inbox' );
@@ -1086,7 +1055,6 @@ mcp_assert( false !== strpos( (string) ( $editor_inbox_67['items'][0]['message']
 mcp_assert( 'comment' === ( $editor_inbox_67['items'][0]['scope'] ?? '' ), '#67 comment mention inbox item exposes scope=comment.' );
 mcp_assert( (string) $checklist_cid === (string) ( $editor_inbox_67['items'][0]['threadId'] ?? '' ), '#67 comment mention inbox item exposes matching threadId.' );
 
-// Reader starts a thread on Design Critique, admin replies without @mention -> reader notified as participant.
 wp_set_current_user( 3 );
 $reader_thread = mcp_call(
 	'add-comment',
@@ -1107,7 +1075,6 @@ mcp_call(
 	)
 );
 
-// Admin creates a private editorial note mentioning BOTH editor (authorized) and reader (unauthorized).
 $critique_note = mcp_call(
 	'add-note',
 	array(
@@ -1123,7 +1090,7 @@ $critique_note_id = (string) ( $critique_note['noteId'] ?? '' );
 
 wp_set_current_user( 3 );
 $reader_inbox_67 = mcp_call( 'get-inbox' );
-mcp_assert( 1 === count( $reader_inbox_67['items'] ?? array() ), '#67 reader receives only the public reply, never the private note.' );
+mcp_assert( 1 === count( $reader_inbox_67['items'] ?? array() ), 'Reader starts a thread on Design Critique, admin replies without @mention -> reader notified as participant. Admin creates a private editorial note mentioning BOTH editor (authorized) and reader (unauthorized). #67 reader receives only the public reply, never the private note.');
 mcp_assert( false !== strpos( (string) ( $reader_inbox_67['items'][0]['message'] ?? '' ), 'Good catch, updated spacing.' ), '#67 reader receives thread reply notification.' );
 mcp_assert( 'comment' === ( $reader_inbox_67['items'][0]['scope'] ?? '' ), '#67 reply notification exposes scope=comment.' );
 mcp_assert( (string) $critique_cid === (string) ( $reader_inbox_67['items'][0]['threadId'] ?? '' ), '#67 reply notification points to parent threadId.' );
@@ -1137,7 +1104,6 @@ mcp_assert( 'note' === ( $editor_inbox_after_note['items'][0]['scope'] ?? '' ), 
 mcp_assert( $critique_note_id === (string) ( $editor_inbox_after_note['items'][0]['threadId'] ?? '' ), '#67 private note inbox item exposes matching note threadId.' );
 mcp_assert( false === strpos( wp_json_encode( $editor_inbox_after_note ), 'Confidential bonus 987654' ), '#67 private note secret text redacted in inbox.' );
 
-// Downgrading a guest editor's edit grant to view hides their private-note inbox item immediately (both REST and MCP).
 $downgrade_page  = $create_page( 'Downgrade Note Page', 'Shared draft.', array( 'post_status' => 'private' ) );
 $downgrade_grant = $grant_page_access( $downgrade_page, 3, 'edit' );
 wp_set_current_user( 1 );
@@ -1159,14 +1125,13 @@ foreach ( $guest_note_inbox_before['items'] as $it ) {
 	}
 }
 $guest_note_item_id = (string) ( $guest_note_item['id'] ?? '' );
-mcp_assert( '' !== $guest_note_item_id, '#67 guest editor receives private-note inbox notification while holding edit grant.' );
+mcp_assert( '' !== $guest_note_item_id, 'Downgrading a guest editor\'s edit grant to view hides their private-note inbox item immediately (both REST and MCP). #67 guest editor receives private-note inbox notification while holding edit grant.');
 mcp_assert( 'note' === ( $guest_note_item['scope'] ?? '' ) && $downgrade_note_id === ( $guest_note_item['threadId'] ?? '' ), '#67 guest editor receives note scope/threadId while holding edit grant.' );
 
-// Downgrade from edit to view -> private note inbox item disappears from BOTH REST /inbox and MCP get-inbox and cannot be marked read.
 $grant_page_access( $downgrade_page, 3, 'view' );
 wp_set_current_user( 3 );
 $guest_note_inbox_after = mcp_call( 'get-inbox' );
-mcp_assert( ! in_array( $downgrade_page, $guest_note_inbox_after['visiblePageIds'] ?? array(), true ), '#67/#68 downgraded guest no longer sees private-note inbox item.' );
+mcp_assert( ! in_array( $downgrade_page, $guest_note_inbox_after['visiblePageIds'] ?? array(), true ), 'Downgrade from edit to view -> private note inbox item disappears from BOTH REST /inbox and MCP get-inbox and cannot be marked read. #67/#68 downgraded guest no longer sees private-note inbox item.');
 mcp_denied( 'mark-inbox-read', array( 'id' => $guest_note_item_id, 'read' => true ), 404 );
 
 $rest_inbox_after = rest_do_request( new WP_REST_Request( 'GET', '/wp-mem/v1/inbox' ) )->get_data();
@@ -1177,7 +1142,6 @@ $rest_mark_req->set_body( wp_json_encode( array( 'id' => $guest_note_item_id, 'r
 $rest_mark_res = rest_do_request( $rest_mark_req );
 mcp_assert( 404 === $rest_mark_res->get_status(), '#67 REST /inbox/read returns 404 for disallowed private-note item after downgrade.' );
 
-// Deleted comment target and legacy entry without metadata omit scope/threadId safely without crashing.
 wp_set_current_user( 1 );
 $deleted_target_page = $create_page( 'Deleted Target Page', 'Body for deleted target test.' );
 $del_comment_res     = mcp_call(
@@ -1191,7 +1155,6 @@ $del_comment_res     = mcp_call(
 $del_cid = (int) ( $del_comment_res['commentId'] ?? 0 );
 wp_delete_comment( $del_cid, true );
 
-// Append a legacy inbox entry without scope/threadId for editor on Launch Checklist.
 $editor_raw_inbox   = get_user_option( 'wp_mem_inbox', 2 );
 $editor_raw_inbox   = is_array( $editor_raw_inbox ) ? $editor_raw_inbox : array();
 $editor_raw_inbox[] = array(
@@ -1216,7 +1179,7 @@ foreach ( $editor_inbox_edge['items'] as $it ) {
 		$legacy_item = $it;
 	}
 }
-mcp_assert( null !== $deleted_item, '#67 deleted comment notification remains safely readable in inbox.' );
+mcp_assert( null !== $deleted_item, 'Deleted comment target and legacy entry without metadata omit scope/threadId safely without crashing. Append a legacy inbox entry without scope/threadId for editor on Launch Checklist. #67 deleted comment notification remains safely readable in inbox.');
 mcp_assert( ! isset( $deleted_item['scope'] ) && ! isset( $deleted_item['threadId'] ), '#67 deleted comment omits scope and threadId.' );
 mcp_assert( null !== $legacy_item && ! isset( $legacy_item['scope'] ) && ! isset( $legacy_item['threadId'] ), '#67 legacy inbox item without metadata omits scope and threadId.' );
 
@@ -1260,22 +1223,19 @@ mcp_assert( $alpha_page === (int) ( $inbox_two['items'][1]['pageId'] ?? 0 ), '#6
 $beta_notif_id  = (string) $inbox_two['items'][0]['id'];
 $alpha_notif_id = (string) $inbox_two['items'][1]['id'];
 
-// Mark one item read and verify unreadOnly filter & persistence.
 $marked_one = mcp_call( 'mark-inbox-read', array( 'id' => $beta_notif_id, 'read' => true ) );
-mcp_assert( 1 === (int) ( $marked_one['unread'] ?? -1 ), '#68 marking one item read decrements unread count.' );
+mcp_assert( 1 === (int) ( $marked_one['unread'] ?? -1 ), 'Mark one item read and verify unreadOnly filter & persistence. #68 marking one item read decrements unread count.');
 $unread_only = mcp_call( 'get-inbox', array( 'unreadOnly' => true ) );
 mcp_assert( 1 === count( $unread_only['items'] ?? array() ) && $alpha_notif_id === (string) ( $unread_only['items'][0]['id'] ?? '' ), '#68 unreadOnly returns only unread items.' );
 
-// Account isolation: editor does not see reader's notifications and cannot mark them read.
 wp_set_current_user( 2 );
 $editor_isolated = mcp_call( 'get-inbox' );
-mcp_assert( 0 === count( $editor_isolated['items'] ?? array() ), '#68 inbox is isolated per user account.' );
+mcp_assert( 0 === count( $editor_isolated['items'] ?? array() ), 'Account isolation: editor does not see reader\'s notifications and cannot mark them read. #68 inbox is isolated per user account.');
 mcp_denied( 'mark-inbox-read', array( 'id' => $alpha_notif_id, 'read' => true ), 404 );
 
-// Reader toggles Beta item back to unread, then loses access to Beta page -> notification disappears immediately.
 wp_set_current_user( 3 );
 $marked_unread = mcp_call( 'mark-inbox-read', array( 'id' => $beta_notif_id, 'read' => false ) );
-mcp_assert( 2 === (int) ( $marked_unread['unread'] ?? 0 ), '#68 item can be marked unread again.' );
+mcp_assert( 2 === (int) ( $marked_unread['unread'] ?? 0 ), 'Reader toggles Beta item back to unread, then loses access to Beta page -> notification disappears immediately. #68 item can be marked unread again.');
 
 $revoke_page_grant( $beta_page, $beta_grant );
 wp_set_current_user( 3 );
@@ -1290,7 +1250,6 @@ $marked_all = mcp_call( 'mark-inbox-read', array( 'all' => true ) );
 mcp_assert( 0 === (int) ( $marked_all['unread'] ?? -1 ), '#68 mark-inbox-read all clears unread count.' );
 mcp_denied( 'mark-inbox-read', array(), 400 );
 
-// #68 (#397) — Empty inbox exposes permission-checked unresolved follow-ups while hiding
 // completed tasks, resolved notes, unrelated drafts, and inaccessible private items.
 wp_set_current_user( 1 );
 $followup_db = mcp_call(
@@ -1301,7 +1260,7 @@ $followup_db = mcp_call(
 	)
 );
 $followup_db_id = (int) ( $followup_db['database']['id'] ?? 0 );
-mcp_assert( $followup_db_id > 0, '#68 (#397) follow-up database fixture created.' );
+mcp_assert( $followup_db_id > 0, '#68 (#397) — Empty inbox exposes permission-checked unresolved follow-ups while hiding. #68 (#397) follow-up database fixture created.');
 
 $open_task = mcp_call(
 	'create-record',
@@ -1367,12 +1326,11 @@ $unrelated_draft = wp_insert_post(
 );
 mcp_assert( is_int( $unrelated_draft ) && $unrelated_draft > 0, '#68 (#397) unrelated draft fixture created.' );
 
-// Editor opens an empty inbox and receives unresolved follow-ups (overdue assigned task first + open note),
 // excluding completed task and unrelated ordinary draft.
 delete_user_option( 2, 'wp_mem_inbox' );
 wp_set_current_user( 2 );
 $editor_empty_inbox = mcp_call( 'get-inbox' );
-mcp_assert( 0 === count( $editor_empty_inbox['items'] ?? array() ), '#68 (#397) editor inbox has zero notifications.' );
+mcp_assert( 0 === count( $editor_empty_inbox['items'] ?? array() ), 'Editor opens an empty inbox and receives unresolved follow-ups (overdue assigned task first + open note),. #68 (#397) editor inbox has zero notifications.');
 $badge_request = new WP_REST_Request( 'GET', '/wp-mem/v1/inbox' );
 $badge_request->set_param( 'summary', 1 );
 $document_queries = 0;
@@ -1404,19 +1362,17 @@ foreach ( $editor_follow_ups as $fu ) {
 }
 mcp_assert( null !== $note_followup && 'note' === ( $note_followup['scope'] ?? '' ) && $open_note_id === ( $note_followup['threadId'] ?? '' ), '#68 (#397) open note follow-up provides Discuss target scope and threadId.' );
 
-// Subscriber (reader) opens an empty inbox: sees shared workspace task, NEVER private task or editor-only private notes.
 delete_user_option( 3, 'wp_mem_inbox' );
 wp_set_current_user( 3 );
 $reader_empty_inbox   = mcp_call( 'get-inbox' );
 $reader_follow_ups    = $reader_empty_inbox['followUps'] ?? array();
 $reader_followup_ids  = array_column( $reader_follow_ups, 'pageId' );
 $reader_followup_json = wp_json_encode( $reader_follow_ups );
-mcp_assert( in_array( $open_task_id, $reader_followup_ids, true ), '#68 (#397) reader sees readable workspace follow-up task.' );
+mcp_assert( in_array( $open_task_id, $reader_followup_ids, true ), 'Subscriber (reader) opens an empty inbox: sees shared workspace task, NEVER private task or editor-only private notes. #68 (#397) reader sees readable workspace follow-up task.');
 mcp_assert( ! in_array( $private_task_id, $reader_followup_ids, true ), '#68 (#397) reader never sees private database record in followUps.' );
 mcp_assert( ! in_array( 'note', array_column( $reader_follow_ups, 'kind' ), true ), '#68 (#397) non-editor never sees private editorial notes in followUps.' );
 mcp_assert( false === strpos( $reader_followup_json, 'Private editor-only task 397' ), '#68 (#397) private record title never leaks in reader followUps.' );
 
-// #68 (#421) — Standalone tasks via quick-capture, paginated get-inbox traversal over 13+ Notes,
 // REST/MCP parity, invalid pagination rejection, and mid-pagination revocation.
 wp_set_current_user( 1 );
 $standalone_unassigned = mcp_call(
@@ -1428,7 +1384,7 @@ $standalone_unassigned = mcp_call(
 	)
 );
 $standalone_unassigned_id = (int) ( $standalone_unassigned['id'] ?? 0 );
-mcp_assert( $standalone_unassigned_id > 0 && 0 === (int) ( $standalone_unassigned['databaseId'] ?? -1 ), '#68 (#421) quick-capture created unassigned overdue standalone task without database.' );
+mcp_assert( $standalone_unassigned_id > 0 && 0 === (int) ( $standalone_unassigned['databaseId'] ?? -1 ), '#68 (#421) — Standalone tasks via quick-capture, paginated get-inbox traversal over 13+ Notes,. #68 (#421) quick-capture created unassigned overdue standalone task without database.');
 
 $standalone_assigned = mcp_call(
 	'quick-capture',
@@ -1462,7 +1418,6 @@ update_post_meta(
 	)
 );
 
-// Allowed user (editor) sees assigned overdue standalone task ranked ahead of unassigned overdue standalone task,
 // with databaseId 0, while completed standalone task stays hidden.
 wp_set_current_user( 2 );
 $editor_standalone_inbox = mcp_call( 'get-inbox' );
@@ -1480,8 +1435,7 @@ foreach ( $editor_standalone_items as $idx => $entry ) {
 				&& true === ( $entry['assignedToMe'] ?? false )
 				&& 0 === (int) ( $entry['databaseId'] ?? -1 )
 				&& '' === (string) ( $entry['databaseName'] ?? 'x' ),
-			'#68 (#421) assigned overdue standalone task reports accurate flags and zero databaseId.'
-		);
+			'Allowed user (editor) sees assigned overdue standalone task ranked ahead of unassigned overdue standalone task,. #68 (#421) assigned overdue standalone task reports accurate flags and zero databaseId.');
 	} elseif ( $pid === $standalone_unassigned_id ) {
 		$unassigned_idx = $idx;
 		mcp_assert(
@@ -1498,15 +1452,13 @@ foreach ( $editor_standalone_items as $idx => $entry ) {
 mcp_assert( $assigned_idx >= 0 && $unassigned_idx >= 0 && $assigned_idx < $unassigned_idx, '#68 (#421) assigned overdue standalone task ranks ahead of unassigned overdue standalone task.' );
 mcp_assert( ! $done_found, '#68 (#421) completed standalone task stays hidden from get-inbox.' );
 
-// Restricted user (reader) cannot see draft standalone tasks or learn their titles until granted access.
 wp_set_current_user( 3 );
 $reader_before_421       = mcp_call( 'get-inbox' );
 $reader_before_421_count = (int) ( $reader_before_421['followUpCount'] ?? -1 );
 $reader_before_421_json  = wp_json_encode( $reader_before_421 );
-mcp_assert( false === strpos( $reader_before_421_json, 'Collect invoices 421' ), '#68 (#421) draft standalone task title never leaks to restricted reader.' );
+mcp_assert( false === strpos( $reader_before_421_json, 'Collect invoices 421' ), 'Restricted user (reader) cannot see draft standalone tasks or learn their titles until granted access. #68 (#421) draft standalone task title never leaks to restricted reader.');
 mcp_assert( false === strpos( $reader_before_421_json, 'Confirm speaker badges 421' ), '#68 (#421) assigned draft standalone task title never leaks to restricted reader.' );
 
-// Granting reader access to the unassigned standalone task surfaces it in get-inbox; revoking removes it immediately.
 wp_set_current_user( 1 );
 $standalone_grant = mcp_call(
 	'grant-page-access',
@@ -1519,7 +1471,7 @@ $standalone_grant = mcp_call(
 $standalone_grant_id = (string) ( $standalone_grant['grants'][0]['id'] ?? '' );
 wp_set_current_user( 3 );
 $reader_with_task = mcp_call( 'get-inbox' );
-mcp_assert( ( $reader_before_421_count + 1 ) === (int) ( $reader_with_task['followUpCount'] ?? -1 ), '#68 (#421) granting read access adds standalone task to reader followUpCount.' );
+mcp_assert( ( $reader_before_421_count + 1 ) === (int) ( $reader_with_task['followUpCount'] ?? -1 ), 'Granting reader access to the unassigned standalone task surfaces it in get-inbox; revoking removes it immediately. #68 (#421) granting read access adds standalone task to reader followUpCount.');
 mcp_assert( in_array( $standalone_unassigned_id, array_column( $reader_with_task['followUps'] ?? array(), 'pageId' ), true ), '#68 (#421) reader sees granted standalone task in get-inbox.' );
 
 wp_set_current_user( 1 );
@@ -1535,7 +1487,6 @@ $reader_after_task_revoke = mcp_call( 'get-inbox' );
 mcp_assert( $reader_before_421_count === (int) ( $reader_after_task_revoke['followUpCount'] ?? -1 ), '#68 (#421) revoking standalone task grant drops reader followUpCount.' );
 mcp_assert( false === strpos( wp_json_encode( $reader_after_task_revoke ), 'Collect invoices 421' ), '#68 (#421) revoked standalone task title stays hidden.' );
 
-// Create 13 private pages with open Notes and grant reader edit access to traverse all pages and test revocation between pages.
 wp_set_current_user( 1 );
 $note_pages_421 = array();
 $note_grants_421 = array();
@@ -1552,7 +1503,7 @@ for ( $i = 1; $i <= 13; $i++ ) {
 			'content' => 'Review handoff #' . $i,
 		)
 	);
-	mcp_assert( '' !== (string) ( $added['noteId'] ?? '' ), '#68 (#421) seeded open note on page ' . $i );
+	mcp_assert( '' !== (string) ( $added['noteId'] ?? '' ), 'Create 13 private pages with open Notes and grant reader edit access to traverse all pages and test revocation between pages. #68 (#421) seeded open note on page ' . $i );
 	$grant = mcp_call(
 		'grant-page-access',
 		array(
@@ -1570,7 +1521,6 @@ wp_set_current_user( 3 );
 mcp_denied( 'get-inbox', array( 'followUpPage' => 0 ), 400 );
 mcp_denied( 'get-inbox', array( 'followUpPerPage' => 26 ), 400 );
 
-// Traverse every follow-up page via get-inbox and confirm exact parity with direct REST /wp-mem/v1/inbox.
 $expected_reader_total = $reader_before_421_count + 13;
 $seen_followup_ids     = array();
 $seen_note_pages       = array();
@@ -1589,7 +1539,7 @@ do {
 	$rest_res  = rest_do_request( $rest_req );
 	$rest_data = $rest_res->get_data();
 
-	mcp_assert( 200 === $rest_res->get_status(), '#68 (#421) direct REST /inbox page ' . $current_page . ' returns 200.' );
+	mcp_assert( 200 === $rest_res->get_status(), 'Traverse every follow-up page via get-inbox and confirm exact parity with direct REST /wp-mem/v1/inbox. #68 (#421) direct REST /inbox page \' . $current_page . \' returns 200.');
 	mcp_assert( $expected_reader_total === (int) ( $mcp_page['followUpCount'] ?? -1 ), '#68 (#421) get-inbox followUpCount matches accessible total on page ' . $current_page );
 	mcp_assert(
 		( $mcp_page['followUpPagination'] ?? null ) === ( $rest_data['followUpPagination'] ?? null ),
@@ -1617,7 +1567,6 @@ foreach ( $note_pages_421 as $i => $pid ) {
 	mcp_assert( isset( $seen_note_pages[ $pid ] ), '#68 (#421) all 13 open Notes reachable via get-inbox pagination (missing #' . $i . ').' );
 }
 
-// Revoke 2 private pages (one on page 1, one on page 2) and downgrade 1 from edit to view between page 1 and page 2.
 wp_set_current_user( 1 );
 mcp_call( 'revoke-page-grant', array( 'pageId' => $note_pages_421[13], 'grantId' => $note_grants_421[13] ) );
 mcp_call( 'revoke-page-grant', array( 'pageId' => $note_pages_421[1], 'grantId' => $note_grants_421[1] ) );
@@ -1634,7 +1583,7 @@ wp_set_current_user( 3 );
 $after_mid_revoke       = mcp_call( 'get-inbox', array( 'followUpPage' => 2, 'followUpPerPage' => 12 ) );
 $expected_after_revoke  = $reader_before_421_count + 10;
 $after_mid_revoke_json  = wp_json_encode( $after_mid_revoke );
-mcp_assert( $expected_after_revoke === (int) ( $after_mid_revoke['followUpCount'] ?? -1 ), '#68 (#421) revocation and edit-downgrade between pages refresh followUpCount immediately.' );
+mcp_assert( $expected_after_revoke === (int) ( $after_mid_revoke['followUpCount'] ?? -1 ), 'Revoke 2 private pages (one on page 1, one on page 2) and downgrade 1 from edit to view between page 1 and page 2. #68 (#421) revocation and edit-downgrade between pages refresh followUpCount immediately.');
 mcp_assert( 1 === (int) ( $after_mid_revoke['followUpPagination']['page'] ?? 0 ) && false === ( $after_mid_revoke['followUpPagination']['hasMore'] ?? true ), '#68 (#421) out-of-range page clamps back to page 1 when accessible set shrinks to <= 12.' );
 mcp_assert( false === strpos( $after_mid_revoke_json, 'Handoff Note 421 #13' ), '#68 (#421) revoked page #13 private title stays hidden.' );
 mcp_assert( false === strpos( $after_mid_revoke_json, 'Handoff Note 421 #01' ), '#68 (#421) revoked page #01 private title stays hidden.' );
@@ -1700,12 +1649,10 @@ wp_set_current_user( 1 );
 mcp_denied( 'add-comment', array( 'pageId' => $alpha_page, 'content' => 'No override', 'recipients' => array( 'victim@example.test' ) ), 400 );
 mcp_denied( 'add-note', array( 'pageId' => $alpha_page, 'content' => 'No override', 'to' => 'victim@example.test' ), 400 );
 
-// #69 — Private editorial reply with different page author, authorized thread links,
 // core WordPress Discussion switches, workspace email switches, and core WP 7.2 note redaction.
 wp_set_current_user( 1 );
 $priv_editorial = $create_page( 'Private Editorial 69', 'Confidential editorial draft.', array( 'post_status' => 'private', 'post_author' => 1 ) );
 
-// Second editor (different from page author admin) starts a private note thread; admin replies without re-mentioning editor.
 wp_set_current_user( 2 );
 $mail_before_69_priv = count( $read_mail() );
 $priv_thread         = mcp_call(
@@ -1723,7 +1670,7 @@ foreach ( $starter_mails as $m ) {
 		$admin_note_mail = $m;
 	}
 }
-mcp_assert( null !== $admin_note_mail && false !== strpos( (string) $admin_note_mail['subject'], 'New note' ), '#69 page author receives New note email for unmentioned editorial note.' );
+mcp_assert( null !== $admin_note_mail && false !== strpos( (string) $admin_note_mail['subject'], 'New note' ), '#69 — Private editorial reply with different page author, authorized thread links,. Second editor (different from page author admin) starts a private note thread; admin replies without re-mentioning editor. #69 page author receives New note email for unmentioned editorial note.');
 mcp_assert( false === strpos( (string) $admin_note_mail['message'], 'PrivateStarterSecret69' ), '#69 page author private note email redacts note content.' );
 mcp_assert( false !== strpos( (string) $admin_note_mail['message'], 'wp_mem_scope=note&wp_mem_thread=' . $priv_note_id ), '#69 private note email links directly to authorized note thread.' );
 
@@ -1746,7 +1693,6 @@ mcp_assert( false !== strpos( (string) $reply_mails_69[0]['subject'], 'New reply
 mcp_assert( false === strpos( (string) $reply_mails_69[0]['message'], 'PrivateReplySecret69' ), '#69 reply email on private note redacts reply content.' );
 mcp_assert( false !== strpos( (string) $reply_mails_69[0]['message'], 'wp_mem_scope=note&wp_mem_thread=' . $priv_note_id . '&wp_mem_message=' . $priv_reply_id ), '#69 reply email links directly to authorized note reply.' );
 
-// Core WordPress 7.2 Block Editor Note via /wp/v2/comments: redacted, no duplicate on author+mention, notifies starter on reply.
 wp_set_current_user( 2 );
 $mail_before_core_note = count( $read_mail() );
 $core_note_req         = new WP_REST_Request( 'POST', '/wp/v2/comments' );
@@ -1762,7 +1708,7 @@ $core_note_req->set_body(
 	)
 );
 $core_note_res = rest_do_request( $core_note_req );
-mcp_assert( 201 === $core_note_res->get_status(), '#69 core WP 7.2 note created via /wp/v2/comments.' );
+mcp_assert( 201 === $core_note_res->get_status(), 'Core WordPress 7.2 Block Editor Note via /wp/v2/comments: redacted, no duplicate on author+mention, notifies starter on reply. #69 core WP 7.2 note created via /wp/v2/comments.');
 $core_note_id    = (int) ( $core_note_res->get_data()['id'] ?? 0 );
 $core_note_mails = array_values(
 	array_filter( array_slice( $read_mail(), $mail_before_core_note ), static fn( $m ) => 'admin@example.test' === ( $m['to'] ?? '' ) )
@@ -1796,7 +1742,6 @@ $core_reply_id = (int) $core_reply_res->get_data()['id'];
 mcp_assert( str_contains( $core_reply_mails[0]['message'], 'wp_mem_thread=note_core_' . $core_note_id . '&wp_mem_message=rep_core_' . $core_reply_id ), '#69 editor-created reply links to the same thread and exact reply.' );
 mcp_assert( false === strpos( (string) $core_reply_mails[0]['message'], 'CoreNoteReplyConfidential69' ), '#69 core note reply redacts confidential text.' );
 
-// WordPress Discussion switches & independent workspace email switches managed via workspace settings abilities.
 wp_set_current_user( 1 );
 $settings_off = mcp_call(
 	'update-workspace-settings',
@@ -1805,7 +1750,7 @@ $settings_off = mcp_call(
 		'notesNotify'    => false,
 	)
 );
-mcp_assert( false === $settings_off['commentsNotify'] && false === $settings_off['notesNotify'], '#69 core Discussion switches updated via update-workspace-settings.' );
+mcp_assert( false === $settings_off['commentsNotify'] && false === $settings_off['notesNotify'], 'WordPress Discussion switches & independent workspace email switches managed via workspace settings abilities. #69 core Discussion switches updated via update-workspace-settings.');
 try {
 	$mail_before_disc_off = count( $read_mail() );
 	mcp_call(
