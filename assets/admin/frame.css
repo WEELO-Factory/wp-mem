@@ -51,12 +51,61 @@
 .wm-sidebar-modal .components-modal__children-container { display: flex; }
 .wm-sidebar-modal .components-modal__children-container { flex: 1; min-width: 0; }
 .wm-sidebar-modal #wm-sidebar { width: 100%; }
-/* The default modal margins can leave no room for navigation in landscape. */
-@media (max-height: 480px) {
-    .wm-sidebar-modal.components-modal__frame { max-height: 100%; }
-    .wm-sidebar-modal .wm-destinations { min-height: 80px; }
+.wm-sidebar-modal .components-popover__content {
+    max-height: calc(100dvh - 88px);
+    max-width: calc(100vw - 32px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
 }
-#wm-sidebar .wm-destinations { overflow: auto; }
+.wm-sidebar-modal #wm-sidebar :is(
+    [data-wm-action="tree-toggle"],
+    .wm-destinations .components-button.is-small.has-icon:not(.has-text),
+    .wm-personal-info button,
+    .wm-destinations .components-dropdown-menu__toggle
+) {
+    min-width: 36px;
+    min-height: 36px;
+    flex-shrink: 0;
+}
+/* The default modal margins can leave no room for navigation in landscape. */
+@media (max-height: 500px) {
+    .wp-mem-workspace .components-modal__frame:not(.is-full-screen) {
+        max-height: calc(100dvh - 16px);
+    }
+    .wp-mem-workspace .components-modal__header {
+        height: 52px;
+        padding: var(--wpds-dimension-gap-sm, 8px) var(--wpds-dimension-gap-lg, 16px);
+    }
+    .wp-mem-workspace .components-modal__content {
+        margin-top: 52px;
+        padding: var(--wpds-dimension-gap-xs, 4px) var(--wpds-dimension-gap-lg, 16px) var(--wpds-dimension-gap-lg, 16px);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+    .wp-mem-workspace .components-modal__content.hide-header {
+        margin-top: 0;
+        padding-top: var(--wpds-dimension-gap-lg, 16px);
+    }
+    .wp-mem-workspace .components-dropdown-menu__popover .components-popover__content {
+        max-height: calc(100dvh - 88px);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+    .wm-sidebar-modal.components-modal__frame {
+        max-height: calc(100dvh - 16px);
+    }
+    .wm-sidebar-modal .components-modal__content {
+        padding-bottom: var(--wpds-dimension-gap-sm, 8px);
+    }
+    .wm-sidebar-modal #wm-sidebar .wm-site {
+        min-height: 0;
+        padding-block: var(--wpds-dimension-gap-xs, 4px);
+    }
+    .wm-sidebar-modal .wm-destinations {
+        min-height: 80px;
+    }
+}
+#wm-sidebar .wm-destinations { overflow: auto; overscroll-behavior: contain; }
 #wm-sidebar .wm-site, #wm-sidebar .wm-nav, #wm-admin {
     padding: var(--wpds-dimension-gap-sm, 8px) var(--wpds-dimension-gap-lg, 16px);
 }
@@ -217,4 +266,33 @@
     outline: 2px solid var(--wp-admin-theme-color);
     outline-offset: 2px;
     border-radius: 2px;
+}
+@media (pointer: coarse), (max-width: 900px) {
+    .wp-mem-workspace :is(#wp-mem-root, .components-modal__frame, .components-popover) :is(
+        input:not([type="checkbox"], [type="radio"], [type="range"], [type="submit"], [type="button"], [type="file"], [type="hidden"]),
+        select,
+        textarea,
+        .components-text-control__input,
+        .components-select-control__input,
+        .components-textarea-control__input,
+        .components-search-control__input,
+        .components-input-control__input
+    ) {
+        font-size: max(16px, 1em);
+    }
+    .wp-mem-workspace .components-dropdown-menu__popover .components-popover__content {
+        max-height: calc(100dvh - 88px);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+    #wm-sidebar :is(
+        [data-wm-action="tree-toggle"],
+        .wm-destinations .components-button.is-small.has-icon:not(.has-text),
+        .wm-personal-info button,
+        .wm-destinations .components-dropdown-menu__toggle
+    ) {
+        min-width: 36px;
+        min-height: 36px;
+        flex-shrink: 0;
+    }
 }
