@@ -335,7 +335,7 @@ if ( ! function_exists( 'wp_mem_feature_18_sync_editor_iframe_script' ) ) {
 			(string) filemtime( $script_path ),
 			false
 		);
-		wp_print_scripts( 'wp-mem-feature-18-contrast-sync' );
+		wp_scripts()->do_item( 'wp-mem-feature-18-contrast-sync' );
 	}
 }
 
