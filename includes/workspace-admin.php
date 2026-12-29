@@ -1110,11 +1110,8 @@ function wp_mem_admin_rest_update_settings( WP_REST_Request $request ): mixed {
 	$updated = array();
 
 	if ( array_key_exists( 'defaultMode', $changes ) ) {
-		$mode = function_exists( 'wp_mem_sanitize_default_admin_mode' )
-			? wp_mem_sanitize_default_admin_mode( $changes['defaultMode'] )
-			: $changes['defaultMode'];
 		if ( function_exists( 'wp_mem_settings_update_default_mode' ) ) {
-			$saved = wp_mem_settings_update_default_mode( $mode );
+			$saved = wp_mem_settings_update_default_mode( $changes['defaultMode'] );
 			if ( empty( $saved['ok'] ) ) {
 				return wp_mem_admin_rest_error(
 					(string) ( $saved['code'] ?? 'wp_mem_default_mode_save_failed' ),
@@ -1123,7 +1120,7 @@ function wp_mem_admin_rest_update_settings( WP_REST_Request $request ): mixed {
 				);
 			}
 		} else {
-			update_option( WP_MEM_DEFAULT_MODE_OPTION, $mode );
+			update_option( WP_MEM_DEFAULT_MODE_OPTION, $changes['defaultMode'] );
 		}
 		$updated[] = 'defaultMode';
 	}
@@ -1148,17 +1145,11 @@ function wp_mem_admin_rest_update_settings( WP_REST_Request $request ): mixed {
 		$updated[] = 'membershipOpen';
 	}
 	if ( array_key_exists( 'workspaceEmailsEnabled', $changes ) ) {
-		$email_enabled = function_exists( 'wp_mem_sanitize_sharing_email_enabled' )
-			? wp_mem_sanitize_sharing_email_enabled( $changes['workspaceEmailsEnabled'] )
-			: ( $changes['workspaceEmailsEnabled'] ? '1' : '0' );
-		update_option( 'wp_mem_sharing_email_enabled', $email_enabled );
+		update_option( 'wp_mem_sharing_email_enabled', $changes['workspaceEmailsEnabled'] ? '1' : '0' );
 		$updated[] = 'workspaceEmailsEnabled';
 	}
 	if ( array_key_exists( 'workspaceReplyEmailsEnabled', $changes ) ) {
-		$reply_emails = function_exists( 'wp_mem_sanitize_sharing_reply_emails' )
-			? wp_mem_sanitize_sharing_reply_emails( $changes['workspaceReplyEmailsEnabled'] )
-			: ( $changes['workspaceReplyEmailsEnabled'] ? '1' : '0' );
-		update_option( 'wp_mem_sharing_reply_emails', $reply_emails );
+		update_option( 'wp_mem_sharing_reply_emails', $changes['workspaceReplyEmailsEnabled'] ? '1' : '0' );
 		$updated[] = 'workspaceReplyEmailsEnabled';
 	}
 	if ( array_key_exists( 'commentsNotify', $changes ) ) {
