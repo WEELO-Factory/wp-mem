@@ -260,6 +260,10 @@ test('#539 parsers ignore comment markers inside PHP, JavaScript, TypeScript and
         ['// after postfix'],
     );
     assert.deepEqual(
+        extractJsComments('if (ok) /["\']/.test(value); // after control regex\n').comments.map((comment) => comment.text),
+        ['// after control regex'],
+    );
+    assert.deepEqual(
         extractYamlComments("run: echo Don't hide this\n# real yaml after apostrophe\n").map((comment) => comment.text),
         ['# real yaml after apostrophe'],
     );
@@ -268,6 +272,10 @@ test('#539 parsers ignore comment markers inside PHP, JavaScript, TypeScript and
             (comment) => comment.text,
         ),
         ['# real yaml after block'],
+    );
+    assert.deepEqual(
+        extractYamlComments("title: 'Don''t use # here'\n# real yaml after doubled quote\n").map((comment) => comment.text),
+        ['# real yaml after doubled quote'],
     );
 });
 
@@ -281,6 +289,7 @@ test('#539 allowlist accepts tool-read comments and rejects ordinary prose', () 
         true,
     );
     assert.equal(isAllowedComment('/** @license React */'), true);
+    assert.equal(isAllowedComment('// This file is GPL-2.0 and needs a rewrite.'), false);
     assert.equal(isAllowedComment('/* REPORT */'), true);
     assert.equal(isAllowedComment('# v6.1.0', { file: '.github/workflows/js-lint.yml', language: 'yaml' }), true);
     assert.equal(isAllowedComment('/**\n * @param string $html Raw HTML.\n * @return string\n */'), true);

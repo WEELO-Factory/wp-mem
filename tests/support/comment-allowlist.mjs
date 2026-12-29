@@ -153,7 +153,35 @@ function isJsRegexStart(contents, index) {
         while (cursor >= 0 && /\s/.test(contents[cursor])) cursor -= 1;
         if (contents[cursor] === token && contents[cursor - 1] === token) return false;
     }
+    if (token === ')') return closesControlParen(contents, index);
+    if (token === '>') {
+        let cursor = index - 1;
+        while (cursor >= 0 && /\s/.test(contents[cursor])) cursor -= 1;
+        return contents[cursor - 1] === '=';
+    }
     return token.length === 1 && !/[A-Za-z0-9_$)'"`\]\}>]/.test(token);
+}
+
+/**
+ * @param {string} contents
+ * @param {number} index
+ * @returns {boolean}
+ */
+function closesControlParen(contents, index) {
+    let cursor = index - 1;
+    while (cursor >= 0 && /\s/.test(contents[cursor])) cursor -= 1;
+    if (contents[cursor] !== ')') return false;
+    let depth = 0;
+    for (; cursor >= 0; cursor -= 1) {
+        if (contents[cursor] === ')') depth += 1;
+        else if (contents[cursor] === '(') {
+            depth -= 1;
+            if (depth === 0) break;
+        }
+    }
+    if (cursor < 0) return false;
+    const before = previousJsToken(contents, cursor);
+    return before === 'if' || before === 'while' || before === 'for' || before === 'with' || before === 'switch';
 }
 
 /**
@@ -402,7 +430,13 @@ export function extractYamlComments(contents) {
                     i += 1;
                     continue;
                 }
-                if (char === quote) quote = '';
+                if (char === quote) {
+                    if (quote === "'" && line[i + 1] === "'") {
+                        i += 1;
+                        continue;
+                    }
+                    quote = '';
+                }
                 continue;
             }
             if (char === "'" || char === '"') {
@@ -548,7 +582,7 @@ export function isAllowedComment(text, context = {}) {
     const file = context.file || '';
     if (/translators\s*:/i.test(body)) return true;
     if (file === 'wp-mem.php' && /Plugin Name\s*:/i.test(text)) return true;
-    if (/(?:@license\b|SPDX-License-Identifier|License:\s*GPL|GPL-2\.0|Bundled license information)/i.test(text)) {
+    if (/^(?:\/\*!|\/\*\*?|\/\/|<!--)\s*(?:@license\b|SPDX-License-Identifier\b|License:\s*GPL|Bundled license information)/i.test(text.trim())) {
         return true;
     }
     if (/^\/\*!/.test(text) || /^\/\*\s*REPORT\s*\*\/$/.test(text.trim())) return true;
