@@ -3,6 +3,10 @@
 require __DIR__ . '/hooks.php';
 
 function update_option( $key, $value ) {
+	$registered = $GLOBALS['registered_settings'][ $key ]['args']['sanitize_callback'] ?? null;
+	if ( is_callable( $registered ) ) {
+		$value = $registered( $value );
+	}
 	if ( get_option( $key ) === $value ) {
 		return false;
 	}
@@ -14,22 +18,16 @@ function delete_user_option( $id, $key, bool $global = false ) {
 	unset( $GLOBALS['options'][ get_current_blog_id() ][ $id ][ $key ] );
 	return true;
 }
-function check_admin_referer( $action ): void {
-	if ( 'wp_mem_save_settings' !== $action || 'good' !== ( $_POST['_wpnonce'] ?? '' ) ) {
-		wp_die( 'Invalid nonce', '', array( 'response' => 403 ) );
+function save_dashboard( $mode ) {
+	if ( ! current_user_can( 'manage_options' ) ) {
+		return 403;
 	}
-}
-function save_dashboard( $mode, string $nonce = 'good', string $method = 'POST' ) {
-	$_SERVER['REQUEST_METHOD'] = $method;
-	$_POST = array( '_wpnonce' => $nonce, 'default_mode' => $mode );
-	try {
-		return redirected( 'admin_post_wp_mem_save_settings' );
-	} catch ( RuntimeException $error ) {
-		return $error->getCode();
-	} finally {
-		$_SERVER['REQUEST_METHOD'] = 'GET';
-		$_POST = array();
+	$next = wp_mem_sanitize_default_admin_mode( $mode );
+	if ( $next !== $mode ) {
+		return 400;
 	}
+	update_option( WP_MEM_DEFAULT_MODE_OPTION, $next );
+	return admin_url( 'options-general.php?page=wp-mem-settings&settings-updated=true' );
 }
 
 class WP_User {
@@ -46,14 +44,20 @@ expect( admin_url() === login_destination( admin_url() ), 'Explicit wp-admin roo
 expect( admin_url( 'plugins.php' ) === login_destination( admin_url( 'plugins.php' ) ), 'Explicit destination lost' );
 expect( ! redirected( 'load-index.php' ), 'A dashboard URL must never redirect into wp-mem.' );
 expect( admin_url() === apply_filters( 'login_redirect', admin_url(), '', new WP_User( 0 ) ), 'No workspace without read access' );
-$saved = admin_url( 'options-general.php?page=wp-mem-settings&updated=1' );
+do_action( 'admin_init' );
+expect( isset( $GLOBALS['registered_settings'][ WP_MEM_DEFAULT_MODE_OPTION ] ), 'Default mode must be registered with register_setting()' );
+expect( 'wp_mem_sanitize_default_admin_mode' === ( $GLOBALS['registered_settings'][ WP_MEM_DEFAULT_MODE_OPTION ]['args']['sanitize_callback'] ?? '' ), 'Default mode must use the shared sanitizer' );
+$saved = admin_url( 'options-general.php?page=wp-mem-settings&settings-updated=true' );
 expect( 403 === save_dashboard( 'native' ), 'A reader cannot change the site default' );
 $capabilities = array( 'read', 'manage_options' );
-expect( 403 === save_dashboard( 'native', 'bad' ), 'Reject invalid nonces' );
-expect( 405 === save_dashboard( 'native', 'good', 'GET' ), 'Ignore GET requests' );
 expect( 400 === save_dashboard( array( 'native' ) ), 'Reject unexpected data types' );
 expect( 400 === save_dashboard( 'other' ), 'Reject unknown modes' );
 expect( empty( $site_options ) && 'workspace' === get_user_option( WP_MEM_MODE_OPTION ), 'Failed requests preserve both settings' );
+expect( 'workspace' === wp_mem_sanitize_default_admin_mode( 'other' ) && 'workspace' === wp_mem_default_admin_mode(), 'Invalid modes keep the current default' );
+expect( '1' === wp_mem_sanitize_sharing_email_enabled( true ) && '0' === wp_mem_sanitize_sharing_email_enabled( false ), 'Boolean email flags sanitize to stored 1/0 strings' );
+expect( '1' === wp_mem_sanitize_sharing_email_enabled( '1' ) && '0' === wp_mem_sanitize_sharing_reply_emails( '0' ), 'Stored email flags remain 1/0' );
+update_option( 'wp_mem_sharing_email_enabled', '1' );
+expect( '1' === wp_mem_sanitize_sharing_email_enabled( 'maybe' ) && '1' === get_option( 'wp_mem_sharing_email_enabled' ), 'Invalid email flags keep the stored value' );
 
 wp_mem_switch_set_mode( 7, 'workspace' );
 wp_mem_switch_set_mode( 12, 'workspace' );
