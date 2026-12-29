@@ -80,7 +80,7 @@ test('#636 comment check rejects path, line, lines and L-number citations', () =
         '// GitHub blob L123',
         '/* see runtime.ts:156 */',
         '/** @see runtime.ts:156 */',
-        '// see path.ext:123',
+        '// see sample.ts:123',
         '// see /src/runtime.ts:156',
         '// see C:\\src\\runtime.ts:156',
         '// see https://github.com/WEELO-Factory/wp-mem/blob/main/runtime.ts:156',

@@ -30,6 +30,7 @@ const SECURITY_REASONING =
     /\b(?:security|insecure|vulnerabilit(?:y|ies)|privacy|private title|private data|data[- ]loss|nonce|csrf|xss|unauthorized|unauthorised|credential|secret)\b/i;
 
 const LINE_CITATION_FIX = 'refer to the function, class or test by name';
+const SOURCE_EXTENSION = 'php|mjs|cjs|jsx|tsx|mts|cts|css|json|yaml|yml|js|ts|md';
 
 /** @type {Promise<{ api: { createSourceFile: Function, close: Function }, getChildren: Function, getLeadingCommentRanges: Function, getTrailingCommentRanges: Function }> | undefined} */
 let typescriptTools;
@@ -245,21 +246,6 @@ export function biomeSuppressionHasReason(text) {
 }
 
 /**
- * True when a host:port match sits in a URL authority, not a file path.
- *
- * @param {string} text
- * @param {number} index
- * @param {string} matchedPath
- * @returns {boolean}
- */
-function citationIsUrlPort(text, index, matchedPath) {
-    const host = matchedPath.replace(/^[\\/]+/, '');
-    if (!host || /[\\/]/.test(host)) return false;
-    const before = text.slice(0, index + (matchedPath.length - host.length));
-    return /(?::\/\/|\/\/|\\\\)(?:[^/\s\\]+@)?$/.test(before);
-}
-
-/**
  * True when a comment cites a source line instead of a named symbol.
  *
  * @param {string} text
@@ -269,15 +255,11 @@ export function commentCitesLineNumber(text) {
     const body = commentBody(text);
     if (/\blines?\s+\d+(?:\s*(?:[-–]|to|,|&|and)\s*\d+)*/i.test(body)) return true;
     if (/\bL\d+(?:-\d+)?\b/.test(body)) return true;
-    const fileLine =
-        /(?<![\w.-])((?:[A-Za-z]:)?[\\/]?(?:[\w.-]+[\\/])*[\w.-]+\.[A-Za-z][\w]*):(\d+)(?:(?:\s*[-–]\s*|\s*,\s*)\d+)*/g;
-    let match = fileLine.exec(text);
-    while (match) {
-        const pathStart = match.index + match[0].indexOf(match[1]);
-        if (!citationIsUrlPort(text, pathStart, match[1])) return true;
-        match = fileLine.exec(text);
-    }
-    return false;
+    const fileLine = new RegExp(
+        `(?<![\\w.-])(?:[A-Za-z]:)?[\\\\/]?(?:[\\w.-]+[\\\\/])*[\\w.-]+\\.(?:${SOURCE_EXTENSION}):\\d+(?:(?:\\s*[-–]\\s*|\\s*,\\s*)\\d+)*`,
+        'i',
+    );
+    return fileLine.test(body);
 }
 
 /**
