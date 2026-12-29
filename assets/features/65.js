@@ -341,10 +341,10 @@
 
 		const attrs = targetEntry.block.attributes || {};
 		const candidateKeys = [];
-		if ( anchor.attributeKey && Object.prototype.hasOwnProperty.call( attrs, anchor.attributeKey ) ) {
+		if ( anchor.attributeKey && Object.hasOwn( attrs, anchor.attributeKey ) ) {
 			candidateKeys.push( anchor.attributeKey );
 		}
-		if ( Object.prototype.hasOwnProperty.call( attrs, 'content' ) && ! candidateKeys.includes( 'content' ) ) {
+		if ( Object.hasOwn( attrs, 'content' ) && ! candidateKeys.includes( 'content' ) ) {
 			candidateKeys.push( 'content' );
 		}
 		for ( const key of Object.keys( attrs ) ) {

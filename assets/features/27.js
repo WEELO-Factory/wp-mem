@@ -25,10 +25,11 @@
 	}
 
 	function generateBlockId() {
+		var bytes, hex;
 		if ( window.crypto && typeof window.crypto.getRandomValues === 'function' ) {
-			var bytes = new Uint8Array( 5 );
+			bytes = new Uint8Array( 5 );
 			window.crypto.getRandomValues( bytes );
-			var hex = Array.from( bytes, function ( b ) {
+			hex = Array.from( bytes, function ( b ) {
 				return b.toString( 16 ).padStart( 2, '0' );
 			} ).join( '' );
 			return 'b-' + hex;
@@ -52,18 +53,19 @@
 		}
 
 		return new Promise( function ( resolve, reject ) {
+			var textarea, ok;
 			try {
-				var textarea = document.createElement( 'textarea' );
+				textarea = document.createElement( 'textarea' );
 				textarea.value = text;
 				textarea.setAttribute( 'readonly', '' );
 				textarea.style.position = 'fixed';
 				textarea.style.opacity = '0';
 				document.body.appendChild( textarea );
 				textarea.select();
-				var ok = document.execCommand( 'copy' );
+				ok = document.execCommand( 'copy' );
 				document.body.removeChild( textarea );
 				if ( ok ) {
-					resolve();
+					resolve( undefined );
 				} else {
 					reject( new Error( 'copy_failed' ) );
 				}
@@ -82,7 +84,7 @@
 		var fragment = rawHash.slice( 1 );
 		try {
 			fragment = decodeURIComponent( fragment );
-		} catch ( e ) {
+		} catch ( _err ) {
 			// Keep raw fragment if malformed.
 		}
 
@@ -135,9 +137,10 @@
 	};
 
 	function hasEarlierBlockWithId( blocks, targetId, currentClientId, state ) {
+		var i, block;
 		var tracker = state || { foundCurrent: false };
-		for ( var i = 0; i < blocks.length; i++ ) {
-			var block = blocks[ i ];
+		for ( i = 0; i < blocks.length; i++ ) {
+			block = blocks[ i ];
 			if ( ! block ) {
 				continue;
 			}
@@ -185,10 +188,6 @@
 
 	var withCopyBlockLink = createHigherOrderComponent( function ( BlockEdit ) {
 		return function ( props ) {
-			if ( ! isLinkableBlock( props.name ) ) {
-				return createElement( BlockEdit, props );
-			}
-
 			var currentBlockId = props.attributes ? props.attributes.wpMemBlockId : '';
 
 			// Deduplicate copied wpMemBlockId values without mutating multi-selections
@@ -196,7 +195,8 @@
 			// New blocks without an ID receive one on save (PHP) or on demand in Copy link.
 			useEffect(
 				function () {
-					if ( ! currentBlockId ) {
+					var blockEditorDispatch;
+					if ( ! isLinkableBlock( props.name ) || ! currentBlockId ) {
 						return;
 					}
 					var blockEditorStore = select( 'core/block-editor' );
@@ -205,7 +205,7 @@
 						allBlocks.length > 0 &&
 						hasEarlierBlockWithId( allBlocks, currentBlockId, props.clientId )
 					) {
-						var blockEditorDispatch = dispatch( 'core/block-editor' );
+						blockEditorDispatch = dispatch( 'core/block-editor' );
 						if ( blockEditorDispatch && typeof blockEditorDispatch.updateBlockAttributes === 'function' ) {
 							if ( typeof blockEditorDispatch.__unstableMarkNextChangeAsNotPersistent === 'function' ) {
 								blockEditorDispatch.__unstableMarkNextChangeAsNotPersistent();
@@ -216,10 +216,15 @@
 						}
 					}
 				},
-				[ props.clientId, currentBlockId ]
+				[ props.clientId, currentBlockId, props.name ]
 			);
 
+			if ( ! isLinkableBlock( props.name ) ) {
+				return createElement( BlockEdit, props );
+			}
+
 			function handleCopyLink() {
+				var blockEditorDispatch;
 				var blockId = currentBlockId;
 				var blockEditorStore = select( 'core/block-editor' );
 				var allBlocks = blockEditorStore ? blockEditorStore.getBlocks() : [];
@@ -229,7 +234,7 @@
 					hasEarlierBlockWithId( allBlocks, blockId, props.clientId );
 				if ( ! blockId || isDuplicate ) {
 					blockId = generateBlockId();
-					var blockEditorDispatch = dispatch( 'core/block-editor' );
+					blockEditorDispatch = dispatch( 'core/block-editor' );
 					if ( blockEditorDispatch && typeof blockEditorDispatch.updateBlockAttributes === 'function' ) {
 						blockEditorDispatch.updateBlockAttributes( props.clientId, {
 							wpMemBlockId: blockId,

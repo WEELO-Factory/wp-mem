@@ -10,18 +10,20 @@
 	var observedFrames = new WeakSet();
 
 	function collectTableCellEditables(table) {
+		var directRows, children, i;
 		if (!table) {
 			return [];
 		}
 		var cells = [];
 		var editableSelector = '[contenteditable="true"], [contenteditable=""], [role="textbox"]';
 		var pushRows = function (rowNodes) {
-			for (var r = 0; r < rowNodes.length; r += 1) {
-				var row = rowNodes[r];
-				var cellNodes = row.querySelectorAll('th, td');
-				for (var c = 0; c < cellNodes.length; c += 1) {
-					var cell = cellNodes[c];
-					var editable = cell.matches(editableSelector)
+			var r, row, cellNodes, c, cell, editable;
+			for (r = 0; r < rowNodes.length; r += 1) {
+				row = rowNodes[r];
+				cellNodes = row.querySelectorAll('th, td');
+				for (c = 0; c < cellNodes.length; c += 1) {
+					cell = cellNodes[c];
+					editable = cell.matches(editableSelector)
 						? cell
 						: cell.querySelector(editableSelector);
 					if (editable) {
@@ -41,9 +43,9 @@
 		if (tbody) {
 			pushRows(tbody.querySelectorAll('tr'));
 		} else {
-			var directRows = [];
-			var children = table.children;
-			for (var i = 0; i < children.length; i += 1) {
+			directRows = [];
+			children = table.children;
+			for (i = 0; i < children.length; i += 1) {
 				if (children[i].tagName === 'TR') {
 					directRows.push(children[i]);
 				}
@@ -58,16 +60,17 @@
 	}
 
 	function placeCaretAtEnd(editable) {
+		var range, selection;
 		var doc = editable.ownerDocument;
 		var win = doc && doc.defaultView;
 		if (!doc || !win || typeof doc.createRange !== 'function' || typeof win.getSelection !== 'function') {
 			return;
 		}
 		try {
-			var range = doc.createRange();
+			range = doc.createRange();
 			range.selectNodeContents(editable);
 			range.collapse(false);
-			var selection = win.getSelection();
+			selection = win.getSelection();
 			if (selection) {
 				selection.removeAllRanges();
 				selection.addRange(range);
@@ -77,6 +80,7 @@
 	}
 
 	function handleTableKeyDown(event) {
+		var idx;
 		if (
 			event.defaultPrevented ||
 			event.key !== 'Tab' ||
@@ -126,7 +130,7 @@
 		var currentEditable = target.closest(editableSelector);
 		var currentIndex = editables.indexOf(currentEditable);
 		if (currentIndex === -1) {
-			for (var idx = 0; idx < editables.length; idx += 1) {
+			for (idx = 0; idx < editables.length; idx += 1) {
 				if (editables[idx] === cell || cell.contains(editables[idx]) || editables[idx].contains(target)) {
 					currentIndex = idx;
 					break;
@@ -171,15 +175,16 @@
 	}
 
 	function scanCanvasFrames() {
+		var i, frame;
 		attachToDocument(document);
 		var iframes = document.querySelectorAll('iframe[name="editor-canvas"]');
-		for (var i = 0; i < iframes.length; i += 1) {
-			var frame = iframes[i];
+		for (i = 0; i < iframes.length; i += 1) {
+			frame = /** @type {HTMLIFrameElement} */ (iframes[i]);
 			if (!observedFrames.has(frame)) {
 				observedFrames.add(frame);
 				frame.addEventListener('load', function (ev) {
 					try {
-						attachToDocument(ev.currentTarget.contentDocument);
+						attachToDocument(/** @type {HTMLIFrameElement} */ (ev.currentTarget).contentDocument);
 					} catch (_err) {
 						// Ignore cross-origin iframes.
 					}
@@ -196,9 +201,10 @@
 	}
 
 	function boot() {
+		var observer;
 		scanCanvasFrames();
 		if (typeof MutationObserver === 'function' && document.documentElement) {
-			var observer = new MutationObserver(scanCanvasFrames);
+			observer = new MutationObserver(scanCanvasFrames);
 			observer.observe(document.documentElement, { childList: true, subtree: true });
 		}
 		window.addEventListener('load', scanCanvasFrames);

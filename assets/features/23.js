@@ -28,11 +28,12 @@
 	}
 
 	function openDuplicatedCopy( response, sourceId ) {
+		var helpers;
 		var copyId = response && Number( response.id );
 		var embedded = checkEmbeddedEditor();
 
 		if ( embedded && copyId > 0 && window.parent && window.parent !== window ) {
-			var helpers = window.wpMemHelpers;
+			helpers = window.wpMemHelpers;
 			if ( helpers && typeof helpers.postToParent === 'function' ) {
 				helpers.postToParent(
 					{
@@ -80,10 +81,11 @@
 				return response;
 			} )
 			.catch( function ( err ) {
+				var notices;
 				if ( callbacks && typeof callbacks.onError === 'function' ) {
 					callbacks.onError( err );
 				} else {
-					var notices = wp.data && wp.data.dispatch ? wp.data.dispatch( 'core/notices' ) : null;
+					notices = wp.data && wp.data.dispatch ? wp.data.dispatch( 'core/notices' ) : null;
 					if ( notices && typeof notices.createErrorNotice === 'function' ) {
 						notices.createErrorNotice(
 							__( 'Unable to duplicate this page.', 'wp-mem' ),

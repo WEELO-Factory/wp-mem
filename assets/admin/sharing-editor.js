@@ -72,7 +72,7 @@
 
 	function getEditorCanvasDocument() {
 		try {
-			const frame = document.querySelector( 'iframe[name="editor-canvas"]' );
+			const frame = /** @type {HTMLIFrameElement | null} */ ( document.querySelector( 'iframe[name="editor-canvas"]' ) );
 			return frame && frame.contentDocument ? frame.contentDocument : null;
 		} catch ( _err ) {
 			return null;
@@ -101,7 +101,7 @@
 					const el =
 						range.startContainer.nodeType === 3
 							? range.startContainer.parentElement
-							: range.startContainer;
+							: /** @type {Element} */ ( range.startContainer );
 					const block = el && el.closest ? el.closest( '[data-block]' ) : null;
 					if ( block ) {
 						const doc = block.ownerDocument;
