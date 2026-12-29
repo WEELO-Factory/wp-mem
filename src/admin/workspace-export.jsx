@@ -183,7 +183,7 @@ function WorkspaceExportModal({ app, close }) {
 					</>
 				)}
 
-				<Flex justify="flex-end" gap={2}>
+				<Flex justify="flex-end" wrap gap={2}>
 					<Button variant="tertiary" onClick={handleClose} disabled={busy || downloading}>
 						Close
 					</Button>

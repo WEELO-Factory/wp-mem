@@ -214,9 +214,61 @@ html, body.wp-mem-workspace { overscroll-behavior: none; }
 #wm-sidebar + #wm-main .wm-toolbar {
     padding-inline-start: var(--wpds-dimension-gap-lg, 16px);
 }
+#wm-toggle, #wm-page-options { flex-shrink: 0; }
 /* Leave a readable path when the toolbar actions need to wrap. */
 #wm-breadcrumbs { flex: 1; min-width: min(25%, 16rem); }
 #wm-breadcrumbs button { display: block; min-width: 0; }
+#wm-breadcrumbs.wm-breadcrumbs--compact {
+    flex: 1 1 0;
+    min-width: 0;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+}
+#wm-breadcrumbs.wm-breadcrumbs--compact::-webkit-scrollbar { display: none; }
+#wm-breadcrumbs.wm-breadcrumbs--compact > * { flex-shrink: 0; }
+#wm-breadcrumbs.wm-breadcrumbs--compact > button {
+    display: inline-block;
+    max-width: 14ch;
+    min-height: 36px;
+    line-height: 36px;
+}
+#wm-breadcrumbs.wm-breadcrumbs--compact > span { line-height: 36px; }
+#wm-breadcrumbs.wm-breadcrumbs--compact > span:first-child { flex-shrink: 1; min-width: 0; }
+#wm-breadcrumbs.wm-breadcrumbs--compact > button + :is(button, span)::before {
+    content: '›';
+    content: '›' / '';
+    display: inline-block;
+    margin-inline-end: var(--wpds-dimension-gap-xs, 4px);
+    color: var(--wpds-color-foreground-content-neutral-weak, currentColor);
+    text-decoration: none;
+}
+.wm-page-options-popover .components-popover__content { padding: 0; }
+.wm-page-actions--compact {
+    min-width: 200px;
+    max-height: calc(100dvh - 80px);
+    overflow-y: auto;
+    box-sizing: border-box;
+    padding: var(--wpds-dimension-gap-xs, 4px);
+}
+.wm-page-actions--compact > * { flex-shrink: 0; }
+.wm-page-actions--compact > div { width: 100%; }
+#wm-page-actions.wm-page-actions--compact .components-button {
+    width: 100%;
+    justify-content: flex-start;
+    white-space: nowrap;
+    min-height: 36px;
+    box-sizing: border-box;
+}
+.wm-page-actions--compact .components-button svg { flex-shrink: 0; }
+.wm-page-actions--compact .wm-access-level {
+    display: block;
+    padding: var(--wpds-dimension-gap-xs, 4px) var(--wpds-dimension-gap-md, 12px);
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--wpds-color-foreground-content-neutral-weak, inherit);
+}
 #wm-content {
     flex: 1;
     overflow: auto;
@@ -255,6 +307,28 @@ html, body.wp-mem-workspace { overscroll-behavior: none; }
     top: 0;
     background: var(--wpds-color-background-surface-neutral-strong, Canvas);
     z-index: 1;
+    padding-block: var(--wpds-dimension-gap-sm, 8px);
+    gap: var(--wpds-dimension-gap-sm, 8px);
+}
+#wm-content .wm-find .components-search-control {
+    flex: 1 1 140px;
+    min-width: 0;
+}
+#wm-content .wm-find .components-input-control__container,
+#wm-content .wm-find .components-input-control__input { min-width: 0; }
+#wm-content .wm-find [role="status"] {
+    white-space: nowrap;
+    flex-shrink: 0;
+    font-variant-numeric: tabular-nums;
+}
+#wm-content .wm-find > .components-button {
+    flex-shrink: 0;
+    min-width: 36px;
+    min-height: 36px;
+    justify-content: center;
+}
+@media (max-width: 480px) {
+    #wm-content .wm-find { gap: var(--wpds-dimension-gap-xs, 4px); }
 }
 #wm-content mark[aria-current] { outline: 2px solid var(--wp-admin-theme-color); }
 [data-wm-discussion-item][aria-current="true"] {
@@ -290,6 +364,8 @@ html, body.wp-mem-workspace { overscroll-behavior: none; }
 #wm-content .wm-doc-body audio { max-width: 100%; }
 #wm-content .wm-doc-body .wp-block-file__embed { display: block; width: 100%; border: 0; margin-block-end: var(--wpds-dimension-gap-sm, 8px); }
 #wm-content .wm-doc-body pre, .wm-import-preview, .wm-revisions { overflow: auto; }
+.wm-import-preview { overflow-wrap: normal; }
+.wm-import-preview table th { min-width: 140px; }
 #wm-content .wm-doc-body .wm-code-block { margin-block: 1em; }
 #wm-content .wm-doc-body .wm-code-block__bar {
     display: flex;
@@ -404,8 +480,47 @@ html, body.wp-mem-workspace { overscroll-behavior: none; }
 .wm-member-row {
     padding: var(--wpds-dimension-gap-sm, 8px) 0;
     border-block-end: 1px solid var(--wpds-color-stroke-surface-neutral-weak, ButtonBorder);
+    overflow-wrap: anywhere;
 }
+.wm-member-row > * { min-width: 0; max-width: 100%; }
 .wm-member-row:last-child { border-block-end: 0; }
+.components-button.is-link.wm-wrap-link {
+    text-align: start;
+    white-space: normal;
+    height: auto;
+    overflow-wrap: anywhere;
+    min-width: 0;
+    max-width: 100%;
+}
+.components-button.is-link.wm-wrap-link svg { flex-shrink: 0; }
+.wm-inbox-item,
+[data-wm-view="guests"],
+.components-modal__children-container,
+.wm-share-modal,
+.wm-discuss-modal { overflow-wrap: anywhere; }
+.wm-wiki-path,
+.wm-share-item-summary,
+.wm-discuss-modal [data-wm-discussion-item] {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+.wm-discuss-modal blockquote {
+    margin-inline-end: 0;
+    overflow-wrap: anywhere;
+}
+@media (max-width: 600px) {
+    .wm-discuss-modal blockquote { margin-inline-start: 12px; }
+    .wm-discuss-modal blockquote blockquote blockquote { margin-inline-start: 8px; }
+    .wm-discuss-modal blockquote blockquote blockquote blockquote { margin-inline-start: 0; }
+}
+.components-modal__content .components-button:not(.is-small):not(.is-compact):not(.is-link):not(.has-icon) {
+    max-width: 100%;
+    white-space: normal;
+    height: auto;
+    min-height: 36px;
+    text-align: center;
+}
 .wm-wiki-table-wrap, .wm-wiki-dataviews { overflow-x: auto; }
 .wm-wiki-fallback-list {
     list-style: none;

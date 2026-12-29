@@ -162,7 +162,7 @@ export function FormDialog({ title, children, submit, close, save, disabled, des
                             {error}
                         </Notice>
                     )}
-                    <Flex justify="flex-end">
+                    <Flex justify="flex-end" wrap gap={2}>
                         <Button
                             variant="tertiary"
                             onMouseDown={(event) => event.preventDefault()}
