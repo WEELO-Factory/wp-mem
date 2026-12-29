@@ -256,7 +256,7 @@ function citationIsUrlPort(text, index, matchedPath) {
     const host = matchedPath.replace(/^[\\/]+/, '');
     if (!host || /[\\/]/.test(host)) return false;
     const before = text.slice(0, index + (matchedPath.length - host.length));
-    return /:\/\/$/.test(before);
+    return /(?::\/\/|\/\/|\\\\)(?:[^/\s\\]+@)?$/.test(before);
 }
 
 /**
@@ -271,11 +271,11 @@ export function commentCitesLineNumber(text) {
     if (/\bL\d+(?:-\d+)?\b/.test(body)) return true;
     const fileLine =
         /(?<![\w.-])((?:[A-Za-z]:)?[\\/]?(?:[\w.-]+[\\/])*[\w.-]+\.[A-Za-z][\w]*):(\d+)(?:(?:\s*[-–]\s*|\s*,\s*)\d+)*/g;
-    let match = fileLine.exec(body);
+    let match = fileLine.exec(text);
     while (match) {
         const pathStart = match.index + match[0].indexOf(match[1]);
-        if (!citationIsUrlPort(body, pathStart, match[1])) return true;
-        match = fileLine.exec(body);
+        if (!citationIsUrlPort(text, pathStart, match[1])) return true;
+        match = fileLine.exec(text);
     }
     return false;
 }

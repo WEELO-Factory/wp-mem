@@ -97,6 +97,10 @@ test('#636 comment check ignores version numbers, times, URL ports and translato
         '// Retry after 12:34 local time.',
         '// Window closes at 2026-12-29T11:00:01Z.',
         '// Dev server listens on https://example.test:443/wp-admin/.',
+        '// Preview uses https://user@example.test:443/wp-admin/.',
+        '// Preview uses https://user:pass@example.test:443/.',
+        '//cdn.example:8080',
+        '// Load assets from //cdn.example:8080/app.js.',
         '// Local Playground uses http://127.0.0.1:9400/.',
         '// Bind the preview to localhost:8080.',
         '/* translators: %s: page title */',
@@ -118,6 +122,8 @@ test('#636 comment check ignores version numbers, times, URL ports and translato
             '// Requires WordPress 6.7 and PHP 8.4.',
             '// Retry after 12:34 local time.',
             '// Dev server listens on https://example.test:443/wp-admin/.',
+            '// Preview uses https://user@example.test:443/wp-admin/.',
+            '// Load assets from //cdn.example:8080/app.js.',
             '/* translators: %s: page title */',
             '// Drain pending jobs in processQueue().',
             '',
@@ -125,7 +131,7 @@ test('#636 comment check ignores version numbers, times, URL ports and translato
     );
     assert.deepEqual(
         js.map((comment) => commentCitesLineNumber(comment.text)),
-        [false, false, false, false, false],
+        [false, false, false, false, false, false, false],
     );
 });
 
