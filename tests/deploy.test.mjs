@@ -98,7 +98,14 @@ test('#469 .deployignore excludes sources and test tooling while keeping compile
 
     assert.ok(rules.includes('/src'), '.deployignore must exclude /src');
     assert.ok(rules.includes('/src/**'), '.deployignore must exclude /src/**');
-    for (const file of ['phpstan.neon.dist', 'phpstan-baseline.neon', 'phpstan-tests.neon.dist', 'phpstan-tests-baseline.neon']) {
+    for (const file of [
+        'tsconfig.json',
+        'tsconfig.tests.json',
+        'phpstan.neon.dist',
+        'phpstan-baseline.neon',
+        'phpstan-tests.neon.dist',
+        'phpstan-tests-baseline.neon',
+    ]) {
         assert.ok(rules.includes('/' + file), `.deployignore must exclude ${file}`);
     }
     assert.equal(
