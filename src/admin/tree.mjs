@@ -150,6 +150,21 @@ export function disclosureKeyAction({
     return null;
 }
 
+function breakParentCycles(list, parentOf) {
+    for (const page of list) {
+        const seen = new Set([page.id]);
+        let cursor = parentOf.get(page.id);
+        while (cursor !== 0 && cursor !== undefined) {
+            if (seen.has(cursor)) {
+                parentOf.set(page.id, 0);
+                break;
+            }
+            seen.add(cursor);
+            cursor = parentOf.get(cursor);
+        }
+    }
+}
+
 /**
  * Resolve valid parent pointers for a page list, promoting orphaned or cyclical
  * nodes to root (0) so every accessible page remains reachable.
@@ -178,19 +193,7 @@ function indexPages(pages) {
         parentOf.set(page.id, hasValidParent ? rawParent : 0);
     }
 
-    // Break any parent cycles so every node stays reachable.
-    for (const page of list) {
-        const seen = new Set([page.id]);
-        let cursor = parentOf.get(page.id);
-        while (cursor !== 0 && cursor !== undefined) {
-            if (seen.has(cursor)) {
-                parentOf.set(page.id, 0);
-                break;
-            }
-            seen.add(cursor);
-            cursor = parentOf.get(cursor);
-        }
-    }
+    breakParentCycles(list, parentOf);
 
     const childrenByParent = new Map();
     childrenByParent.set(0, []);

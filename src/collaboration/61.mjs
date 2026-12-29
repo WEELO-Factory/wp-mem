@@ -616,6 +616,14 @@ export function diffCollaborativeText(before, after, meta = /** @type {any} */ (
     }));
 }
 
+function editStartsAfterSpan(opStart, spanEnd) {
+    return opStart >= spanEnd;
+}
+
+function replacementSpansBeyondBothBoundaries(opStart, opEnd, spanStart, spanEnd) {
+    return opStart <= spanStart && opEnd >= spanEnd;
+}
+
 function transformSpansForEdit(spans, currentText, edit) {
     const opStart = edit.index;
     const delLen = edit.length ?? 0;
@@ -662,13 +670,13 @@ function transformSpansForEdit(spans, currentText, edit) {
         } else if (opEnd <= s) {
             nextStart = s + delta;
             nextEnd = e + delta;
-        } else if (opStart >= e) {
-            // Strictly after span: unchanged.
+        } else if (editStartsAfterSpan(opStart, e)) {
+            nextStart = s;
+            nextEnd = e;
         } else if (opStart >= s && opEnd <= e) {
             nextStart = s;
             nextEnd = e + delta;
-        } else if (opStart <= s && opEnd >= e) {
-            // Replacement spans beyond both boundaries: drop formatting on replaced slice.
+        } else if (replacementSpansBeyondBothBoundaries(opStart, opEnd, s, e)) {
             nextStart = opStart + insLen;
             nextEnd = nextStart;
         } else if (opStart < s && opEnd > s && opEnd < e) {

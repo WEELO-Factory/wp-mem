@@ -111,10 +111,9 @@
 		}
 	}
 
-	// Suppress duplicate native browser beforeunload prompt once workspace confirmed discard.
 	window.addEventListener(
 		'beforeunload',
-		function (event) {
+		function suppressDuplicateBeforeUnloadAfterDiscard(event) {
 			if (allowUnload) {
 				event.stopImmediatePropagation();
 				window.onbeforeunload = null;
@@ -402,7 +401,6 @@
 			isNew: Boolean(config.isNew),
 		});
 
-		// Detect classic save redirect (?message=1, 4, 6, 7, 8, 10).
 		var params = new URLSearchParams(window.location.search);
 		if (params.has('message') && currentPostId() > 0) {
 			emitEditorEvent('saved', {

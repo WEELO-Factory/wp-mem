@@ -261,6 +261,35 @@ export function buildWikiIndex({ viewerId, rootPageId, pages = [], section = 'al
     return result;
 }
 
+function pageBelongsToWikiHome(candidate, rootPageId, pageById) {
+    let cursor = pageById.get(candidate.parentId);
+    const visited = new Set([candidate.id]);
+    while (cursor && !visited.has(cursor.id)) {
+        if (cursor.id === rootPageId) {
+            return true;
+        }
+        if (cursor.wikiHome) {
+            return false;
+        }
+        visited.add(cursor.id);
+        cursor = pageById.get(cursor.parentId);
+    }
+    return false;
+}
+
+function findOwningWikiHome(target, pageById) {
+    let cursor = pageById.get(target.parentId);
+    const visited = new Set([target.id]);
+    while (cursor && !visited.has(cursor.id)) {
+        if (cursor.wikiHome || Array.isArray(cursor.wikiSections)) {
+            return cursor;
+        }
+        visited.add(cursor.id);
+        cursor = pageById.get(cursor.parentId);
+    }
+    return null;
+}
+
 /**
  * Add, rename, or remove a custom section on a single wiki handbook without affecting other handbooks.
  *
@@ -352,22 +381,7 @@ export function manageWikiSections({ actorId, rootPageId, action, label = '', se
             if (!candidate || candidate.id === rootPageId || candidate.wikiHome || candidate.deleted) {
                 continue;
             }
-            // Confirm candidate belongs to this handbook without crossing a nested wiki home.
-            let cursor = pageById.get(candidate.parentId);
-            const visited = new Set([candidate.id]);
-            let belongsToHome = false;
-            while (cursor && !visited.has(cursor.id)) {
-                if (cursor.id === rootPageId) {
-                    belongsToHome = true;
-                    break;
-                }
-                if (cursor.wikiHome) {
-                    break;
-                }
-                visited.add(cursor.id);
-                cursor = pageById.get(cursor.parentId);
-            }
-            if (!belongsToHome) {
+            if (!pageBelongsToWikiHome(candidate, rootPageId, pageById)) {
                 continue;
             }
             if (candidate.wikiCategory === removed.key || (legacyAlias && candidate.wikiCategory === legacyAlias)) {
@@ -407,18 +421,7 @@ export function setWikiPageSection({ actorId, pageId, section = '', pages = [] }
         return { ok: false, error: 'forbidden', page: target };
     }
 
-    // Resolve owning wiki home.
-    let home = null;
-    let cursor = pageById.get(target.parentId);
-    const visited = new Set([target.id]);
-    while (cursor && !visited.has(cursor.id)) {
-        if (cursor.wikiHome || Array.isArray(cursor.wikiSections)) {
-            home = cursor;
-            break;
-        }
-        visited.add(cursor.id);
-        cursor = pageById.get(cursor.parentId);
-    }
+    const home = findOwningWikiHome(target, pageById);
 
     const raw = typeof section === 'string' ? section.trim() : '';
     if (!raw) {

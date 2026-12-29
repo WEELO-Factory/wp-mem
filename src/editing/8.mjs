@@ -1,3 +1,7 @@
+function isEscapedMarkdownLiteral(text) {
+    return /^\\/.test(text);
+}
+
 function matchMarkdownTransform(block) {
     if (!block || block.type !== 'paragraph' || typeof block.text !== 'string') {
         return null;
@@ -15,8 +19,7 @@ function matchMarkdownTransform(block) {
         };
     }
 
-    // Escaped task markers (e.g. \[] Task, \[ ] Task, \[x] Task, \- [ ] Task) never transform.
-    if (/^\\/.test(text)) {
+    if (isEscapedMarkdownLiteral(text)) {
         return null;
     }
 

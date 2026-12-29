@@ -37,6 +37,7 @@ $rows[] = array( 'Work item' => 'Rejected card', 'Estimated hours' => 'many', 'R
 $types = array( 'Estimated hours' => 'number', 'Ready?' => 'boolean' );
 $result = wp_mem_transfer_create_csv_database( 'Tracker', $headers, $rows, $types );
 expect( 41 === $result['importedCount'] && 1 === $result['rejectedCount'], 'Mixed CSV upload' );
+expect( isset( $result['errors'][0]['row'] ) && 43 === $result['errors'][0]['row'], 'Rejected CSV row uses a 1-based line number that includes the header' );
 $db = get_post( $result['database']['id'] );
 $view = wp_mem_databases_execute_view_query( $db );
 expect( 25 === count( $view['records'] ), 'Initial page' );

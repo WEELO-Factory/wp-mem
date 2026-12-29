@@ -105,13 +105,34 @@ function pushTextRun(runs, text) {
     }
 }
 
+function isEscapedMarkdownPunctuation(text, index) {
+    return text[index] === '\\' && index + 1 < text.length && /[\\`*_{}[\]()#+\-.!]/.test(text[index + 1]);
+}
+
+function gatherParagraphLines(lines, startIndex) {
+    const gathered = [];
+    let i = startIndex;
+    while (
+        i < lines.length &&
+        lines[i].trim().length > 0 &&
+        !isHeadingLine(lines[i]) &&
+        !isUnorderedListLine(lines[i]) &&
+        !isOrderedListLine(lines[i]) &&
+        !isFenceLine(lines[i]) &&
+        !isQuoteLine(lines[i])
+    ) {
+        gathered.push(lines[i].trim());
+        i += 1;
+    }
+    return { lines: gathered, nextIndex: i };
+}
+
 export function parseInlineRuns(text) {
     const runs = [];
     let i = 0;
 
     while (i < text.length) {
-        // Escaped punctuation (e.g., \*, \[)
-        if (text[i] === '\\' && i + 1 < text.length && /[\\`*_{}[\]()#+\-.!]/.test(text[i + 1])) {
+        if (isEscapedMarkdownPunctuation(text, i)) {
             pushTextRun(runs, text[i + 1]);
             i += 2;
             continue;
@@ -307,23 +328,10 @@ function parseMarkdownDocument(text, fallbackTitle) {
             continue;
         }
 
-        // Paragraph: gather consecutive lines until a blank line or another block opener.
         seenFirstBlock = true;
-        const paraLines = [];
-        while (
-            i < lines.length &&
-            lines[i].trim().length > 0 &&
-            !isHeadingLine(lines[i]) &&
-            !isUnorderedListLine(lines[i]) &&
-            !isOrderedListLine(lines[i]) &&
-            !isFenceLine(lines[i]) &&
-            !isQuoteLine(lines[i])
-        ) {
-            paraLines.push(lines[i].trim());
-            i += 1;
-        }
-
-        const paragraphText = paraLines.join(' ');
+        const gathered = gatherParagraphLines(lines, i);
+        i = gathered.nextIndex;
+        const paragraphText = gathered.lines.join(' ');
         if (paragraphText.length > 0) {
             blocks.push({ type: 'paragraph', runs: parseInlineRuns(paragraphText) });
         }

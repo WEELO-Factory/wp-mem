@@ -2,6 +2,66 @@ function isReadableBy(page, viewerId) {
     return Boolean(page) && !page.deleted && Array.isArray(page.readers) && page.readers.includes(viewerId);
 }
 
+function reconcileSavedExpandedIds(savedStates, viewerId, accessibleById, hasChildren) {
+    const savedExpanded = Array.isArray(savedStates?.[viewerId]?.expandedIds)
+        ? savedStates[viewerId].expandedIds
+        : [];
+    const expandedIds = [];
+    const expandedSet = new Set();
+
+    const addExpanded = (pageId) => {
+        if (accessibleById.has(pageId) && hasChildren(pageId) && !expandedSet.has(pageId)) {
+            expandedSet.add(pageId);
+            expandedIds.push(pageId);
+        }
+    };
+
+    const removeExpanded = (pageId) => {
+        if (expandedSet.delete(pageId)) {
+            const idx = expandedIds.indexOf(pageId);
+            if (idx !== -1) {
+                expandedIds.splice(idx, 1);
+            }
+        }
+    };
+
+    for (const pageId of savedExpanded) {
+        addExpanded(pageId);
+    }
+
+    return { expandedIds, expandedSet, addExpanded, removeExpanded };
+}
+
+function expandAncestorsOfActivePage(resolvedActivePageId, accessibleById, addExpanded) {
+    if (!resolvedActivePageId) {
+        return;
+    }
+    const ancestors = [];
+    const visited = new Set([resolvedActivePageId]);
+    let current = accessibleById.get(resolvedActivePageId);
+
+    while (current?.parentId && accessibleById.has(current.parentId) && !visited.has(current.parentId)) {
+        visited.add(current.parentId);
+        ancestors.push(current.parentId);
+        current = accessibleById.get(current.parentId);
+    }
+
+    ancestors.reverse();
+    for (const ancestorId of ancestors) {
+        addExpanded(ancestorId);
+    }
+}
+
+function applyExpandCollapseToggle(togglePageId, accessibleById, hasChildren, expandedSet, addExpanded, removeExpanded) {
+    if (togglePageId && accessibleById.has(togglePageId) && hasChildren(togglePageId)) {
+        if (expandedSet.has(togglePageId)) {
+            removeExpanded(togglePageId);
+        } else {
+            addExpanded(togglePageId);
+        }
+    }
+}
+
 /**
  * Build a per-user workspace sidebar tree from accessible pages and saved state.
  *
@@ -46,61 +106,17 @@ export function buildWorkspaceSidebar({
 
     const hasChildren = (pageId) => (childrenByParent.get(pageId)?.length ?? 0) > 0;
 
-    // Reconcile saved expanded IDs against the current accessible tree.
-    const savedExpanded = Array.isArray(savedStates?.[viewerId]?.expandedIds)
-        ? savedStates[viewerId].expandedIds
-        : [];
-    const expandedIds = [];
-    const expandedSet = new Set();
-
-    const addExpanded = (pageId) => {
-        if (accessibleById.has(pageId) && hasChildren(pageId) && !expandedSet.has(pageId)) {
-            expandedSet.add(pageId);
-            expandedIds.push(pageId);
-        }
-    };
-
-    const removeExpanded = (pageId) => {
-        if (expandedSet.delete(pageId)) {
-            const idx = expandedIds.indexOf(pageId);
-            if (idx !== -1) {
-                expandedIds.splice(idx, 1);
-            }
-        }
-    };
-
-    for (const pageId of savedExpanded) {
-        addExpanded(pageId);
-    }
+    const { expandedIds, expandedSet, addExpanded, removeExpanded } = reconcileSavedExpandedIds(
+        savedStates,
+        viewerId,
+        accessibleById,
+        hasChildren,
+    );
 
     const resolvedActivePageId = activePageId && accessibleById.has(activePageId) ? activePageId : null;
 
-    // Expand collapsed ancestors of the active page so it remains visible in the tree.
-    if (resolvedActivePageId) {
-        const ancestors = [];
-        const visited = new Set([resolvedActivePageId]);
-        let current = accessibleById.get(resolvedActivePageId);
-
-        while (current?.parentId && accessibleById.has(current.parentId) && !visited.has(current.parentId)) {
-            visited.add(current.parentId);
-            ancestors.push(current.parentId);
-            current = accessibleById.get(current.parentId);
-        }
-
-        ancestors.reverse();
-        for (const ancestorId of ancestors) {
-            addExpanded(ancestorId);
-        }
-    }
-
-    // Apply explicit expand/collapse toggle if requested.
-    if (togglePageId && accessibleById.has(togglePageId) && hasChildren(togglePageId)) {
-        if (expandedSet.has(togglePageId)) {
-            removeExpanded(togglePageId);
-        } else {
-            addExpanded(togglePageId);
-        }
-    }
+    expandAncestorsOfActivePage(resolvedActivePageId, accessibleById, addExpanded);
+    applyExpandCollapseToggle(togglePageId, accessibleById, hasChildren, expandedSet, addExpanded, removeExpanded);
 
     const buildNode = (page, pathVisited) => {
         const childPages = childrenByParent.get(page.id) ?? [];
