@@ -588,7 +588,7 @@ test('#535 unresolved moved paths 404 instead of guessing a same-slug page', () 
     assert.equal(result.error, 'not_found');
 });
 
-test('#535 checked page owner resolution hides the owner when the viewer cannot read the page', () => {
+test('#535 a shared guest viewing a document still sees the owner', () => {
     const result = runPhp(
         `
         ${phpPrelude}
@@ -604,21 +604,20 @@ test('#535 checked page owner resolution hides the owner when the viewer cannot 
             ]);
         }
         function wp_strip_all_tags($text) { return strip_tags((string) $text); }
-        function wp_mem_document_can_read($post) { return ! empty($input['canRead']); }
+        function wp_mem_document_can_read($post) { return true; }
+        class WP_Mem_Feature_38_Wiki {
+            public static function can_read_page($page, $user_id = 0) { return false; }
+        }
         require $input['owner'];
         $page = new WP_Post(['ID' => 12, 'post_type' => 'page', 'post_author' => 7]);
-        echo json_encode([
-            'checked' => wp_mem_page_owner($page),
-            'unchecked' => wp_mem_page_owner_unchecked($page),
-        ], JSON_THROW_ON_ERROR);
+        echo json_encode(wp_mem_page_owner_for_document($page), JSON_THROW_ON_ERROR);
         `,
-        { owner: pageOwnerPhp, canRead: false },
+        { owner: pageOwnerPhp },
     );
-    assert.deepEqual(result.checked, { ownerId: 0, ownerName: null });
-    assert.deepEqual(result.unchecked, { ownerId: 7, ownerName: 'Ada' });
+    assert.deepEqual(result, { ownerId: 7, ownerName: 'Ada' });
 });
 
-test('#535 wiki page owner resolution follows the wiki read check for the supplied viewer', () => {
+test('#535 a wiki viewer still sees the owner', () => {
     const result = runPhp(
         `
         ${phpPrelude}
@@ -642,15 +641,46 @@ test('#535 wiki page owner resolution follows the wiki read check for the suppli
         }
         require $input['owner'];
         $page = new WP_Post(['ID' => 12, 'post_type' => 'page', 'post_author' => 7]);
+        echo json_encode(wp_mem_page_owner_for_wiki($page, 9), JSON_THROW_ON_ERROR);
+        `,
+        { owner: pageOwnerPhp },
+    );
+    assert.deepEqual(result, { ownerId: 7, ownerName: 'Ada' });
+});
+
+test('#535 a denied user does not see the page owner', () => {
+    const result = runPhp(
+        `
+        ${phpPrelude}
+        function get_userdata($id) {
+            return new WP_User([
+                'ID' => 7,
+                'user_login' => 'ada',
+                'user_email' => 'ada@example.test',
+                'display_name' => 'Ada',
+                'roles' => ['editor'],
+                'user_pass' => 'x',
+                'user_activation_key' => '',
+            ]);
+        }
+        function wp_strip_all_tags($text) { return strip_tags((string) $text); }
+        function wp_mem_document_can_read($post) { return false; }
+        class WP_Mem_Feature_38_Wiki {
+            public static function can_read_page($page, $user_id = 0) { return false; }
+        }
+        require $input['owner'];
+        $page = new WP_Post(['ID' => 12, 'post_type' => 'page', 'post_author' => 7]);
         echo json_encode([
-            'allowed' => wp_mem_page_owner($page, 9),
-            'denied' => wp_mem_page_owner($page, 3),
+            'document' => wp_mem_page_owner_for_document($page),
+            'wiki' => wp_mem_page_owner_for_wiki($page, 3),
+            'unchecked' => wp_mem_page_owner_unchecked($page),
         ], JSON_THROW_ON_ERROR);
         `,
         { owner: pageOwnerPhp },
     );
-    assert.deepEqual(result.allowed, { ownerId: 7, ownerName: 'Ada' });
-    assert.deepEqual(result.denied, { ownerId: 0, ownerName: null });
+    assert.deepEqual(result.document, { ownerId: 0, ownerName: null });
+    assert.deepEqual(result.wiki, { ownerId: 0, ownerName: null });
+    assert.deepEqual(result.unchecked, { ownerId: 7, ownerName: 'Ada' });
 });
 
 test('#535 moving a page forgets its current path so the live URL does not self-redirect', () => {

@@ -1231,7 +1231,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 			$review_note   = (string) get_post_meta( $page->ID, self::META_REVIEW_NOTE, true );
 			$can_review    = self::can_review_page( $page->ID, $user_id );
 
-			$owner = wp_mem_page_owner( $page, $user_id );
+			$owner = wp_mem_page_owner_for_wiki( $page, $user_id );
 
 			$reviewer_name = null;
 			if ( $reviewed_by > 0 ) {

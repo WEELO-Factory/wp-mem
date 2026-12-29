@@ -1338,7 +1338,7 @@ function wp_mem_document_build_payload( WP_Post $post ): array {
 		);
 	}
 
-	$owner       = 'page' === $post->post_type && ! wp_mem_permissions_record_db_id( $post ) ? wp_mem_page_owner( $post ) : null;
+	$owner       = 'page' === $post->post_type && ! wp_mem_permissions_record_db_id( $post ) ? wp_mem_page_owner_for_document( $post ) : null;
 	$author_name = $owner['ownerName'] ?? '';
 	if ( null === $owner && ! empty( $post->post_author ) ) {
 		$author = get_userdata( (int) $post->post_author );
