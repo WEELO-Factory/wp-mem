@@ -316,7 +316,6 @@ if ( ! function_exists( 'wp_mem_feature_23_duplicate_page' ) ) {
 			update_post_meta( $new_post_id, '_wp_mem_visibility', 'private' );
 		}
 
-		// Copy taxonomy terms assigned to the page if any.
 		$taxonomies = get_object_taxonomies( 'page' );
 		if ( is_array( $taxonomies ) ) {
 			foreach ( $taxonomies as $taxonomy ) {

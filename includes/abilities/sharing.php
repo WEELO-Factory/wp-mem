@@ -1,10 +1,4 @@
 <?php
-/**
- * WordPress.com MCP abilities for wp-mem sharing, invitations, grants,
- * live collaborative editing, presence, and revision sync (#59–62, #69).
- *
- * @package wp-mem
- */
 
 defined( 'ABSPATH' ) || exit;
 

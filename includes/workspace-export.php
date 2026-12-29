@@ -176,9 +176,7 @@ function wp_mem_workspace_export_register_routes(): void {
 	);
 }
 
-// =========================================================================
 // Pure, testable path, pagination, metadata, CSV, and link helpers
-// =========================================================================
 
 /**
  * Paginate through any result set beyond a single page without loading unbounded batches.
@@ -772,9 +770,7 @@ function wp_mem_workspace_export_rewrite_html_links(
 	return $inner;
 }
 
-// =========================================================================
 // Protected temporary storage and cleanup (success, failure, interruption)
-// =========================================================================
 
 /**
  * Return the site-scoped staging subdirectory name.
@@ -1257,9 +1253,7 @@ function wp_mem_workspace_export_load_staged( string $export_id, int $user_id = 
 	return $meta;
 }
 
-// =========================================================================
 // Core WordPress data collection, per-object checks, and ZIP assembly
-// =========================================================================
 
 /**
  * Per-object access check for a workspace document (page or post, excluding database records).
@@ -1808,7 +1802,6 @@ function wp_mem_workspace_export_generate( array $args = array() ) {
 		'tempBaseDir'          => isset( $args['tempBaseDir'] ) && is_string( $args['tempBaseDir'] ) ? $args['tempBaseDir'] : null,
 	);
 
-	// Sweep expired or orphaned temp files from earlier runs.
 	wp_mem_workspace_export_cleanup_stale( null, $options['tempBaseDir'] );
 
 	$temp_dir = wp_mem_workspace_export_temp_dir( $options['tempBaseDir'] );
@@ -2975,9 +2968,7 @@ function wp_mem_workspace_export_generate( array $args = array() ) {
 	}
 }
 
-// =========================================================================
 // REST Handlers
-// =========================================================================
 
 /**
  * REST handler: POST /wp-mem/v1/workspace-export

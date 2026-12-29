@@ -1,12 +1,4 @@
 <?php
-/**
- * WordPress Abilities API registrations for wp-mem navigation, search,
- * quick capture, team wiki, keyboard command guide, and workspace help.
- *
- * Covers roadmap features #17, #29–33, and #35–39.
- *
- * @package wp-mem
- */
 
 defined( 'ABSPATH' ) || exit;
 
@@ -1989,10 +1981,6 @@ function wp_mem_mcp_navigation_get_workspace_help( array $input ): array {
 		'topics'        => array_values( $filtered ),
 	);
 }
-
-// ---------------------------------------------------------------------------
-// Ability registrations (#17, #29–33, #35–39)
-// ---------------------------------------------------------------------------
 
 wp_mem_mcp_register(
 	'get-tree',

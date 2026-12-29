@@ -44,7 +44,6 @@ function wp_mem_validate_page_author( $post, $target ) {
 	return true;
 }
 
-/** Apply the same target check to a credit submitted through the WordPress editor. */
 function wp_mem_check_rest_page_author( $prepared ) {
 	if ( is_wp_error( $prepared ) || ! isset( $prepared->post_author ) ) {
 		return $prepared;

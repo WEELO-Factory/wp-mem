@@ -17,9 +17,6 @@ function compareNewestFirst(a, b) {
     return aId < bId ? -1 : aId > bId ? 1 : 0;
 }
 
-/**
- * Build a viewer-scoped, access-checked personal inbox ordered newest first.
- */
 export function buildPersonalInbox(input) {
     if (!input || typeof input !== 'object') {
         return { viewerId: null, unreadCount: 0, items: [] };
@@ -80,9 +77,6 @@ export function buildPersonalInbox(input) {
     };
 }
 
-/**
- * Mark an inbox update read for its intended recipient and return its source thread link.
- */
 export function markInboxUpdateRead(input) {
     if (!input || typeof input !== 'object') {
         return { readUpdateIds: [], openedHref: null };

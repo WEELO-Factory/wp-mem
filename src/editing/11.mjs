@@ -447,10 +447,6 @@ function collectReadingOrder(nodes, result = []) {
     return result;
 }
 
-/**
- * Reopen serialized WordPress block markup into a nested block tree and
- * pre-order reading order list.
- */
 export function reopenBlockTree({ savedMarkup = '' } = /** @type {any} */ ({})) {
     const forest = parseBlockForest(String(savedMarkup ?? ''));
     const blocks = forest.map(mapRawBlockToTreeNode);

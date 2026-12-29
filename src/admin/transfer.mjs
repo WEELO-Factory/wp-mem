@@ -434,7 +434,6 @@ export function isSafePreviewUrl(rawValue, options = {}) {
 	});
 }
 
-// ---------------------------------------------------------------------------
 export function sanitizePreviewFragment(html) {
 	const frag = document.createDocumentFragment();
 	if (!html || typeof DOMParser === 'undefined') {

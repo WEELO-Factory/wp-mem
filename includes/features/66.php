@@ -623,9 +623,6 @@ if ( ! function_exists( 'wp_mem_mentions_rest_suggest' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_mentions_register_rest_routes' ) ) {
-	/**
-	 * Register REST routes for inline mentions.
-	 */
 	function wp_mem_mentions_register_rest_routes() {
 		register_rest_route(
 			'wp-mem/v1',
@@ -940,9 +937,6 @@ if ( ! function_exists( 'wp_mem_mentions_styles_css' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_mentions_enqueue_editor_assets' ) ) {
-	/**
-	 * Enqueue the inline mentions script and styles for the block editor.
-	 */
 	function wp_mem_mentions_enqueue_editor_assets() {
 		if ( ! current_user_can( 'edit_posts' ) ) {
 			return;
@@ -993,9 +987,6 @@ if ( ! function_exists( 'wp_mem_mentions_enqueue_editor_assets' ) ) {
 }
 
 if ( ! function_exists( 'wp_mem_mentions_enqueue_frontend_assets' ) ) {
-	/**
-	 * Enqueue minimal mention chip styles on the frontend.
-	 */
 	function wp_mem_mentions_enqueue_frontend_assets() {
 		if ( ! function_exists( 'wp_mem_is_workspace_request' ) || ! wp_mem_is_workspace_request() ) {
 			return;

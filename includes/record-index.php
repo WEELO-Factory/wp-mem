@@ -341,7 +341,6 @@ function wp_mem_index_install() {
 	wp_mem_index_batch();
 }
 
-/** Mark a database (or the whole site) for a resumable rebuild. */
 function wp_mem_index_rebuild( $db_id = 0 ) {
 	if ( $db_id ) {
 		update_post_meta( $db_id, '_wp_mem_index_cursor', 0 );

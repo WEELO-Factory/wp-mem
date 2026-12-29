@@ -39,9 +39,7 @@ if ( ! defined( 'WP_MEM_MEDIA_MCP_INLINE_MAX_BYTES' ) ) {
 	define( 'WP_MEM_MEDIA_MCP_INLINE_MAX_BYTES', 5 * 1024 * 1024 ); // 5 MB
 }
 
-// =========================================================================
 // Pure, testable policy, path, range, and PDF preview helpers
-// =========================================================================
 
 /**
  * Return the strict allowlist of MIME types permitted for inline delivery.
@@ -328,7 +326,6 @@ function wp_mem_media_evaluate_policy( array $context ): array {
 		);
 	}
 
-	// Delivery evaluation.
 	$user_id       = (int) ( $context['userId'] ?? 0 );
 	$att_status    = (string) ( $context['attachmentStatus'] ?? 'inherit' );
 	$private_store = ! empty( $context['storedPrivately'] );
@@ -452,9 +449,7 @@ function wp_mem_media_evaluate_pdf_preview( array $context ): array {
 	);
 }
 
-// =========================================================================
 // WordPress runtime storage, upload routing, delivery, and preview hooks
-// =========================================================================
 
 /**
  * Match Jetpack Status Host::is_wpcom_platform() without requiring Jetpack.
@@ -1018,9 +1013,7 @@ function wp_mem_media_validate_file_preview( array $block, ?WP_Post $document = 
 	);
 }
 
-// =========================================================================
 // Scoped upload routing into protected private storage
-// =========================================================================
 
 /**
  * Push a scoped private upload context and attach the temporary upload_dir filter.
@@ -1537,7 +1530,6 @@ function wp_mem_media_on_delete_attachment( int $attachment_id ): void {
 		wp_delete_file( $main_path );
 	}
 
-	// Clean up the per-upload random leaf directory if now empty.
 	if ( '' !== $leaf_dir ) {
 		$norm_leaf = rtrim( str_replace( '\\', '/', $leaf_dir ), '/' ) . '/';
 		if ( str_starts_with( $norm_leaf, $base ) && $norm_leaf !== $base && is_dir( $leaf_dir ) ) {
@@ -1549,9 +1541,7 @@ function wp_mem_media_on_delete_attachment( int $attachment_id ): void {
 	}
 }
 
-// =========================================================================
 // Visibility transition migration (Public -> Private protects exclusive child files)
-// =========================================================================
 
 /**
  * Check whether an attachment is referenced by any public, password-free page or post
@@ -1790,9 +1780,7 @@ function wp_mem_media_sync_document_visibility( $post_id, $post, $update, $befor
 	}
 }
 
-// =========================================================================
 // Authorized HTTP byte delivery (`/?wp_mem_media=<id>`)
-// =========================================================================
 
 /**
  * Determine whether the given (or current) user may receive an attachment's bytes.

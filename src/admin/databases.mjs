@@ -1,9 +1,3 @@
-/**
- * WordPress workspace database management module (#85, #4, #40–58).
- *
- * State and query helpers for the WordPress components in databases.jsx.
- */
-
 import { normalizeCalendarMonth } from './calendar.mjs';
 import { normalizeLayout, resolveLayout, routeRegex } from './shared.mjs';
 

@@ -2748,9 +2748,6 @@ function wp_mem_sharing_save_editorial_notes( $page_id, $notes ) {
 	update_post_meta( absint( $page_id ), '_wp_mem_editorial_notes', array_values( $notes ) );
 }
 
-/**
- * UTF-8 safe string helpers for anchor offset and context calculations.
- */
 function wp_mem_sharing_mb_len( $text ) {
 	$text = (string) $text;
 	return function_exists( 'mb_strlen' ) ? mb_strlen( $text, 'UTF-8' ) : strlen( $text );
@@ -3627,7 +3624,6 @@ function wp_mem_sharing_register_routes() {
 		)
 	);
 
-	// Revocable share links.
 	register_rest_route(
 		$ns,
 		'/sharing/pages/(?P<id>\d+)/links',
@@ -3647,7 +3643,6 @@ function wp_mem_sharing_register_routes() {
 		)
 	);
 
-	// Outside collaborator single-page invitations.
 	register_rest_route(
 		$ns,
 		'/sharing/pages/(?P<id>\d+)/invites',
@@ -3774,7 +3769,6 @@ function wp_mem_sharing_register_routes() {
 		)
 	);
 
-	// Unified inline mention picker search (people, accessible pages, dates).
 	register_rest_route(
 		$ns,
 		'/sharing/mentions',

@@ -32,9 +32,6 @@ function getRecordFieldValue(record, field) {
     return undefined;
 }
 
-/**
- * Evaluates a structured filter (or array of AND filters) against a database record.
- */
 export function matchesRecordFilter(record, filter) {
     if (!filter) {
         return true;
@@ -89,9 +86,6 @@ export function matchesRecordFilter(record, filter) {
     return true;
 }
 
-/**
- * Returns a new array of records sorted by the specified field and direction ('asc' | 'desc').
- */
 export function sortDatabaseRecords(records, sortBy, sortDirection = 'asc') {
     const list = Array.isArray(records) ? [...records] : [];
     if (typeof sortBy !== 'string' || sortBy.length === 0) {
@@ -132,9 +126,6 @@ export function sortDatabaseRecords(records, sortBy, sortDirection = 'asc') {
     });
 }
 
-/**
- * Updates a full-page database's saved view configuration and ensures its stable `/db/<slug>` link.
- */
 export function configureFullPageDatabase({ page, viewConfigUpdates } = /** @type {any} */ ({})) {
     if (!isPlainObject(page)) {
         throw new TypeError('page must be an object.');
