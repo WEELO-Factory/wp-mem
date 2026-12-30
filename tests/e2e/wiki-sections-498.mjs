@@ -1,4 +1,20 @@
+import { execFileSync } from 'node:child_process';
 import { test, expect } from './fixtures.mjs';
+
+function wikiSectionMeta(server, pageId) {
+    const php = [
+        "$_SERVER['HTTP_HOST'] = '127.0.0.1';",
+        "$_SERVER['SERVER_PORT'] = '80';",
+        "$_SERVER['REQUEST_URI'] = '/';",
+        "require 'wordpress/wp-load.php';",
+        'echo (string) get_post_meta( (int) $argv[1], \'_wp_mem_wiki_category\', true );',
+    ].join('\n');
+    return execFileSync('php', ['-r', php, String(pageId)], {
+        cwd: process.env.WP_MEM_E2E_ROOT,
+        env: { ...process.env, WP_MEM_E2E_STATE: server.state },
+        encoding: 'utf8',
+    }).trim();
+}
 
 async function handbooks(site) {
     const meta = { _wp_mem_wiki_home: true };
@@ -140,15 +156,24 @@ export async function checkPrivateSectionSave(site, server) {
     await expect(page.locator('#parent_id')).not.toContainText('Private handbook');
     await page.locator('#title').fill('Revised draft');
     await saveClassicPage(page, '#save-post');
-    const doc = await site.api('GET', `/wp-mem/v1/document/${id}`);
+    const nonce = await (await page.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
+    const readDraft = async () => {
+        const response = await page.request.get('/', {
+            params: { rest_route: `/wp-mem/v1/document/${id}` },
+            headers: { 'X-WP-Nonce': nonce },
+        });
+        expect(response.ok()).toBeTruthy();
+        return response.json();
+    };
+    const doc = await readDraft();
     expect(doc.title).toBe('Revised draft');
-    expect(doc.parentId).toBe(home);
-    expect(doc.wiki.section).toBe('secret-minutes');
+    expect(doc.parentId).toBe(0);
+    expect((await site.api('GET', `/wp/v2/pages/${id}?context=edit`)).parent).toBe(home);
+    expect(wikiSectionMeta(server, id)).toBe('secret-minutes');
     await expect(box.locator('#wp-mem-wiki-category')).toHaveCount(0);
     await box.locator('[data-wp-mem-wiki-action="verified"]').click();
     await expect(box.locator('[data-wp-mem-wiki-status-badge]')).toHaveText('Verified');
-    expect((await site.api('GET', `/wp-mem/v1/document/${id}`)).wiki.section).toBe('secret-minutes');
-    const nonce = await (await page.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
+    expect(wikiSectionMeta(server, id)).toBe('secret-minutes');
     const response = await page.request.get('/', {
         params: { rest_route: `/wp/v2/pages/${id}`, context: 'edit' }, headers: { 'X-WP-Nonce': nonce },
     });
@@ -159,7 +184,7 @@ export async function checkPrivateSectionSave(site, server) {
         data: { meta: { _wp_mem_wiki_category: '' } },
     });
     expect(denied.status()).toBe(403);
-    expect((await site.api('GET', `/wp-mem/v1/document/${id}`)).wiki.section).toBe('secret-minutes');
+    expect(wikiSectionMeta(server, id)).toBe('secret-minutes');
 }
 
 export async function checkSectionRestore({ site, page }) {

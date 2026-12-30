@@ -97,7 +97,7 @@ foreach ( array( 'get-database' => 'records', 'list-relation-options' => 'option
 	mcp_assert( ! str_contains( wp_json_encode( $result ), 'Secret field' ), "$slug leaked a private field." );
 }
 $search = mcp_call( 'search-workspace', array( 'q' => 'Gate342', 'type' => 'record' ) );
-mcp_assert( array( 'record:' . $shared['id'] ) === array_column( $search['results'], 'id' ), 'Search must expose only the shared record.' );
+mcp_assert( array() === array_column( $search['results'], 'id' ), 'Workspace search must not expose database records.' );
 $export = mcp_call( 'export-database', $team_ref );
 mcp_assert( 1 === $export['rowCount'] && str_contains( $export['content'], $shared['title'] ) && ! str_contains( $export['content'], 'Secret field' ), 'CSV export leaked restricted data.' );
 

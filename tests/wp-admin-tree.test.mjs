@@ -604,17 +604,17 @@ test('#414 (#31) database records resolve in Favorites outside the page tree and
         }
     );
 
-    assert.deepEqual(phpResult.pins, [10, 201, 11]);
-    assert.deepEqual(phpResult.recentAndLastIds, [10, 201, 11]);
+    assert.deepEqual(phpResult.pins, [10, 11]);
+    assert.deepEqual(phpResult.recentAndLastIds, [10, 11]);
     assert.deepEqual(phpResult.treePageIds, [10, 11]);
     assert.deepEqual(
         phpResult.pinItems.map((item) => ({ id: item.id, postType: item.postType, title: item.title })),
         [
             { id: 10, postType: 'page', title: 'Team Handbook' },
-            { id: 201, postType: 'wp_mem_record', title: 'Queue Row <A & B>' },
             { id: 11, postType: 'page', title: 'Q2 Roadmap' },
         ]
     );
+    assert.equal(JSON.stringify(phpResult).includes('Queue Row'), false);
     const serialized = JSON.stringify(phpResult);
     assert.equal(serialized.includes('Revoked Record Title'), false);
     assert.equal(serialized.includes('Revoked DB Record Title'), false);
@@ -1156,7 +1156,7 @@ test('#29 #38 shortcuts follow live wiki discovery, visibility, section rules an
                 require $argv[1];
                 require dirname($argv[1]) . '/features/38.php';
                 $shortcuts = static function() {
-                    $docs = array_filter($GLOBALS['test_posts'], static fn($post) => wp_mem_permissions_can_read_document( $post, 2, WP_Mem_Document_Read_Policy::AuthorCookiePrivateEdit ));
+                    $docs = array_filter($GLOBALS['test_posts'], static fn($post) => wp_mem_permissions_can_read_document( $post, 2, WP_Mem_Document_Read_Policy::Document ));
                     return wp_mem_tree_resolve_wiki_homes(2, $docs);
                 };
                 $without_legacy_entries = $shortcuts();

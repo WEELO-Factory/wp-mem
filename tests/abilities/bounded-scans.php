@@ -340,7 +340,7 @@ mcp_assert( 0 === $search_stats->unbounded_queries, '#561 search-workspace execu
 mcp_assert( in_array( $public_page_id, $search_result_ids, true ), '#561 subscriber search returns public page' );
 mcp_assert( in_array( $internal_page_id, $search_result_ids, true ), '#561 subscriber search returns internal page' );
 mcp_assert( in_array( $shared_private_id, $search_result_ids, true ), '#561 subscriber search returns granted private page' );
-mcp_assert( in_array( $shared_rec_id, $search_result_ids, true ), '#561 subscriber search returns workspace record in shared DB' );
+mcp_assert( ! in_array( $shared_rec_id, $search_result_ids, true ), '#561 subscriber search hides workspace records outside the database view' );
 mcp_assert( ! in_array( $hidden_rec_id, $search_result_ids, true ), '#561 subscriber search hides private record in shared DB' );
 $leaked_private_scans = array_intersect( $private_page_ids, array_keys( $search_stats->post_ids ) );
 mcp_assert( empty( $leaked_private_scans ), '#561 subscriber search SQL never fetches unshared private/draft pages' );
@@ -527,7 +527,7 @@ try {
 	$sub_ov_search = mcp_call( 'search-workspace', array( 'limit' => 50 ) );
 	$sub_ov_ids    = array_map( static fn( $r ) => (int) ( $r['objectId'] ?? 0 ), $sub_ov_search['results'] ?? array() );
 	mcp_assert( in_array( $shared_private_id, $sub_ov_ids, true ), '#561 subscriber search finds authorized page past 5,000-ID cutoff' );
-	mcp_assert( in_array( $shared_rec_id, $sub_ov_ids, true ), '#561 subscriber search finds workspace record in DB granted past 5,000-ID cutoff' );
+	mcp_assert( ! in_array( $shared_rec_id, $sub_ov_ids, true ), '#561 subscriber search hides workspace records even past the 5,000-ID cutoff' );
 	mcp_assert( empty( array_intersect( $private_page_ids, $sub_ov_ids ) ), '#561 subscriber overflow fallback never exposes denied/stale private pages' );
 	mcp_assert( ! in_array( $hidden_rec_id, $sub_ov_ids, true ), '#561 subscriber overflow fallback never exposes private records' );
 

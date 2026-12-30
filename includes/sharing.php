@@ -2288,14 +2288,13 @@ function wp_mem_sharing_notify_discussion( WP_Post $post, int $actor_id, string 
 function wp_mem_sharing_can_view_mentioned_page( int $page_id, int $user_id = 0 ): bool {
 	$page_id = absint( $page_id );
 	$user_id = absint( $user_id );
-	if ( $page_id <= 0 ) {
+	if ( $page_id <= 0 || $user_id <= 0 ) {
 		return false;
 	}
-	if ( $user_id > 0 ) {
-		return wp_mem_sharing_can( $page_id, 'read', $user_id );
+	if ( function_exists( 'wp_mem_permissions_can_read_document' ) ) {
+		return wp_mem_permissions_can_read_document( $page_id, $user_id, WP_Mem_Document_Read_Policy::Document );
 	}
-	$post = wp_mem_sharing_get_valid_page( $page_id );
-	return ( $post instanceof WP_Post ) && 'publish' === $post->post_status && empty( $post->post_password );
+	return wp_mem_sharing_can( $page_id, 'read', $user_id );
 }
 
 /**

@@ -295,6 +295,10 @@ function wp_mail($to, $subject, $body) {
     return true;
 }
 
+if ( ! defined( 'WP_MEM_DOCUMENT_TYPES' ) ) {
+    define( 'WP_MEM_DOCUMENT_TYPES', array( 'page', 'post', 'wp_mem_record' ) );
+}
+require_once ABSPATH . 'includes/permissions.php';
 require_once ABSPATH . 'includes/notifications.php';
 require_once ABSPATH . 'includes/sharing-live.php';
 require_once ABSPATH . 'includes/wiki-expiry.php';

@@ -55,46 +55,13 @@ if ( ! function_exists( 'wp_mem_feature_27_user_can_view_page' ) ) {
 			return false;
 		}
 
-		if ( in_array( $page->post_status, array( 'trash', 'auto-draft', 'inherit' ), true ) ) {
+		$resolved_user_id = null === $user_id ? (int) get_current_user_id() : absint( $user_id );
+		if ( $resolved_user_id <= 0 ) {
 			return false;
 		}
 
-		$user_id    = null === $user_id ? get_current_user_id() : absint( $user_id );
-		$is_author  = $user_id > 0 && (int) $page->post_author === $user_id;
-		$visibility = get_post_meta( $page->ID, '_wp_mem_visibility', true );
-		$is_private = ( 'private' === $page->post_status ) || ( 'private' === $visibility );
-
-		if ( $is_private ) {
-			if ( $user_id <= 0 || ! user_can( $user_id, 'read_post', $page->ID ) ) {
-				return false;
-			}
-
-			$allowed_users = get_post_meta( $page->ID, '_wp_mem_allowed_user_ids', true );
-			if ( is_array( $allowed_users ) && ! empty( $allowed_users ) ) {
-				$allowed_ids = array_map( 'absint', $allowed_users );
-				if ( ! $is_author && ! in_array( $user_id, $allowed_ids, true ) ) {
-					return false;
-				}
-			} elseif ( ! $is_author && ! user_can( $user_id, 'read_private_pages' ) ) {
-				return false;
-			}
-		}
-
-		if ( 'publish' === $page->post_status ) {
-			if ( ! empty( $page->post_password ) ) {
-				if ( $user_id > 0 && user_can( $user_id, 'edit_post', $page->ID ) ) {
-					return true;
-				}
-				return ! post_password_required( $page );
-			}
-			return true;
-		}
-
-		if ( 'private' === $page->post_status ) {
-			return true;
-		}
-
-		return $user_id > 0 && user_can( $user_id, 'edit_post', $page->ID );
+		return function_exists( 'wp_mem_permissions_can_read_document' )
+			&& wp_mem_permissions_can_read_document( $page, $resolved_user_id, WP_Mem_Document_Read_Policy::Document );
 	}
 }
 

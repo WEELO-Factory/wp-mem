@@ -173,9 +173,9 @@ test('#535 workspace documents reject attachments, revisions and unrelated post 
         $page = new WP_Post(['ID' => 6, 'post_type' => 'page']);
         echo json_encode([
             'types' => WP_MEM_DOCUMENT_TYPES,
-            'attachment' => wp_mem_permissions_can_read_document( $attachment, 0, WP_Mem_Document_Read_Policy::LoginLockedPassword ),
-            'revision' => wp_mem_permissions_can_read_document( $revision, 0, WP_Mem_Document_Read_Policy::LoginLockedPassword ),
-            'product' => wp_mem_permissions_can_read_document( $shop, 0, WP_Mem_Document_Read_Policy::LoginLockedPassword ),
+            'attachment' => wp_mem_permissions_can_read_document( $attachment, 0, WP_Mem_Document_Read_Policy::Document ),
+            'revision' => wp_mem_permissions_can_read_document( $revision, 0, WP_Mem_Document_Read_Policy::Document ),
+            'product' => wp_mem_permissions_can_read_document( $shop, 0, WP_Mem_Document_Read_Policy::Document ),
             'pageTypeAllowed' => in_array($page->post_type, WP_MEM_DOCUMENT_TYPES, true),
         ], JSON_THROW_ON_ERROR);
         `,
@@ -472,7 +472,7 @@ test('#535 password-protected pages stay hidden from signed-in non-editors', () 
         require $input['permissions'];
         require $input['databases'];
         $page = new WP_Post(['ID' => 21, 'post_type' => 'page', 'post_status' => 'publish', 'post_password' => 'secret']);
-        echo json_encode(['allowed' => wp_mem_permissions_can_read_document($page, 0, WP_Mem_Document_Read_Policy::LoginEditOnlyPageOrRecord)], JSON_THROW_ON_ERROR);
+        echo json_encode(['allowed' => wp_mem_permissions_can_read_document($page, 0, WP_Mem_Document_Read_Policy::DatabaseView)], JSON_THROW_ON_ERROR);
         `,
         { databases: databasesPhp, permissions: permissionsPhp, canEdit: false },
     );
@@ -499,7 +499,7 @@ test('#535 password-protected pages stay hidden from signed-in non-editors', () 
         require $input['permissions'];
         require $input['databases'];
         $page = new WP_Post(['ID' => 21, 'post_type' => 'page', 'post_status' => 'publish', 'post_password' => 'secret']);
-        echo json_encode(['allowed' => wp_mem_permissions_can_read_document($page, 0, WP_Mem_Document_Read_Policy::LoginEditOnlyPageOrRecord)], JSON_THROW_ON_ERROR);
+        echo json_encode(['allowed' => wp_mem_permissions_can_read_document($page, 0, WP_Mem_Document_Read_Policy::DatabaseView)], JSON_THROW_ON_ERROR);
         `,
         { databases: databasesPhp, permissions: permissionsPhp, canEdit: true },
     );
@@ -622,7 +622,7 @@ test('#535 a shared guest viewing a document still sees the owner', () => {
             ]);
         }
         function wp_strip_all_tags($text) { return strip_tags((string) $text); }
-        enum WP_Mem_Document_Read_Policy: string { case LoginLockedPassword = 'login_locked_password'; }
+        enum WP_Mem_Document_Read_Policy: string { case Document = 'document'; }
         function wp_mem_permissions_can_read_document($post, $user_id = 0, $policy = null) { return true; }
         class WP_Mem_Feature_38_Wiki {
             public static function can_read_page($page, $user_id = 0) { return false; }
@@ -652,7 +652,7 @@ test('#535 a wiki viewer still sees the owner', () => {
             ]);
         }
         function wp_strip_all_tags($text) { return strip_tags((string) $text); }
-        enum WP_Mem_Document_Read_Policy: string { case LoginLockedPassword = 'login_locked_password'; }
+        enum WP_Mem_Document_Read_Policy: string { case Document = 'document'; }
         function wp_mem_permissions_can_read_document($post, $user_id = 0, $policy = null) { return false; }
         class WP_Mem_Feature_38_Wiki {
             public static function can_read_page($page, $user_id = 0) {
@@ -684,7 +684,7 @@ test('#535 a denied user does not see the page owner', () => {
             ]);
         }
         function wp_strip_all_tags($text) { return strip_tags((string) $text); }
-        enum WP_Mem_Document_Read_Policy: string { case LoginLockedPassword = 'login_locked_password'; }
+        enum WP_Mem_Document_Read_Policy: string { case Document = 'document'; }
         function wp_mem_permissions_can_read_document($post, $user_id = 0, $policy = null) { return false; }
         class WP_Mem_Feature_38_Wiki {
             public static function can_read_page($page, $user_id = 0) { return false; }

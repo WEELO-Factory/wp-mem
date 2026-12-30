@@ -1164,7 +1164,7 @@ $ed_491     = mcp_call( 'search-link-targets', array( 'query' => 'Link491' ) );
 $ed_491_ids = array_column( $ed_491['pages'], 'id' );
 mcp_assert( in_array( $prefix_internal, $ed_491_ids, true ), 'Guest editor (subscriber with edit grant on $guide) cannot link to inaccessible private page. Regression #491: search-link-targets finds Internal, Private, Draft, and granted pages,. Editor (user 2) finds Internal, Private, Draft, and Locked (can edit_post), excludes Trashed,. #491 editor finds Internal page via search-link-targets');
 mcp_assert( in_array( $prefix_private, $ed_491_ids, true ), '#491 editor finds Private page via search-link-targets' );
-mcp_assert( in_array( $prefix_draft, $ed_491_ids, true ), '#491 editor finds Draft page via search-link-targets' );
+mcp_assert( ! in_array( $prefix_draft, $ed_491_ids, true ), '#491 editor cannot find another author\'s Draft page via search-link-targets' );
 mcp_assert( ! in_array( $prefix_trashed, $ed_491_ids, true ), '#491 trashed page excluded from search-link-targets' );
 $ed_491_by_id = array_column( $ed_491['pages'], null, 'id' );
 mcp_assert( str_contains( $ed_491_by_id[ $prefix_internal ]['url'], 'page_id=' . $prefix_internal ), '#491 Internal target uses ID-based URL' );
@@ -1818,7 +1818,7 @@ $ed_548_targets = mcp_call( 'search-link-targets', array( 'query' => 'post 548' 
 $ed_548_by_id   = array_column( $ed_548_targets['pages'], null, 'id' );
 mcp_assert( isset( $ed_548_by_id[ $priv_post_548 ] ) && str_contains( $ed_548_by_id[ $priv_post_548 ]['url'], 'p=' . $priv_post_548 ), '#548 editor finds private post in search-link-targets with ?p=ID URL' );
 mcp_assert( isset( $ed_548_by_id[ $internal_post_548 ] ), '#548 editor finds internal post in search-link-targets' );
-mcp_assert( isset( $ed_548_by_id[ $draft_post_548 ] ), '#548 editor finds draft post in search-link-targets' );
+mcp_assert( ! isset( $ed_548_by_id[ $draft_post_548 ] ), '#548 editor cannot find another author\'s draft post in search-link-targets' );
 mcp_assert( ! isset( $ed_548_by_id[ $trashed_post_548 ] ), '#548 trashed post excluded from search-link-targets' );
 
 $post_only_req = new WP_REST_Request( 'GET', '/wp-mem/v1/link-targets' );

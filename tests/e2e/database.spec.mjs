@@ -1954,7 +1954,13 @@ test('#42 page writers without publishing rights see and save drafts for databas
         if (field === 'Name') await writer.getByRole('button', { name: 'New record' }).click();
     }
     const id = writer.url().match(/#\/database\/(\d+)/)[1];
-    const result = await site.api('GET', '/wp-mem/v1/databases/' + id);
+    const nonce = await (await writer.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
+    const response = await writer.request.get('/', {
+        params: { rest_route: '/wp-mem/v1/databases/' + id },
+        headers: { 'X-WP-Nonce': nonce },
+    });
+    expect(response.ok()).toBeTruthy();
+    const result = await response.json();
     expect(result.database.postStatus).toBe('draft');
     expect(result.records.map(record => record.postStatus)).toEqual(['draft']);
 });

@@ -140,7 +140,7 @@ test('#20 document lookup returns identical unavailable error for password-prote
             $out['sub_mcp'][$label]  = $describe(wp_mem_mcp_pages_unavailable_document_error($id));
         }
 
-        // Subscriber with password cookie unlocked can read published password page, but still not private password page.
+        // Subscriber with password cookie still cannot read a password page through wp-mem features.
         $GLOBALS['pw_unlocked'] = true;
         $out['sub_unlocked_rest_public']  = $describe(wp_mem_document_rest_get(new WP_REST_Request(['id' => 11])));
         $out['sub_unlocked_mcp_public']   = $describe(wp_mem_mcp_pages_unavailable_document_error(11));
@@ -166,8 +166,8 @@ test('#20 document lookup returns identical unavailable error for password-prote
         assert.deepEqual(result.sub_rest[label], expectedDenied, `REST mismatch for ${label}`);
         assert.deepEqual(result.sub_mcp[label], expectedDenied, `MCP mismatch for ${label}`);
     }
-    assert.deepEqual(result.sub_unlocked_rest_public, { error: false, passwordProtected: true });
-    assert.deepEqual(result.sub_unlocked_mcp_public, { error: false, allowed: true });
+    assert.deepEqual(result.sub_unlocked_rest_public, expectedDenied);
+    assert.deepEqual(result.sub_unlocked_mcp_public, expectedDenied);
     assert.deepEqual(result.sub_unlocked_rest_private, expectedDenied);
     assert.deepEqual(result.sub_unlocked_mcp_private, expectedDenied);
     assert.deepEqual(result.editor_rest_private, { error: false, passwordProtected: true });
