@@ -978,6 +978,7 @@ function Shell({ app, ready }) {
     }, [compact, drawer]);
     useEffect(() => {
         if (!current || !header.page) return;
+        if (header.page.postType === 'wp_mem_record' || header.page.isRecord) return;
         let active = true;
         post(app, '/tree/visit', { pageId: current })
             .then((result) => {

@@ -5052,7 +5052,13 @@ function wp_mem_backup_extract_request_archive( WP_REST_Request $request ): arra
 
 
 function wp_mem_backup_register_routes(): void {
-	$ns = 'wp-mem/v1';
+	$ns     = 'wp-mem/v1';
+	$id_arg = array(
+		'type'              => 'string',
+		'required'          => true,
+		'validate_callback' => 'rest_validate_request_arg',
+		'sanitize_callback' => 'sanitize_text_field',
+	);
 
 	register_rest_route(
 		$ns,
@@ -5061,6 +5067,7 @@ function wp_mem_backup_register_routes(): void {
 			'methods'             => WP_REST_Server::READABLE,
 			'callback'            => 'wp_mem_backup_rest_status',
 			'permission_callback' => 'wp_mem_backup_rest_permission',
+			'args'                => array(),
 		)
 	);
 
@@ -5071,6 +5078,24 @@ function wp_mem_backup_register_routes(): void {
 			'methods'             => WP_REST_Server::CREATABLE,
 			'callback'            => 'wp_mem_backup_rest_create',
 			'permission_callback' => 'wp_mem_backup_rest_permission',
+			'args'                => array(
+				'label'                => array(
+					'type'              => 'string',
+					'validate_callback' => 'rest_validate_request_arg',
+					'default'           => '',
+					'sanitize_callback' => 'sanitize_text_field',
+				),
+				'storePrivate'         => array(
+					'type'    => 'boolean',
+					'validate_callback' => 'rest_validate_request_arg',
+					'default' => true,
+				),
+				'includeArchiveBase64' => array(
+					'type'    => 'boolean',
+					'validate_callback' => 'rest_validate_request_arg',
+					'default' => false,
+				),
+			),
 		)
 	);
 
@@ -5081,6 +5106,9 @@ function wp_mem_backup_register_routes(): void {
 			'methods'             => WP_REST_Server::READABLE,
 			'callback'            => 'wp_mem_backup_rest_download',
 			'permission_callback' => 'wp_mem_backup_rest_permission',
+			'args'                => array(
+				'id' => $id_arg,
+			),
 		)
 	);
 
@@ -5091,6 +5119,9 @@ function wp_mem_backup_register_routes(): void {
 			'methods'             => WP_REST_Server::DELETABLE,
 			'callback'            => 'wp_mem_backup_rest_delete',
 			'permission_callback' => 'wp_mem_backup_rest_permission',
+			'args'                => array(
+				'id' => $id_arg,
+			),
 		)
 	);
 
@@ -5101,6 +5132,24 @@ function wp_mem_backup_register_routes(): void {
 			'methods'             => WP_REST_Server::CREATABLE,
 			'callback'            => 'wp_mem_backup_rest_validate',
 			'permission_callback' => 'wp_mem_backup_rest_permission',
+			'args'                => array(
+				'snapshotId'        => array(
+					'type'              => 'string',
+					'validate_callback' => 'rest_validate_request_arg',
+					'default'           => '',
+					'sanitize_callback' => 'sanitize_text_field',
+				),
+				'archiveBase64'     => array(
+					'type' => 'string',
+					'validate_callback' => 'rest_validate_request_arg',
+				),
+				'duplicateHandling' => array(
+					'type'              => 'string',
+					'validate_callback' => 'rest_validate_request_arg',
+					'default'           => 'skip',
+					'sanitize_callback' => 'sanitize_key',
+				),
+			),
 		)
 	);
 
@@ -5111,6 +5160,31 @@ function wp_mem_backup_register_routes(): void {
 			'methods'             => WP_REST_Server::CREATABLE,
 			'callback'            => 'wp_mem_backup_rest_restore',
 			'permission_callback' => 'wp_mem_backup_rest_permission',
+			'args'                => array(
+				'snapshotId'        => array(
+					'type'              => 'string',
+					'validate_callback' => 'rest_validate_request_arg',
+					'default'           => '',
+					'sanitize_callback' => 'sanitize_text_field',
+				),
+				'archiveBase64'     => array(
+					'type' => 'string',
+					'validate_callback' => 'rest_validate_request_arg',
+				),
+				'confirm'           => array(),
+				'confirmationToken' => array(
+					'type'              => 'string',
+					'validate_callback' => 'rest_validate_request_arg',
+					'default'           => '',
+					'sanitize_callback' => 'sanitize_text_field',
+				),
+				'duplicateHandling' => array(
+					'type'              => 'string',
+					'validate_callback' => 'rest_validate_request_arg',
+					'default'           => 'skip',
+					'sanitize_callback' => 'sanitize_key',
+				),
+			),
 		)
 	);
 }

@@ -1163,6 +1163,7 @@ function wp_mem_two_factor_register_rest_routes(): void {
 				return wp_mem_two_factor_get_user_status( get_current_user_id() );
 			},
 			'permission_callback' => 'wp_mem_two_factor_rest_permission',
+			'args'                => array(),
 		)
 	);
 
@@ -1181,6 +1182,7 @@ function wp_mem_two_factor_register_rest_routes(): void {
 				'action' => array(
 					'required' => true,
 					'type'     => 'string',
+					'validate_callback' => 'rest_validate_request_arg',
 					'enum'     => array( 'enroll', 'manage', 'recovery', 'disable', 'revalidate' ),
 				),
 			),

@@ -179,7 +179,7 @@ function wp_mem_mcp_initial_access_can_preview( array $input ): bool|WP_Error {
 	$parent_id = isset( $input['parentId'] ) ? (int) $input['parentId'] : 0;
 	if ( $parent_id > 0 ) {
 		$parent = wp_mem_initial_access_get_valid_parent_page( $parent_id );
-		if ( null === $parent || ! ( $user_id > 0 && wp_mem_permissions_can_read_document( $parent, $user_id, WP_Mem_Document_Read_Policy::AuthorCookiePrivateEdit ) ) ) {
+		if ( null === $parent || ! ( $user_id > 0 && wp_mem_permissions_can_read_document( $parent, $user_id, WP_Mem_Document_Read_Policy::Document ) ) ) {
 			return new WP_Error(
 				'wp_mem_invalid_parent',
 				__( 'The selected parent page is unavailable.', 'wp-mem' ),

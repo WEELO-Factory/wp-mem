@@ -141,7 +141,7 @@ $admin_shared   = mcp_call( 'get-tree', array( 'section' => 'shared' ) );
 mcp_assert( str_contains( (string) ( $admin_personal['sectionNotes']['personal'] ?? '' ), 'WordPress role' ), '#30 get-tree explains WordPress role access for Personal' );
 mcp_assert( in_array( $admin_draft_id, $nav_ids( $admin_personal['sections']['personal'] ), true ), '#30 owner-only draft is in admin Personal' );
 mcp_assert( ! in_array( $admin_draft_id, $nav_ids( $admin_shared['sections']['shared'] ), true ), '#30 owner-only draft is not in admin Shared' );
-mcp_assert( in_array( $editor_draft_id, $nav_ids( $admin_shared['sections']['shared'] ), true ), '#30 other user draft appears in admin Shared' );
+mcp_assert( ! in_array( $editor_draft_id, $nav_ids( $admin_shared['pages'] ), true ) && ! in_array( $editor_draft_id, $nav_ids( $admin_personal['sections']['personal'] ), true ) && ! in_array( $editor_draft_id, $nav_ids( $admin_shared['sections']['shared'] ), true ), '#30 other user unshared draft stays hidden from admin' );
 mcp_assert( in_array( $eng_id, $nav_ids( $admin_shared['sections']['shared'] ), true ), '#30 published page is in Shared' );
 
 $draft_grant = $nav_grant( $admin_draft_id, 3, 'view' );
@@ -793,15 +793,14 @@ foreach ( $task_matches['matches'] as $candidate ) {
 		break;
 	}
 }
-mcp_assert( null !== $matched_task && 'record' === $matched_task['type'], 'Intentional update on an existing database task record preserves status, prior body, and updates owner/dueDate cleanly. Not a visible target in the related database. #33 (#381) find-capture-matches surfaces accessible database task records');
-mcp_assert( empty( $matched_task['fields']['reference'] ), '#33 (#381) matches omit unavailable relation IDs' );
+mcp_assert( null === $matched_task, '#33 (#381) find-capture-matches omits database records outside the database view' );
 mcp_denied( 'quick-capture', array( 'kind' => 'task', 'targetId' => $owned_task['id'], 'text' => 'Missing concurrency token' ), 400 );
 $updated_task = mcp_call(
 	'quick-capture',
 	array(
 		'kind'        => 'task',
 		'targetId'    => $owned_task['id'],
-		'baseVersion' => $matched_task['baseVersion'],
+		'baseVersion' => wp_mem_commands_document_version( get_post( $owned_task['id'] ) ),
 		'title'       => 'Workshop facilitator',
 		'text'        => 'Confirm backup co-facilitator.',
 		'dueDate'     => '2026-07-15',
@@ -1122,7 +1121,7 @@ mcp_assert( in_array( 'page:' . $pub_mig_id, $admin_result_ids, true ), 'Force d
 mcp_assert( in_array( 'page:' . $priv_mig_id, $admin_result_ids, true ), '#35 admin search finds private page' );
 mcp_assert( in_array( 'comment:' . $pub_comment_id, $admin_result_ids, true ), '#35 admin search finds comment' );
 mcp_assert( in_array( 'comment:' . $pub_reply_id, $admin_result_ids, true ), '#35 admin search finds nested reply comment' );
-mcp_assert( in_array( 'record:' . $mig_task['id'], $admin_result_ids, true ), '#35 admin search finds database record' );
+mcp_assert( ! in_array( 'record:' . $mig_task['id'], $admin_result_ids, true ), '#35 admin search omits database records outside the database view' );
 mcp_assert(
 	array( 'scope' => 'comment', 'threadId' => (string) $pub_comment_id ) === ( $admin_by_id[ 'comment:' . $pub_comment_id ]['route']['discussion'] ?? null ),
 	'#35 public comment search result includes route.discussion target'
@@ -1132,7 +1131,7 @@ mcp_assert(
 	'#35 nested reply search result includes exact reply route.discussion target'
 );
 mcp_assert( ! isset( $admin_by_id[ 'page:' . $pub_mig_id ]['route']['discussion'] ), '#35 page result omits route.discussion' );
-mcp_assert( ! isset( $admin_by_id[ 'record:' . $mig_task['id'] ]['route']['discussion'] ), '#35 record result omits route.discussion' );
+mcp_assert( ! isset( $admin_by_id[ 'record:' . $mig_task['id'] ] ), '#35 record result is absent from workspace search' );
 mcp_assert( ! isset( $admin_by_id[ 'comment:' . $priv_note_comment_id ]['route']['discussion'] ), '#35 legacy private note comment omits public route.discussion' );
 
 $admin_discussions = mcp_call( 'get-discussions', array( 'pageId' => $pub_mig_id ) );
@@ -1213,7 +1212,7 @@ $find_result_454 = static function ( array $response, string $typed_id ): ?array
 };
 
 mcp_assert( 'public' === ( $admin_by_id[ 'page:' . $pub_mig_id ]['visibility'] ?? null ), '#35 (#454) public page reports visibility=public' );
-mcp_assert( ! array_key_exists( 'hasShares', $admin_by_id[ 'record:' . $mig_task['id'] ] ) && ! array_key_exists( 'visibility', $admin_by_id[ 'record:' . $mig_task['id'] ] ), '#35 (#454) record search result omits hasShares and visibility' );
+mcp_assert( ! isset( $admin_by_id[ 'record:' . $mig_task['id'] ] ), '#35 (#454) workspace search omits database records' );
 mcp_assert( ! array_key_exists( 'hasShares', $admin_by_id[ 'comment:' . $pub_comment_id ] ) && ! array_key_exists( 'visibility', $admin_by_id[ 'comment:' . $pub_comment_id ] ), '#35 (#454) comment search result omits hasShares and visibility' );
 
 mcp_call( 'record-page-visit', array( 'pageId' => $handoff_454_id ) );
@@ -1237,7 +1236,7 @@ mcp_assert( is_array( $owner_post_row ) && false === $owner_post_row['hasShares'
 
 wp_set_current_user( 2 );
 $editor_handoff_row = $find_result_454( mcp_call( 'search-workspace', array( 'q' => 'Workshop454' ) ), 'page:' . $handoff_454_id );
-mcp_assert( is_array( $editor_handoff_row ) && false === $editor_handoff_row['hasShares'] && true === $editor_handoff_row['isEmptyDraft'], '#35 (#454) editor reading another author unshared draft via WP role still sees hasShares=false' );
+mcp_assert( null === $editor_handoff_row, '#35 (#454) editor cannot see another author unshared draft' );
 
 wp_set_current_user( 3 );
 $reader_454_before = mcp_call( 'search-workspace', array( 'q' => 'Workshop454' ) );
@@ -1319,7 +1318,7 @@ $record_filtered = mcp_call(
 		'to'   => '2026-04-16',
 	)
 );
-mcp_assert( array_column( $record_filtered['results'], 'id' ) === array( 'record:' . $mig_task['id'] ), '#36 combined type+date matches only migration record' );
+mcp_assert( array() === array_column( $record_filtered['results'], 'id' ), '#36 combined type+date omits database records from workspace search' );
 
 $unfiltered = mcp_call( 'search-workspace', array( 'q' => 'migration', 'type' => 'all' ) );
 mcp_assert( $unfiltered['total'] >= 4, '#36 clearing filters restores full result set' );
@@ -2717,16 +2716,12 @@ mcp_assert( ! in_array( 'wp-mem/get-page-sharing', $editor_db_topics['sharing'][
 $db_step_search = mcp_call( 'get-workspace-help', array( 'pageId' => $help_ws_db_id, 'query' => 'open an editable record' ) );
 mcp_assert( 1 === $db_step_search['total'] && 'editing' === $db_step_search['topics'][0]['id'], '#416 searching database editing step phrase returns editing topic' );
 
-$editor_rec_help  = mcp_call( 'get-workspace-help', array( 'pageId' => $help_ws_rec_id, 'topic' => 'editing' ) );
-$editor_rec_steps = implode( ' ', $editor_rec_help['topics'][0]['steps'] );
-mcp_assert( 'record' === $editor_rec_help['objectType'] && true === $editor_rec_help['permissions']['canEditCurrent'], '#416 record pageId resolves editable record context' );
-mcp_assert( str_contains( $editor_rec_steps, 'Choose Edit in the page header to update this record in the block editor, or Edit properties to change its database fields.' ), '#416 editable record help includes both Edit and Edit properties' );
-mcp_assert( in_array( 'wp-mem/update-record', $editor_rec_help['topics'][0]['registeredAbilities'], true ) && in_array( 'wp-mem/update-document', $editor_rec_help['topics'][0]['registeredAbilities'], true ) && in_array( 'wp-mem/restore-revision', $editor_rec_help['topics'][0]['registeredAbilities'], true ), '#416 editor record help includes record, document, and revision abilities' );
+mcp_denied( 'get-workspace-help', array( 'pageId' => $help_ws_rec_id, 'topic' => 'editing' ), 403 );
 
 $editor_post_help = mcp_call( 'get-workspace-help', array( 'pageId' => $help_post_id, 'topic' => 'editing' ) );
 mcp_assert( 'post' === $editor_post_help['objectType'] && str_contains( implode( ' ', $editor_post_help['topics'][0]['steps'] ), 'Choose Edit in the page header to update this post in the block editor.' ), '#416 editable post help matches post Edit header button' );
 
-$editor_page_help = mcp_call( 'get-workspace-help', array( 'pageId' => $view_only_page_id, 'topic' => 'editing' ) );
+$editor_page_help = mcp_call( 'get-workspace-help', array( 'pageId' => $eng_id, 'topic' => 'editing' ) );
 mcp_assert( 'page' === $editor_page_help['objectType'] && str_contains( implode( ' ', $editor_page_help['topics'][0]['steps'] ), 'Choose Edit in the page header to update this page in the block editor.' ), '#416 editable page help matches page Edit header button' );
 
 wp_set_current_user( 3 );
@@ -2739,11 +2734,7 @@ mcp_assert( ! str_contains( $reader_db_edit, 'Choose Edit in the page header' ) 
 mcp_assert( ! array_intersect( array( 'wp-mem/create-record', 'wp-mem/update-record', 'wp-mem/update-database', 'wp-mem/update-document', 'wp-mem/create-document', 'wp-mem/restore-revision' ), $reader_db_topics['editing']['abilities'] ), '#416 reader database help excludes all write abilities' );
 mcp_assert( ! in_array( 'wp-mem/get-page-sharing', $reader_db_topics['sharing']['abilities'], true ) && ! in_array( 'wp-mem/get-discussions', $reader_db_topics['sharing']['abilities'], true ), '#416 reader database sharing excludes restricted share and discussion abilities' );
 
-$reader_rec_help  = mcp_call( 'get-workspace-help', array( 'pageId' => $help_ws_rec_id, 'topic' => 'editing' ) );
-$reader_rec_steps = implode( ' ', $reader_rec_help['topics'][0]['steps'] );
-mcp_assert( 'record' === $reader_rec_help['objectType'] && false === $reader_rec_help['permissions']['canEditCurrent'], '#416 reader record help reports view-only record' );
-mcp_assert( str_contains( $reader_rec_steps, 'This record is view-only for your account.' ) && ! str_contains( $reader_rec_steps, 'Choose Edit in the page header' ) && ! str_contains( $reader_rec_steps, 'Edit properties' ), '#416 reader record help omits Edit and Edit properties' );
-mcp_assert( ! array_intersect( array( 'wp-mem/update-record', 'wp-mem/update-document', 'wp-mem/insert-block', 'wp-mem/restore-revision' ), $reader_rec_help['topics'][0]['abilities'] ), '#416 reader record help excludes write abilities' );
+mcp_denied( 'get-workspace-help', array( 'pageId' => $help_ws_rec_id, 'topic' => 'editing' ), 403 );
 
 $reader_post_help  = mcp_call( 'get-workspace-help', array( 'pageId' => $help_post_id, 'topic' => 'editing' ) );
 $reader_post_steps = implode( ' ', $reader_post_help['topics'][0]['steps'] );
@@ -2761,10 +2752,7 @@ mcp_assert( true === $scoped_db_help['permissions']['canEditCurrent'] && false =
 mcp_assert( str_contains( $scoped_db_steps, 'open an editable record first' ) && str_contains( $scoped_db_steps, 'New record' ) && ! str_contains( $scoped_db_steps, 'Choose Edit in the page header' ) && ! str_contains( $scoped_db_steps, 'New page' ), '#416 scoped database editor help matches database controls without page creation' );
 mcp_assert( in_array( 'wp-mem/create-record', $scoped_db_help['topics'][0]['registeredAbilities'], true ) && ! in_array( 'wp-mem/create-document', $scoped_db_help['topics'][0]['abilities'], true ) && ! in_array( 'wp-mem/update-document', $scoped_db_help['topics'][0]['abilities'], true ), '#416 scoped database editor help limits abilities to database record writes' );
 
-$scoped_rec_help  = mcp_call( 'get-workspace-help', array( 'pageId' => $help_ws_rec_id, 'topic' => 'editing' ) );
-$scoped_rec_steps = implode( ' ', $scoped_rec_help['topics'][0]['steps'] );
-mcp_assert( true === $scoped_rec_help['permissions']['canEditCurrent'] && str_contains( $scoped_rec_steps, 'Choose Edit in the page header to update this record in the block editor, or Edit properties to change its database fields.' ), '#416 scoped database editor sees Edit and Edit properties on editable record' );
-mcp_assert( in_array( 'wp-mem/update-record', $scoped_rec_help['topics'][0]['registeredAbilities'], true ) && in_array( 'wp-mem/update-document', $scoped_rec_help['topics'][0]['registeredAbilities'], true ) && ! in_array( 'wp-mem/restore-revision', $scoped_rec_help['topics'][0]['abilities'], true ), '#416 scoped record editor omits core-only restore-revision ability' );
+mcp_denied( 'get-workspace-help', array( 'pageId' => $help_ws_rec_id, 'topic' => 'editing' ), 403 );
 
 $nav_revoke( $help_ws_db_id, $db_edit_grant );
 $revoked_db_help = mcp_call( 'get-workspace-help', array( 'pageId' => $help_ws_db_id, 'topic' => 'editing' ) );
@@ -2827,130 +2815,62 @@ mcp_assert(
 mcp_denied( 'pin-page', array( 'pageId' => $fav_db_id, 'pinned' => true ), 403 );
 
 $admin_pin_page = mcp_call( 'pin-page', array( 'pageId' => $fav_page_414, 'pinned' => true ) );
-$admin_pin_rec  = mcp_call( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ) );
-$admin_pin_dup  = mcp_call( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ) );
-mcp_assert( $admin_pin_dup['pins'] === $admin_pin_rec['pins'], '#31 (#414) duplicate record pin is idempotent' );
+mcp_denied( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ), 403 );
+mcp_denied( 'record-page-visit', array( 'pageId' => $fav_priv_rec_id ), 403 );
 
 $admin_tree_mcp  = mcp_call( 'get-tree' );
 $admin_tree_rest = wp_mem_mcp_request( 'GET', '/tree' );
 mcp_assert( ! is_wp_error( $admin_tree_rest ), '#31 (#414) direct REST /tree succeeds for admin' );
 mcp_assert( $admin_tree_mcp['pins'] === $admin_tree_rest['pins'], '#31 (#414) admin MCP and REST tree pins agree' );
 mcp_assert( $admin_tree_mcp['pinItems'] === $admin_tree_rest['pinItems'], '#31 (#414) admin MCP and REST pinItems agree' );
+mcp_assert( in_array( $fav_page_414, $admin_tree_mcp['pins'], true ), '#31 (#414) pinned page stays in Favorites on fresh get-tree' );
 mcp_assert(
-	in_array( $fav_priv_rec_id, $admin_tree_mcp['pins'], true )
-	&& array_search( $fav_page_414, $admin_tree_mcp['pins'], true ) < array_search( $fav_priv_rec_id, $admin_tree_mcp['pins'], true ),
-	'#31 (#414) pinned database record stays in Favorites in chosen order on fresh get-tree'
-);
-$admin_pin_by_id = array_column( $admin_tree_mcp['pinItems'], null, 'id' );
-mcp_assert(
-	isset( $admin_pin_by_id[ $fav_priv_rec_id ] )
-	&& 'wp_mem_record' === ( $admin_pin_by_id[ $fav_priv_rec_id ]['postType'] ?? '' )
-	&& 'Private Escalation 414' === ( $admin_pin_by_id[ $fav_priv_rec_id ]['title'] ?? '' ),
-	'#31 (#414) pinned database record resolves hydrated pinItem metadata'
-);
-mcp_assert(
-	! in_array( $fav_priv_rec_id, $nav_ids( $admin_tree_mcp['pages'] ), true )
+	! in_array( $fav_priv_rec_id, $admin_tree_mcp['pins'], true )
+	&& ! in_array( $fav_priv_rec_id, $nav_ids( $admin_tree_mcp['pages'] ), true )
 	&& ! in_array( $fav_priv_rec_id, $nav_ids( $admin_tree_mcp['sections']['personal'] ), true )
 	&& ! in_array( $fav_priv_rec_id, $nav_ids( $admin_tree_mcp['sections']['shared'] ), true ),
-	'#31 (#414) pinned database records stay out of the page tree'
+	'#31 (#414) database records stay out of navigation favorites and the page tree'
 );
 
 wp_set_current_user( 3 );
 mcp_denied( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ), 403 );
 mcp_denied( 'pin-page', array( 'pageId' => $fav_shared_rec_id, 'pinned' => true ), 403 );
+mcp_denied( 'record-page-visit', array( 'pageId' => $fav_priv_rec_id ), 403 );
 
 $reader_db_grant_414 = $nav_grant( $fav_db_id, 3, 'view' );
 wp_set_current_user( 3 );
 mcp_denied( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ), 403 );
-
-$nav_revoke( $fav_db_id, $reader_db_grant_414 );
-$reader_rec_grant_414 = $nav_grant( $fav_priv_rec_id, 3, 'view' );
-wp_set_current_user( 3 );
-mcp_denied( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ), 403 );
-
-$reader_db_grant_414 = $nav_grant( $fav_db_id, 3, 'view' );
-wp_set_current_user( 3 );
-$record_visit_496 = mcp_call( 'record-page-visit', array( 'pageId' => $fav_priv_rec_id ) );
-$recent_tree_496  = mcp_call( 'get-tree' );
-$recent_rest_496  = wp_mem_mcp_request( 'GET', '/tree' );
-mcp_assert(
-	$fav_priv_rec_id === $record_visit_496['lastPageId']
-	&& $fav_priv_rec_id === $recent_tree_496['lastPageId']
-	&& $fav_priv_rec_id === $recent_tree_496['recents'][0]['id']
-	&& ! in_array( $fav_priv_rec_id, $recent_tree_496['pins'], true )
-	&& ! in_array( $fav_priv_rec_id, $nav_ids( $recent_tree_496['pages'] ), true ),
-	'Grant database only -> private record still denied, workspace record becomes readable. Revoke database, grant private record only -> record still denied without parent database access. #32 (#496) unpinned records persist in Recent outside the page hierarchy');
-mcp_assert(
-	$recent_rest_496['recents'] === $recent_tree_496['recents'] && $recent_rest_496['lastPageId'] === $fav_priv_rec_id,
-	'#32 (#496) REST and MCP retain the same readable record across repeated tree reads'
-);
+mcp_denied( 'pin-page', array( 'pageId' => $fav_shared_rec_id, 'pinned' => true ), 403 );
+mcp_denied( 'record-page-visit', array( 'pageId' => $fav_priv_rec_id ), 403 );
 mcp_call( 'pin-page', array( 'pageId' => $fav_page_414, 'pinned' => true ) );
-mcp_call( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ) );
-mcp_call( 'pin-page', array( 'pageId' => $fav_shared_rec_id, 'pinned' => true ) );
-mcp_call( 'pin-page', array( 'pageId' => $fav_trash_rec_id, 'pinned' => true ) );
 
 $reader_tree_before_mcp  = mcp_call( 'get-tree' );
 $reader_tree_before_rest = wp_mem_mcp_request( 'GET', '/tree' );
 mcp_assert( ! is_wp_error( $reader_tree_before_rest ), '#31 (#414) direct REST /tree succeeds for reader' );
 mcp_assert( $reader_tree_before_mcp['pins'] === $reader_tree_before_rest['pins'], '#31 (#414) reader MCP and REST tree pins agree' );
 mcp_assert( $reader_tree_before_mcp['pinItems'] === $reader_tree_before_rest['pinItems'], '#31 (#414) reader MCP and REST pinItems agree' );
-$reader_tail = array_slice( $reader_tree_before_mcp['pins'], -4 );
+mcp_assert( in_array( $fav_page_414, $reader_tree_before_mcp['pins'], true ), '#31 (#414) reader page favorite persists' );
 mcp_assert(
-	$reader_tail === array( $fav_page_414, $fav_priv_rec_id, $fav_shared_rec_id, $fav_trash_rec_id ),
-	'#31 (#414) reader mixed page and record favorites persist in chosen order'
-);
-mcp_assert(
-	! in_array( $fav_priv_rec_id, $nav_ids( $reader_tree_before_mcp['pages'] ), true )
+	! in_array( $fav_priv_rec_id, $reader_tree_before_mcp['pins'], true )
+	&& ! in_array( $fav_shared_rec_id, $reader_tree_before_mcp['pins'], true )
+	&& ! in_array( $fav_priv_rec_id, $nav_ids( $reader_tree_before_mcp['pages'] ), true )
 	&& ! in_array( $fav_shared_rec_id, $nav_ids( $reader_tree_before_mcp['pages'] ), true ),
-	'#31 (#414) reader records stay out of page tree'
+	'#31 (#414) reader records stay out of favorites and the page tree'
 );
 
 wp_set_current_user( 1 );
 wp_trash_post( $fav_trash_rec_id );
 wp_set_current_user( 3 );
 $reader_after_trash = mcp_call( 'get-tree' );
-mcp_assert( ! in_array( $fav_trash_rec_id, $reader_after_trash['pins'], true ), '#31 (#414) trashed record disappears from favorites' );
+mcp_assert( ! in_array( $fav_trash_rec_id, $reader_after_trash['pins'], true ), '#31 (#414) trashed record stays out of favorites' );
 mcp_assert( ! str_contains( wp_json_encode( $reader_after_trash ), 'Disposable Row 414' ), '#31 (#414) trashed record title never leaks' );
 
-$nav_revoke( $fav_priv_rec_id, $reader_rec_grant_414 );
-wp_set_current_user( 3 );
-$reader_after_rec_revoke_mcp  = mcp_call( 'get-tree' );
-$reader_after_rec_revoke_rest = wp_mem_mcp_request( 'GET', '/tree' );
-mcp_assert( 0 === $reader_after_rec_revoke_mcp['lastPageId'] && 0 === $reader_after_rec_revoke_rest['lastPageId'], '#32 (#496) record revocation clears the last visit' );
-mcp_denied( 'record-page-visit', array( 'pageId' => $fav_priv_rec_id ), 403 );
-mcp_assert( $reader_after_rec_revoke_mcp['pins'] === $reader_after_rec_revoke_rest['pins'], '#31 (#414) MCP and REST agree after record revocation' );
-mcp_assert( ! in_array( $fav_priv_rec_id, $reader_after_rec_revoke_mcp['pins'], true ), '#31 (#414) record revocation removes record pin' );
-mcp_assert( ! str_contains( wp_json_encode( $reader_after_rec_revoke_mcp ), 'Private Escalation 414' ), '#31 (#414) revoked record title never leaks in MCP' );
-mcp_assert( ! str_contains( wp_json_encode( $reader_after_rec_revoke_rest ), 'Private Escalation 414' ), '#31 (#414) revoked record title never leaks in REST' );
-mcp_assert(
-	in_array( $fav_page_414, $reader_after_rec_revoke_mcp['pins'], true )
-	&& in_array( $fav_shared_rec_id, $reader_after_rec_revoke_mcp['pins'], true ),
-	'#31 (#414) record revocation preserves remaining accessible pins'
-);
-mcp_denied( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ), 403 );
-
-wp_set_current_user( 1 );
-mcp_assert( in_array( $fav_priv_rec_id, mcp_call( 'get-tree' )['pins'], true ), 'Admin\'s pinned record remains untouched; restoring reader\'s record grant does not expose admin\'s pins or resurrect the revoked pin. #31 (#414) admin pin isolated from reader record revocation');
-$reader_rec_grant_414 = $nav_grant( $fav_priv_rec_id, 3, 'view' );
-wp_set_current_user( 3 );
-$reader_after_rec_restore = mcp_call( 'get-tree' );
-mcp_assert( ! in_array( $fav_priv_rec_id, $reader_after_rec_restore['pins'], true ), '#31 (#414) restored record grant does not resurrect removed pin or expose admin pin' );
-mcp_call( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ) );
-mcp_assert( in_array( $fav_priv_rec_id, mcp_call( 'get-tree' )['pins'], true ), '#31 (#414) reader can re-pin record after grant restoration' );
-
-mcp_call( 'record-page-visit', array( 'pageId' => $fav_priv_rec_id ) );
 $nav_revoke( $fav_db_id, $reader_db_grant_414 );
 wp_set_current_user( 3 );
 $reader_after_db_revoke_mcp  = mcp_call( 'get-tree' );
 $reader_after_db_revoke_rest = wp_mem_mcp_request( 'GET', '/tree' );
-mcp_assert( 0 === $reader_after_db_revoke_mcp['lastPageId'] && 0 === $reader_after_db_revoke_rest['lastPageId'], '#32 (#496) database revocation clears the last visit' );
 mcp_denied( 'record-page-visit', array( 'pageId' => $fav_priv_rec_id ), 403 );
 mcp_assert( $reader_after_db_revoke_mcp['pins'] === $reader_after_db_revoke_rest['pins'], '#31 (#414) MCP and REST agree after database revocation' );
-mcp_assert(
-	! in_array( $fav_priv_rec_id, $reader_after_db_revoke_mcp['pins'], true )
-	&& ! in_array( $fav_shared_rec_id, $reader_after_db_revoke_mcp['pins'], true ),
-	'#31 (#414) database revocation removes all pinned records from that database'
-);
 mcp_assert(
 	! str_contains( wp_json_encode( $reader_after_db_revoke_mcp ), 'Private Escalation 414' )
 	&& ! str_contains( wp_json_encode( $reader_after_db_revoke_mcp ), 'Shared Triage 414' )
@@ -2963,24 +2883,8 @@ mcp_denied( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => true ),
 mcp_denied( 'pin-page', array( 'pageId' => $fav_shared_rec_id, 'pinned' => true ), 403 );
 
 wp_set_current_user( 1 );
-mcp_assert( in_array( $fav_priv_rec_id, mcp_call( 'get-tree' )['pins'], true ), '#31 (#414) admin pin isolated from reader database revocation' );
-$reader_db_grant_414 = $nav_grant( $fav_db_id, 3, 'view' );
-wp_set_current_user( 3 );
-$reader_after_db_restore = mcp_call( 'get-tree' );
-mcp_assert(
-	! in_array( $fav_priv_rec_id, $reader_after_db_restore['pins'], true )
-	&& ! in_array( $fav_shared_rec_id, $reader_after_db_restore['pins'], true ),
-	'#31 (#414) restored database grant does not expose admin pins or resurrect removed pins'
-);
-
-wp_set_current_user( 1 );
-$admin_unpin = mcp_call( 'pin-page', array( 'pageId' => $fav_priv_rec_id, 'pinned' => false ) );
-mcp_assert( ! in_array( $fav_priv_rec_id, $admin_unpin['pins'], true ), '#31 (#414) admin unpin removes record from pin-page response' );
-mcp_assert( ! in_array( $fav_priv_rec_id, mcp_call( 'get-tree' )['pins'], true ), '#31 (#414) admin unpin persists across get-tree' );
 $intact_record = mcp_call( 'get-record', array( 'databaseId' => $fav_db_id, 'recordId' => $fav_priv_rec_id ) );
-mcp_assert( 'Private Escalation 414' === ( $intact_record['record']['title'] ?? '' ), '#31 (#414) unpinning leaves underlying record intact' );
-$nav_revoke( $fav_priv_rec_id, $reader_rec_grant_414 );
-$nav_revoke( $fav_db_id, $reader_db_grant_414 );
+mcp_assert( 'Private Escalation 414' === ( $intact_record['record']['title'] ?? '' ), '#31 (#414) navigation denial leaves the underlying record intact' );
 
 // #29/#38 (#496) — Conditional readable wiki shortcuts across tree, index,
 // Help, search recovery, pinning, lifecycle transitions, and denials

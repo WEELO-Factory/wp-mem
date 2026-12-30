@@ -1108,11 +1108,14 @@ test('#24 finds readable Public, Internal, Private, and Draft pages with [[ and 
             [publicId, 'LinkScope Public'],
             [internalId, 'LinkScope Internal'],
             [privateId, 'LinkScope Private'],
-            [draftId, 'LinkScope Draft'],
         ]) {
             await site.open(editorPage, `read/${id}`);
             await expect(editorPage.locator('#wm-content h1')).toHaveText(title);
         }
+        await site.open(editorPage, `read/${draftId}`);
+        const draftNotice = editorPage.locator('#wm-content .components-notice.is-error');
+        await expect(draftNotice).toBeVisible();
+        await expect(draftNotice).toContainText('This page is not available.');
 
     });
     let canvas;
@@ -1130,7 +1133,7 @@ test('#24 finds readable Public, Internal, Private, and Draft pages with [[ and 
         await expect(autocomplete).toContainText('LinkScope Public');
         await expect(autocomplete).toContainText('LinkScope Internal');
         await expect(autocomplete).toContainText('LinkScope Private');
-        await expect(autocomplete).toContainText('LinkScope Draft');
+        await expect(autocomplete).not.toContainText('LinkScope Draft');
         await expect(autocomplete).toContainText('LinkScope Blog Post');
         await expect(autocomplete).not.toContainText('LinkScope Trashed');
 
@@ -1188,7 +1191,7 @@ test('#24 finds readable Public, Internal, Private, and Draft pages with [[ and 
         await urlInput.fill('LinkScope');
         await expect(linkPopover).toContainText('LinkScope Private');
         await expect(linkPopover).toContainText('LinkScope Internal');
-        await expect(linkPopover).toContainText('LinkScope Draft');
+        await expect(linkPopover).not.toContainText('LinkScope Draft');
         await expect(linkPopover).not.toContainText('LinkScope Trashed');
         await linkPopover.locator('.block-editor-link-control__search-item', { hasText: 'LinkScope Private' }).click();
         await expect(secondPara.getByRole('link', { name: 'secret plan' })).toBeVisible();
@@ -1197,10 +1200,6 @@ test('#24 finds readable Public, Internal, Private, and Draft pages with [[ and 
             await secondPara.getByRole('link', { name: 'secret plan' }).click();
             await expect(linkPopover).toBeVisible();
         }
-        await linkPopover.getByRole('button', { name: 'Edit' }).click();
-        await linkPopover.getByRole('combobox').first().fill('LinkScope Draft');
-        await expect(linkPopover).toContainText('LinkScope Draft');
-        await editorPage.keyboard.press('Escape');
         await expect(secondPara.getByRole('link', { name: 'secret plan' })).toHaveAttribute('href', new RegExp(`page_id=${privateId}\\b`));
 
         if (!(await linkPopover.isVisible())) {

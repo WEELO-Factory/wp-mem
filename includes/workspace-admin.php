@@ -1012,11 +1012,39 @@ function wp_mem_admin_register_routes(): void {
 				'methods'             => WP_REST_Server::READABLE,
 				'callback'            => 'wp_mem_admin_rest_get_settings',
 				'permission_callback' => 'wp_mem_admin_rest_can_manage_settings',
+				'args'                => array(),
 			),
 			array(
 				'methods'             => WP_REST_Server::CREATABLE,
 				'callback'            => 'wp_mem_admin_rest_update_settings',
 				'permission_callback' => 'wp_mem_admin_rest_can_manage_settings',
+				'args'                => array(
+					'defaultMode'                  => array(
+						'type' => 'string',
+						'validate_callback' => 'rest_validate_request_arg',
+					),
+					'verificationChangeThreshold'  => array(
+						'type' => 'integer',
+						'validate_callback' => 'rest_validate_request_arg',
+					),
+					'siteTitle'                    => array(
+						'type' => 'string',
+						'validate_callback' => 'rest_validate_request_arg',
+					),
+					'siteTagline'                  => array(
+						'type' => 'string',
+						'validate_callback' => 'rest_validate_request_arg',
+					),
+					'defaultRole'                  => array(
+						'type' => 'string',
+						'validate_callback' => 'rest_validate_request_arg',
+					),
+					'membershipOpen'               => array(),
+					'workspaceEmailsEnabled'       => array(),
+					'workspaceReplyEmailsEnabled'  => array(),
+					'commentsNotify'               => array(),
+					'notesNotify'                  => array(),
+				),
 			),
 		)
 	);
@@ -1032,18 +1060,22 @@ function wp_mem_admin_register_routes(): void {
 				'args'                => array(
 					'search'  => array(
 						'type'    => 'string',
+						'validate_callback' => 'rest_validate_request_arg',
 						'default' => '',
 					),
 					'role'    => array(
 						'type'    => 'string',
+						'validate_callback' => 'rest_validate_request_arg',
 						'default' => '',
 					),
 					'page'    => array(
 						'type'    => 'integer',
+						'validate_callback' => 'rest_validate_request_arg',
 						'default' => 1,
 					),
 					'perPage' => array(
 						'type'    => 'integer',
+						'validate_callback' => 'rest_validate_request_arg',
 						'default' => 20,
 					),
 				),
@@ -1052,6 +1084,21 @@ function wp_mem_admin_register_routes(): void {
 				'methods'             => WP_REST_Server::CREATABLE,
 				'callback'            => 'wp_mem_admin_rest_add_member',
 				'permission_callback' => 'wp_mem_admin_rest_can_create_users',
+				'args'                => array(
+					'login'            => array(
+						'type' => 'string',
+						'validate_callback' => 'rest_validate_request_arg',
+					),
+					'email'            => array(
+						'type' => 'string',
+						'validate_callback' => 'rest_validate_request_arg',
+					),
+					'displayName'      => array(
+						'type' => 'string',
+						'validate_callback' => 'rest_validate_request_arg',
+					),
+					'sendNotification' => array(),
+				),
 			),
 		)
 	);
@@ -1066,6 +1113,7 @@ function wp_mem_admin_register_routes(): void {
 			'args'                => array(
 				'id' => array(
 					'type'     => 'integer',
+					'validate_callback' => 'rest_validate_request_arg',
 					'required' => true,
 				),
 			),

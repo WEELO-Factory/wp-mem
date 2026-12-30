@@ -959,11 +959,41 @@ function wp_mem_resharing_register_routes(): void {
 				'methods'             => WP_REST_Server::READABLE,
 				'callback'            => 'wp_mem_resharing_rest_get_policy',
 				'permission_callback' => 'wp_mem_sharing_perm_logged_in',
+				'args'                => array(
+					'id' => array(
+						'type'              => 'integer',
+						'validate_callback' => 'rest_validate_request_arg',
+						'required'          => true,
+						'sanitize_callback' => 'absint',
+					),
+				),
 			),
 			array(
 				'methods'             => WP_REST_Server::CREATABLE,
 				'callback'            => 'wp_mem_resharing_rest_set_policy',
 				'permission_callback' => 'wp_mem_sharing_perm_logged_in',
+				'args'                => array(
+					'id'             => array(
+						'type'              => 'integer',
+						'validate_callback' => 'rest_validate_request_arg',
+						'required'          => true,
+						'sanitize_callback' => 'absint',
+					),
+					'mode'           => array(
+						'type'              => 'string',
+						'validate_callback' => 'rest_validate_request_arg',
+						'sanitize_callback' => 'sanitize_key',
+					),
+					'editorMaxLevel' => array(
+						'type'              => 'string',
+						'validate_callback' => 'rest_validate_request_arg',
+						'sanitize_callback' => 'sanitize_key',
+					),
+					'delegates'      => array(
+						'type' => 'array',
+						'validate_callback' => 'rest_validate_request_arg',
+					),
+				),
 			),
 		)
 	);

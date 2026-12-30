@@ -612,31 +612,10 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				return false;
 			}
 
-			$current_user_id  = (int) get_current_user_id();
-			$resolved_user_id = $user_id > 0 ? (int) $user_id : $current_user_id;
-			$allowed          = false;
-
-			if ( $resolved_user_id <= 0 ) {
-				$allowed = 'publish' === $post->post_status
-					&& empty( $post->post_password )
-					&& ( ! function_exists( 'is_post_publicly_viewable' ) || is_post_publicly_viewable( $post ) );
-			} elseif ( ! user_can( $resolved_user_id, 'read' ) ) {
-				$allowed = false;
-			} elseif ( ! empty( $post->post_password )
-				&& ! user_can( $resolved_user_id, 'edit_post', $post->ID )
-				&& ( $resolved_user_id !== $current_user_id || ! function_exists( 'post_password_required' ) || post_password_required( $post ) )
-			) {
-				$allowed = false;
-			} elseif ( $resolved_user_id === $current_user_id && function_exists( 'wp_mem_permissions_can_read_document' ) ) {
-				$allowed = (bool) wp_mem_permissions_can_read_document( $post, 0, WP_Mem_Document_Read_Policy::LoginLockedPassword );
-			} elseif ( function_exists( 'wp_mem_sharing_can' ) ) {
-				$allowed = (bool) wp_mem_sharing_can( $post->ID, 'read', $resolved_user_id );
-			} elseif ( 'publish' === $post->post_status || 'private' === $post->post_status ) {
-				$allowed = user_can( $resolved_user_id, 'read_post', $post->ID );
-			} else {
-				// Drafts, pending, future, and custom non-published statuses require edit capability.
-				$allowed = user_can( $resolved_user_id, 'edit_post', $post->ID );
-			}
+			$resolved_user_id = $user_id > 0 ? (int) $user_id : (int) get_current_user_id();
+			$allowed          = $resolved_user_id > 0
+				&& function_exists( 'wp_mem_permissions_can_read_document' )
+				&& wp_mem_permissions_can_read_document( $post, $resolved_user_id, WP_Mem_Document_Read_Policy::Document );
 
 			/**
 			 * Filter whether a user can read a page in the wp-mem wiki index.
@@ -2954,6 +2933,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 					'permission_callback' => static function (): mixed {
 						return is_user_logged_in() && current_user_can( 'read' );
 					},
+					'args'                => array(),
 				)
 			);
 

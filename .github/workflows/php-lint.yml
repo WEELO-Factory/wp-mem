@@ -37,6 +37,8 @@ jobs:
         run: composer lint:read-helpers
       - name: Require Settings API instead of admin-post.php handlers
         run: composer lint:settings
+      - name: Require WordPress REST args schemas on parameterized and write routes
+        run: composer lint:rest-args
       - name: Require block.json paths for register_block_type
         run: composer lint:block-metadata
       - name: Run WPCS security, prepared-SQL, and PHP 8.1+ compatibility checks
