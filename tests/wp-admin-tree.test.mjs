@@ -642,7 +642,7 @@ test('#32 Recent keeps the full titles of readable pages that start with the sam
     const second = { id: 2, title: prefix + ' in Asia', visitedAt: 2 };
     const revoked = { id: 3, title: prefix + ' in Australia', visitedAt: 3 };
     const visits = recordRecentVisit([second, first], revoked);
-    assert.deepEqual(reconcileRecents(/** @type {any} */ (visits), [1, 2]), [second, first]);
+    assert.deepEqual(reconcileRecents(visits, [1, 2]), [second, first]);
 });
 
 test('#32 frozen-time A, B, A visits preserve A, B order across PHP tree helper and JS recent helpers', () => {
@@ -974,17 +974,17 @@ test('#29 regrouping a focused handbook preserves its identity and respects focu
         querySelectorAll: () => shortcuts,
         querySelector: (selector) => selector === '[data-wm-action="inbox"]' ? inbox : null,
     };
-    assert.equal(wikiShortcutFocusTarget(/** @type {any} */ (nav), 'read:20'), handbook);
+    assert.equal(wikiShortcutFocusTarget(nav, 'read:20'), handbook);
     nav.ownerDocument.activeElement = { isConnected: false };
-    assert.equal(wikiShortcutFocusTarget(/** @type {any} */ (nav), 'read:20'), handbook);
-    assert.equal(wikiShortcutFocusTarget(/** @type {any} */ (nav), null), null);
+    assert.equal(wikiShortcutFocusTarget(nav, 'read:20'), handbook);
+    assert.equal(wikiShortcutFocusTarget(nav, null), null);
     nav.ownerDocument.activeElement = body;
     shortcuts.pop();
-    assert.equal(wikiShortcutFocusTarget(/** @type {any} */ (nav), 'read:20'), design);
+    assert.equal(wikiShortcutFocusTarget(nav, 'read:20'), design);
     shortcuts.pop();
-    assert.equal(wikiShortcutFocusTarget(/** @type {any} */ (nav), 'read:20'), inbox);
+    assert.equal(wikiShortcutFocusTarget(nav, 'read:20'), inbox);
     nav.ownerDocument.activeElement = { id: 'wm-toggle', isConnected: true };
-    assert.equal(wikiShortcutFocusTarget(/** @type {any} */ (nav), 'read:20'), null);
+    assert.equal(wikiShortcutFocusTarget(nav, 'read:20'), null);
 });
 
 test('#29 #38 visibleWikiShortcuts and wikiCommandItems omit empty wikis, support multiple homes, and avoid Favorites duplicates (#496)', () => {

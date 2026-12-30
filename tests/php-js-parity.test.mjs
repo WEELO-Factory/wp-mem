@@ -477,6 +477,7 @@ test('#471 help topics match identically between PHP get-workspace-help and JS b
         assert.deepStrictEqual(phpTopics, jsTopics, `Help topic parity mismatch for case: ${c.label}`);
     }
 
+    /** @type {Array<{ label: string, options: { canCreate?: boolean, canCreatePost?: boolean, canEditPages?: boolean, isMac?: boolean, pageContext?: { objectType?: 'page'|'post'|'record'|'database', isRecord?: boolean, mode?: 'read'|'edit'|'create'|'view', canEdit?: boolean, canDiscuss?: boolean, canShare?: boolean } } }>} */
     const editorModeCases = [
         {
             label: 'create page mode',
@@ -541,7 +542,7 @@ test('#471 help topics match identically between PHP get-workspace-help and JS b
     );
 
     for (let i = 0; i < editorModeCases.length; i += 1) {
-        const jsTopics = buildHelpTopics(/** @type {any} */ (editorModeCases[i].options));
+        const jsTopics = buildHelpTopics(editorModeCases[i].options);
         assert.deepStrictEqual(
             phpEditorModeResults[i],
             jsTopics,
@@ -874,7 +875,7 @@ test('#471 database layout selection and embed layout normalization match identi
 
         for (let j = 0; j < typeSets.length; j += 1) {
             const types = typeSets[j];
-            const jsResolved = chooseLayout({ layout: /** @type {any} */ (layout), types: /** @type {any} */ (types) });
+            const jsResolved = chooseLayout({ layout, types });
             assert.equal(
                 phpResults.resolved[i][j],
                 jsResolved,

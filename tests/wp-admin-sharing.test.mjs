@@ -277,16 +277,16 @@ test('#35 focusDiscussionItem scopes lookup to Discuss container, scrolls into v
         },
     };
 
-    assert.equal(focusDiscussionItem(/** @type {any} */ (container), 'comment:15'), true);
+    assert.equal(focusDiscussionItem(container, 'comment:15'), true);
     assert.equal(targetNode.getAttribute('tabindex'), '-1');
     assert.deepEqual(calls, [
         ['scroll', 'comment:15', { block: 'center', inline: 'nearest' }],
         ['focus', 'comment:15', { preventScroll: true }],
     ]);
 
-    assert.equal(focusDiscussionItem(/** @type {any} */ (container), 'comment:999'), false);
+    assert.equal(focusDiscussionItem(container, 'comment:999'), false);
     assert.equal(focusDiscussionItem(null, 'comment:15'), false);
-    assert.equal(focusDiscussionItem(/** @type {any} */ (container), ''), false);
+    assert.equal(focusDiscussionItem(container, ''), false);
 });
 
 test('#67 read route carries ephemeral route.discussion while preserving database savedView', async () => {
@@ -494,7 +494,7 @@ test('#67 focusDiscussionItem scrolls and focuses only the matching scoped threa
         },
     };
 
-    const focused = focusDiscussionItem(/** @type {any} */ (container), 'comment:2');
+    const focused = focusDiscussionItem(container, 'comment:2');
     assert.equal(focused, true);
     assert.deepEqual(first.calls, []);
     assert.deepEqual(note.calls, []);
@@ -503,7 +503,7 @@ test('#67 focusDiscussionItem scrolls and focuses only the matching scoped threa
         ['focus', { preventScroll: true }],
     ]);
 
-    assert.equal(focusDiscussionItem(/** @type {any} */ (container), 'comment:404'), false);
+    assert.equal(focusDiscussionItem(container, 'comment:404'), false);
     assert.equal(focusDiscussionItem(null, 'comment:2'), false);
 });
 

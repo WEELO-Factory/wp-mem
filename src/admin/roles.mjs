@@ -64,12 +64,19 @@ export const DEFAULT_MEMBER_ROLES_VIEW = Object.freeze({
     fields: ['role', 'tier'],
 });
 
+/**
+ * @typedef {{ type?: string, search?: string, page?: number, perPage?: number, filters?: Array<{ field?: string, operator?: string, value?: string }>, fields?: string[] }} MemberRolesView
+ */
+
 export function roleFilterFromView(view) {
     const filters = Array.isArray(view?.filters) ? view.filters : [];
     const match = filters.find((item) => item?.field === 'role' && typeof item?.value === 'string' && item.value.trim());
     return match ? match.value.trim() : '';
 }
 
+/**
+ * @param {MemberRolesView} [view]
+ */
 export function memberRolesQueryParams(view = DEFAULT_MEMBER_ROLES_VIEW) {
     const search = typeof view?.search === 'string' ? view.search.trim().slice(0, 100) : '';
     const role = roleFilterFromView(view);
@@ -83,6 +90,11 @@ export function memberRolesQueryParams(view = DEFAULT_MEMBER_ROLES_VIEW) {
     return params;
 }
 
+/**
+ * @param {MemberRolesView} [current]
+ * @param {MemberRolesView} [incoming]
+ * @returns {MemberRolesView}
+ */
 export function nextMemberRolesView(current = DEFAULT_MEMBER_ROLES_VIEW, incoming = {}) {
     const prevSearch = typeof current?.search === 'string' ? current.search.trim() : '';
     const nextSearch = typeof incoming?.search === 'string' ? incoming.search.trim() : '';

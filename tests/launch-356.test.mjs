@@ -583,10 +583,10 @@ test('#356 server-side pagination and search locate members past 50 accounts and
     assert.deepEqual(memberRolesQueryParams(DEFAULT_MEMBER_ROLES_VIEW), { page: 1, per_page: 20 }, 'DataViews server-side query builders reset to page 1 when search, role filter, or perPage change.');
     const onPage3 = nextMemberRolesView(DEFAULT_MEMBER_ROLES_VIEW, { page: 3 });
     assert.equal(onPage3.page, 3);
-    const searched = nextMemberRolesView(/** @type {typeof DEFAULT_MEMBER_ROLES_VIEW} */ (onPage3), { search: 'member_054' });
+    const searched = nextMemberRolesView(onPage3, { search: 'member_054' });
     assert.equal(searched.page, 1);
-    assert.deepEqual(memberRolesQueryParams(/** @type {typeof DEFAULT_MEMBER_ROLES_VIEW} */ (searched)), { page: 1, per_page: 20, search: 'member_054' });
-    const roleFiltered = nextMemberRolesView(/** @type {typeof DEFAULT_MEMBER_ROLES_VIEW} */ (onPage3), { filters: [{ field: 'role', operator: 'is', value: 'editor' }] });
+    assert.deepEqual(memberRolesQueryParams(searched), { page: 1, per_page: 20, search: 'member_054' });
+    const roleFiltered = nextMemberRolesView(onPage3, { filters: [{ field: 'role', operator: 'is', value: 'editor' }] });
     assert.equal(roleFiltered.page, 1);
-    assert.deepEqual(memberRolesQueryParams(/** @type {typeof DEFAULT_MEMBER_ROLES_VIEW} */ (roleFiltered)), { page: 1, per_page: 20, role: 'editor' });
+    assert.deepEqual(memberRolesQueryParams(roleFiltered), { page: 1, per_page: 20, role: 'editor' });
 });

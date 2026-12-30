@@ -509,7 +509,7 @@ export function wikiHomeChoices(index) {
 /**
  * Format credited WordPress post_author owner label, strictly distinct from reviewer.
  *
- * @param {{ ownerName?: string | null } | null | undefined} item
+ * @param {{ ownerName?: string | null, reviewedByName?: string | null } | null | undefined} item
  * @returns {string}
  */
 export function wikiOwnerLabel(item) {
@@ -520,7 +520,7 @@ export function wikiOwnerLabel(item) {
 /**
  * Format distinct reviewer label for an inventory row.
  *
- * @param {{ reviewedByName?: string | null } | null | undefined} item
+ * @param {{ ownerName?: string | null, reviewedByName?: string | null } | null | undefined} item
  * @returns {string}
  */
 export function wikiReviewerLabel(item) {

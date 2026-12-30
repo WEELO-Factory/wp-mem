@@ -26,14 +26,6 @@ import { triggerFileDownload as transferTriggerFileDownload } from '../src/admin
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
 
-/**
- * @param {any} value
- * @returns {any}
- */
-function asAny(value) {
-	return value;
-}
-
 function listSourceFiles(dir) {
 	const results = [];
 	for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -223,7 +215,7 @@ test('#470 triggerBinaryDownload handles both Blob and base64 inputs and shares 
 		URL.revokeObjectURL = (url) => {
 			revokedUrls.push(url);
 		};
-		globalThis.document = asAny({
+		Object.defineProperty(globalThis, 'document', { configurable: true, writable: true, value: {
 			createElement(tag) {
 				const el = {
 					tag,
@@ -248,11 +240,11 @@ test('#470 triggerBinaryDownload handles both Blob and base64 inputs and shares 
 					this.appended.push(el);
 				},
 			},
-		});
-		globalThis.setTimeout = asAny((fn, ms) => {
+		} });
+		Object.defineProperty(globalThis, 'setTimeout', { configurable: true, writable: true, value: (fn, ms) => {
 			scheduled.push({ fn, ms });
 			return scheduled.length;
-		});
+		} });
 
 		const exportBlob = new Blob(['export-data'], { type: 'application/zip' });
 		triggerBinaryDownload('', exportBlob);
@@ -291,7 +283,6 @@ test('#470 triggerBinaryDownload handles both Blob and base64 inputs and shares 
 test('#470 isVisibleElement, hasOpenInteractiveOverlay, and isFormInputTarget enforce DOM guards', () => {
 	assert.equal(commandsIsFormInputTarget, isFormInputTarget);
 
-	/** @returns {any} */
 	const makeEl = ({
 		hidden = false,
 		ariaHidden = null,
@@ -323,13 +314,13 @@ test('#470 isVisibleElement, hasOpenInteractiveOverlay, and isFormInputTarget en
 	assert.equal(isVisibleElement(makeEl({ withView: false })), true);
 
 	assert.equal(hasOpenInteractiveOverlay(null), false);
-	assert.equal(hasOpenInteractiveOverlay(asAny({ querySelectorAll: () => [] })), false);
+	assert.equal(hasOpenInteractiveOverlay({ querySelectorAll: () => [] }), false);
 	assert.equal(
-		hasOpenInteractiveOverlay(asAny({ querySelectorAll: () => [makeEl({ display: 'none' })] })),
+		hasOpenInteractiveOverlay({ querySelectorAll: () => [makeEl({ display: 'none' })] }),
 		false
 	);
 	assert.equal(
-		hasOpenInteractiveOverlay(asAny({ querySelectorAll: () => [makeEl({ hidden: true }), makeEl()] })),
+		hasOpenInteractiveOverlay({ querySelectorAll: () => [makeEl({ hidden: true }), makeEl()] }),
 		true
 	);
 
@@ -353,10 +344,10 @@ test('#470 isVisibleElement, hasOpenInteractiveOverlay, and isFormInputTarget en
 
 test('#470 isEmbeddedEditor and postToParent detect embedded frames and post safely', () => {
 	assert.equal(isEmbeddedEditor(null), false);
-	assert.equal(isEmbeddedEditor(asAny({ wpMemEmbedConfig: { postId: 5 } })), true);
-	assert.equal(isEmbeddedEditor(asAny({ location: { search: '?post=5&wp_mem_embed=1' } })), true);
-	assert.equal(isEmbeddedEditor(asAny({ location: { search: '?post=5&wp_mem_embed=0' } })), false);
-	assert.equal(isEmbeddedEditor(asAny({ location: { search: '?post=5' } })), false);
+	assert.equal(isEmbeddedEditor({ wpMemEmbedConfig: { postId: 5 } }), true);
+	assert.equal(isEmbeddedEditor({ location: { search: '?post=5&wp_mem_embed=1' } }), true);
+	assert.equal(isEmbeddedEditor({ location: { search: '?post=5&wp_mem_embed=0' } }), false);
+	assert.equal(isEmbeddedEditor({ location: { search: '?post=5' } }), false);
 
 	const sent = [];
 	const parentWin = {
@@ -368,20 +359,20 @@ test('#470 isEmbeddedEditor and postToParent detect embedded frames and post saf
 		parent: parentWin,
 		location: { origin: 'https://workspace.invalid' },
 	};
-	assert.equal(postToParent({ type: 'wp-mem:editor', event: 'ready' }, undefined, asAny(iframeWin)), true);
+	assert.equal(postToParent({ type: 'wp-mem:editor', event: 'ready' }, undefined, iframeWin), true);
 	assert.deepEqual(sent, [
 		{ msg: { type: 'wp-mem:editor', event: 'ready' }, targetOrigin: 'https://workspace.invalid' },
 	]);
 
 	assert.equal(
-		postToParent({ source: 'wp-mem-sharing-editor', type: 'editor-state', data: {} }, 'https://override.invalid', asAny(iframeWin)),
+		postToParent({ source: 'wp-mem-sharing-editor', type: 'editor-state', data: {} }, 'https://override.invalid', iframeWin),
 		true
 	);
 	assert.equal(sent[1].targetOrigin, 'https://override.invalid');
 
 	const topWin = { location: { origin: 'https://workspace.invalid' } };
 	topWin.parent = topWin;
-	assert.equal(postToParent({ ok: true }, undefined, asAny(topWin)), false);
+	assert.equal(postToParent({ ok: true }, undefined, topWin), false);
 
 	const throwingWin = {
 		parent: {
@@ -391,7 +382,7 @@ test('#470 isEmbeddedEditor and postToParent detect embedded frames and post saf
 		},
 		location: { origin: 'https://workspace.invalid' },
 	};
-	assert.equal(postToParent({ ok: true }, undefined, asAny(throwingWin)), false);
+	assert.equal(postToParent({ ok: true }, undefined, throwingWin), false);
 });
 
 test('#470 browser helper bundles (IIFE and ESM) match canonical helpers and wire classic/module scripts', async () => {
@@ -435,7 +426,7 @@ test('#470 browser helper bundles (IIFE and ESM) match canonical helpers and wir
 	const posted = [];
 	const origWindow = globalThis.window;
 	try {
-		globalThis.window = asAny({
+		Object.defineProperty(globalThis, 'window', { configurable: true, writable: true, value: {
 			wpMemEmbedConfig: { postId: 12 },
 			location: { origin: 'https://workspace.invalid', search: '?wp_mem_embed=1', assign() {} },
 			parent: {
@@ -452,7 +443,7 @@ test('#470 browser helper bundles (IIFE and ESM) match canonical helpers and wir
 					workspaceEditUrl: '/#/page/99',
 				}),
 			},
-		});
+		} });
 		const actionModule = await import(new URL('../assets/features/23-action.mjs', import.meta.url).href);
 		const action = actionModule.default['wp-mem-duplicate-page'];
 		assert.equal(action.isEligible({ id: 12, type: 'page', status: 'publish' }), true);
@@ -1016,7 +1007,7 @@ test('#602 triggerFileDownload reuses the shared download helper', () => {
 			return `blob:file-${createdBlobs.length}`;
 		};
 		URL.revokeObjectURL = () => {};
-		globalThis.document = asAny({
+		Object.defineProperty(globalThis, 'document', { configurable: true, writable: true, value: {
 			createElement() {
 				const el = {
 					href: '',
@@ -1029,11 +1020,11 @@ test('#602 triggerFileDownload reuses the shared download helper', () => {
 				return el;
 			},
 			body: { appendChild() {} },
-		});
-		globalThis.setTimeout = asAny((fn) => {
+		} });
+		Object.defineProperty(globalThis, 'setTimeout', { configurable: true, writable: true, value: (fn) => {
 			fn();
 			return 1;
-		});
+		} });
 
 		triggerFileDownload('notes.csv', 'text/csv; charset=utf-8', 'Title,Status\n');
 		assert.equal(createdBlobs[0].type, 'text/csv; charset=utf-8');

@@ -33,8 +33,8 @@ function createStubWindow() {
         },
     };
     const stubDocument = { hidden: false };
-    globalThis.window = /** @type {any} */ (stubWindow);
-    globalThis.document = /** @type {any} */ (stubDocument);
+    Object.defineProperty(globalThis, 'window', { configurable: true, writable: true, value: stubWindow });
+    Object.defineProperty(globalThis, 'document', { configurable: true, writable: true, value: stubDocument });
     return {
         ticks,
         stubWindow,
@@ -128,7 +128,7 @@ test('#472 openLiveSession buffers response received while composing mid-request
 
         const app = {
             config: { userId: 1 },
-            api(_path, { method, data } = /** @type {any} */ ({})) {
+            api(_path, { method, data } = { method: '', data: { operation: '', version: '', changes: {} } }) {
                 if (method === 'POST') {
                     postCount += 1;
                     const op = data.operation;
@@ -220,7 +220,7 @@ test('#472 openLiveSession reflects remote revert when server content hash retur
 
         const app = {
             config: { userId: 1 },
-            async api(_path, { method, data } = /** @type {any} */ ({})) {
+            async api(_path, { method, data } = { method: '', data: { operation: '', version: '', changes: { b1: '' } } }) {
                 if (method === 'POST') {
                     postsSeen += 1;
                     const op = data.operation;
