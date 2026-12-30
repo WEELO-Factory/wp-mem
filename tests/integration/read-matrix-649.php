@@ -338,6 +338,11 @@ if ( is_string( $snapshot_path ) && '' !== $snapshot_path ) {
 		'Password-protected legacy record should stay readable to its page editor.'
 	);
 
+	wp_set_current_user( $editor_id );
+	$anonymous_reference = wp_mem_feature_25_resolve_reference( $private_id, 'Private 649', '', 'page-link', 0 );
+	wp_mem_read_matrix_assert( empty( $anonymous_reference['visible'] ), 'Explicit anonymous viewer must not inherit the signed-in editor read.' );
+	wp_mem_read_matrix_assert( 'Private 649' !== $anonymous_reference['label'], 'Explicit anonymous viewer must not receive a private page label.' );
+
 	fwrite( STDOUT, "Read matrix matches pinned snapshot.\n" );
 	exit( 0 );
 }
