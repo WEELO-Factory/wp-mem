@@ -770,6 +770,59 @@ if ( ! function_exists( 'wp_mem_core_notes_register_rest' ) ) {
 				'methods'             => WP_REST_Server::CREATABLE,
 				'callback'            => 'wp_mem_core_notes_rest_save_anchor',
 				'permission_callback' => 'wp_mem_sharing_perm_logged_in',
+				'args'                => array(
+					'id'           => array(
+						'type'              => 'integer',
+						'validate_callback' => 'rest_validate_request_arg',
+						'required'          => true,
+						'sanitize_callback' => 'absint',
+					),
+					'note_id'      => array(
+						'type'              => 'string',
+						'validate_callback' => 'rest_validate_request_arg',
+						'required'          => true,
+						'sanitize_callback' => 'sanitize_text_field',
+					),
+					'quote'        => array(
+						'type'              => 'string',
+						'validate_callback' => 'rest_validate_request_arg',
+						'default'           => '',
+						'sanitize_callback' => 'sanitize_text_field',
+					),
+					'blockPath'    => array(
+						'type'    => 'string',
+						'validate_callback' => 'rest_validate_request_arg',
+						'default' => '',
+					),
+					'attributeKey' => array(
+						'type'              => 'string',
+						'validate_callback' => 'rest_validate_request_arg',
+						'default'           => 'content',
+						'sanitize_callback' => 'sanitize_key',
+					),
+					'prefix'       => array(
+						'type'    => 'string',
+						'validate_callback' => 'rest_validate_request_arg',
+						'default' => '',
+					),
+					'suffix'       => array(
+						'type'    => 'string',
+						'validate_callback' => 'rest_validate_request_arg',
+						'default' => '',
+					),
+					'blockIndex'   => array(
+						'type'              => 'integer',
+						'validate_callback' => 'rest_validate_request_arg',
+						'default'           => 0,
+						'sanitize_callback' => 'absint',
+					),
+					'blockName'    => array(
+						'type'              => 'string',
+						'validate_callback' => 'rest_validate_request_arg',
+						'default'           => '',
+						'sanitize_callback' => 'sanitize_text_field',
+					),
+				),
 			)
 		);
 	}

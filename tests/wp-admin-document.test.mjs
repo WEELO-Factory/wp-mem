@@ -1094,16 +1094,19 @@ test('#38 classic saves skip stale or unavailable section fields and ordinary sa
     const php = `
         define('ABSPATH', '/');
         class WP_Post {
-            public $post_type = 'page', $post_status = 'publish', $post_password = '';
+            public $post_type = 'page', $post_status = 'publish', $post_password = '', $post_author = 1;
             function __construct(public $ID, public $post_parent = 0) {}
         }
         class WP_Error {}
+        class WP_User { public $display_name = 'Admin'; public $user_login = 'admin'; }
         function add_action() {}
         function add_filter() {}
         function do_action() {}
         function register_post_meta($type, $key, $args) { $GLOBALS['registered'][$key] = $args['show_in_rest'] ?? false; }
         function get_current_user_id() { return 1; }
         function user_can() { return true; }
+        function get_userdata($id) { return $id > 0 ? new WP_User() : false; }
+        function wp_strip_all_tags($name) { return strip_tags($name); }
         function apply_filters($tag, $value, $id) { return $tag === 'wp_mem_user_can_read_page' && $id === 30 ? false : $value; }
         function wp_verify_nonce() { return true; }
         function wp_is_post_revision() { return false; }
@@ -1123,6 +1126,8 @@ test('#38 classic saves skip stale or unavailable section fields and ordinary sa
         function get_the_title() { return 'Note'; }
         function get_permalink() { return '/'; }
         function get_edit_post_link() { return '/edit'; }
+          define('WP_MEM_DOCUMENT_TYPES', ['page', 'post', 'wp_mem_record']);
+        require dirname($argv[1], 2) . '/permissions.php';
         require $argv[1];
         WP_Mem_Feature_38_Wiki::register_meta();
         $page = new WP_Post(1, 20);
@@ -1594,6 +1599,8 @@ test('#497 register_meta keeps internal section fields out of REST and filter_re
                 public $post_status = 'publish';
                 public $post_parent = 0;
                 public $post_title = '';
+                public $post_author = 1;
+                public $post_password = '';
                 public function __construct($props = []) {
                     foreach ($props as $k => $v) { $this->$k = $v; }
                 }
@@ -1657,6 +1664,8 @@ test('#497 register_meta keeps internal section fields out of REST and filter_re
             }
             function current_user_can($cap, $post_id = 0) { return user_can(7, $cap, $post_id); }
             function register_post_meta($type, $key, $args) { $GLOBALS['registered_meta'][$key] = $args; }
+            define('WP_MEM_DOCUMENT_TYPES', ['page', 'post', 'wp_mem_record']);
+            require dirname($argv[1], 2) . '/permissions.php';
             require $argv[1];
 
             WP_Mem_Feature_38_Wiki::register_meta();

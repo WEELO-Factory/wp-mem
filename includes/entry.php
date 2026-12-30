@@ -572,7 +572,7 @@ function wp_mem_entry_frontend(): void {
 
 		if ( $shared_candidate instanceof WP_Post
 			&& in_array( $shared_candidate->post_type, array( 'post', 'page' ), true )
-			&& wp_mem_permissions_can_read_document( $shared_candidate, 0, WP_Mem_Document_Read_Policy::LoginLockedPassword ) ) {
+			&& wp_mem_permissions_can_read_document( $shared_candidate, null, WP_Mem_Document_Read_Policy::Document ) ) {
 			$post        = $shared_candidate;
 			$is_document = true;
 			// Prevent core's 404 permalink guesser from redirecting a resolved shared document.

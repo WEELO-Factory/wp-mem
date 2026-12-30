@@ -1342,6 +1342,20 @@ function wp_mem_guest_register_routes(): void {
 			'methods'             => WP_REST_Server::READABLE,
 			'callback'            => 'wp_mem_guest_rest_inspect_invite',
 			'permission_callback' => 'wp_mem_sharing_perm_logged_in',
+			'args'                => array(
+				'id'        => array(
+					'type'              => 'integer',
+					'validate_callback' => 'rest_validate_request_arg',
+					'required'          => true,
+					'sanitize_callback' => 'absint',
+				),
+				'invite_id' => array(
+					'type'              => 'string',
+					'validate_callback' => 'rest_validate_request_arg',
+					'required'          => true,
+					'sanitize_callback' => 'sanitize_text_field',
+				),
+			),
 		)
 	);
 }

@@ -127,6 +127,7 @@ function wp_mem_read_helpers_scan_file( string $file ): array {
 				),
 			),
 			'primitives' => array(),
+			'zero_args'  => array(),
 		);
 	}
 	$tokens     = token_get_all( $source );
@@ -187,9 +188,44 @@ function wp_mem_read_helpers_scan_file( string $file ): array {
 		}
 	}
 
+	$zero_args = array();
+	for ( $i = 0; $i < $count; $i++ ) {
+		if ( ! is_array( $tokens[ $i ] ) || T_STRING !== $tokens[ $i ][0] || 'wp_mem_permissions_can_read_document' !== $tokens[ $i ][1] ) {
+			continue;
+		}
+		$open = wp_mem_read_helpers_skip_ignored( $tokens, $i + 1 );
+		if ( $open >= $count || '(' !== $tokens[ $open ] ) {
+			continue;
+		}
+		$prev = $i - 1;
+		while ( $prev >= 0 && is_array( $tokens[ $prev ] ) && in_array( $tokens[ $prev ][0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true ) ) {
+			--$prev;
+		}
+		if ( $prev >= 0 && is_array( $tokens[ $prev ] ) && T_FUNCTION === $tokens[ $prev ][0] ) {
+			continue;
+		}
+		$args = wp_mem_read_helpers_call_args( $tokens, $open );
+		if ( ! isset( $args[1] ) ) {
+			continue;
+		}
+		$arg_text = '';
+		foreach ( $args[1] as $token ) {
+			if ( is_array( $token ) && in_array( $token[0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true ) ) {
+				continue;
+			}
+			$arg_text .= wp_mem_read_helpers_token_text( $token );
+		}
+		if ( '0' === $arg_text ) {
+			$zero_args[] = array(
+				'line' => (int) $tokens[ $i ][2],
+			);
+		}
+	}
+
 	return array(
 		'names'      => $names,
 		'primitives' => $primitives,
+		'zero_args'  => $zero_args,
 	);
 }
 
@@ -213,9 +249,16 @@ if ( ! is_array( $baseline ) ) {
 	fwrite( STDERR, "Invalid read-primitives baseline.\n" );
 	exit( 2 );
 }
+$zero_baseline_path = $root . '/tests/support/read-user-zero-baseline.json';
+$zero_baseline      = is_file( $zero_baseline_path ) ? json_decode( (string) file_get_contents( $zero_baseline_path ), true ) : array();
+if ( ! is_array( $zero_baseline ) ) {
+	fwrite( STDERR, "Invalid read-user-zero baseline.\n" );
+	exit( 2 );
+}
 
-$violations = array();
-$counts     = array();
+$violations  = array();
+$counts      = array();
+$zero_counts = array();
 foreach ( $files as $file ) {
 	$real = realpath( $file );
 	if ( false !== $allowed && false !== $real && $real === $allowed ) {
@@ -223,6 +266,20 @@ foreach ( $files as $file ) {
 	}
 	$scan    = wp_mem_read_helpers_scan_file( $file );
 	$display = wp_mem_read_helpers_relative( $file, $root );
+	$zero_count = count( $scan['zero_args'] );
+	if ( $zero_count > 0 ) {
+		$zero_counts[ $display ] = $zero_count;
+	}
+	$zero_allowed = (int) ( $zero_baseline[ $display ] ?? 0 );
+	if ( $zero_count > $zero_allowed ) {
+		foreach ( $scan['zero_args'] as $zero_hit ) {
+			$violations[] = sprintf(
+				'%s:%d: wp_mem_permissions_can_read_document() literal 0 means anonymous; pass null for the current user.',
+				$display,
+				$zero_hit['line']
+			);
+		}
+	}
 	foreach ( $scan['names'] as $name_hit ) {
 		$violations[] = sprintf(
 			'%s:%d: duplicate read helper %s(); use wp_mem_permissions_can_read_document() instead.',
@@ -265,6 +322,20 @@ if ( ! $explicit ) {
 				$display,
 				$allowed_count,
 				$count
+			);
+		}
+	}
+	$zero_fileset = array_unique( array_merge( array_keys( $zero_counts ), array_keys( $zero_baseline ) ) );
+	sort( $zero_fileset, SORT_STRING );
+	foreach ( $zero_fileset as $display ) {
+		$zero_count   = (int) ( $zero_counts[ $display ] ?? 0 );
+		$zero_allowed = (int) ( $zero_baseline[ $display ] ?? 0 );
+		if ( $zero_count < $zero_allowed ) {
+			$violations[] = sprintf(
+				'%s: anonymous literal-0 read checks dropped from %d to %d; lower the baseline in tests/support/read-user-zero-baseline.json.',
+				$display,
+				$zero_allowed,
+				$zero_count
 			);
 		}
 	}

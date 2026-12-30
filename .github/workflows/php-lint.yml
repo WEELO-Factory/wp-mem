@@ -39,6 +39,8 @@ jobs:
         run: composer lint:settings
       - name: Reject duplicate post type registration and hand-built block delimiters
         run: composer lint:core-alignment
+      - name: Require WordPress REST args schemas on parameterized and write routes
+        run: composer lint:rest-args
       - name: Run WPCS security, prepared-SQL, and PHP 8.1+ compatibility checks
         run: composer lint:phpcs
       - name: Prove EnqueuedResources rejects raw script tags

@@ -712,11 +712,26 @@ function wp_mem_notifications_register_routes(): void {
 				'methods'             => WP_REST_Server::READABLE,
 				'callback'            => 'wp_mem_notifications_rest_get',
 				'permission_callback' => 'wp_mem_notifications_rest_can_read',
+				'args'                => array(),
 			),
 			array(
 				'methods'             => WP_REST_Server::EDITABLE,
 				'callback'            => 'wp_mem_notifications_rest_update',
 				'permission_callback' => 'wp_mem_notifications_rest_can_read',
+				'args'                => array(
+					'mentions'  => array(
+						'type' => 'object',
+						'validate_callback' => 'rest_validate_request_arg',
+					),
+					'replies'   => array(
+						'type' => 'object',
+						'validate_callback' => 'rest_validate_request_arg',
+					),
+					'pageOwner' => array(
+						'type' => 'object',
+						'validate_callback' => 'rest_validate_request_arg',
+					),
+				),
 			),
 		)
 	);
