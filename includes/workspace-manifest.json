@@ -194,7 +194,7 @@
       {
         "id": "search",
         "title": "Search and filters",
-        "summary": "Jump straight to pages, posts, comments, and database records.",
+        "summary": "Find pages, posts and comments in the workspace or search for records inside a database.",
         "keywords": [
           {
             "items": [
@@ -214,8 +214,9 @@
           {
             "items": [
               "Press {mod}K to open the command palette, or choose Search in the sidebar for filters.",
-              "Type a title or phrase to search permitted pages, posts, comments, and records.",
-              "Narrow matches by content type, person, or date range, then press ↑ / ↓ and Enter to open."
+              "Type a title or phrase to search pages, posts and comments you can read.",
+              "Narrow matches by content type, person, or date range, then press ↑ / ↓ and Enter to open.",
+              "To find records, use the search box in a database."
             ]
           }
         ]

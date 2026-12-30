@@ -357,7 +357,9 @@ export function RecordProperties({ page }) {
             return { ...current, record: savedRecord };
         });
     });
-    if (!context.data?.isRecord) return null;
+    if (context.pending && !context.data) return <p role="status">Loading record properties…</p>;
+    if (context.error) return <Loading resource={context} />;
+    if (!context.data?.isRecord) return <p>Record properties are unavailable.</p>;
     const { database: db, people } = context.data;
     const record = getRecordSaver(app).reconcileSingle(db.id, context.data.record);
     const back = resolveRecordReturnRoute(route.origin, db);

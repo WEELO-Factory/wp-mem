@@ -6,6 +6,7 @@ import { compactActionLabel } from './responsive.mjs';
 import { sharingLabel } from './tree.mjs';
 import {
     documentRoute,
+    readerContent,
     sanitizeHtmlToFragment,
     mountPdfPreviews,
     resolveCalloutIcon,
@@ -410,6 +411,7 @@ function CodeBlockBar({ wrapper, code }) {
 
 function Reader({ page }) {
     const { app, route, setHeader, compact } = useWorkspace();
+    const { isRecord, emptyMessage } = readerContent(page);
     const resharing = useResharingSummary();
     const [find, showFind] = useState(false);
     const [embeds, setEmbeds] = useState([]);
@@ -637,7 +639,7 @@ function Reader({ page }) {
             </p>
             <ResharingStatus resharing={resharing} />
             <WikiStatusBar key={page.id} page={page} />
-            {page.postType !== 'post' && <RecordProperties page={page} />}
+            {isRecord && <RecordProperties key={page.id} page={page} />}
             <div
                 className="wm-doc-body wp-mem-reading-content"
                 ref={body}
@@ -655,7 +657,7 @@ function Reader({ page }) {
                     findAnchorTarget(body.current, anchor)?.scrollIntoView({ block: 'start' });
                 }}
             />
-            {!page.html && <p>This {page.postType === 'post' ? 'post' : 'page'} has no content yet.</p>}
+            {emptyMessage && <p>{emptyMessage}</p>}
             <CalloutIcons items={calloutIcons} />
             {codeBlocks.map((item) =>
                 createPortal(<CodeBlockBar wrapper={item.wrapper} code={item.code} />, item.bar, item.key)

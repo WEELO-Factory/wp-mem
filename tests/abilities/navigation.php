@@ -1122,6 +1122,11 @@ mcp_assert( in_array( 'page:' . $priv_mig_id, $admin_result_ids, true ), '#35 ad
 mcp_assert( in_array( 'comment:' . $pub_comment_id, $admin_result_ids, true ), '#35 admin search finds comment' );
 mcp_assert( in_array( 'comment:' . $pub_reply_id, $admin_result_ids, true ), '#35 admin search finds nested reply comment' );
 mcp_assert( ! in_array( 'record:' . $mig_task['id'], $admin_result_ids, true ), '#35 admin search omits database records outside the database view' );
+mcp_assert( str_contains( wp_get_ability( 'wp-mem/search-workspace' )->get_description(), 'wp-mem/query-view' ), '#691 Discovery directs agents to database search.' );
+$record_jump = mcp_call( 'jump-to-page', array( 'query' => 'Cutover Migration Runbook', 'type' => 'record' ) );
+mcp_assert( array() === $record_jump['matches'], '#691 Title lookup also keeps records inside their database.' );
+$record_search = mcp_call( 'query-view', array( 'databaseId' => $launch_db_id, 'search' => 'Cutover Migration' ) );
+mcp_assert( array( $mig_task['id'] ) === $nav_ids( $record_search['records'] ), '#691 A database search finds the accessible record omitted by workspace search.' );
 mcp_assert(
 	array( 'scope' => 'comment', 'threadId' => (string) $pub_comment_id ) === ( $admin_by_id[ 'comment:' . $pub_comment_id ]['route']['discussion'] ?? null ),
 	'#35 public comment search result includes route.discussion target'
@@ -2549,6 +2554,8 @@ wp_set_current_user( 2 ); // Editor.
 $editor_cmds = mcp_call( 'get-command-guide', array( 'platform' => 'mac' ) );
 $editor_cmd_ids = array_column( $editor_cmds['commands'], 'id' );
 mcp_assert( in_array( 'search', $editor_cmd_ids, true ), '#17 editor sees search shortcut' );
+$search_command = array_column( $editor_cmds['commands'], null, 'id' )['search'];
+mcp_assert( in_array( 'wp-mem/query-view', $search_command['registeredAbilities'], true ), '#691 The search shortcut points to database search.' );
 mcp_assert( in_array( 'quick-capture', $editor_cmd_ids, true ), '#17 editor sees quick-capture shortcut' );
 mcp_assert( in_array( 'insert-block', $editor_cmd_ids, true ), '#17 editor sees insert-block shortcut' );
 mcp_assert( in_array( 'table-cell-navigation', $editor_cmd_ids, true ), '#14/#17 editor sees table cell navigation and exit shortcut' );
@@ -2600,6 +2607,9 @@ $editor_help = mcp_call( 'get-workspace-help' );
 mcp_assert( wp_mem_version() === $editor_help['pluginVersion'], '#39 help reports the installed wp-mem version' );
 $editor_topic_ids = array_column( $editor_help['topics'], 'id' );
 mcp_assert( $editor_topic_ids === array( 'editing', 'search', 'capture', 'sharing', 'wiki', 'imports', 'shortcuts' ), '#39 editor sees all 7 buildHelpTopics sections including wiki' );
+$search_help = array_column( $editor_help['topics'], null, 'id' )['search'];
+mcp_assert( str_contains( implode( ' ', $search_help['steps'] ), 'search box in a database' ), '#691 Help explains where to search for records.' );
+mcp_assert( ! array_diff( array( 'wp-mem/list-databases', 'wp-mem/query-view' ), $search_help['registeredAbilities'] ), '#691 Help exposes the scoped database lookup and query.' );
 
 $edit_search = mcp_call( 'get-workspace-help', array( 'query' => 'editing' ) );
 mcp_assert( 1 === $edit_search['total'] && 'editing' === $edit_search['topics'][0]['id'], '#39 search for editing finds editing topic' );

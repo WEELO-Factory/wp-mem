@@ -2365,7 +2365,7 @@ test('#34 restores toolbar trigger focus, steps cleanly via button keyboard acti
 });
 
 
-test('#35 searches across pages, drafts, comments, and database records and opens a matching item (#446, #454)', async ({ page, site }) => {
+test('#35 searches pages, drafts and comments without listing database records (#446, #454, #691)', async ({ page, site }) => {
     const emptyDraftId = await site.createPage('Migration proposal A', '', { status: 'draft' });
     const populatedDraftId = await site.createPage('Migration proposal B', '<p>Working instructions</p>', { status: 'draft' });
     await site.createPage('Migration diagram', '<img src="/diagram.png" alt="Plan">', { status: 'draft' });
@@ -2683,7 +2683,7 @@ test('#35 enforces permissions in workspace search and offers safe empty-search 
         expect((await site.api('GET', '/wp-mem/v1/wiki/index')).rootPageId).toBe(privateWikiRootId);
 
         await readerModal.getByRole('button', { name: 'Filters', exact: true }).click();
-        await readerModal.getByLabel('Content').selectOption('record');
+        await readerModal.getByLabel('Content').selectOption('post');
         const clearFilters = readerResults.getByRole('menuitem', { name: 'Search without filters' });
         await expect(clearFilters).toBeVisible();
         await expect(readerResults).toContainText('Team Wiki is unavailable');
@@ -3373,7 +3373,8 @@ test('#36 narrows workspace search by content type and author and restores all m
     const contentSelect = modal.getByLabel('Content');
     const authorSelect = modal.getByLabel('Author');
 
-    await contentSelect.selectOption('record');
+    await expect(contentSelect.locator('option[value="record"]')).toHaveCount(0);
+    await contentSelect.selectOption('post');
     await expect(results).toContainText('No matching results');
     await expect(results.getByRole('menuitem', { name: /Release Sign-off Tracker/ })).toHaveCount(0);
 
@@ -3420,7 +3421,7 @@ test('#36 narrows workspace search by date range and combines date with content 
     await expect(results).not.toContainText('April Early Release');
     await expect(results).not.toContainText('April Late Release');
 
-    await modal.getByLabel('Content').selectOption('record');
+    await modal.getByLabel('Content').selectOption('comment');
     await expect(results).toContainText('No matching results.');
 
     await modal.getByRole('button', { name: 'Clear filters', exact: true }).click();

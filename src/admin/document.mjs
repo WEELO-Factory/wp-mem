@@ -10,6 +10,16 @@ import { extractSrcsetUrls, isSafeLinkUrl } from '../shared/url.mjs';
 
 export { isSafeColorValue, sanitizeSafeColorStyle };
 
+/** @param {{ isRecord?: boolean, postType?: string, html?: string }} page */
+export function readerContent(page) {
+    const isRecord = Boolean(page.isRecord || page.postType === 'wp_mem_record');
+    const kind = page.postType === 'post' ? 'post' : 'page';
+    return {
+        isRecord,
+        emptyMessage: isRecord || page.html ? '' : `This ${kind} has no content yet.`,
+    };
+}
+
 /**
  * @typedef {{ ownerDocument?: FindDocumentLike | null, isConnected?: boolean, focus?: (options?: object) => void, setSelectionRange?: (start: number, end: number, direction?: string) => void, selectionStart?: number, selectionEnd?: number, selectionDirection?: string }} FindElementLike
  * @typedef {{ activeElement?: FindElementLike | null, body?: FindElementLike | null, documentElement?: FindElementLike | null, defaultView?: FindWindowLike | null, createTreeWalker?: Function, createDocumentFragment?: Function, createElement?: Function, createRange?: Function, execCommand?: (command: string) => boolean }} FindDocumentLike

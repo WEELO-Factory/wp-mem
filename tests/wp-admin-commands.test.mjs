@@ -31,6 +31,7 @@ import {
     inboxTarget,
     mapSearchRecoverySuggestion,
     normalizeSearchFilters,
+    workspaceSearchTypes,
     reduceWorkspaceSearch,
     SEARCH_DEBOUNCE_MS,
     searchDateRangeError,
@@ -1451,6 +1452,13 @@ test('#36 searchDateRangeError, activeSearchFilters, and PHP inclusive date boun
     assert.equal(phpDates.onEnd, true);
     assert.equal(phpDates.beforeStart, false);
     assert.equal(phpDates.afterEnd, false);
+});
+
+test('#35 workspace filters offer only searchable content and preserve older record requests (#691)', () => {
+    assert.deepEqual(workspaceSearchTypes, ['all', 'page', 'post', 'comment']);
+    for (const type of [...workspaceSearchTypes, 'record']) {
+        assert.equal(normalizeSearchFilters({ type }).type, type);
+    }
 });
 
 test('#35 empty-search recovery offers broadening, accessible browsing, and permission-checked actions (#385)', () => {

@@ -1294,10 +1294,10 @@ function wp_mem_mcp_navigation_get_command_guide( array $input ): array {
 			'scope'                 => 'workspace',
 			'keys'                  => $mod . 'K',
 			'alternateKeys'         => array( 'Ctrl+K', '⌘K' ),
-			'description'           => 'Search across readable pages, posts, comments, and database records, or jump to a page by title.',
+			'description'           => 'Search readable pages, posts and comments, or jump to a page by title. Search for records inside a database.',
 			'keywords'              => array( 'search', 'palette', 'find', 'filter', 'jump', 'command' ),
-			'abilities'             => array( 'wp-mem/search-workspace', 'wp-mem/jump-to-page' ),
-			'operationalEquivalent' => 'Call search-workspace for full filtered search, or jump-to-page for quick title lookup.',
+			'abilities'             => array( 'wp-mem/search-workspace', 'wp-mem/jump-to-page', 'wp-mem/list-databases', 'wp-mem/query-view' ),
+			'operationalEquivalent' => 'Call search-workspace for filtered search or jump-to-page for title lookup. For records, choose a database from list-databases and call query-view with databaseId and search.',
 			'allowed'               => true,
 		),
 		array(
@@ -1617,7 +1617,7 @@ function wp_mem_mcp_navigation_get_command_guide( array $input ): array {
 		'pageId'      => $page_id,
 		'permissions' => $perms,
 		'total'       => count( $commands ),
-		'commands'    => array_values( $commands ),
+		'commands'    => $commands,
 	);
 }
 
@@ -1863,7 +1863,7 @@ function wp_mem_mcp_navigation_get_workspace_help( array $input ): array {
 		$wiki_abilities[] = 'wp-mem/manage-wiki-sections';
 	}
 
-	$search_abilities = array( 'wp-mem/search-workspace', 'wp-mem/jump-to-page', 'wp-mem/find-in-document' );
+	$search_abilities = array( 'wp-mem/search-workspace', 'wp-mem/jump-to-page', 'wp-mem/find-in-document', 'wp-mem/list-databases', 'wp-mem/query-view' );
 	if ( $has_accessible_wiki ) {
 		$search_abilities[] = 'wp-mem/get-wiki-index';
 	}
@@ -1966,7 +1966,7 @@ function wp_mem_mcp_navigation_get_workspace_help( array $input ): array {
 		),
 		'wikiHomes'     => array_values( $wiki_homes ),
 		'total'         => count( $filtered ),
-		'topics'        => array_values( $filtered ),
+		'topics'        => $filtered,
 	);
 }
 
@@ -2325,11 +2325,11 @@ wp_mem_mcp_register(
 	'search-workspace',
 	array( 35, 36 ),
 	'Search across the workspace',
-	'Search permitted pages, posts, comments and database records. Combine filters for type, author ID and date (from/to YYYY-MM-DD) with limit (1-50) and offset. Page and post results include isEmptyDraft, hasShares and visibility without collaborator identities. Private editorial notes are excluded for non-editors. Empty searches suggest readable wiki homes or browse-wiki only when the viewer can open a handbook.',
+	'Search permitted pages, posts and comments. To find records, choose a database with wp-mem/list-databases and call wp-mem/query-view with databaseId and search. Combine workspace filters for type, author ID and date (from/to YYYY-MM-DD) with limit (1-50) and offset. Page and post results include isEmptyDraft, hasShares and visibility without collaborator identities. Private editorial notes are excluded for non-editors. Empty searches suggest readable wiki homes or browse-wiki only when the viewer can open a handbook.',
 	'read',
 	array(
-		'q'      => wp_mem_mcp_string( 'Optional search phrase matched against titles, bodies, comments, and record fields.' ),
-		'type'   => wp_mem_mcp_string( 'Content type filter.', array( 'all', 'page', 'post', 'comment', 'record' ) ),
+		'q'      => wp_mem_mcp_string( 'Optional search phrase matched against titles, bodies and comments.' ),
+		'type'   => wp_mem_mcp_string( 'Filter by page, post or comment. The legacy record filter returns no matches. Use wp-mem/query-view for records.', array( 'all', 'page', 'post', 'comment', 'record' ) ),
 		'author' => wp_mem_mcp_id( 'Optional WordPress user ID to narrow matches to one author.' ),
 		'from'   => wp_mem_mcp_string( 'Optional inclusive start date filter (YYYY-MM-DD).' ),
 		'to'     => wp_mem_mcp_string( 'Optional inclusive end date filter (YYYY-MM-DD).' ),
@@ -2366,13 +2366,13 @@ wp_mem_mcp_register(
 		'results'  => wp_mem_mcp_list(
 			wp_mem_mcp_object(
 				array(
-					'id'            => wp_mem_mcp_string( 'Typed result identifier (e.g. page:12, comment:3, record:9).' ),
+					'id'            => wp_mem_mcp_string( 'Typed result identifier (e.g. page:12, post:9, comment:3).' ),
 					'objectId'      => wp_mem_mcp_id( 'Underlying post or comment ID.' ),
 					'commentId'     => wp_mem_mcp_id( 'Comment ID for comment results.' ),
-					'pageId'        => wp_mem_mcp_id( 'Readable destination page or record ID.' ),
-					'databaseId'    => wp_mem_mcp_id( 'Parent database ID for record results.' ),
-					'databaseName'  => wp_mem_mcp_string( 'Parent database title for record results.' ),
-					'type'          => wp_mem_mcp_string( 'Result kind.', array( 'page', 'post', 'comment', 'record' ) ),
+					'pageId'        => wp_mem_mcp_id( 'Readable destination page or post ID.' ),
+					'databaseId'    => wp_mem_mcp_id( 'Legacy record result field.' ),
+					'databaseName'  => wp_mem_mcp_string( 'Legacy record result field.' ),
+					'type'          => wp_mem_mcp_string( 'Page, post or comment. The record value is retained for compatibility.', array( 'page', 'post', 'comment', 'record' ) ),
 					'title'         => wp_mem_mcp_string( 'Plain-text title.' ),
 					'snippet'       => wp_mem_mcp_string( 'Permission-filtered plain-text excerpt.' ),
 					'isEmptyDraft'  => array( 'type' => 'boolean', 'description' => 'For pages and posts, whether this is a draft with no visible body content.' ),
@@ -2386,8 +2386,8 @@ wp_mem_mcp_register(
 					'author'        => wp_mem_mcp_string( 'Author display name.' ),
 					'updatedAt'     => wp_mem_mcp_string( 'ISO 8601 timestamp.' ),
 					'date'          => wp_mem_mcp_string( 'YYYY-MM-DD date.' ),
-					'status'        => wp_mem_mcp_string( 'Post status for document and record results.' ),
-					'context'       => wp_mem_mcp_string( 'Readable parent page, database, or comment context.' ),
+					'status'        => wp_mem_mcp_string( 'WordPress post status for document results.' ),
+					'context'       => wp_mem_mcp_string( 'Readable parent page or comment context.' ),
 					'route'         => wp_mem_mcp_navigation_schema( 'route' ),
 					'databaseRoute' => wp_mem_mcp_navigation_schema( 'route' ),
 				),
@@ -2439,11 +2439,11 @@ wp_mem_mcp_register(
 	'jump-to-page',
 	array( 37 ),
 	'Jump to a page by title',
-	'Look up readable workspace pages, posts, or database records by title and return ordered candidates with pageId, route, and workspaceUrl for opening. Does not record a page visit.',
+	'Look up readable workspace pages and posts by title and return ordered candidates with pageId, route, and workspaceUrl for opening. For records, use wp-mem/query-view with databaseId and search. Does not record a page visit.',
 	'read',
 	array(
 		'query' => wp_mem_mcp_string( 'Title or partial title to look up.' ),
-		'type'  => wp_mem_mcp_string( 'Optional document kind filter.', array( 'all', 'page', 'post', 'record' ) ),
+		'type'  => wp_mem_mcp_string( 'Filter by page or post. The legacy record filter returns no matches.', array( 'all', 'page', 'post', 'record' ) ),
 		'limit' => array(
 			'type'        => 'integer',
 			'minimum'     => 1,
@@ -2462,14 +2462,14 @@ wp_mem_mcp_register(
 				array(
 					'pageId'        => wp_mem_mcp_id( 'Readable document ID.' ),
 					'title'         => wp_mem_mcp_string( 'Plain-text title.' ),
-					'type'          => wp_mem_mcp_string( 'Document kind.', array( 'page', 'post', 'record' ) ),
+					'type'          => wp_mem_mcp_string( 'Page or post. The record value is retained for compatibility.', array( 'page', 'post', 'record' ) ),
 					'status'        => wp_mem_mcp_string( 'WordPress post status.' ),
 					'section'       => wp_mem_mcp_string( 'Sidebar section for this viewer.', array( 'personal', 'shared' ) ),
-					'context'       => wp_mem_mcp_string( 'Readable parent page or database title.' ),
+					'context'       => wp_mem_mcp_string( 'Readable parent page title.' ),
 					'updatedAt'     => wp_mem_mcp_string( 'ISO 8601 modified timestamp.' ),
 					'route'         => wp_mem_mcp_navigation_schema( 'route' ),
 					'workspaceUrl'  => wp_mem_mcp_string( 'Direct workspace URL to open this document.' ),
-					'databaseId'    => wp_mem_mcp_id( 'Parent database ID for record matches.' ),
+					'databaseId'    => wp_mem_mcp_id( 'Legacy record match field.' ),
 					'databaseRoute' => wp_mem_mcp_navigation_schema( 'route' ),
 				),
 				array( 'pageId', 'title', 'type', 'status', 'section', 'context', 'updatedAt', 'route', 'workspaceUrl' )
