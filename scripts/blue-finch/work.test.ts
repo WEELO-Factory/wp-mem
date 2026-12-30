@@ -95,6 +95,45 @@ test('#697 opening a newer assignment refreshes the version and requires the own
     }
 });
 
+test('#697 a later edit invalidates an earlier response even before the next opening', () => {
+    for (const [status,response] of [['Accepted','accepted'],['Blocked','blocked'],['In review','challenged']]) {
+        const assigned = row(31,2);
+        const shift = workReview(2,members,[assigned],0);
+        const view = {...home,record:31,heading:assigned.title};
+        shift.frame(view);
+        const answer = row(31,2,status,2,2);
+        answer.fields.evidence = 'Prior note';
+        shift.saved(answer);
+        assert.equal(shift.frame(home).evidence.tasks[0].response,response);
+        const revised = row(31,2,'Accepted',1,3);
+        shift.changed(revised);
+        const changed = shift.frame(home).evidence.tasks[0];
+        assert.equal(changed.response,undefined);
+        assert.equal(changed.needsResponse,true);
+        assert.equal(changed.status,'changed');
+        assert.ok(shift.validate(revised,revised));
+        const reopened = shift.frame(view).evidence;
+        assert.equal(reopened.tasks[0].response,undefined);
+        assert.ok(needsReview(reopened,'jo'));
+        shift.saved({...revised,revision:4,lastEditor:{id:2}},{title:revised.title,fields:{},revision:3});
+        assert.equal(shift.frame(home).evidence.tasks[0].response,'accepted');
+        assert.equal(needsReview(shift.frame(home).evidence,'jo'),false);
+    }
+});
+
+test('#697 an inline response survives an unchanged first opening but never a newer or reassigned task', () => {
+    const accepted = row(31,2,'Accepted',2,2);
+    for (const current of [accepted,row(31,2,'Accepted',1,3),row(31,1,'Accepted',1,3)]) {
+        const shift = workReview(2,members,[row(31,2)],0);
+        shift.saved(accepted);
+        assert.equal(shift.frame(home).evidence.tasks[0].response,'accepted');
+        shift.validate(accepted,current);
+        const opened = shift.frame({...home,record:31,heading:accepted.title}).evidence;
+        assert.equal(opened.tasks[0].response,current === accepted ? 'accepted' : undefined);
+        assert.equal(needsReview(opened,'jo'),current !== accepted);
+    }
+});
+
 test('#697 stale, closed, private or reassigned records remain ineligible on opening', () => {
     const assigned = row(31,2,'Accepted',2,3);
     for (const current of [row(31,2,'Accepted',1,2),row(31,2,'Done',1,4),row(31,1,'Accepted',1,4),

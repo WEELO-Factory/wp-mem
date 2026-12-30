@@ -40,6 +40,8 @@ Owners save **Accepted**, explain a blocker in Evidence with **Blocked**, or cha
 
 The runner checks each Tasks save by reading the revision and editor again. When another edit supersedes a save, the runner continues checking the remaining tasks. The journal distinguishes verified task saves, other writes the server accepted and attempts without confirmation.
 
+The runner rechecks an open assignment when the owner returns to it. If a teammate has revised it, the journal still counts earlier verified saves and shows **awaiting response** until the owner answers the latest version.
+
 Sam gives a private response in the closing note. This leaves shared status unchanged. A shift that claims success while a review or required handoff is missing is logged as deferred. Once the employee completes all assignments and checks any waiting Email, the scheduled scenario becomes available again.
 
 Alex must pass work to both managers. Each manager chooses one or more direct reports. For each handoff the manager saves a shared **Open** task with an owner, deadline and a concrete outcome beginning with the parent's `BF-` reference and a space. The recipient has to open and respond to that task independently. Completion requires an accepted task, a verified **Done** save with evidence and the required delegation links. The runner verifies these actions. People still need to judge the result.

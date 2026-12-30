@@ -29,12 +29,16 @@ function assignmentLog({ work }: JournalVisit) {
     if (!work.available && !work.tasks.length) return ['Work review unavailable'];
     const discovery = { unseen:'unseen', missed:'shortcut tried, opening unconfirmed',
         found:'opened independently', assisted:'opened after shortcut' };
+    const response = (t: typeof work.tasks[number]) => {
+        if (t.privateResponse) return 'private note only · ' + t.privateResponse;
+        if (!t.needsResponse) return t.response;
+        if (t.status !== 'changed' && t.status !== 'Done') return 'awaiting response';
+    };
     return [
         ...(!work.available ? ['Work review interrupted'] : []),
         work.tasks.length + ' assigned at start · ' + work.waiting + ' unanswered threads at start' +
             (work.mailChecked ? ' · Email opened' : ''),
-        ...work.tasks.map(t => [t.ref, discovery[t.discovery], t.response,
-            t.privateResponse && 'private note only · ' + t.privateResponse, t.completed ? 'completion verified' :
+        ...work.tasks.map(t => [t.ref, discovery[t.discovery], response(t), t.completed ? 'completion verified' :
             t.status === 'Done' ? 'completion unverified' : 'status ' + t.status].filter(Boolean).join(' · ')),
         ...work.delegated.map(d => d.from + ' delegated to ' + team[d.to].name + ' · ' + d.task),
     ];

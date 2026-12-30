@@ -257,6 +257,34 @@ test('#697 Chromium keeps reviewing later saves when earlier receipts are supers
     assert.deepEqual(resubmitted.evidence.writeChecks,{attempted:5,readBack:3});
 });
 
+test('#697 Chromium rechecks an answered task on return and retains the earlier save receipt', async t => {
+    const task = openTask(31,14);
+    const jo = await workPage(t,[task],14);
+    await jo.capture();
+    const open = async () => {
+        await jo.page.evaluate(() => { location.hash = '/read/31'; });
+        await jo.page.getByRole('heading',{name:task.title}).waitFor();
+        return jo.capture();
+    };
+    await open();
+    await jo.save(31,{status:'Accepted'});
+    assert.equal((await jo.capture()).evidence.tasks[0].response,'accepted');
+    await jo.page.evaluate(() => { location.hash = '/home'; });
+    await jo.capture();
+    task.lastEditor = {id:12};
+    task.fields.due_date = '2027-01-15';
+    task.revision++;
+    const {evidence} = await open();
+    assert.equal(evidence.tasks[0].response,undefined);
+    assert.equal(evidence.tasks[0].needsResponse,true);
+    assert.equal(evidence.tasks[0].discovery,'found');
+    assert.deepEqual(evidence.writeChecks,{attempted:1,readBack:1});
+    await jo.post('databases/7/records/31',{title:task.title,fields:{},revision:task.revision},'PATCH');
+    const fresh = await jo.capture();
+    assert.equal(fresh.evidence.tasks[0].response,'accepted');
+    assert.equal(fresh.evidence.tasks[0].needsResponse,false);
+});
+
 test('#697 Chromium records an unconfirmed write after a verified save even when interrupted before the next capture', async t => {
     const jo = await workPage(t,[openTask(31,14)],14);
     await jo.capture();

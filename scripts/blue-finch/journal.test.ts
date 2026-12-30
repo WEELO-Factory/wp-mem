@@ -87,6 +87,23 @@ test('#697 task references connect two visits locally and malformed evidence sta
     assert.match(docs['Journal.html'],/Assignments and handoffs/);
 });
 
+test('#697 the journal separates a past save from the response needed on the current revision', async t => {
+    const { db, worker } = await fixture();
+    t.after(() => worker.close());
+    const task = { ref:'BF-0123456789', discovery:'found', status:'Accepted', needsResponse:true, linked:[] };
+    const work = { available:true, waiting:0, mailChecked:false, tasks:[task], delegated:[], writeChecks:{attempted:1,readBack:1} };
+    const change = db.prepare("UPDATE visits SET payload=json_set(payload,'$.work',json(?)) WHERE id=?");
+    change.run(JSON.stringify(work),'follow-up');
+    change.run(JSON.stringify({...work,tasks:[{...task,privateResponse:'blocked'}],writeChecks:{attempted:0,readBack:0}}),'sam-visit-2');
+    const data = journalData(db);
+    assert.equal(data.visits[1].write,'Task save verified by readback');
+    const docs = documents(data);
+    for (const text of [docs['README.md'],docs['Journal.html']]) {
+        assert.match(text,/opened independently · awaiting response · status Accepted/);
+        assert.match(text,/opened independently · private note only · blocked/);
+    }
+});
+
 test('#697 a verified task never hides a separate unconfirmed write in the journal', async t => {
     const { db, worker } = await fixture();
     t.after(() => worker.close());

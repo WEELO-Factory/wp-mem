@@ -50,10 +50,19 @@ export function pendingMail(actor: Person, rows: Row[]) {
     return pending.size;
 }
 
-const seen = (task: z.infer<typeof assignment>) => task.discovery === 'found' || task.discovery === 'assisted';
-function delegatedEnough(task: z.infer<typeof assignment>, actor: Person) {
+type Assignment = z.infer<typeof assignment>;
+const seen = (task: Assignment) => task.discovery === 'found' || task.discovery === 'assisted';
+function delegatedEnough(task: Assignment, actor: Person) {
     if (actor === 'alex') return task.linked.includes('mina') && task.linked.includes('noor');
     return (actor !== 'mina' && actor !== 'noor') || task.linked.length > 0;
+}
+
+function resetResponse(task: Assignment, nextStatus: Assignment['status']) {
+    task.status = nextStatus;
+    task.needsResponse = true;
+    delete task.response;
+    delete task.privateResponse;
+    delete task.completed;
 }
 
 function answered(row: Row, user: number) {
@@ -79,9 +88,10 @@ export function instructorNote(work: WorkEvidence, note: string) {
 export function workReview(user: number, members: Map<number,Person>, rows: Row[], waiting: number) {
     const actor = z.enum(people).parse(members.get(user));
     const before = new Map(rows.map(row => [row.id, row]));
-    const mine = new Map<number,z.infer<typeof assignment>>();
+    const mine = new Map<number,Assignment>();
     const delegated: WorkEvidence['delegated'] = [];
     let mailChecked = false;
+    let reading = 0;
     const assigned = (row: Row) => row.postStatus === 'publish' && row.fields.owner === user && row.fields.status !== 'Done';
     for (const row of rows) {
         if (!assigned(row)) continue;
@@ -118,6 +128,7 @@ export function workReview(user: number, members: Map<number,Person>, rows: Row[
             if (!seen(task)) task.discovery = task.discovery === 'missed' ? 'assisted' : 'found';
             focus = task.ref;
         }
+        reading = focus ? screen.record : 0;
         return { evidence: { available:true, waiting, mailChecked, tasks:[...mine.values()], delegated },
             focus, assist:screen.safe && !focus && !!missing() };
     }
@@ -135,7 +146,7 @@ export function workReview(user: number, members: Map<number,Person>, rows: Row[
     function pending(key: number) {
         const task = mine.get(key);
         const row = before.get(key);
-        if (task && (!seen(task) || task.status === 'changed') && row && assigned(row)) return row;
+        if (task && (reading !== key || task.status === 'changed') && row && assigned(row)) return row;
     }
 
     function validate(row: Row, current: Row) {
@@ -143,14 +154,12 @@ export function workReview(user: number, members: Map<number,Person>, rows: Row[
         if (!task || pending(row.id) !== row) return false;
         if (current.dbId !== row.dbId || current.id !== row.id || current.revision < row.revision || !assigned(current)) {
             before.delete(row.id);
-            task.status = 'changed';
-            task.needsResponse = true;
+            resetResponse(task,'changed');
             return false;
         }
         if (current.revision > row.revision || task.status === 'changed') {
             before.set(row.id, current);
-            task.status = status.parse(current.fields.status || 'Open');
-            task.needsResponse = true;
+            resetResponse(task,status.parse(current.fields.status || 'Open'));
         }
         return true;
     }
@@ -167,11 +176,8 @@ export function workReview(user: number, members: Map<number,Person>, rows: Row[
         const task = mine.get(row.id);
         if (task && !assigned(row)) before.delete(row.id);
         else before.set(row.id, row);
-        if (task) {
-            task.status = 'changed';
-            task.needsResponse = true;
-            delete task.completed;
-        } else refreshLinks();
+        if (task) resetResponse(task,'changed');
+        else refreshLinks();
     }
 
     function saved(row: Row, submitted?: { title?: string; fields?: Row['fields']; revision?: number }) {
