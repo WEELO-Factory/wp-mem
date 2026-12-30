@@ -37,31 +37,7 @@ if ( ! defined( 'WP_MEM_TRANSFER_MAX_CSV_COLS' ) ) {
 	define( 'WP_MEM_TRANSFER_MAX_CSV_COLS', 100 );
 }
 
-add_action( 'init', 'wp_mem_transfer_maybe_register_db_type', 20 );
 add_action( 'rest_api_init', 'wp_mem_transfer_register_routes' );
-
-
-function wp_mem_transfer_maybe_register_db_type(): void {
-	if ( post_type_exists( 'wp_mem_db' ) ) {
-		return;
-	}
-
-	register_post_type(
-		'wp_mem_db',
-		array(
-			'labels'          => array(
-				'name'          => __( 'Workspace Databases', 'wp-mem' ),
-				'singular_name' => __( 'Workspace Database', 'wp-mem' ),
-			),
-			'public'          => false,
-			'show_ui'         => false,
-			'show_in_rest'    => false,
-			'capability_type' => 'page',
-			'map_meta_cap'    => true,
-			'supports'        => array( 'title', 'editor', 'author', 'custom-fields' ),
-		)
-	);
-}
 
 function wp_mem_transfer_register_routes(): void {
 	$namespace = 'wp-mem/v1';
@@ -718,63 +694,12 @@ function wp_mem_transfer_push_warning( array &$warnings, string $code, string $m
 }
 
 /**
- * Serialize Gutenberg block attributes using WordPress core's serializer when available.
- *
- * @param array<string, mixed> $attrs Block attributes.
- */
-function wp_mem_transfer_serialize_block_attributes( array $attrs ): string {
-	if ( function_exists( 'serialize_block_attributes' ) ) {
-		return serialize_block_attributes( $attrs );
-	}
-	$encoded = function_exists( 'wp_json_encode' )
-		? wp_json_encode( $attrs, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE )
-		: json_encode( $attrs, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
-	return strtr(
-		(string) $encoded,
-		array(
-			'\\\\' => '\\u005c',
-			'--'   => '\\u002d\\u002d',
-			'<'    => '\\u003c',
-			'>'    => '\\u003e',
-			'&'    => '\\u0026',
-			'\\"'  => '\\u0022',
-		)
-	);
-}
-
-/**
- * Serialize a parsed Gutenberg block structure using WordPress core's serialize_block() when available.
+ * Serialize a parsed Gutenberg block structure using WordPress core's serialize_block().
  *
  * @param array<string, mixed> $block Parsed block array.
  */
 function wp_mem_transfer_serialize_block( array $block ): string {
-	if ( function_exists( 'serialize_block' ) ) {
-		return serialize_block( $block );
-	}
-
-	$block_content = '';
-	$index         = 0;
-	$inner_blocks  = isset( $block['innerBlocks'] ) && is_array( $block['innerBlocks'] ) ? $block['innerBlocks'] : array();
-	$inner_content = isset( $block['innerContent'] ) && is_array( $block['innerContent'] ) ? $block['innerContent'] : array();
-	foreach ( $inner_content as $chunk ) {
-		$block_content .= is_string( $chunk ) ? $chunk : wp_mem_transfer_serialize_block( $inner_blocks[ $index++ ] );
-	}
-
-	$name = (string) ( $block['blockName'] ?? '' );
-	if ( '' === $name ) {
-		return $block_content;
-	}
-	if ( 0 === strpos( $name, 'core/' ) ) {
-		$name = substr( $name, 5 );
-	}
-
-	$attrs     = isset( $block['attrs'] ) && is_array( $block['attrs'] ) ? $block['attrs'] : array();
-	$attr_json = ! empty( $attrs ) ? ' ' . wp_mem_transfer_serialize_block_attributes( $attrs ) : '';
-
-	if ( '' === $block_content ) {
-		return "<!-- wp:{$name}{$attr_json} /-->";
-	}
-	return "<!-- wp:{$name}{$attr_json} -->\n{$block_content}\n<!-- /wp:{$name} -->";
+	return serialize_block( $block );
 }
 
 /**
@@ -783,35 +708,7 @@ function wp_mem_transfer_serialize_block( array $block ): string {
  * @return array<string, array<string, bool>>
  */
 function wp_mem_transfer_allowed_inline_html(): array {
-	if ( function_exists( 'wp_mem_feature_5_allowed_inline_html' ) ) {
-		return wp_mem_feature_5_allowed_inline_html();
-	}
-	return array(
-		'a'      => array(
-			'href'   => true,
-			'title'  => true,
-			'target' => true,
-			'rel'    => true,
-		),
-		'strong' => array(),
-		'b'      => array(),
-		'em'     => array(),
-		'i'      => array(),
-		'code'   => array(),
-		'mark'   => array(
-			'data-color' => true,
-			'class'      => true,
-			'style'      => true,
-		),
-		's'      => array(),
-		'del'    => array(),
-		'u'      => array(),
-		'span'   => array(
-			'class' => true,
-			'style' => true,
-		),
-		'br'     => array(),
-	);
+	return wp_mem_feature_5_allowed_inline_html();
 }
 
 /**
