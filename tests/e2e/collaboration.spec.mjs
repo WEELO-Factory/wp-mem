@@ -1233,6 +1233,7 @@ test('#63 draft discussion explains closed comments, enables commenting cleanly 
         await discuss.getByRole('button', { name: 'Post comment' }).click();
         await expect(discuss).toContainText('Did every participant receive the venue map?');
 
+        await site.post(`/wp-mem/v1/sharing/pages/${draftId}/grants`, { user_id: 2, level: 'comment' });
         editor = await site.login('editor');
         await site.open(editor, 'read/' + draftId);
         editorDiscuss = await openDiscussDialog(editor);

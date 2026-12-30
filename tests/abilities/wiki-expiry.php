@@ -340,12 +340,17 @@ $draft_revoked_id = wp_insert_post(
 	true
 );
 mcp_call( 'review-wiki-page', array( 'pageId' => $draft_revoked_id, 'status' => 'verified', 'category' => 'guide', 'expiresAt' => '2026-07-05T12:00:00Z' ) );
+$revoked_user = new WP_User( $revoked_uid );
+$revoked_user->add_cap( 'read', false );
+clean_user_cache( $revoked_uid );
 $revoked_tok = (string) get_post_meta( $draft_revoked_id, WP_MEM_WIKI_META_REVIEW_TOKEN, true );
 $clock_now   = strtotime( '2026-07-05T12:00:00Z' );
 $mail_before = count( $read_mail() );
 $revoked_res = wp_mem_wiki_expiry_handle_cron( $draft_revoked_id, $revoked_tok );
 mcp_assert( 'access_denied' === $revoked_res['status'], 'Revoked access: remove read capability from a draft page\'s author -> denied at delivery time. #38 (#499) inaccessible draft owner is denied reminder delivery.');
 mcp_assert( 0 === count( array_slice( $read_mail(), $mail_before ) ), '#38 (#499) denied owner receives 0 emails.' );
+$revoked_user->add_cap( 'read', true );
+clean_user_cache( $revoked_uid );
 wp_set_current_user( $revoked_uid );
 $revoked_inbox = mcp_call( 'get-inbox' );
 mcp_assert( 0 === count( $revoked_inbox['items'] ), '#38 (#499) denied owner receives 0 Inbox items.' );

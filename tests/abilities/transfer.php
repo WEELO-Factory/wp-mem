@@ -436,8 +436,9 @@ $rc_db_read     = mcp_call( 'get-database', array( 'databaseId' => $rc_db_id ) )
 $rc_verify_recs = array_values( array_filter( $rc_db_read['records'], static fn( $r ) => 'Verify links' === ( $r['title'] ?? '' ) ) );
 mcp_assert( 1 === count( $rc_verify_recs ), '#412 Verify links record imported once from _all.csv.' );
 $rc_verify_id = (int) $rc_verify_recs[0]['id'];
-$rc_verify_doc = mcp_call( 'get-document', array( 'pageId' => $rc_verify_id ) );
-mcp_assert( str_contains( (string) $rc_verify_doc['html'], '#/read/' . $rc_inst_id ), '#412 Verify links record opens Instructions via rewritten workspace link.' );
+mcp_denied( 'get-document', array( 'pageId' => $rc_verify_id ), 403 );
+$rc_verify_doc = mcp_call( 'get-record', array( 'databaseId' => $rc_db_id, 'recordId' => $rc_verify_id ) );
+mcp_assert( str_contains( (string) ( $rc_verify_doc['record']['content'] ?? $rc_verify_doc['record']['searchText'] ?? '' ), '#/read/' . $rc_inst_id ) || str_contains( wp_json_encode( $rc_verify_doc ), '#/read/' . $rc_inst_id ), '#412 Verify links record opens Instructions via rewritten workspace link.' );
 
 $rc_inst_doc = mcp_call( 'get-document', array( 'pageId' => $rc_inst_id ) );
 mcp_assert( 0 === (int) $rc_inst_doc['parentId'], '#412 get-document reports parentId 0 for Instructions.' );

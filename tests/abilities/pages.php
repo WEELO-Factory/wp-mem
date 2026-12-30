@@ -58,12 +58,16 @@ foreach ( array( '/wp/v2/pages', '/wp/v2/pages/' . $credit['id'] ) as $path ) {
 }
 $unchanged = mcp_call( 'get-document', $ref );
 mcp_assert( 1 === $unchanged['ownerId'] && 'Credited owner' === $unchanged['title'], '#20 invalid assignment rejects the entire write' );
-$moved_owner = mcp_call( 'update-document', $ref + array( 'authorId' => 2 ) );
-mcp_assert( 2 === $moved_owner['ownerId'] && 2 === (int) get_post( $credit['id'] )->post_author, '#20 explicit author change persists' );
+$reassigned = mcp_call( 'update-document', $ref + array( 'authorId' => 2 ) );
+mcp_assert( 2 === (int) ( $reassigned['ownerId'] ?? 0 ) && (int) $credit['id'] === (int) ( $reassigned['id'] ?? 0 ), '#20 reassignment succeeds after the previous author loses draft read' );
+mcp_assert( ! isset( $reassigned['title'] ) && ! isset( $reassigned['content'] ) && ! isset( $reassigned['rawContent'] ), '#20 reassignment response omits draft content the previous author can no longer read' );
+mcp_assert( 2 === (int) get_post( $credit['id'] )->post_author, '#20 explicit author change persists' );
+mcp_denied( 'get-document', $ref, 403 );
+mcp_denied( 'update-document', $ref + array( 'title' => 'Old author blocked' ), 403 );
 wp_set_current_user( 3 );
 mcp_denied( 'update-document', $ref + array( 'authorId' => 3 ), 403 );
 mcp_denied( 'get-document', $ref, 403 );
-wp_set_current_user( 1 );
+wp_set_current_user( 2 );
 $published = mcp_call( 'update-document', $ref + array( 'status' => 'publish' ) );
 mcp_assert( 2 === $published['ownerId'], '#20 publishing keeps credited author' );
 wp_update_post( array( 'ID' => $credit['id'], 'post_author' => 99999999 ) );
@@ -83,10 +87,8 @@ mcp_denied( 'get-document', array( 'pageId' => $draft_id ) );
 mcp_denied( 'create-document', array( 'title' => 'Anon Attempt' ) );
 mcp_denied( 'get-page-hierarchy' );
 
-// Editor (user 2) can read and edit drafts and pages.
 wp_set_current_user( 2 );
-$editor_read = mcp_call( 'get-document', array( 'pageId' => $draft_id ) );
-mcp_assert( true === $editor_read['canEdit'] && true === $editor_read['canNativeEdit'], '#20 editor should have native edit access to pages' );
+mcp_denied( 'get-document', array( 'pageId' => $draft_id ), 403 );
 
 wp_set_current_user( 1 );
 $private_pub = mcp_call(
@@ -776,7 +778,7 @@ try {
 	wp_set_current_user( 3 );
 	mcp_denied( 'get-document', array( 'pageId' => (int) $ov_sub['id'] ), 403 );
 	mcp_denied( 'resolve-block-link', array( 'href' => $old_sub_href ), 403 );
-	mcp_assert( false === wp_mem_permissions_can_read_document( (int) $ov_sub['id'], 3, WP_Mem_Document_Read_Policy::AnonymousPublishUnlocked ), '#22 denied moved target must not redirect unauthorized reader' );
+	mcp_assert( false === wp_mem_permissions_can_read_document( (int) $ov_sub['id'], 3, WP_Mem_Document_Read_Policy::Document ), '#22 denied moved target must not redirect unauthorized reader' );
 	wp_set_current_user( 1 );
 	mcp_assert( (int) $ov_b['id'] > 0, '#22 sibling duplicate-slug page stays distinct' );
 } finally {

@@ -181,6 +181,11 @@ function add_page($id, $title, array $extra = []) {
     return $p;
 }
 
+define('WP_MEM_DOCUMENT_TYPES', ['page', 'post', 'wp_mem_record']);
+function wp_mem_sharing_active_grant_level($post_id, $user_id) {
+    return $GLOBALS['test_grants'][(int) $post_id][(int) $user_id] ?? '';
+}
+require dirname($argv[1], 2) . '/permissions.php';
 require $argv[1];
 WP_Mem_Feature_38_Wiki::register_meta();
 ${scenarioBody}

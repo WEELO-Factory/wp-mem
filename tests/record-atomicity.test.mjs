@@ -12,6 +12,7 @@ function runPhp(body) {
 define( 'ABSPATH', '/tmp/' );
 define( 'WP_MEM_URL', 'https://example.test/wp-content/plugins/wp-mem/' );
 define( 'WP_MEM_VERSION', '0.0.18' );
+define( 'WP_MEM_DOCUMENT_TYPES', array( 'page', 'post', 'wp_mem_record' ) );
 
 $GLOBALS['actions'] = array();
 $GLOBALS['filters'] = array();

@@ -674,11 +674,26 @@ function wp_mem_account_register_routes(): void {
 				'methods'             => WP_REST_Server::READABLE,
 				'callback'            => 'wp_mem_account_rest_get',
 				'permission_callback' => 'wp_mem_account_check_current_user',
+				'args'                => array(),
 			),
 			array(
 				'methods'             => WP_REST_Server::CREATABLE,
 				'callback'            => 'wp_mem_account_rest_update',
 				'permission_callback' => 'wp_mem_account_check_current_user',
+				'args'                => array(
+					'displayName'       => array(
+						'type'              => 'string',
+						'validate_callback' => 'rest_validate_request_arg',
+					),
+					'openingPreference' => array(
+						'type'              => 'string',
+						'validate_callback' => 'rest_validate_request_arg',
+					),
+					'appearance'        => array(
+						'type'              => 'string',
+						'validate_callback' => 'rest_validate_request_arg',
+					),
+				),
 			),
 		)
 	);

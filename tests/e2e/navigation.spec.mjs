@@ -615,7 +615,7 @@ test('#30 separates personal drafts from shared pages in the sidebar for each us
     await expect(adminPersonal.getByRole('button', { name: 'Draft Memo', exact: true })).toBeVisible();
     await expect(adminPersonal.getByRole('button', { name: 'Q3 Launch', exact: true })).toHaveCount(0);
     await expect(adminShared.getByRole('button', { name: 'Q3 Launch', exact: true })).toBeVisible();
-    await expect(adminShared.getByRole('button', { name: 'Editor Scratchpad', exact: true })).toBeVisible();
+    await expect(adminShared.getByRole('button', { name: 'Editor Scratchpad', exact: true })).toHaveCount(0);
     await expect(adminShared.getByRole('button', { name: 'Draft Memo', exact: true })).toHaveCount(0);
 
     const editorPage = await site.login('editor');
@@ -625,7 +625,8 @@ test('#30 separates personal drafts from shared pages in the sidebar for each us
     await expect(editorPersonal.getByRole('button', { name: 'Editor Scratchpad', exact: true })).toBeVisible();
     await expect(editorPersonal.getByRole('button', { name: 'Draft Memo', exact: true })).toHaveCount(0);
     await expect(editorShared.getByRole('button', { name: 'Q3 Launch', exact: true })).toBeVisible();
-    await expect(editorShared.getByRole('button', { name: 'Draft Memo', exact: true })).toBeVisible();
+    await expect(editorShared.getByRole('button', { name: 'Draft Memo', exact: true })).toHaveCount(0);
+    await expect(editorPage.locator('#wm-sidebar')).not.toContainText('Draft Memo');
 
     const readerPage = await site.login('reader');
     await site.open(readerPage, 'home');
@@ -737,12 +738,12 @@ test('#30 moves Personal pages to Shared on live share links, honors independent
 
     let editorPage;
     let readerPage;
-    await test.step('Editor can access owner\'s Personal private/draft pages through WordPress role under Shared; reader sees neither.', async () => {
+    await test.step('Editor can access owner\'s private pages through WordPress role under Shared; unshared drafts stay hidden; reader sees neither.', async () => {
         editorPage = await site.login('editor');
         await site.open(editorPage, 'home');
         await expect(sidebarPanel(editorPage, 'Shared')).toContainText('Owner Private Note');
-        await editorPage.getByRole('button', { name: 'Expand Private Parent Vault' }).click();
-        await expect(sidebarPanel(editorPage, 'Shared')).toContainText('Link Shared Brief');
+        await expect(sidebarPanel(editorPage, 'Shared')).not.toContainText('Link Shared Brief');
+        await expect(editorPage.locator('#wm-sidebar')).not.toContainText('Link Shared Brief');
 
         readerPage = await site.login('reader');
         await site.open(readerPage, 'home');
@@ -1058,7 +1059,7 @@ test('#31 pins database records in Favorites across reloads, unpins by keyboard,
     page,
     site,
 }) => {
-    const handbookId = await site.createPage('Ops Handbook', '<p>Operating guide.</p>');
+    await site.createPage('Ops Handbook', '<p>Operating guide.</p>');
     const { database } = await site.post('/wp-mem/v1/databases', {
         title: 'Incident Queue',
         visibility: 'private',
@@ -1074,98 +1075,27 @@ test('#31 pins database records in Favorites across reloads, unpins by keyboard,
         fields: { status: 'To do' },
     });
 
-    await test.step('A visit during wiki conversion keeps a readable record in Recent after an unpin (#496)', async () => {
-        await site.post('/wp-mem/v1/tree/pin', { pageId: privateRecord.id, pinned: true });
-        await site.open(page, `read/${handbookId}`);
-        const favorite = sidebarPanel(page, 'Favorites').getByRole('button', { name: 'Escalation Alpha', exact: true });
-        await expect(favorite).toBeVisible();
-        await expandRecent(page);
-        const recent = sidebarPanel(page, 'Recent');
-        await expect(recent).toContainText('Ops Handbook');
-        let delayedTree;
-        await test.step('Unpin in another tab. The pending read now contains no reference to this record.', async () => {
-            await site.post('/wp-mem/v1/tree/pin', { pageId: privateRecord.id, pinned: false });
-            delayedTree = await holdNextTreeResponse(page);
-            await page.locator('#wm-page-actions [data-wp-mem-wiki-home-toggle="enable"]').click();
-            await delayedTree.captured;
-            try {
-                await favorite.click();
-                await expect(recent).toContainText('Escalation Alpha');
-            } finally {
-                delayedTree.release();
-            }
-            await expect(favorite).toHaveCount(0);
-            await expect(recent).toContainText('Escalation Alpha');
-            await site.open(page, 'home');
-            await reloadWorkspace(page);
-            await expandRecent(page);
-            await expect(recent).toContainText('Escalation Alpha');
-            await expect(favorite).toHaveCount(0);
-            await expect(treeRow(page, 'Escalation Alpha')).toHaveCount(0);
+    await test.step('Database records stay readable in the record view and cannot be pinned through navigation.', async () => {
+        const nonce = await (await page.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
+        const pin = await page.request.post('/', {
+            params: { rest_route: '/wp-mem/v1/tree/pin' },
+            headers: { 'X-WP-Nonce': nonce },
+            data: { pageId: privateRecord.id, pinned: true },
         });
+        expect(pin.status()).toBe(403);
+        await site.open(page, `read/${privateRecord.id}`);
+        await expect(page.locator('#wm-content article h1')).toHaveText('Escalation Alpha');
+        await expect(treeRow(page, 'Escalation Alpha')).toHaveCount(0);
+        await expect(page.locator('#wm-sidebar')).not.toContainText('Escalation Alpha');
     });
 
     await page.getByRole('button', { name: 'Add to favorites — Ops Handbook' }).click();
-    await site.open(page, `read/${privateRecord.id}`);
-    await expect(page.locator('#wm-content article h1')).toHaveText('Escalation Alpha');
-    await expect(treeRow(page, 'Escalation Alpha')).toHaveCount(0);
-
-    const headerPin = page.locator('#wm-page-actions').getByRole('button', { name: 'Pin to favorites' });
-    const headerUnpin = page.locator('#wm-page-actions').getByRole('button', { name: 'Unpin from favorites' });
-    await expect(headerPin).toBeVisible();
-    await headerPin.click();
-    await expect(headerUnpin).toBeVisible();
-    await expect(headerUnpin).toHaveAttribute('aria-pressed', 'true');
-
-    const favPanel = sidebarPanel(page, 'Favorites');
-    await expect(favPanel.locator('[data-wm-action^="read-"]')).toHaveText(['Ops Handbook', 'Escalation Alpha']);
-    const pinnedRecord = favPanel.getByRole('button', { name: 'Escalation Alpha', exact: true });
-    await expect(pinnedRecord.locator(adminIcon('editor-table'))).toBeVisible();
-    await expect(pinnedRecord).toHaveAttribute('aria-pressed', 'true');
-
-    await test.step('Reloading the workspace keeps the pinned record in Favorites in order and keeps it out of the page tree.', async () => {
-        await reloadWorkspace(page);
-        await expect(page.locator('#wm-content article h1')).toHaveText('Escalation Alpha');
-        await expect(sidebarPanel(page, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
-            'Ops Handbook',
-            'Escalation Alpha',
-        ]);
-        await expect(sidebarPanel(page, 'Favorites').getByRole('button', { name: 'Escalation Alpha', exact: true })).toHaveAttribute(
-            'aria-pressed',
-            'true'
-        );
-        await expect(headerUnpin).toBeVisible();
-        await expect(headerPin).toHaveCount(0);
-        await expect(treeRow(page, 'Escalation Alpha')).toHaveCount(0);
-
-    });
-    await test.step('Navigate elsewhere, reopen the record from Favorites, then unpin by keyboard without affecting the record.', async () => {
-        await site.open(page, `read/${handbookId}`);
-        await sidebarPanel(page, 'Favorites').getByRole('button', { name: 'Escalation Alpha', exact: true }).click();
-        await expect(page).toHaveURL(new RegExp(`#/read/${privateRecord.id}$`));
-        await expect(page.locator('#wm-content article h1')).toHaveText('Escalation Alpha');
-
-        const favUnpin = sidebarPanel(page, 'Favorites').getByRole('button', { name: 'Unpin Escalation Alpha' });
-        await favUnpin.focus();
-        await page.keyboard.press('Enter');
-        await expect(sidebarPanel(page, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText(['Ops Handbook']);
-        await reloadWorkspace(page);
-        await expect(sidebarPanel(page, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText(['Ops Handbook']);
-        await expect(page.locator('#wm-content article h1')).toHaveText('Escalation Alpha');
-
-    });
     let grantFor;
     let dbGrantId;
     let recGrantId;
     let readerPage;
     let readerTree;
-    await test.step('Re-pin Escalation Alpha for admin to confirm account isolation across reader revocations and restorations.', async () => {
-        await headerPin.click();
-        await expect(sidebarPanel(page, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
-            'Ops Handbook',
-            'Escalation Alpha',
-        ]);
-
+    await test.step('Grant the reader database and private-record access without exposing records in Favorites.', async () => {
         grantFor = async (objectId) => {
             const res = await site.post(`/wp-mem/v1/sharing/pages/${objectId}/grants`, { user_id: 3, level: 'view' });
             return res.grants.find((g) => g.userId === 3 && !g.revokedAt).id;
@@ -1188,82 +1118,46 @@ test('#31 pins database records in Favorites across reloads, unpins by keyboard,
         await site.open(readerPage, 'home');
         await readerPage.getByRole('button', { name: 'Add to favorites — Ops Handbook' }).click();
         await site.open(readerPage, `read/${privateRecord.id}`);
-        await readerPage.locator('#wm-page-actions').getByRole('button', { name: 'Pin to favorites' }).click();
+        await expect(readerPage.locator('#wm-content article h1')).toHaveText('Escalation Alpha');
         await site.open(readerPage, `read/${sharedRecord.id}`);
-        await readerPage.locator('#wm-page-actions').getByRole('button', { name: 'Pin to favorites' }).click();
-
-        await reloadWorkspace(readerPage);
-        await expect(sidebarPanel(readerPage, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
-            'Ops Handbook',
-            'Escalation Alpha',
-            'Shared Triage',
-        ]);
+        await expect(readerPage.locator('#wm-content article h1')).toHaveText('Shared Triage');
+        await expect(sidebarPanel(readerPage, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText(['Ops Handbook']);
         await expect(treeRow(readerPage, 'Escalation Alpha')).toHaveCount(0);
         await expect(treeRow(readerPage, 'Shared Triage')).toHaveCount(0);
-
     });
     await test.step('Path 1: revoke record access only (database access remains).', async () => {
         await site.api('DELETE', `/wp-mem/v1/sharing/pages/${privateRecord.id}/grants/${recGrantId}`);
-        await site.open(readerPage, 'home');
-        await reloadWorkspace(readerPage);
-        await expect(sidebarPanel(readerPage, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
-            'Ops Handbook',
-            'Shared Triage',
-        ]);
-        await expect(readerPage.locator('#wm-sidebar')).not.toContainText('Escalation Alpha');
-        expect(JSON.stringify(await readerTree())).not.toContain('Escalation Alpha');
-
-    });
-    await test.step('Admin\'s Favorites stay untouched; restoring reader\'s record grant does not expose admin\'s pins.', async () => {
-        await reloadWorkspace(page);
-        await expect(sidebarPanel(page, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
-            'Ops Handbook',
-            'Escalation Alpha',
-        ]);
-        recGrantId = await grantFor(privateRecord.id);
-        await reloadWorkspace(readerPage);
-        await expect(sidebarPanel(readerPage, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
-            'Ops Handbook',
-            'Shared Triage',
-        ]);
-
-    });
-    await test.step('Reader re-pins the record after restoration, then loses database access while record grant stays active.', async () => {
         await site.open(readerPage, `read/${privateRecord.id}`);
-        await readerPage.locator('#wm-page-actions').getByRole('button', { name: 'Pin to favorites' }).click();
-        await reloadWorkspace(readerPage);
-        await expect(sidebarPanel(readerPage, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
-            'Ops Handbook',
-            'Shared Triage',
-            'Escalation Alpha',
-        ]);
-
+        await expect(readerPage.locator('#wm-content')).toContainText(/not available|permission|failed/i);
+        await site.open(readerPage, `read/${sharedRecord.id}`);
+        await expect(readerPage.locator('#wm-content article h1')).toHaveText('Shared Triage');
+        expect(JSON.stringify(await readerTree())).not.toContain('Escalation Alpha');
+    });
+    await test.step('Admin record access stays intact; restoring the reader record grant restores the private record.', async () => {
+        await site.open(page, `read/${privateRecord.id}`);
+        await expect(page.locator('#wm-content article h1')).toHaveText('Escalation Alpha');
+        recGrantId = await grantFor(privateRecord.id);
+        await site.open(readerPage, `read/${privateRecord.id}`);
+        await expect(readerPage.locator('#wm-content article h1')).toHaveText('Escalation Alpha');
     });
     await test.step('Path 2: revoke database access only (direct record grant remains active).', async () => {
         await site.api('DELETE', `/wp-mem/v1/sharing/pages/${database.id}/grants/${dbGrantId}`);
-        await site.open(readerPage, 'home');
-        await reloadWorkspace(readerPage);
-        await expect(sidebarPanel(readerPage, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
-            'Ops Handbook',
-        ]);
-        await expect(readerPage.locator('#wm-sidebar')).not.toContainText('Escalation Alpha');
-        await expect(readerPage.locator('#wm-sidebar')).not.toContainText('Shared Triage');
+        await site.open(readerPage, `read/${privateRecord.id}`);
+        await expect(readerPage.locator('#wm-content')).toContainText(/not available|permission|failed/i);
+        await site.open(readerPage, `read/${sharedRecord.id}`);
+        await expect(readerPage.locator('#wm-content')).toContainText(/not available|permission|failed/i);
         const afterDbRevokeJson = JSON.stringify(await readerTree());
         expect(afterDbRevokeJson).not.toContain('Escalation Alpha');
         expect(afterDbRevokeJson).not.toContain('Shared Triage');
-
     });
-    await test.step('Restoring database access does not expose admin\'s pins; admin\'s pin remains intact.', async () => {
+    await test.step('Restoring database access restores readable records without adding them to Favorites.', async () => {
         dbGrantId = await grantFor(database.id);
-        await reloadWorkspace(readerPage);
-        await expect(sidebarPanel(readerPage, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
-            'Ops Handbook',
-        ]);
-        await reloadWorkspace(page);
-        await expect(sidebarPanel(page, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText([
-            'Ops Handbook',
-            'Escalation Alpha',
-        ]);
+        await site.open(readerPage, `read/${privateRecord.id}`);
+        await expect(readerPage.locator('#wm-content article h1')).toHaveText('Escalation Alpha');
+        await expect(sidebarPanel(readerPage, 'Favorites').locator('[data-wm-action^="read-"]')).toHaveText(['Ops Handbook']);
+        await site.open(page, `read/${privateRecord.id}`);
+        await expect(page.locator('#wm-content article h1')).toHaveText('Escalation Alpha');
+        await expect(page.locator('#wm-sidebar')).not.toContainText('Escalation Alpha');
     });
 });
 
@@ -1654,7 +1548,8 @@ test('#33 captures a quick note without leaving the current page and saves it as
 
     const editor = await site.login('editor');
     await site.open(editor);
-    await expect(sidebarPanel(editor, 'Shared')).toContainText('Follow up on webhook retries');
+    await expect(sidebarPanel(editor, 'Shared')).not.toContainText('Follow up on webhook retries');
+    await expect(editor.locator('#wm-sidebar')).not.toContainText('Follow up on webhook retries');
     const reader = await site.login('reader');
     await site.open(reader);
     await expect(treeRow(reader, 'API Spec')).toBeVisible();
@@ -1947,12 +1842,23 @@ test('#33 switching to Task by keyboard explains missing databases, sets up a ta
         await expect(writerPage).toHaveURL(new RegExp(`#/read/${planId}$`));
         await expect(writerPage.locator('.wm-notifications')).toContainText('Saved “Verify projector adapters”.');
 
-        const prepRecords = await site.api('GET', `/wp-mem/v1/databases/${prepDbId}`);
+        const writerNonce = await (await writerPage.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text();
+        const prepResponse = await writerPage.request.get('/', {
+            params: { rest_route: `/wp-mem/v1/databases/${prepDbId}` },
+            headers: { 'X-WP-Nonce': writerNonce },
+        });
+        expect(prepResponse.ok()).toBeTruthy();
+        const prepRecords = await prepResponse.json();
         const savedTasks = (prepRecords.records || []).filter((r) => r.title === 'Verify projector adapters');
         expect(savedTasks).toHaveLength(1);
         expect(Number(savedTasks[0].fields?.owner)).toBe(writer.id);
         expect(savedTasks[0].fields?.due_date).toBe('2026-07-12');
-        const savedDoc = await site.api('GET', `/wp-mem/v1/document/${savedTasks[0].id}`);
+        const savedDocResponse = await writerPage.request.get('/', {
+            params: { rest_route: `/wp-mem/v1/document/${savedTasks[0].id}` },
+            headers: { 'X-WP-Nonce': writerNonce },
+        });
+        expect(savedDocResponse.ok()).toBeTruthy();
+        const savedDoc = await savedDocResponse.json();
         expect(savedDoc.html).toContain('Pack spare AV\\USB-C adapters.');
 
         await reloadWorkspace(writerPage);
@@ -2552,8 +2458,7 @@ test('#35 searches across pages, drafts, comments, and database records and open
         await expect(publicGuide).not.toContainText(/· (Shared|Not shared|Internal)/);
         await expect(commentMatch).toContainText('rollback plan for the migration window');
         await expect(commentMatch).not.toContainText(/· (Shared|Not shared|Internal)/);
-        await expect(recordMatch).toBeVisible();
-        await expect(recordMatch).not.toContainText(/· (Shared|Not shared|Internal)/);
+        await expect(recordMatch).toHaveCount(0);
 
     });
     await test.step('An active share link flips an unshared draft to Shared, and revoking grant/link returns both to Not shared.', async () => {
@@ -2571,9 +2476,9 @@ test('#35 searches across pages, drafts, comments, and database records and open
         await modal.getByRole('searchbox', { name: 'Search' }).fill('migration');
         await expect(results.getByRole('menuitem', { name: /Migration proposal B/ })).toContainText('· Not shared');
 
-        await results.getByRole('menuitem', { name: /Cutover Runbook/ }).click();
-        await expect(modal).toHaveCount(0);
-        await expect(page).toHaveURL(new RegExp(`#/read/${recordId}$`));
+        await expect(results.getByRole('menuitem', { name: /Cutover Runbook/ })).toHaveCount(0);
+        await page.keyboard.press('Escape');
+        await site.open(page, `read/${recordId}`);
         await expect(page.locator('#wm-content h1')).toHaveText('Cutover Runbook');
     });
 });
@@ -2633,7 +2538,7 @@ test('#35 enforces permissions in workspace search and offers safe empty-search 
     const adminResults = adminModal.getByRole('menu', { name: 'Results and actions' });
     await expect(adminResults).toContainText('Public Migration Guide');
     await expect(adminResults).toContainText('Executive Migration Plan');
-    await expect(adminResults).toContainText('Private Migration Task');
+    await expect(adminResults).not.toContainText('Private Migration Task');
 
     await adminSearch.fill('wiki');
     await expect(adminResults).toContainText('No matching results.');
@@ -2857,9 +2762,9 @@ test('#35 opens Discuss focused on the matching comment while pages and records 
 
     await page.locator('#wm-sidebar [data-wm-action="search"]').click();
     await searchBox.fill('migration');
-    await results.getByRole('menuitem', { name: /Cutover Runbook/ }).click();
-    await expect(searchModal).toHaveCount(0);
-    await expect(page).toHaveURL(new RegExp(`#/read/${recordId}$`));
+    await expect(results.getByRole('menuitem', { name: /Cutover Runbook/ })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await site.open(page, `read/${recordId}`);
     await expect(page.locator('#wm-content h1')).toHaveText('Cutover Runbook');
     await expect(discuss).toHaveCount(0);
 
@@ -3051,18 +2956,19 @@ test('#35 opens Discuss focused on the matching comment while pages and records 
                     channel.port1.onmessage = () => resolve();
                     channel.port2.postMessage(null);
                 });
-            for (const value of ['cut', 'cuto', 'cutover']) {
+            for (const value of ['sto', 'stor', 'storage']) {
                 set.call(input, value);
                 input.dispatchEvent(new Event('input', { bubbles: true }));
                 await tick();
             }
         });
         const cutoverReq = await cutoverReqPromise;
-        expect(seenQueries).toEqual(['cutover']);
+        expect(seenQueries).toEqual(['storage']);
         await expect(searchModal.getByRole('status')).toHaveText('Searching accessible results…');
 
         cutoverReq.gate.resolve({ kind: 'real' });
-        await expect(results).toContainText('Cutover Runbook');
+        await expect(results).toContainText('Storage Migration Guide');
+        await expect(results).not.toContainText('Cutover Runbook');
         await expect(searchModal.locator('[aria-busy="false"]')).toHaveCount(1);
 
         migReq.gate.resolve({
@@ -3079,7 +2985,8 @@ test('#35 opens Discuss focused on the matching comment while pages and records 
                 }),
             },
         });
-        await expect(results).toContainText('Cutover Runbook');
+        await expect(results).toContainText('Storage Migration Guide');
+        await expect(results).not.toContainText('Cutover Runbook');
         await expect(results).not.toContainText('Stale Mig Result 455');
 
     });
@@ -3460,16 +3367,15 @@ test('#36 narrows workspace search by content type and author and restores all m
     await expect(results).toContainText('Admin Release Plan');
     await expect(results).toContainText('Editor Release Checklist');
     await expect(results).toContainText('Release sign-off comment ready.');
-    await expect(results).toContainText('Release Sign-off Tracker');
+    await expect(results).not.toContainText('Release Sign-off Tracker');
 
     await modal.getByRole('button', { name: 'Filters', exact: true }).click();
     const contentSelect = modal.getByLabel('Content');
     const authorSelect = modal.getByLabel('Author');
 
     await contentSelect.selectOption('record');
-    await expect(results).toContainText('Release Sign-off Tracker');
-    await expect(results).not.toContainText('Admin Release Plan');
-    await expect(results).not.toContainText('Editor Release Checklist');
+    await expect(results).toContainText('No matching results');
+    await expect(results.getByRole('menuitem', { name: /Release Sign-off Tracker/ })).toHaveCount(0);
 
     await contentSelect.selectOption('comment');
     await expect(results).toContainText('Release sign-off comment ready.');
@@ -3488,7 +3394,7 @@ test('#36 narrows workspace search by content type and author and restores all m
     await expect(results).toContainText('Admin Release Plan');
     await expect(results).toContainText('Editor Release Checklist');
     await expect(results).toContainText('Release sign-off comment ready.');
-    await expect(results).toContainText('Release Sign-off Tracker');
+    await expect(results).not.toContainText('Release Sign-off Tracker');
 });
 
 test('#36 narrows workspace search by date range and combines date with content type', async ({ page, site }) => {
