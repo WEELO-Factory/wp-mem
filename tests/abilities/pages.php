@@ -58,7 +58,9 @@ foreach ( array( '/wp/v2/pages', '/wp/v2/pages/' . $credit['id'] ) as $path ) {
 }
 $unchanged = mcp_call( 'get-document', $ref );
 mcp_assert( 1 === $unchanged['ownerId'] && 'Credited owner' === $unchanged['title'], '#20 invalid assignment rejects the entire write' );
-mcp_denied( 'update-document', $ref + array( 'authorId' => 2 ), 403 );
+$reassigned = mcp_call( 'update-document', $ref + array( 'authorId' => 2 ) );
+mcp_assert( 2 === (int) ( $reassigned['ownerId'] ?? 0 ) && (int) $credit['id'] === (int) ( $reassigned['id'] ?? 0 ), '#20 reassignment succeeds after the previous author loses draft read' );
+mcp_assert( ! isset( $reassigned['title'] ) && ! isset( $reassigned['content'] ) && ! isset( $reassigned['rawContent'] ), '#20 reassignment response omits draft content the previous author can no longer read' );
 mcp_assert( 2 === (int) get_post( $credit['id'] )->post_author, '#20 explicit author change persists' );
 mcp_denied( 'get-document', $ref, 403 );
 mcp_denied( 'update-document', $ref + array( 'title' => 'Old author blocked' ), 403 );

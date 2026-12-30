@@ -576,7 +576,21 @@ function wp_mem_mcp_pages_update_document( array $input ): array|WP_Error {
 		);
 	}
 
-	return wp_mem_mcp_pages_read_document( $document_id );
+	$payload = wp_mem_mcp_pages_read_document( $document_id );
+	if ( ! is_wp_error( $payload ) ) {
+		return $payload;
+	}
+
+	$fresh = wp_mem_document_get_page( $document_id );
+	if ( null === $fresh || wp_mem_permissions_can_read_document( $fresh, null, WP_Mem_Document_Read_Policy::Document ) ) {
+		return $payload;
+	}
+
+	return array(
+		'id'      => (int) $fresh->ID,
+		'ownerId' => (int) $fresh->post_author,
+		'status'  => (string) $fresh->post_status,
+	);
 }
 
 /**
