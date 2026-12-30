@@ -85,7 +85,7 @@ function wp_mem_lint_check_syntax( array $files ): int {
 /**
  * Inspect PHP comments for PHPCS suppression directives lacking a `-- reason`.
  *
- * Uses `token_get_all()` so string literals containing PHPCS ignore directives are skipped.
+ * Uses `PhpToken::tokenize()` so string literals containing PHPCS ignore directives are skipped.
  *
  * @param array<int, string> $files PHP file paths.
  * @return array<int, array{file: string, line: int, directive: string, text: string}>
@@ -106,17 +106,14 @@ function wp_mem_lint_check_ignores( array $files ): array {
 			continue;
 		}
 
-		$tokens = token_get_all( $source );
+		$tokens = PhpToken::tokenize( $source );
 		foreach ( $tokens as $token ) {
-			if ( ! is_array( $token ) ) {
-				continue;
-			}
-			if ( T_COMMENT !== $token[0] && T_DOC_COMMENT !== $token[0] ) {
+			if ( ! $token->is( T_COMMENT ) && ! $token->is( T_DOC_COMMENT ) ) {
 				continue;
 			}
 
-			$comment    = $token[1];
-			$start_line = (int) $token[2];
+			$comment    = $token->text;
+			$start_line = (int) $token->line;
 			$lines      = preg_split( '/\r\n|\r|\n/', $comment );
 			if ( ! is_array( $lines ) ) {
 				continue;
@@ -161,16 +158,8 @@ function wp_mem_lint_is_export_builder( string $file, string $root ): bool {
 	return in_array( $relative, array( 'includes/transfer.php', 'includes/workspace-export.php' ), true );
 }
 
-function wp_mem_lint_is_script_output_token( array|string $token ): bool {
-	if ( ! is_array( $token ) ) {
-		return false;
-	}
-
-	return in_array(
-		$token[0],
-		array( T_INLINE_HTML, T_CONSTANT_ENCAPSED_STRING, T_ENCAPSED_AND_WHITESPACE ),
-		true
-	);
+function wp_mem_lint_is_script_output_token( PhpToken $token ): bool {
+	return $token->is( array( T_INLINE_HTML, T_CONSTANT_ENCAPSED_STRING, T_ENCAPSED_AND_WHITESPACE ) );
 }
 
 /**
@@ -230,16 +219,16 @@ function wp_mem_lint_check_raw_scripts( array $files, string $root ): array {
 			continue;
 		}
 
-		foreach ( token_get_all( $source ) as $token ) {
+		foreach ( PhpToken::tokenize( $source ) as $token ) {
 			if ( ! wp_mem_lint_is_script_output_token( $token ) ) {
 				continue;
 			}
 
-			$text = $token[1];
+			$text = $token->text;
 			foreach ( wp_mem_lint_raw_script_offsets( $text ) as $offset ) {
 				$violations[] = array(
 					'file' => $file,
-					'line' => (int) $token[2] + substr_count( substr( $text, 0, $offset ), "\n" ),
+					'line' => (int) $token->line + substr_count( substr( $text, 0, $offset ), "\n" ),
 					'text' => '<script',
 				);
 			}

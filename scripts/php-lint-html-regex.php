@@ -36,12 +36,12 @@ function wp_mem_html_regex_collect_php_files( array $targets ): array {
 }
 
 function wp_mem_html_regex_token_text( mixed $token ): string {
-	return is_array( $token ) ? (string) $token[1] : (string) $token;
+	return $token instanceof PhpToken ? $token->text : (string) $token;
 }
 
 function wp_mem_html_regex_skip_ignored( array $tokens, int $index ): int {
 	$count = count( $tokens );
-	while ( $index < $count && is_array( $tokens[ $index ] ) && in_array( $tokens[ $index ][0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true ) ) {
+	while ( $index < $count && $tokens[ $index ]->isIgnorable() ) {
 		++$index;
 	}
 	return $index;
@@ -49,17 +49,17 @@ function wp_mem_html_regex_skip_ignored( array $tokens, int $index ): int {
 
 function wp_mem_html_regex_prev_significant( array $tokens, int $index ): int {
 	$index = $index - 1;
-	while ( $index >= 0 && is_array( $tokens[ $index ] ) && in_array( $tokens[ $index ][0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true ) ) {
+	while ( $index >= 0 && $tokens[ $index ]->isIgnorable() ) {
 		--$index;
 	}
 	return $index;
 }
 
 function wp_mem_html_regex_string_value( mixed $token ): ?string {
-	if ( ! is_array( $token ) || T_CONSTANT_ENCAPSED_STRING !== $token[0] ) {
+	if ( ! $token instanceof PhpToken || ! $token->is( T_CONSTANT_ENCAPSED_STRING ) ) {
 		return null;
 	}
-	$raw = $token[1];
+	$raw = $token->text;
 	if ( strlen( $raw ) < 2 ) {
 		return null;
 	}
@@ -118,8 +118,8 @@ function wp_mem_html_regex_compile_time_string( array $arg_tokens, array $variab
 			break;
 		}
 		$value = wp_mem_html_regex_string_value( $arg_tokens[ $i ] );
-		if ( null === $value && is_array( $arg_tokens[ $i ] ) && T_VARIABLE === $arg_tokens[ $i ][0] ) {
-			$name = $arg_tokens[ $i ][1];
+		if ( null === $value && $arg_tokens[ $i ]->is( T_VARIABLE ) ) {
+			$name = $arg_tokens[ $i ]->text;
 			if ( isset( $variables[ $name ] ) && is_string( $variables[ $name ] ) ) {
 				$value = $variables[ $name ];
 			}
@@ -196,7 +196,7 @@ function wp_mem_html_regex_scan_file( string $file ): array {
 		);
 	}
 
-	$tokens     = token_get_all( $source );
+	$tokens     = PhpToken::tokenize( $source );
 	$count      = count( $tokens );
 	$hits       = array();
 	$aliases    = array();
@@ -206,17 +206,15 @@ function wp_mem_html_regex_scan_file( string $file ): array {
 
 	for ( $i = 0; $i < $count; $i++ ) {
 		$token = $tokens[ $i ];
-		if ( is_array( $token ) ) {
-			$line = (int) $token[2];
-		}
+		$line = (int) $token->line;
 
-		if ( is_array( $token ) && T_FUNCTION === $token[0] ) {
+		if ( $token->is( T_FUNCTION ) ) {
 			$variables = array();
 		}
 
-		if ( is_array( $token ) && T_USE === $token[0] ) {
+		if ( $token->is( T_USE ) ) {
 			$j = wp_mem_html_regex_skip_ignored( $tokens, $i + 1 );
-			if ( $j < $count && is_array( $tokens[ $j ] ) && T_FUNCTION === $tokens[ $j ][0] ) {
+			if ( $j < $count && $tokens[ $j ]->is( T_FUNCTION ) ) {
 				$j = wp_mem_html_regex_skip_ignored( $tokens, $j + 1 );
 				$imported = '';
 				while ( $j < $count ) {
@@ -224,13 +222,13 @@ function wp_mem_html_regex_scan_file( string $file ): array {
 					if ( ';' === $text ) {
 						break;
 					}
-					if ( is_array( $tokens[ $j ] ) && in_array( $tokens[ $j ][0], array( T_STRING, T_NAME_FULLY_QUALIFIED, T_NAME_QUALIFIED ), true ) ) {
-						$imported = ltrim( $tokens[ $j ][1], '\\' );
+					if ( $tokens[ $j ]->is( array( T_STRING, T_NAME_FULLY_QUALIFIED, T_NAME_QUALIFIED ) ) ) {
+						$imported = ltrim( $tokens[ $j ]->text, '\\' );
 					}
-					if ( is_array( $tokens[ $j ] ) && T_AS === $tokens[ $j ][0] ) {
+					if ( $tokens[ $j ]->is( T_AS ) ) {
 						$j = wp_mem_html_regex_skip_ignored( $tokens, $j + 1 );
-						if ( $j < $count && is_array( $tokens[ $j ] ) && T_STRING === $tokens[ $j ][0] && in_array( $imported, $functions, true ) ) {
-							$aliases[ $tokens[ $j ][1] ] = $imported;
+						if ( $j < $count && $tokens[ $j ]->is( T_STRING ) && in_array( $imported, $functions, true ) ) {
+							$aliases[ $tokens[ $j ]->text ] = $imported;
 						}
 					}
 					++$j;
@@ -238,7 +236,7 @@ function wp_mem_html_regex_scan_file( string $file ): array {
 			}
 		}
 
-		if ( is_array( $token ) && T_VARIABLE === $token[0] ) {
+		if ( $token->is( T_VARIABLE ) ) {
 			$eq = wp_mem_html_regex_skip_ignored( $tokens, $i + 1 );
 			if ( $eq < $count && '=' === wp_mem_html_regex_token_text( $tokens[ $eq ] ) ) {
 				$end = $eq + 1;
@@ -256,18 +254,18 @@ function wp_mem_html_regex_scan_file( string $file ): array {
 				}
 				$compiled = wp_mem_html_regex_compile_time_string( array_slice( $tokens, $eq + 1, $end - $eq - 1 ), $variables );
 				if ( null !== $compiled ) {
-					$variables[ $token[1] ] = $compiled;
+					$variables[ $token->text ] = $compiled;
 				} else {
-					unset( $variables[ $token[1] ] );
+					unset( $variables[ $token->text ] );
 				}
 			}
 		}
 
-		if ( ! is_array( $token ) || ! in_array( $token[0], array( T_STRING, T_NAME_FULLY_QUALIFIED, T_NAME_QUALIFIED ), true ) ) {
+		if ( ! $token->is( array( T_STRING, T_NAME_FULLY_QUALIFIED, T_NAME_QUALIFIED ) ) ) {
 			continue;
 		}
 
-		$name = ltrim( $token[1], '\\' );
+		$name = ltrim( $token->text, '\\' );
 		if ( isset( $aliases[ $name ] ) ) {
 			$name = $aliases[ $name ];
 		}
@@ -275,11 +273,11 @@ function wp_mem_html_regex_scan_file( string $file ): array {
 			continue;
 		}
 		$open = wp_mem_html_regex_skip_ignored( $tokens, $i + 1 );
-		if ( $open >= $count || '(' !== $tokens[ $open ] ) {
+		if ( $open >= $count || '(' !== $tokens[ $open ]->text ) {
 			continue;
 		}
 		$prev = wp_mem_html_regex_prev_significant( $tokens, $i );
-		if ( $prev >= 0 && is_array( $tokens[ $prev ] ) && T_FUNCTION === $tokens[ $prev ][0] ) {
+		if ( $prev >= 0 && $tokens[ $prev ]->is( T_FUNCTION ) ) {
 			continue;
 		}
 

@@ -38,21 +38,21 @@ function wp_mem_read_helpers_collect_php_files( array $targets ): array {
 
 function wp_mem_read_helpers_skip_ignored( array $tokens, int $index ): int {
 	$count = count( $tokens );
-	while ( $index < $count && is_array( $tokens[ $index ] ) && in_array( $tokens[ $index ][0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true ) ) {
+	while ( $index < $count && $tokens[ $index ]->isIgnorable() ) {
 		++$index;
 	}
 	return $index;
 }
 
 function wp_mem_read_helpers_token_text( mixed $token ): string {
-	return is_array( $token ) ? (string) $token[1] : (string) $token;
+	return $token instanceof PhpToken ? $token->text : (string) $token;
 }
 
 function wp_mem_read_helpers_string_value( mixed $token ): ?string {
-	if ( ! is_array( $token ) || T_CONSTANT_ENCAPSED_STRING !== $token[0] ) {
+	if ( ! $token instanceof PhpToken || ! $token->is( T_CONSTANT_ENCAPSED_STRING ) ) {
 		return null;
 	}
-	$raw = $token[1];
+	$raw = $token->text;
 	if ( strlen( $raw ) < 2 ) {
 		return null;
 	}
@@ -88,7 +88,7 @@ function wp_mem_read_helpers_call_args( array $tokens, int $open ): array {
 
 function wp_mem_read_helpers_arg_string( array $arg_tokens ): ?string {
 	foreach ( $arg_tokens as $token ) {
-		if ( is_array( $token ) && in_array( $token[0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true ) ) {
+		if ( $token->isIgnorable() ) {
 			continue;
 		}
 		return wp_mem_read_helpers_string_value( $token );
@@ -130,40 +130,40 @@ function wp_mem_read_helpers_scan_file( string $file ): array {
 			'zero_args'  => array(),
 		);
 	}
-	$tokens     = token_get_all( $source );
+	$tokens     = PhpToken::tokenize( $source );
 	$count      = count( $tokens );
 	$names      = array();
 	$primitives = array();
 	$pattern    = '/^wp_mem_.+_can_read_(page|document|post|target|source_page)$/';
 
 	for ( $i = 0; $i < $count; $i++ ) {
-		if ( is_array( $tokens[ $i ] ) && T_FUNCTION === $tokens[ $i ][0] ) {
-			$line = (int) $tokens[ $i ][2];
+		if ( $tokens[ $i ]->is( T_FUNCTION ) ) {
+			$line = (int) $tokens[ $i ]->line;
 			$j    = wp_mem_read_helpers_skip_ignored( $tokens, $i + 1 );
-			if ( $j < $count && '&' === $tokens[ $j ] ) {
+			if ( $j < $count && '&' === $tokens[ $j ]->text ) {
 				$j = wp_mem_read_helpers_skip_ignored( $tokens, $j + 1 );
 			}
-			if ( $j < $count && is_array( $tokens[ $j ] ) && T_STRING === $tokens[ $j ][0] && 1 === preg_match( $pattern, $tokens[ $j ][1] ) ) {
+			if ( $j < $count && $tokens[ $j ]->is( T_STRING ) && 1 === preg_match( $pattern, $tokens[ $j ]->text ) ) {
 				$names[] = array(
 					'line' => $line,
-					'name' => $tokens[ $j ][1],
+					'name' => $tokens[ $j ]->text,
 				);
 			}
 		}
 
-		if ( ! is_array( $tokens[ $i ] ) || T_STRING !== $tokens[ $i ][0] ) {
+		if ( ! $tokens[ $i ]->is( T_STRING ) ) {
 			continue;
 		}
-		$name = $tokens[ $i ][1];
+		$name = $tokens[ $i ]->text;
 		$open = wp_mem_read_helpers_skip_ignored( $tokens, $i + 1 );
-		if ( $open >= $count || '(' !== $tokens[ $open ] ) {
+		if ( $open >= $count || '(' !== $tokens[ $open ]->text ) {
 			continue;
 		}
 		$prev = $i - 1;
-		while ( $prev >= 0 && is_array( $tokens[ $prev ] ) && in_array( $tokens[ $prev ][0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true ) ) {
+		while ( $prev >= 0 && $tokens[ $prev ]->isIgnorable() ) {
 			--$prev;
 		}
-		if ( $prev >= 0 && is_array( $tokens[ $prev ] ) && T_FUNCTION === $tokens[ $prev ][0] ) {
+		if ( $prev >= 0 && $tokens[ $prev ]->is( T_FUNCTION ) ) {
 			continue;
 		}
 
@@ -182,7 +182,7 @@ function wp_mem_read_helpers_scan_file( string $file ): array {
 		}
 		if ( $hit ) {
 			$primitives[] = array(
-				'line' => (int) $tokens[ $i ][2],
+				'line' => (int) $tokens[ $i ]->line,
 				'name' => $name,
 			);
 		}
@@ -190,18 +190,18 @@ function wp_mem_read_helpers_scan_file( string $file ): array {
 
 	$zero_args = array();
 	for ( $i = 0; $i < $count; $i++ ) {
-		if ( ! is_array( $tokens[ $i ] ) || T_STRING !== $tokens[ $i ][0] || 'wp_mem_permissions_can_read_document' !== $tokens[ $i ][1] ) {
+		if ( ! $tokens[ $i ]->is( T_STRING ) || 'wp_mem_permissions_can_read_document' !== $tokens[ $i ]->text ) {
 			continue;
 		}
 		$open = wp_mem_read_helpers_skip_ignored( $tokens, $i + 1 );
-		if ( $open >= $count || '(' !== $tokens[ $open ] ) {
+		if ( $open >= $count || '(' !== $tokens[ $open ]->text ) {
 			continue;
 		}
 		$prev = $i - 1;
-		while ( $prev >= 0 && is_array( $tokens[ $prev ] ) && in_array( $tokens[ $prev ][0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true ) ) {
+		while ( $prev >= 0 && $tokens[ $prev ]->isIgnorable() ) {
 			--$prev;
 		}
-		if ( $prev >= 0 && is_array( $tokens[ $prev ] ) && T_FUNCTION === $tokens[ $prev ][0] ) {
+		if ( $prev >= 0 && $tokens[ $prev ]->is( T_FUNCTION ) ) {
 			continue;
 		}
 		$args = wp_mem_read_helpers_call_args( $tokens, $open );
@@ -210,14 +210,14 @@ function wp_mem_read_helpers_scan_file( string $file ): array {
 		}
 		$arg_text = '';
 		foreach ( $args[1] as $token ) {
-			if ( is_array( $token ) && in_array( $token[0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true ) ) {
+			if ( $token->isIgnorable() ) {
 				continue;
 			}
 			$arg_text .= wp_mem_read_helpers_token_text( $token );
 		}
 		if ( '0' === $arg_text ) {
 			$zero_args[] = array(
-				'line' => (int) $tokens[ $i ][2],
+				'line' => (int) $tokens[ $i ]->line,
 			);
 		}
 	}

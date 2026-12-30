@@ -24,7 +24,7 @@ defined( 'ABSPATH' ) || exit;
  *
  * @return array<string, array{token: string, hold: string, depth: int, handle: array<string, mixed>}>
  */
-function &wp_mem_lock_held_map() {
+function &wp_mem_lock_held_map(): array {
 	static $held = array();
 	return $held;
 }

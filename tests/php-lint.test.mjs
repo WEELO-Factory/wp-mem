@@ -523,6 +523,45 @@ test('#604 wp_mem_cli_argv returns the string argument list', () => {
 	assert.deepEqual(JSON.parse(result.stdout), ['php', 'scripts/php-lint.php', '--syntax']);
 });
 
+test('#655 PHPStan lock check passes when the installed version matches composer.lock', () => {
+	const result = spawnSync('php', [join(rootDir, 'scripts', 'php-lint-phpstan-lock.php')], {
+		cwd: rootDir,
+		encoding: 'utf8',
+	});
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	assert.match(result.stdout, /matches composer\.lock/);
+});
+
+test('#655 PHPStan lock check fails when the installed version drifts from composer.lock', () => {
+	const installed = join(rootDir, 'vendor', 'composer', 'installed.php');
+	const original = readFileSync(installed, 'utf8');
+	try {
+		writeFileSync(
+			installed,
+			original.replace(
+				"'phpstan/phpstan' => array(\n            'pretty_version' => '2.4.1'",
+				"'phpstan/phpstan' => array(\n            'pretty_version' => '0.0.0'",
+			),
+		);
+		const result = spawnSync('php', [join(rootDir, 'scripts', 'php-lint-phpstan-lock.php')], {
+			cwd: rootDir,
+			encoding: 'utf8',
+		});
+		assert.notEqual(result.status, 0, result.stdout);
+		assert.match(result.stderr, /does not match composer\.lock/);
+	} finally {
+		writeFileSync(installed, original);
+	}
+});
+
+test('#655 minimum WordPress checker token handling does not compare token ID integers', () => {
+	const source = readFileSync(join(rootDir, 'tests', 'support', 'minimum-wp-655.php'), 'utf8');
+	assert.match(source, /PhpToken::tokenize/);
+	assert.doesNotMatch(source, /\$token\[0\]/);
+	assert.doesNotMatch(source, /T_WHITESPACE ===/);
+	assert.doesNotMatch(source, /T_OPEN_TAG ===/);
+});
+
 test('#604 PHPStan analyses scripts and tests as well as plugin PHP', () => {
 	const main = readFileSync(join(rootDir, 'phpstan.neon.dist'), 'utf8');
 	assert.match(main, /^\s*- scripts\s*$/m);
