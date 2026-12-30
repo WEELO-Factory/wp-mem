@@ -78,6 +78,33 @@ function register_rest_field( $object_type, $attribute, array $args = array() ):
 		$GLOBALS['rest_fields'][ $type ][ $attribute ] = $args;
 	}
 }
+function register_setting( $group, $option, $args = array() ): void {
+	$GLOBALS['registered_settings'][ $option ] = array(
+		'group' => $group,
+		'args'  => $args,
+	);
+}
+function add_settings_section( $id, $title, $callback, $page ): void {
+	$GLOBALS['settings_sections'][ $page ][ $id ] = array(
+		'title'    => $title,
+		'callback' => $callback,
+	);
+}
+function add_settings_field( $id, $title, $callback, $page, $section = 'default', $args = array() ): void {
+	$GLOBALS['settings_fields'][ $page ][ $section ][ $id ] = array(
+		'title'    => $title,
+		'callback' => $callback,
+		'args'     => $args,
+	);
+}
+function add_settings_error( $setting, $code, $message, $type = 'error' ): void {
+	$GLOBALS['settings_errors'][] = array(
+		'setting' => $setting,
+		'code'    => $code,
+		'message' => $message,
+		'type'    => $type,
+	);
+}
 function register_rest_route( $namespace, $path, $routes ): void {
 	expect( 'wp-mem/v1' === $namespace, "Unexpected namespace for $path" );
 	if ( isset( $routes['callback'] ) ) {
