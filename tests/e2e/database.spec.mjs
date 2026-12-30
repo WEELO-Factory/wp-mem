@@ -303,11 +303,22 @@ test('#50 a teammate can find their own open assignment through a filtered view 
     await properties.getByRole('button', { name: 'Edit properties', exact: true }).click();
     const dialog = editor.getByRole('dialog', { name: 'Edit properties' });
     await expect(dialog.getByLabel('Status', { exact: true })).toHaveValue('Accepted');
+    const confirmation = editor.waitForRequest((request) => {
+        const url = new URL(request.url());
+        const route = url.searchParams.get('rest_route') || url.pathname;
+        return request.method() !== 'GET' && route.endsWith(`/databases/${db.id}/records/${task.id}`);
+    });
     await dialog.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(dialog).toBeHidden();
+    const save = await confirmation;
+    expect(save.method()).toBe('POST');
+    expect(save.headers()['x-http-method-override']).toBe('PATCH');
+    expect(save.postDataJSON()).toEqual({ title: revised.title, fields: {}, revision: revised.revision });
     const { record: confirmed } = await site.api('GET', `/wp-mem/v1/databases/${db.id}/records/${task.id}`);
     expect(confirmed.lastEditor.id).toBe(owner);
-    expect(confirmed.revision).toBeGreaterThan(revised.revision);
+    expect(confirmed.revision).toBe(revised.revision + 1);
+    expect(confirmed.title).toBe(revised.title);
+    expect(confirmed.fields).toEqual(revised.fields);
     expect(confirmed.fields.status).toBe('Accepted');
     expect(confirmed.fields.due_date).toBe('2027-01-09');
     const reader = await site.login('reader');

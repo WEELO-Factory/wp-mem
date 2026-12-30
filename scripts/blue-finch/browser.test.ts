@@ -156,10 +156,11 @@ async function workPage(t: TestContext, rows: Row[], user: number) {
     await page.route('**/wp-json/wp-mem/v1/databases/7/records**', async route => {
         t.mock.method(route, 'continue', async () => {
             const {title,fields} = route.request().postDataJSON();
-            const id = Number(title?.split(' ').pop() ?? new URL(route.request().url()).pathname.split('/').pop());
+            const last = new URL(route.request().url()).pathname.split('/').pop();
+            const id = Number(last === 'records' ? title.split(' ').pop() : last);
             const prior = rows.find(r=>r.id===id);
             if (!prior && !title) return route.fulfill({ status:404 });
-            const record = { id, title:'Task '+id, dbId:7, postStatus:'publish', creator:prior?.creator ?? {id:user},
+            const record = { id, title:title ?? prior?.title, dbId:7, postStatus:'publish', creator:prior?.creator ?? {id:user},
                 revision:(prior?.revision ?? 0)+1, lastEditor:{id:user}, fields:{...prior?.fields,...fields} };
             if (prior) Object.assign(prior,record);
             else rows.push(record);
@@ -174,10 +175,17 @@ async function workPage(t: TestContext, rows: Row[], user: number) {
         });
         return response.status;
     }, {id,fields,create,revision:rows.find(r=>r.id===id)?.revision ?? 1});
-    const browser = await workspace(page,actor,{...expected,id:user},()=>{},8,members);
+    const post = (path:string, body:object, override?:string) => page.evaluate(async ({path,body,override}) => {
+        const headers = new Headers({'Content-Type':'application/json'});
+        if (override) headers.set('X-HTTP-Method-Override',override);
+        const response = await fetch('/wp-json/wp-mem/v1/'+path,{method:'POST',headers,body:JSON.stringify(body)});
+        return response.status;
+    }, {path,body,override});
+    const beforeWrite = t.mock.fn();
+    const browser = await workspace(page,actor,{...expected,id:user},beforeWrite,8,members);
     const signal = AbortSignal.timeout(15000);
     const capture = async () => (await browser.capture(actor,signal)).review!;
-    return { page, browser, capture, save, signal };
+    return { page, browser, capture, save, post, beforeWrite, signal };
 }
 
 function openTask(id:number, owner:number): Row {
@@ -271,6 +279,75 @@ test('#697 Chromium distinguishes an explicit same-status save from an unrelated
     assert.equal(later.needsResponse,true);
     await jo.save(31,{status:'Accepted'});
     assert.equal((await jo.capture()).evidence.tasks[0].response,'accepted');
+});
+
+test('#697 Chromium recognizes Edit properties on a task revised between inventory and opening', async t => {
+    const task = openTask(31,14);
+    task.fields.status = 'Accepted';
+    task.lastEditor.id = 14;
+    const jo = await workPage(t,[task],14);
+    assert.equal((await jo.capture()).evidence.tasks[0].needsResponse,false);
+    task.lastEditor.id = 12;
+    task.revision += 2;
+    task.fields.outcome = 'Revised plan';
+    await jo.page.evaluate(() => { location.hash = '/read/31'; });
+    await jo.page.locator('.wm-record-properties').waitFor();
+    const opened = await jo.capture();
+    assert.equal(opened.evidence.tasks[0].discovery,'found');
+    assert.equal(opened.evidence.tasks[0].needsResponse,true);
+    const update = (fields:object) => jo.post('databases/7/records/31?_locale=user',
+        {title:task.title,fields,revision:task.revision},'PATCH');
+    assert.equal(await update({}),200);
+    const confirmed = await jo.capture();
+    assert.equal(confirmed.evidence.tasks[0].response,'accepted');
+    assert.equal(confirmed.evidence.tasks[0].needsResponse,false);
+    assert.equal(await update({status:'Blocked',evidence:'Room unavailable'}),200);
+    const blocked = await jo.capture();
+    assert.equal(blocked.evidence.tasks[0].response,'blocked');
+    assert.deepEqual(blocked.evidence.writeChecks,{attempted:2,readBack:2});
+    assert.equal(jo.beforeWrite.mock.callCount(),2);
+});
+
+test('#697 Chromium limits method overrides to versioned updates of verified Tasks records by editors', async t => {
+    const path = 'databases/7/records/31';
+    const body = {title:'Task 31',fields:{},revision:1};
+    for (const [user,route,data,method,inventory] of [
+        [14,path,body,'PATCH',false], [17,path,body,'PATCH',true], [14,path,body,'DELETE',true],
+        [14,'databases/8/records/31',body,'PATCH',true], [14,'databases/9/records/31',body,'PATCH',true],
+        [14,path,{...body,revision:0},'PATCH',true], [14,path,{...body,visibility:'public'},'PATCH',true],
+        [14,path+'?_method=DELETE',body,'PATCH',true],
+    ] as const) {
+        const worker = await workPage(t,[openTask(31,user)],user);
+        if (inventory) await worker.capture();
+        await assert.rejects(worker.post(route,data,method));
+        assert.equal(worker.beforeWrite.mock.callCount(),0);
+        await assert.rejects(worker.capture(),/Browser policy stop/);
+        await worker.page.context().close();
+    }
+});
+
+test('#697 Chromium tracks mail, captures, documents and other records separately from task readbacks', async t => {
+    const jo = await workPage(t,[openTask(31,14)],14);
+    await jo.capture();
+    await jo.save(31,{status:'Accepted'});
+    const {evidence} = await jo.capture();
+    await jo.page.route('**/wp-json/wp-mem/v1/**',async route => {
+        t.mock.method(route,'continue',async () => route.fulfill({
+            status:route.request().postDataJSON().title === 'Conflict' ? 409 : 201, json:{},
+        }));
+        await route.fallback();
+    });
+    assert.equal(await jo.post('databases/8/records',{title:'Plans',visibility:'workspace',
+        fields:{from:address('jo'),to:address('mina'),subject:'Plans',body:'Ready'}}),201);
+    assert.equal(await jo.post('capture',{kind:'note',title:'Quick note'}),201);
+    assert.equal(await jo.post('document',{title:'Guide',status:'draft'}),201);
+    assert.equal(await jo.post('databases/9/records',{title:'Workshop'}),201);
+    assert.deepEqual(evidence.writeChecks,{attempted:1,readBack:1});
+    assert.deepEqual(evidence.otherWrites,{attempted:4,httpOk:4});
+    assert.equal(await jo.post('document',{title:'Conflict',status:'draft'}),409);
+    assert.deepEqual(evidence.otherWrites,{attempted:5,httpOk:4});
+    assert.deepEqual((await jo.capture()).evidence.writeChecks,{attempted:1,readBack:1});
+    assert.equal(jo.beforeWrite.mock.callCount(),6);
 });
 
 test('#697 Chromium rechecks ownership when a teammate finds the task without help', async t => {

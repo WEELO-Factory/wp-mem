@@ -36,7 +36,9 @@ At the start of each company shift the runner reads Tasks and Email as the signe
 
 After five actions, or an earlier attempt to finish, the runner can open a missed task in the reader. It checks ownership and revision again, avoids active edits and counts the shortcut against the existing action limit. Only a matching reader view with visible properties counts as opened. A shortcut and a natural discovery are recorded separately. Opening Email shows that the employee visited the table. The unanswered count matches the thread title and correspondent and gives no assurance that anyone read a particular message.
 
-Owners save **Accepted**, explain a blocker in Evidence with **Blocked**, or challenge the request with **In review** and an explanation. Owners can confirm an existing status by saving it again after someone else edits the task. The runner checks the saved revision and editor with a separate read. When another edit supersedes a save, the runner continues checking the remaining tasks. The journal flags writes that lack confirmation separately from verified task saves.
+Owners save **Accepted**, explain a blocker in Evidence with **Blocked**, or challenge the request with **In review** and an explanation. When someone changes a task before the owner opens it, the runner checks that it is still open and assigned to that owner. To confirm an existing response, the owner reviews the latest version, opens **Edit properties** and saves without changes. Editing just the deadline or title does not count.
+
+The runner checks each Tasks save by reading the revision and editor again. When another edit supersedes a save, the runner continues checking the remaining tasks. The journal distinguishes verified task saves, other writes the server accepted and attempts without confirmation.
 
 Sam gives a private response in the closing note. This leaves shared status unchanged. A shift that claims success while a review or required handoff is missing is logged as deferred. Once the employee completes all assignments and checks any waiting Email, the scheduled scenario becomes available again.
 
@@ -114,6 +116,8 @@ Store the workspace’s HTTPS origin in `~/Library/Application Support/Blue Finc
 During a visit the actor sees the current screen, a short history of actions and results, and the number of actions remaining. The history includes the actor's recent typing and is discarded when the visit ends. Separately, the observer receives filtered on-screen text and gesture descriptions. The reader can announce and end the enrolled editor's own viewing session. Editing presence and changes to sharing permissions remain blocked.
 
 The [browser driver](browser.ts) allows workspace reading, personal navigation settings, Quick capture, internal database work and draft or private document creation through the supported workspace endpoints. Quick capture checks for matches as an editor types. The driver treats that lookup as a read and checks the account again before saving. For new databases and records, it accepts [`private` or `workspace` visibility](../../docs/databases.md#who-can-read-a-new-database-or-record) and preserves the workspace default for older clients that omit it.
+
+WordPress can send a record update as a POST with a PATCH override. The driver accepts that form only for versioned updates to records in the verified Tasks database. The usual identity and field checks still apply.
 
 The visiting instructor can read shared entries but cannot write. The pilot blocks public publishing, administration, deletion, invitations and outside navigation. Actors use Quick capture and database records for writing because native editor frames and unsupported write paths can stop a visit. These restrictions are part of the pilot and must be excluded from product findings. Use only synthetic workshop information. Text and screenshot filters cannot identify all private content.
 

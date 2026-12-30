@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { address } from './mail.ts';
 import { people, team, type Person } from './models.ts';
@@ -26,6 +27,7 @@ const assignment = z.strictObject({
 export const workEvidence = z.strictObject({
     available: z.boolean(), mailChecked: z.boolean(), waiting: z.int().nonnegative(),
     writeChecks: z.strictObject({ attempted: z.int().nonnegative(), readBack: z.int().nonnegative() }).optional(),
+    otherWrites: z.strictObject({ attempted: z.int().nonnegative(), httpOk: z.int().nonnegative() }).optional(),
     tasks: z.array(assignment).max(1000),
     delegated: z.array(z.strictObject({ from: ref, task: ref, to: z.enum(people) })).max(25),
 });
@@ -80,8 +82,9 @@ export function workReview(user: number, members: Map<number,Person>, rows: Row[
     const mine = new Map<number,z.infer<typeof assignment>>();
     const delegated: WorkEvidence['delegated'] = [];
     let mailChecked = false;
+    const assigned = (row: Row) => row.postStatus === 'publish' && row.fields.owner === user && row.fields.status !== 'Done';
     for (const row of rows) {
-        if (row.postStatus !== 'publish' || row.fields.owner !== user || row.fields.status === 'Done') continue;
+        if (!assigned(row)) continue;
         mine.set(row.id, { ref: reference(row), discovery: 'unseen', status: status.parse(row.fields.status || 'Open'),
             needsResponse: !answered(row,user), linked: [] });
     }
@@ -122,25 +125,32 @@ export function workReview(user: number, members: Map<number,Person>, rows: Row[
     function missing() {
         let next: Row | undefined;
         for (const [key, task] of mine) {
-            if (task.status === 'changed') continue;
+            if (!before.has(key)) continue;
             if (task.discovery === 'missed' || (actor !== 'sam' && seen(task) && task.needsResponse)) return;
-            if (task.discovery === 'unseen') next ??= before.get(key);
+            if (task.discovery === 'unseen') next ??= pending(key);
         }
         return next;
     }
 
     function pending(key: number) {
         const task = mine.get(key);
-        if (task && !seen(task) && task.status !== 'changed') return before.get(key);
+        const row = before.get(key);
+        if (task && (!seen(task) || task.status === 'changed') && row && assigned(row)) return row;
     }
 
     function validate(row: Row, current: Row) {
         const task = mine.get(row.id);
         if (!task || pending(row.id) !== row) return false;
-        if (current.dbId !== row.dbId || current.id !== row.id || current.revision !== row.revision ||
-            current.fields.owner !== user || current.postStatus !== 'publish' || current.fields.status === 'Done') {
+        if (current.dbId !== row.dbId || current.id !== row.id || current.revision < row.revision || !assigned(current)) {
+            before.delete(row.id);
             task.status = 'changed';
+            task.needsResponse = true;
             return false;
+        }
+        if (current.revision > row.revision || task.status === 'changed') {
+            before.set(row.id, current);
+            task.status = status.parse(current.fields.status || 'Open');
+            task.needsResponse = true;
         }
         return true;
     }
@@ -154,8 +164,9 @@ export function workReview(user: number, members: Map<number,Person>, rows: Row[
     function changed(row: Row) {
         const old = before.get(row.id);
         if (!old || old.dbId !== row.dbId || old.revision >= row.revision) return;
-        before.set(row.id, row);
         const task = mine.get(row.id);
+        if (task && !assigned(row)) before.delete(row.id);
+        else before.set(row.id, row);
         if (task) {
             task.status = 'changed';
             task.needsResponse = true;
@@ -163,19 +174,23 @@ export function workReview(user: number, members: Map<number,Person>, rows: Row[
         } else refreshLinks();
     }
 
-    function saved(row: Row, submitted: Row['fields'] = row.fields) {
+    function saved(row: Row, submitted?: { title?: string; fields?: Row['fields']; revision?: number }) {
         const old = before.get(row.id);
         if (row.postStatus !== 'publish' || row.lastEditor.id !== user ||
             (old ? row.dbId !== old.dbId || row.revision <= old.revision : row.creator.id !== user)) return;
         const t = mine.get(row.id);
         const f = row.fields;
-        if (t && f.owner !== user) return changed(row);
-        before.set(row.id, row);
         if (t) {
-            const reconfirmed = t.needsResponse && submitted.status === f.status && answered(row,user);
-            if (t.status === 'changed' && (!reconfirmed || old?.fields.owner !== user || row.revision !== old.revision + 1)) return;
-            if (!reconfirmed && f.status === old?.fields.status &&
-                (f.status === 'Accepted' || f.evidence === old?.fields.evidence)) return;
+            if (!old) return;
+            if (f.owner !== user) return changed(row);
+            before.set(row.id, row);
+            const unchanged = seen(t) && row.revision === old.revision + 1 && row.title === old.title &&
+                isDeepStrictEqual(submitted, { title:old.title, fields:{}, revision:old.revision }) &&
+                isDeepStrictEqual(row.fields, old.fields);
+            const reconfirmed = t.needsResponse && answered(row,user) && (submitted?.fields?.status === f.status || unchanged);
+            if (t.status === 'changed' && (!reconfirmed || row.revision !== old.revision + 1)) return;
+            if (!reconfirmed && f.status === old.fields.status &&
+                (f.status === 'Accepted' || f.evidence === old.fields.evidence)) return;
             const accepted = t.status === 'Accepted' && !t.needsResponse;
             t.status = status.parse(f.status);
             delete t.completed;
@@ -185,13 +200,14 @@ export function workReview(user: number, members: Map<number,Person>, rows: Row[
             if (t.status === 'Accepted') t.response = 'accepted';
             if (t.status === 'Blocked' && reason) t.response = 'blocked';
             if (t.status === 'In review' && reason) t.response = 'challenged';
-            if (t.status === 'Done' && seen(t) && accepted && old && answered(old,user) &&
+            if (t.status === 'Done' && seen(t) && accepted && answered(old,user) &&
                 reason && delegatedEnough(t,actor)) {
                 t.completed = true;
                 t.needsResponse = false;
             }
             return;
         }
+        before.set(row.id, row);
         refreshLinks();
         const link = handoff(row);
         if (!link || f.status !== 'Open' || (old && handoff(old)?.to === link.to && old.fields.outcome === f.outcome)) return;

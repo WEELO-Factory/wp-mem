@@ -25,10 +25,19 @@ type Period = { id: number; started: number; ends: number };
 
 function writeSummary(work: WorkEvidence | undefined, attempted: number, saved: boolean) {
     const checks = work?.writeChecks;
+    const other = work?.otherWrites;
     const verified = checks?.readBack || work?.tasks.some(t => t.response || t.completed) || work?.delegated.length;
     const unconfirmed = 'Write attempted, confirmation not captured';
-    if (!verified) return saved ? 'Save confirmed on screen' : attempted ? unconfirmed : 'No content write attempted';
     const task = 'Task save verified by readback';
+    if (other?.attempted) {
+        const parts = [];
+        if (verified) parts.push(task);
+        else if (saved) parts.push('Save confirmed on screen');
+        if (other.httpOk) parts.push('Server accepted ' + other.httpOk + ' other write' + (other.httpOk === 1 ? '' : 's'));
+        if (other.attempted > other.httpOk || (checks && checks.attempted > checks.readBack)) parts.push(unconfirmed);
+        return parts.join(' · ');
+    }
+    if (!verified) return saved ? 'Save confirmed on screen' : attempted ? unconfirmed : 'No content write attempted';
     if (!checks) return attempted ? task + ' · Any other writes remain unverified' : task;
     if (checks.attempted > checks.readBack) {
         return task + ' · ' + (saved ? 'Additional writes lack readback' : unconfirmed);

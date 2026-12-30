@@ -14,6 +14,7 @@ const batch = z.object({
     pagination:z.object({ page:id, total:z.int().nonnegative(), hasMore:z.boolean() }),
 });
 const receipt = z.object({ ok:z.literal(true), record:rowSchema });
+const update = z.object({ revision:id, title:z.string().optional(), fields:z.record(z.string(),z.unknown()).optional() });
 
 async function read(page: Page, path: string) {
     return page.evaluate(async path => {
@@ -65,16 +66,30 @@ export function watchWork(page: Page, actor: Person, user: number, members: Map<
     let db: number;
     let review: ReturnType<typeof workReview> | undefined;
     const writes: Response[] = [];
-    const attempts = new WeakSet<Request>();
+    const attempts = new WeakMap<Request,'task'|'other'>();
     const writeChecks = { attempted:0, readBack:0 };
+    const otherWrites = { attempted:0, httpOk:0 };
     let failed = false;
     let evidence: WorkFrame['evidence'] = {
-        available:false, waiting:0, mailChecked:false, tasks:[], delegated:[], writeChecks,
+        available:false, waiting:0, mailChecked:false, tasks:[], delegated:[], writeChecks, otherWrites,
     };
 
+    function taskRoute(request: Request) {
+        if (!review || failed) return;
+        const url = new URL(request.url());
+        const match = /^\/wp-json\/wp-mem\/v1\/databases\/([1-9]\d*)\/records(?:\/([1-9]\d*))?$/.exec(url.pathname);
+        if (url.origin === site && match && Number(match[1]) === db) return match[2] ? 'update' : 'create';
+    }
+
+    function canUpdate(request: Request, body: unknown) {
+        return taskRoute(request) === 'update' && update.safeParse(body).success;
+    }
+
     function attempt(request: Request) {
-        attempts.add(request);
-        writeChecks.attempted++;
+        const task = !!taskRoute(request);
+        attempts.set(request, task ? 'task' : 'other');
+        if (task) writeChecks.attempted++;
+        else otherWrites.attempted++;
     }
 
     async function start() {
@@ -92,10 +107,12 @@ export function watchWork(page: Page, actor: Person, user: number, members: Map<
     }
 
     page.on('response', response => {
-        if (!db || !response.ok() || !['PATCH','POST'].includes(response.request().method())) return;
-        const url = new URL(response.url());
-        const match = /^\/wp-json\/wp-mem\/v1\/databases\/(\d+)\/records(?:\/\d+)?$/.exec(url.pathname);
-        if (url.origin === site && Number(match?.[1]) === db) writes.push(response);
+        const request = response.request();
+        const kind = attempts.get(request);
+        if (!kind || !response.ok()) return;
+        attempts.delete(request);
+        if (kind === 'task') writes.push(response);
+        else otherWrites.httpOk++;
     });
 
     async function reload(key: number) {
@@ -117,15 +134,15 @@ export function watchWork(page: Page, actor: Person, user: number, members: Map<
                     continue;
                 }
                 if (stored.revision !== record.revision || record.lastEditor.id !== user) continue;
-                const request = response.request();
-                review.saved(stored, request.postDataJSON()?.fields ?? {});
-                if (attempts.delete(request)) writeChecks.readBack++;
+                review.saved(stored, response.request().postDataJSON());
+                writeChecks.readBack++;
             }
             const view = await screen(page);
             const opening = review.pending(view.record);
             if (opening) review.validate(opening, await reload(opening.id));
             const frame = review.frame(view, mailbox);
             frame.evidence.writeChecks = writeChecks;
+            frame.evidence.otherWrites = otherWrites;
             evidence = frame.evidence;
             return frame;
         } catch {
@@ -151,5 +168,5 @@ export function watchWork(page: Page, actor: Person, user: number, members: Map<
             return false;
         }
     }
-    return { attempt, inspect, assist };
+    return { attempt, canUpdate, inspect, assist };
 }

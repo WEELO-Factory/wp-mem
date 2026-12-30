@@ -106,6 +106,18 @@ test('#697 a verified task never hides a separate unconfirmed write in the journ
     }
     change.run(JSON.stringify({ ...work, writeChecks:{attempted:1,readBack:1} }));
     assert.equal(journalData(db).visits[1].write,'Task save verified by readback');
+    const mixed = { ...work, writeChecks:{attempted:1,readBack:1}, otherWrites:{attempted:2,httpOk:2} };
+    change.run(JSON.stringify(mixed));
+    const accepted = journalData(db).visits[1].write;
+    assert.match(accepted,/Task save verified by readback/);
+    assert.match(accepted,/Server accepted 2 other writes/);
+    assert.doesNotMatch(accepted,/unverified|unconfirmed|not captured|lack readback/);
+    for (const missed of [{otherWrites:{attempted:3,httpOk:2}}, {writeChecks:{attempted:2,readBack:1}}]) {
+        change.run(JSON.stringify({...mixed,...missed}));
+        assert.match(journalData(db).visits[1].write,/Write attempted, confirmation not captured/);
+    }
+    change.run(JSON.stringify({...mixed,tasks:[],writeChecks:{attempted:0,readBack:0}}));
+    assert.equal(journalData(db).visits[1].write,'Server accepted 2 other writes');
 });
 
 test('the local journal commits once, updates after review, refuses unrelated branches and renders offline', async t => {

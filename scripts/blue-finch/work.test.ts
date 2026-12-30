@@ -34,6 +34,10 @@ test('#697 a visible title or a stale route cannot prove discovery. Response and
     assert.equal(final.tasks[0].completed, true);
     assert.equal(needsReview(final, 'jo'), false);
     assert.doesNotMatch(JSON.stringify(final), /Private/);
+    shift.saved(row(44,1,'Open',1,4));
+    const reopened = shift.frame(home).evidence;
+    assert.equal(reopened.tasks[0].completed,undefined);
+    assert.ok(needsReview(reopened,'jo'));
 });
 
 test('#697 owners can confirm a status left by a different editor without changing its value', () => {
@@ -44,7 +48,7 @@ test('#697 owners can confirm a status left by a different editor without changi
         const opened = shift.frame({...home,record:31,heading:assigned.title});
         assert.ok(needsReview(opened.evidence,'jo'));
         const saved = {...assigned, revision:2, lastEditor:{id:2}};
-        shift.saved(saved);
+        shift.saved(saved,{title:assigned.title,fields:{},revision:assigned.revision});
         const task = shift.frame(home).evidence.tasks[0];
         assert.equal(task.response,response);
         assert.equal(task.needsResponse,false);
@@ -52,6 +56,57 @@ test('#697 owners can confirm a status left by a different editor without changi
             shift.saved({...saved, revision:3, fields:{...saved.fields,status:'Done',evidence:'Room booked'}});
             assert.equal(shift.frame(home).evidence.tasks[0].completed, true);
         }
+    }
+});
+
+test('#697 only an opened, unchanged Edit properties submission can implicitly reconfirm the current version', () => {
+    const assigned = row(31,2,'Accepted');
+    const body = {title:assigned.title,fields:{},revision:1};
+    const saved = {...assigned,revision:2,lastEditor:{id:2}};
+    for (const [opened,request,stored] of [
+        [false,body,saved], [true,{},saved], [true,{...body,revision:2},saved],
+        [true,{...body,title:'Rename'},{...saved,title:'Rename'}],
+        [true,{...body,fields:{due_date:'2027-01-11'}},saved],
+        [true,body,{...saved,revision:3}], [true,body,{...saved,fields:{...saved.fields,outcome:'Changed'}}],
+    ] as const) {
+        const shift = workReview(2,members,[assigned],0);
+        if (opened) shift.frame({...home,record:31,heading:assigned.title});
+        shift.saved(stored,request);
+        const task = shift.frame(home).evidence.tasks[0];
+        assert.equal(task.response,undefined);
+        assert.equal(task.needsResponse,true);
+    }
+});
+
+test('#697 opening a newer assignment refreshes the version and requires the owner to answer again', () => {
+    for (const editor of [2,99]) {
+        const assigned = row(31,2,'Accepted',editor);
+        const shift = workReview(2,members,[assigned],0);
+        const current = {...row(31,2,'Accepted',1,4),title:'Revised assignment'};
+        assert.ok(shift.validate(assigned,current));
+        assert.equal(shift.frame({...home,record:31,heading:assigned.title}).focus,undefined);
+        const opened = shift.frame({...home,record:31,heading:current.title});
+        assert.equal(opened.evidence.tasks[0].discovery,'found');
+        assert.ok(needsReview(opened.evidence,'jo'));
+        shift.saved({...current,revision:5,lastEditor:{id:2}},{title:current.title,fields:{},revision:4});
+        const after = shift.frame(home).evidence;
+        assert.equal(after.tasks[0].response,'accepted');
+        assert.equal(needsReview(after,'jo'),false);
+    }
+});
+
+test('#697 stale, closed, private or reassigned records remain ineligible on opening', () => {
+    const assigned = row(31,2,'Accepted',2,3);
+    for (const current of [row(31,2,'Accepted',1,2),row(31,2,'Done',1,4),row(31,1,'Accepted',1,4),
+        {...assigned,postStatus:'private',revision:4},{...assigned,dbId:8},{...assigned,id:32}]) {
+        const shift = workReview(2,members,[assigned],0);
+        assert.equal(shift.validate(assigned,current),false);
+        const opening = shift.frame({...home,record:31,heading:assigned.title});
+        assert.equal(opening.focus,undefined);
+        assert.equal(opening.assist,false);
+        assert.ok(needsReview(opening.evidence,'jo'));
+        shift.saved(row(31,2,'Accepted',2,4),{fields:{status:'Accepted'},revision:3});
+        assert.equal(shift.frame(home).evidence.tasks[0].response,undefined);
     }
 });
 

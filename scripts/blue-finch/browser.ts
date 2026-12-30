@@ -70,14 +70,20 @@ export function access(url: URL, method: string, data: unknown, actor: Person, u
     return 'block';
 }
 
-function policy(request: Request, actor: Person, userId: number, mailbox?: number): Access {
-    if (request.isNavigationRequest() || request.headers()['x-http-method-override']) return 'block';
+function policy(request: Request, actor: Person, userId: number, mailbox?: number, work?: ReturnType<typeof watchWork>): Access {
+    if (request.isNavigationRequest()) return 'block';
+    let method = request.method();
+    const override = request.headers()['x-http-method-override'];
     let body: unknown;
-    if (request.method() !== 'GET') {
+    if (method !== 'GET') {
         if (!request.headers()['content-type']?.startsWith('application/json')) return 'block';
         try { body = JSON.parse(request.postData() ?? ''); } catch { return 'block'; }
     }
-    return access(new URL(request.url()), request.method(), body, actor, userId, mailbox);
+    if (override !== undefined) {
+        if (method !== 'POST' || override !== 'PATCH' || !work?.canUpdate(request,body)) return 'block';
+        method = override;
+    }
+    return access(new URL(request.url()), method, body, actor, userId, mailbox);
 }
 
 const sensitive = /@|https?:\/\/|www\.|(?:nonce|token|password|secret|cookie)\s*[:=]|bearer\s|[\w-]{40,}/i;
@@ -102,7 +108,7 @@ export async function workspace(page: Page, person: Person, expected: Account, b
     const work = mailbox && members ? watchWork(page, person, expected.id, members, mailbox) : undefined;
     await context.route('**/*', async route => {
         const request = route.request();
-        const decision = policy(request, person, expected.id, mailbox);
+        const decision = policy(request, person, expected.id, mailbox, work);
         if (decision === 'block' || blocked) {
             if (request.isNavigationRequest() || request.method() !== 'GET') blocked = true;
             return route.abort();

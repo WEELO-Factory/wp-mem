@@ -80,6 +80,9 @@ function workBrief(frame: WorkFrame, actor: Person) {
         changed: active.filter(t => t.status === 'changed').length,
         ...(opened.length ? { reviewed: opened.map(t => ({ ref:t.ref, status:t.status, needsResponse:t.needsResponse,
             linkedReports:t.linked })), currentTask: frame.focus } : {}),
+        ...(actor !== 'sam' && opened.some(t => t.needsResponse && ['Accepted','Blocked','In review'].includes(t.status)) ? {
+            reconfirm: 'If you agree with the existing response and any required explanation is present, open Edit properties and save without changes to confirm it.',
+        } : {}),
         ...(manager && opened.length ? {
             delegation: 'You must delegate. Alex hands work to both managers. Managers choose the split within their own team. Create or update a shared Open task per handoff with Owner and Due date. Start Outcome with the parent BF reference followed by the concrete result. Check existing work first and follow up on missing replies.',
             confirmedThisShift: delegated,
