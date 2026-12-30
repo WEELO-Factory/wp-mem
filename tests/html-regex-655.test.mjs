@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -202,4 +202,140 @@ test('#655 Tag Processor helpers keep well-formed block HTML extraction byte-ide
     } finally {
         rmSync(dir, { recursive: true, force: true });
     }
+});
+
+function runSecurityProbe(dir) {
+    return runPhp(
+        `
+            define('ABSPATH', $argv[1] . '/');
+            define('WPINC', 'wp-includes');
+            $wp = $argv[1] . '/wordpress/wp-includes';
+            require $wp . '/compat.php';
+            require $wp . '/class-wp-token-map.php';
+            require $wp . '/html-api/class-wp-html-span.php';
+            require $wp . '/html-api/class-wp-html-attribute-token.php';
+            require $wp . '/html-api/class-wp-html-tag-processor.php';
+            require $wp . '/html-api/class-wp-html-unsupported-exception.php';
+            require $wp . '/html-api/class-wp-html-token.php';
+            require $wp . '/html-api/class-wp-html-processor-state.php';
+            require $wp . '/html-api/class-wp-html-open-elements.php';
+            require $wp . '/html-api/class-wp-html-active-formatting-elements.php';
+            require $wp . '/html-api/class-wp-html-stack-event.php';
+            require $wp . '/html-api/class-wp-html-text-replacement.php';
+            require $wp . '/html-api/html5-named-character-references.php';
+            require $wp . '/html-api/class-wp-html-decoder.php';
+            require $wp . '/html-api/class-wp-html-doctype-info.php';
+            require $wp . '/html-api/class-wp-html-processor.php';
+            function apply_filters($tag, $value) { return $value; }
+            function did_action($tag) { return 1; }
+            function __($text) { return $text; }
+            function wp_allowed_protocols() { return array('http', 'https', 'mailto', 'tel'); }
+            require $wp . '/kses.php';
+            require $argv[2] . '/includes/html.php';
+            $cases = array(
+                'entity_tab' => '<a href="jav&#x09;ascript:alert(1)">x</a>',
+                'raw_tab' => "<a href=\\"jav\\tascript:alert(1)\\">x</a>",
+                'newline' => "<a href=\\"java\\nscript:alert(1)\\">x</a>",
+                'mixed_js' => '<a href="JavaScript:alert(1)">x</a>',
+                'mixed_vb' => '<a href="VBScript:alert(1)">x</a>',
+                'mixed_data' => '<img src="DATA:text/html,x">',
+                'onclick' => '<p onclick="alert(1)">x</p>',
+                'safe' => '<a href="https://example.org/docs">x</a>',
+            );
+            $out = array();
+            foreach ($cases as $name => $html) {
+                $out[$name] = wp_mem_html_has_unsafe_url_attribute($html) || wp_mem_html_has_event_handler_attribute($html);
+            }
+            echo json_encode($out, JSON_THROW_ON_ERROR);
+        `,
+        [dir, rootDir],
+    );
+}
+
+test('#655 disallowed markup rejects entity-encoded tab-split javascript URLs', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wp-mem-655-sec-'));
+    try {
+        extract(WORDPRESS_ARCHIVE.url, WORDPRESS_ARCHIVE.checksum, dir);
+        const result = runSecurityProbe(dir);
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(JSON.parse(result.stdout).entity_tab, true);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('#655 disallowed markup rejects tab-split and newline-split javascript URLs', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wp-mem-655-sec-'));
+    try {
+        extract(WORDPRESS_ARCHIVE.url, WORDPRESS_ARCHIVE.checksum, dir);
+        const result = runSecurityProbe(dir);
+        assert.equal(result.status, 0, result.stderr);
+        const out = JSON.parse(result.stdout);
+        assert.equal(out.raw_tab, true);
+        assert.equal(out.newline, true);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('#655 disallowed markup rejects mixed-case javascript vbscript and data URLs', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wp-mem-655-sec-'));
+    try {
+        extract(WORDPRESS_ARCHIVE.url, WORDPRESS_ARCHIVE.checksum, dir);
+        const result = runSecurityProbe(dir);
+        assert.equal(result.status, 0, result.stderr);
+        const out = JSON.parse(result.stdout);
+        assert.equal(out.mixed_js, true);
+        assert.equal(out.mixed_vb, true);
+        assert.equal(out.mixed_data, true);
+        assert.equal(out.safe, false);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('#655 disallowed markup rejects onclick handlers', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wp-mem-655-sec-'));
+    try {
+        extract(WORDPRESS_ARCHIVE.url, WORDPRESS_ARCHIVE.checksum, dir);
+        const result = runSecurityProbe(dir);
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(JSON.parse(result.stdout).onclick, true);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('#655 includes/html.php defines only helpers that something calls', () => {
+    const source = readFileSync(join(rootDir, 'includes', 'html.php'), 'utf8');
+    const defined = [...source.matchAll(/^function (wp_mem_html_[a-z0-9_]+)\(/gm)].map((match) => match[1]);
+    assert.ok(defined.length > 0);
+    const files = [];
+    const walk = (directory) => {
+        for (const entry of readdirSync(directory, { withFileTypes: true })) {
+            const full = join(directory, entry.name);
+            if (entry.isDirectory()) {
+                walk(full);
+            } else if (entry.isFile() && full.endsWith('.php')) {
+                files.push(full);
+            }
+        }
+    };
+    walk(join(rootDir, 'includes'));
+    const unused = [];
+    for (const name of defined) {
+        const call = new RegExp(`\\b${name}\\s*\\(`);
+        const callers = files.filter((file) => {
+            const text = readFileSync(file, 'utf8');
+            const withoutDef = text.replace(new RegExp(`function ${name}\\s*\\(`), '');
+            return call.test(withoutDef);
+        });
+        if (callers.length === 0) {
+            unused.push(name);
+        }
+    }
+    assert.deepEqual(unused, []);
+    assert.equal(source.includes('DOMDocument'), false);
+    assert.equal(source.includes('class_exists'), false);
+    assert.equal(source.includes('wp_mem_html_can_tokenize'), false);
 });

@@ -1638,14 +1638,6 @@ function wp_mem_mcp_content_validate_file_block( array $block, array $allowed_ht
 			);
 		}
 
-		if ( ! class_exists( 'WP_HTML_Tag_Processor' ) ) {
-			return new WP_Error(
-				'wp_mem_mcp_unsafe_markup',
-				__( 'Could not verify embedded PDF markup safely.', 'wp-mem' ),
-				array( 'status' => 400 )
-			);
-		}
-
 		$proc = new WP_HTML_Tag_Processor( $html );
 		if ( ! $proc->next_tag( 'OBJECT' ) ) {
 			return new WP_Error(
@@ -2172,14 +2164,12 @@ function wp_mem_mcp_content_clone_blocks_fresh_ids( array $blocks, array &$seen_
 
 		if ( 'core/file' === $block_name && isset( $block['innerHTML'] ) && is_string( $block['innerHTML'] ) ) {
 			$old_fid = '';
-			if ( class_exists( 'WP_HTML_Tag_Processor' ) ) {
-				$id_proc = new WP_HTML_Tag_Processor( $block['innerHTML'] );
-				while ( $id_proc->next_tag() ) {
-					$cand_fid = $id_proc->get_attribute( 'id' );
-					if ( is_string( $cand_fid ) && 1 === preg_match( '/^wp-block-file--media-[A-Za-z0-9_-]{1,64}$/', $cand_fid ) ) {
-						$old_fid = $cand_fid;
-						break;
-					}
+			$id_proc = new WP_HTML_Tag_Processor( $block['innerHTML'] );
+			while ( $id_proc->next_tag() ) {
+				$cand_fid = $id_proc->get_attribute( 'id' );
+				if ( is_string( $cand_fid ) && 1 === preg_match( '/^wp-block-file--media-[A-Za-z0-9_-]{1,64}$/', $cand_fid ) ) {
+					$old_fid = $cand_fid;
+					break;
 				}
 			}
 			if ( '' !== $old_fid ) {

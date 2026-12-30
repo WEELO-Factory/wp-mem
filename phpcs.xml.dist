@@ -10,7 +10,7 @@
 	<arg value="s"/>
 
 	<config name="testVersion" value="8.1-"/>
-	<config name="minimum_wp_version" value="6.2"/>
+	<config name="minimum_wp_version" value="6.9"/>
 
 	<!-- PHP 8.1+ compatibility accounting for WordPress core polyfills. -->
 	<rule ref="PHPCompatibilityWP"/>

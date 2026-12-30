@@ -809,13 +809,11 @@ if ( ! function_exists( 'wp_mem_feature_25_render_button' ) ) {
 			);
 		}
 
-		$updated = $block_content;
-		if ( class_exists( 'WP_HTML_Tag_Processor' ) ) {
-			$processor = new WP_HTML_Tag_Processor( $updated );
-			if ( $processor->next_tag( array( 'tag_name' => 'A' ) ) ) {
-				$processor->set_attribute( 'href', $resolved['url'] );
-				$updated = $processor->get_updated_html();
-			}
+		$updated   = $block_content;
+		$processor = new WP_HTML_Tag_Processor( $updated );
+		if ( $processor->next_tag( array( 'tag_name' => 'A' ) ) ) {
+			$processor->set_attribute( 'href', $resolved['url'] );
+			$updated = $processor->get_updated_html();
 		}
 
 		if ( '' !== $resolved['label'] && $resolved['label'] !== $saved_label ) {
