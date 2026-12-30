@@ -1,0 +1,28 @@
+{
+	"$schema": "https://schemas.wp.org/trunk/block.json",
+	"apiVersion": 3,
+	"name": "wp-mem/database",
+	"title": "Workspace Database",
+	"description": "Embed a live database or linked saved view inside a page.",
+	"category": "widgets",
+	"icon": "database",
+	"textdomain": "wp-mem",
+	"attributes": {
+		"databaseId": {
+			"type": "integer",
+			"default": 0
+		},
+		"viewId": {
+			"type": "string",
+			"default": ""
+		},
+		"layout": {
+			"type": "string",
+			"default": ""
+		},
+		"perPage": {
+			"type": "integer",
+			"default": 25
+		}
+	}
+}

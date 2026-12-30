@@ -828,38 +828,6 @@
         checklistFromTransforms = checklistFromTransforms.concat(checklistPrefixTransforms);
 
         registerBlockType('wp-mem/checklist', {
-            apiVersion: 3,
-            title: __('Checklist', 'wp-mem'),
-            description: __(
-                'Track action items with accessible interactive checkboxes that persist across reloads.',
-                'wp-mem',
-            ),
-            category: 'text',
-            icon: 'yes-alt',
-            keywords: [
-                __('checklist', 'wp-mem'),
-                __('tasks', 'wp-mem'),
-                __('todo', 'wp-mem'),
-                __('checkbox', 'wp-mem'),
-            ],
-            attributes: {
-                items: {
-                    type: 'array',
-                    default: [{ id: 't1', text: '', checked: false }],
-                },
-                ordered: {
-                    type: 'boolean',
-                    default: false,
-                },
-            },
-            supports: {
-                html: false,
-                anchor: true,
-                spacing: {
-                    margin: true,
-                    padding: true,
-                },
-            },
             transforms: {
                 from: checklistFromTransforms,
                 to: [
@@ -1374,40 +1342,6 @@
         ];
 
         registerBlockType('wp-mem/callout', {
-            apiVersion: 3,
-            title: __('Callout', 'wp-mem'),
-            description: __(
-                'Highlight key notes, tips, or warnings with consistent styling in editing and reading views.',
-                'wp-mem',
-            ),
-            category: 'design',
-            icon: 'info-outline',
-            keywords: [
-                __('callout', 'wp-mem'),
-                __('notice', 'wp-mem'),
-                __('alert', 'wp-mem'),
-                __('warning', 'wp-mem'),
-                __('info', 'wp-mem'),
-            ],
-            attributes: {
-                tone: {
-                    type: 'string',
-                    default: 'info',
-                },
-                icon: {
-                    type: 'string',
-                    default: 'info',
-                },
-                text: {
-                    type: 'string',
-                    default: '',
-                },
-                citation: {
-                    type: 'string',
-                    default: '',
-                },
-            },
-            supports: calloutSupports,
             deprecated: calloutDeprecated,
             transforms: {
                 from: [
