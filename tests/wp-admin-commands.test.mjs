@@ -44,6 +44,14 @@ import { casesFor } from './support/unit.mjs';
 
 const check = casesFor('admin/commands');
 
+/**
+ * @param {any} value
+ * @returns {any}
+ */
+function asAny(value) {
+    return value;
+}
+
 test('#35 marks empty drafts without mistaking media, embeds or dynamic blocks for blank content (#446)', () => {
     const cases = [
         ['draft', '', true],
@@ -61,7 +69,7 @@ test('#35 marks empty drafts without mistaking media, embeds or dynamic blocks f
         require $argv[1];
         $cases = json_decode(stream_get_contents(STDIN), true);
         echo json_encode(array_map(fn($case) => wp_mem_commands_is_empty_draft($case[0], $case[1]), $cases));
-    `, fileURLToPath(new URL('../includes/commands.php', import.meta.url))], { input: JSON.stringify(cases) });
+    `, fileURLToPath(new URL('../includes/commands.php', import.meta.url))], { input: JSON.stringify(cases), encoding: 'utf8' });
     assert.deepEqual(JSON.parse(result), cases.map(([, , empty]) => empty));
 });
 
@@ -432,52 +440,52 @@ function createMockWindow(initialHash = '', initialSearch = '') {
 
 test('#35 searchResultNavigation targets Discuss for comments and replies while keeping pages and records plain', () => {
     assert.deepEqual(
-        searchResultNavigation({
+        searchResultNavigation(asAny({
             id: 'comment:22',
             objectId: 22,
             commentId: 22,
             pageId: 10,
             type: 'comment',
             route: { view: 'read', id: 10, discussion: { scope: 'comment', threadId: '22' } },
-        }),
+        })),
         { view: 'read', id: 10, options: { scope: 'comment', threadId: '22' } },
     );
 
     assert.deepEqual(
-        searchResultNavigation({
+        searchResultNavigation(asAny({
             id: 'comment:45',
             objectId: 45,
             commentId: 45,
             pageId: 10,
             type: 'comment',
-        }),
+        })),
         { view: 'read', id: 10, options: { scope: 'comment', threadId: '45' } },
     );
 
     assert.deepEqual(
-        searchResultNavigation({
+        searchResultNavigation(asAny({
             id: 'page:10',
             objectId: 10,
             pageId: 10,
             type: 'page',
             route: { view: 'read', id: 10 },
-        }),
+        })),
         { view: 'read', id: 10 },
     );
 
     assert.deepEqual(
-        searchResultNavigation({
+        searchResultNavigation(asAny({
             id: 'record:35',
             objectId: 35,
             pageId: 35,
             databaseId: 7,
             type: 'record',
             route: { view: 'read', id: 35 },
-        }),
+        })),
         { view: 'read', id: 35 },
     );
 
-    assert.equal(searchResultNavigation({ id: 'comment:99', type: 'comment' }), null);
+    assert.equal(searchResultNavigation(asAny({ id: 'comment:99', type: 'comment' })), null);
     assert.equal(searchResultNavigation(null), null);
 });
 
@@ -749,21 +757,21 @@ test('#35 read route carries ephemeral route.discussion while preserving #/read/
 
 test('#67 inboxTarget builds read-route discussion targets only for valid scope and threadId', () => {
     assert.equal(typeof inboxTarget, 'function', 'Expected inboxTarget export in src/admin/commands.mjs');
-    assert.deepEqual(inboxTarget({ pageId: 10, scope: 'comment', threadId: '42' }), {
+    assert.deepEqual(inboxTarget(asAny({ pageId: 10, scope: 'comment', threadId: '42' })), {
         scope: 'comment',
         threadId: '42',
     });
-    assert.deepEqual(inboxTarget({ pageId: 10, scope: 'comment', threadId: 42 }), {
+    assert.deepEqual(inboxTarget(asAny({ pageId: 10, scope: 'comment', threadId: 42 })), {
         scope: 'comment',
         threadId: '42',
     });
-    assert.deepEqual(inboxTarget({ pageId: 10, scope: 'note', threadId: 'note_abc123' }), {
+    assert.deepEqual(inboxTarget(asAny({ pageId: 10, scope: 'note', threadId: 'note_abc123' })), {
         scope: 'note',
         threadId: 'note_abc123',
     });
-    assert.equal(inboxTarget({ pageId: 10 }), null);
-    assert.equal(inboxTarget({ pageId: 10, scope: 'comment', threadId: '' }), null);
-    assert.equal(inboxTarget({ pageId: 10, scope: 'invite', threadId: 'inv_1' }), null);
+    assert.equal(inboxTarget(asAny({ pageId: 10 })), null);
+    assert.equal(inboxTarget(asAny({ pageId: 10, scope: 'comment', threadId: '' })), null);
+    assert.equal(inboxTarget(asAny({ pageId: 10, scope: 'invite', threadId: 'inv_1' })), null);
     assert.equal(inboxTarget(null), null);
 });
 
@@ -804,32 +812,32 @@ test('#69 discussion email links resolve ephemeral thread target and clean trans
 
 test('#68 empty inbox follow-up targets and metadata format tasks, notes, and checklists (#397)', () => {
     assert.deepEqual(
-        inboxFollowUpTarget({ kind: 'task', pageId: 44, databaseId: 9 }),
+        inboxFollowUpTarget(asAny({ kind: 'task', pageId: 44, databaseId: 9 })),
         { view: 'read', id: 44 },
     );
     assert.deepEqual(
-        inboxFollowUpTarget({ kind: 'note', pageId: 55, scope: 'note', threadId: 'note_77' }),
+        inboxFollowUpTarget(asAny({ kind: 'note', pageId: 55, scope: 'note', threadId: 'note_77' })),
         { view: 'read', id: 55, options: { scope: 'note', threadId: 'note_77' } },
     );
-    assert.equal(inboxFollowUpTarget({ kind: 'task', pageId: 0 }), null);
+    assert.equal(inboxFollowUpTarget(asAny({ kind: 'task', pageId: 0 })), null);
 
     assert.equal(
-        formatFollowUpMeta({
+        formatFollowUpMeta(asAny({
             kind: 'task',
             overdue: true,
             dueDate: '2026-12-01',
             status: 'In progress',
             databaseName: 'Support tasks',
             assignedToMe: true,
-        }),
+        })),
         'Overdue · Due 2026-12-01 · In progress · Support tasks · Assigned to you',
     );
     assert.equal(
-        formatFollowUpMeta({ kind: 'note', openCount: 2 }),
+        formatFollowUpMeta(asAny({ kind: 'note', openCount: 2 })),
         '2 open notes',
     );
     assert.equal(
-        formatFollowUpMeta({ kind: 'checklist', openCount: 1 }),
+        formatFollowUpMeta(asAny({ kind: 'checklist', openCount: 1 })),
         '1 open checklist item',
     );
 
@@ -871,7 +879,7 @@ test('#68 empty inbox follow-up targets and metadata format tasks, notes, and ch
 });
 
 test('#68 inbox follow-up pagination, stable tie-breakers, and standalone tasks (#421)', () => {
-    assert.deepEqual(followUpPaginationState({ followUps: [], followUpCount: 0 }), {
+    assert.deepEqual(followUpPaginationState(asAny({ followUps: [], followUpCount: 0 })), {
         page: 1,
         perPage: 12,
         total: 0,
@@ -884,11 +892,11 @@ test('#68 inbox follow-up pagination, stable tie-breakers, and standalone tasks 
 
     const twelve = Array.from({ length: 12 }, (_, idx) => ({ id: `note-${idx + 1}`, pageId: idx + 1 }));
     assert.deepEqual(
-        followUpPaginationState({
+        followUpPaginationState(asAny({
             followUps: twelve,
             followUpCount: 12,
             followUpPagination: { page: 1, perPage: 12, total: 12, totalPages: 1, hasMore: false },
-        }),
+        })),
         {
             page: 1,
             perPage: 12,
@@ -902,11 +910,11 @@ test('#68 inbox follow-up pagination, stable tie-breakers, and standalone tasks 
     );
 
     assert.deepEqual(
-        followUpPaginationState({
+        followUpPaginationState(asAny({
             followUps: twelve,
             followUpCount: 13,
             followUpPagination: { page: 1, perPage: 12, total: 13, totalPages: 2, hasMore: true },
-        }),
+        })),
         {
             page: 1,
             perPage: 12,
@@ -920,11 +928,11 @@ test('#68 inbox follow-up pagination, stable tie-breakers, and standalone tasks 
     );
 
     assert.deepEqual(
-        followUpPaginationState({
+        followUpPaginationState(asAny({
             followUps: [{ id: 'note-13', pageId: 13 }],
             followUpCount: 13,
             followUpPagination: { page: 2, perPage: 12, total: 13, totalPages: 2, hasMore: false },
-        }),
+        })),
         {
             page: 2,
             perPage: 12,
@@ -938,11 +946,11 @@ test('#68 inbox follow-up pagination, stable tie-breakers, and standalone tasks 
     );
 
     assert.deepEqual(
-        followUpPaginationState({
+        followUpPaginationState(asAny({
             followUps: twelve,
             followUpCount: 12,
             followUpPagination: { page: 3, perPage: 12, total: 12, totalPages: 1, hasMore: false },
-        }),
+        })),
         {
             page: 1,
             perPage: 12,
@@ -956,7 +964,7 @@ test('#68 inbox follow-up pagination, stable tie-breakers, and standalone tasks 
         'Out-of-range page clamps when access shrinks; standalone task metadata omits database name.'
     );
     assert.equal(
-        formatFollowUpMeta({
+        formatFollowUpMeta(asAny({
             kind: 'task',
             overdue: true,
             dueDate: '2025-01-01',
@@ -964,11 +972,11 @@ test('#68 inbox follow-up pagination, stable tie-breakers, and standalone tasks 
             databaseId: 0,
             databaseName: '',
             assignedToMe: false,
-        }),
+        })),
         'Overdue · Due 2025-01-01 · To do',
     );
     assert.equal(
-        formatFollowUpMeta({
+        formatFollowUpMeta(asAny({
             kind: 'task',
             overdue: true,
             dueDate: '2025-01-01',
@@ -976,11 +984,11 @@ test('#68 inbox follow-up pagination, stable tie-breakers, and standalone tasks 
             databaseId: 0,
             databaseName: '',
             assignedToMe: true,
-        }),
+        })),
         'Overdue · Due 2025-01-01 · To do · Assigned to you',
     );
     assert.deepEqual(
-        inboxFollowUpTarget({ kind: 'task', pageId: 91, databaseId: 0 }),
+        inboxFollowUpTarget(asAny({ kind: 'task', pageId: 91, databaseId: 0 })),
         { view: 'read', id: 91 },
     );
 
@@ -1454,7 +1462,7 @@ test('#36 searchDateRangeError, activeSearchFilters, and PHP inclusive date boun
 });
 
 test('#35 empty-search recovery offers broadening, accessible browsing, and permission-checked actions (#385)', () => {
-    const editorWithFilters = buildSearchRecovery({
+    const editorWithFilters = buildSearchRecovery(asAny({
         query: 'transfer policy',
         filters: { type: 'record', author: 0, from: '', to: '' },
         accessiblePages: [
@@ -1464,7 +1472,7 @@ test('#35 empty-search recovery offers broadening, accessible browsing, and perm
         accessibleDatabases: [{ id: 20, title: 'Workshops' }],
         canCreate: true,
         workspaceEmpty: false,
-    });
+    }));
     assert.equal(editorWithFilters.reason, 'filters_active');
     assert.deepEqual(
         editorWithFilters.actions.map((a) => a.id),
@@ -1480,14 +1488,14 @@ test('#35 empty-search recovery offers broadening, accessible browsing, and perm
         'Recovery must leave unrelated Quick capture and notification actions alone'
     );
 
-    const readerEmpty = buildSearchRecovery({
+    const readerEmpty = buildSearchRecovery(asAny({
         query: 'transfer policy',
         filters: { type: 'all' },
         accessiblePages: [],
         accessibleDatabases: [],
         canCreate: false,
         workspaceEmpty: true,
-    });
+    }));
     assert.equal(readerEmpty.reason, 'workspace_empty');
     assert.match(readerEmpty.message, /Team Wiki is unavailable/i);
     assert.match(readerEmpty.message, /Ask the page owner.*site administrator/);
@@ -1508,7 +1516,7 @@ test('#35 empty-search recovery offers broadening, accessible browsing, and perm
     afterRevoke.serverRecovery.suggestedPages = fresh;
     assert.deepEqual(buildSearchRecovery(afterRevoke).suggestedPages, fresh);
     // The first grant can arrive after the sidebar reported an empty workspace.
-    const firstGrant = buildSearchRecovery({ ...afterRevoke, workspaceEmpty: true });
+    const firstGrant = buildSearchRecovery(asAny({ ...afterRevoke, workspaceEmpty: true }));
     assert.equal(firstGrant.reason, 'query_no_match');
     assert.deepEqual(firstGrant.suggestedPages, fresh);
 
@@ -1595,7 +1603,7 @@ test('#35 empty-search recovery avoids duplicate actions and falls back when una
         { id: 'help', label: 'Open Workspace help', ability: 'wp-mem/get-workspace-help' },
     ];
 
-    const wikiRecovery = buildSearchRecovery({
+    const wikiRecovery = buildSearchRecovery(asAny({
         query: 'wiki',
         filters: { type: 'all' },
         accessiblePages: [{ id: 10, title: 'Public Guide' }],
@@ -1610,7 +1618,7 @@ test('#35 empty-search recovery avoids duplicate actions and falls back when una
             message: 'No matching results.',
             suggestions: serverSuggestions,
         },
-    });
+    }));
     assert.equal(wikiRecovery.reason, 'query_no_match');
     assert.deepEqual(
         wikiRecovery.actions.map((a) => a.id),
@@ -1620,7 +1628,7 @@ test('#35 empty-search recovery avoids duplicate actions and falls back when una
     assert.match(wikiRecovery.actions.find((a) => a.id === 'wiki').label, /Team Wiki/);
     assert.doesNotMatch(wikiRecovery.message, /unavailable/i);
 
-    const genericRecovery = buildSearchRecovery({
+    const genericRecovery = buildSearchRecovery(asAny({
         query: 'workshop385transfer',
         filters: { type: 'record' },
         accessiblePages: [{ id: 10, title: 'Public Guide' }],
@@ -1638,7 +1646,7 @@ test('#35 empty-search recovery avoids duplicate actions and falls back when una
                 ...serverSuggestions,
             ],
         },
-    });
+    }));
     assert.equal(genericRecovery.reason, 'filters_active');
     assert.doesNotMatch(genericRecovery.message, /Team Wiki is unavailable/);
     assert.deepEqual(
@@ -1646,7 +1654,7 @@ test('#35 empty-search recovery avoids duplicate actions and falls back when una
         ['clear-filters', 'clear-query', 'home', 'databases', 'wiki', 'new', 'help']
     );
 
-    const deduped = buildSearchRecovery({
+    const deduped = buildSearchRecovery(asAny({
         query: 'wiki',
         filters: { type: 'all' },
         accessiblePages: [{ id: 10, title: 'Public Guide' }],
@@ -1665,14 +1673,14 @@ test('#35 empty-search recovery avoids duplicate actions and falls back when una
             ],
         },
         existingActionIds: ['help'],
-    });
+    }));
     assert.deepEqual(
         deduped.actions.map((a) => a.id),
         ['wiki'],
         'Duplicate server suggestions and overlap with already-rendered commands never produce duplicates.'
     );
 
-    const wikiAlreadyInCommands = buildSearchRecovery({
+    const wikiAlreadyInCommands = buildSearchRecovery(asAny({
         query: 'wiki',
         filters: { type: 'all' },
         canCreate: false,
@@ -1687,14 +1695,14 @@ test('#35 empty-search recovery avoids duplicate actions and falls back when una
             ],
         },
         existingActionIds: new Set(['wiki']),
-    });
+    }));
     assert.deepEqual(
         wikiAlreadyInCommands.actions.map((a) => a.id),
         ['clear-query', 'help']
     );
     assert.doesNotMatch(wikiAlreadyInCommands.message, /unavailable/i);
 
-    const restrictedReader = buildSearchRecovery({
+    const restrictedReader = buildSearchRecovery(asAny({
         query: 'payroll',
         filters: { type: 'all' },
         accessiblePages: [{ id: 10, title: 'Public Guide' }],
@@ -1714,14 +1722,14 @@ test('#35 empty-search recovery avoids duplicate actions and falls back when una
                 { id: 'help', label: 'Open Workspace help', ability: 'wp-mem/get-workspace-help' },
             ],
         },
-    });
+    }));
     assert.deepEqual(
         restrictedReader.actions.map((a) => a.id),
         ['clear-query', 'home', 'wiki', 'help'],
         'Restricted reader and users without valid destinations see no unavailable, unauthorized, or unknown actions.'
     );
 
-    const noWikiDestination = buildSearchRecovery({
+    const noWikiDestination = buildSearchRecovery(asAny({
         query: 'wiki',
         filters: { type: 'all' },
         accessiblePages: [],
@@ -1740,7 +1748,7 @@ test('#35 empty-search recovery avoids duplicate actions and falls back when una
                 { id: 'help', label: 'Open Workspace help', ability: 'wp-mem/get-workspace-help' },
             ],
         },
-    });
+    }));
     assert.equal(noWikiDestination.reason, 'workspace_empty');
     assert.match(noWikiDestination.message, /Team Wiki is unavailable/i);
     assert.match(noWikiDestination.message, /Ask the page owner.*site administrator/);
@@ -1749,7 +1757,7 @@ test('#35 empty-search recovery avoids duplicate actions and falls back when una
         ['clear-query', 'help']
     );
 
-    const serverOmittedWiki = buildSearchRecovery({
+    const serverOmittedWiki = buildSearchRecovery(asAny({
         query: 'wiki',
         filters: { type: 'all' },
         accessiblePages: [{ id: 10, title: 'Public Guide' }],
@@ -1763,20 +1771,20 @@ test('#35 empty-search recovery avoids duplicate actions and falls back when una
                 { id: 'help', label: 'Open Workspace help', ability: 'wp-mem/get-workspace-help' },
             ],
         },
-    });
+    }));
     assert.deepEqual(
         serverOmittedWiki.actions.map((a) => a.id),
         ['clear-query', 'help']
     );
     assert.match(serverOmittedWiki.message, /Team Wiki is unavailable/i);
     assert.match(serverOmittedWiki.message, /browse accessible pages/i);
-    const filtered = buildSearchRecovery({
+    const filtered = buildSearchRecovery(asAny({
         filters: { type: 'record' },
         serverRecovery: { reason: 'filters_active', suggestions: [{ id: 'clear-filters' }] },
-    });
+    }));
     assert.match(filtered.message, /Active filters.*Team Wiki is unavailable/);
 
-    const unavailableFallback = buildSearchRecovery({
+    const unavailableFallback = buildSearchRecovery(asAny({
         query: 'wiki',
         filters: { type: 'all' },
         accessiblePages: [{ id: 10, title: 'Public Guide' }],
@@ -1786,7 +1794,7 @@ test('#35 empty-search recovery avoids duplicate actions and falls back when una
         canBrowseWiki: true,
         serverRecovery: null,
         existingActionIds: ['home'],
-    });
+    }));
     assert.deepEqual(
         unavailableFallback.actions.map((a) => a.id),
         ['clear-query', 'databases', 'help'],
@@ -1841,7 +1849,7 @@ test('#35 empty-search recovery avoids duplicate actions and falls back when una
 });
 
 test('#35 omits Team Wiki browsing from empty search when no wiki pages are accessible (#457)', () => {
-    const emptyWorkspace = buildSearchRecovery({
+    const emptyWorkspace = buildSearchRecovery(asAny({
         query: '',
         filters: { type: 'all' },
         accessiblePages: [],
@@ -1858,7 +1866,7 @@ test('#35 omits Team Wiki browsing from empty search when no wiki pages are acce
                 { id: 'help', label: 'Open Workspace help', ability: 'wp-mem/get-workspace-help' },
             ],
         },
-    });
+    }));
     assert.equal(emptyWorkspace.reason, 'workspace_empty');
     assert.equal(emptyWorkspace.actions.some((a) => a.id === 'wiki'), false);
     assert.deepEqual(
@@ -1870,7 +1878,7 @@ test('#35 omits Team Wiki browsing from empty search when no wiki pages are acce
     assert.match(emptyWorkspace.message, /Ask the page owner/);
     assert.match(emptyWorkspace.message, /site administrator/);
 
-    const noAccessibleWiki = buildSearchRecovery({
+    const noAccessibleWiki = buildSearchRecovery(asAny({
         query: 'handbook',
         filters: { type: 'all' },
         accessiblePages: [{ id: 10, title: 'Shared Brief' }],
@@ -1887,7 +1895,7 @@ test('#35 omits Team Wiki browsing from empty search when no wiki pages are acce
                 { id: 'help', label: 'Open Workspace help', ability: 'wp-mem/get-workspace-help' },
             ],
         },
-    });
+    }));
     assert.equal(noAccessibleWiki.reason, 'query_no_match');
     assert.equal(noAccessibleWiki.actions.some((a) => a.id === 'wiki'), false);
     assert.deepEqual(
@@ -1963,7 +1971,7 @@ test('#35 omits Team Wiki browsing from empty search when no wiki pages are acce
 });
 
 test('#38 recovery discards stale suggestions when another handbook remains readable (#496)', () => {
-    const recovery = buildSearchRecovery({
+    const recovery = buildSearchRecovery(asAny({
         query: 'notes',
         serverRecovery: {
             reason: 'query_no_match',
@@ -1975,7 +1983,7 @@ test('#38 recovery discards stale suggestions when another handbook remains read
                 { id: 'help', label: 'Open Workspace help' },
             ],
         },
-    });
+    }));
     assert.deepEqual(recovery.actions.map(({ id }) => id), ['read:11', 'help']);
     assert.equal(recovery.actions[0].label, 'Open Public notes');
     assert.doesNotMatch(JSON.stringify(recovery), /Old title|Restricted/);
@@ -1997,7 +2005,7 @@ test('#38 empty-search recovery surfaces explicit readable handbook homes withou
         null
     );
 
-    const multiHomeRecovery = buildSearchRecovery({
+    const multiHomeRecovery = buildSearchRecovery(asAny({
         query: 'handbook',
         canBrowseWiki: true,
         serverRecovery: {
@@ -2015,7 +2023,7 @@ test('#38 empty-search recovery surfaces explicit readable handbook homes withou
                 { id: 30, title: 'Standalone Notes' },
             ],
         },
-    });
+    }));
     assert.deepEqual(
         multiHomeRecovery.actions.map((a) => a.id),
         ['clear-query', 'home', 'read:10', 'read:20', 'help']
@@ -2027,7 +2035,7 @@ test('#38 empty-search recovery surfaces explicit readable handbook homes withou
     );
     assert.doesNotMatch(multiHomeRecovery.message, /unavailable/i);
 
-    const staleDenied = buildSearchRecovery({
+    const staleDenied = buildSearchRecovery(asAny({
         query: 'handbook',
         canBrowseWiki: false,
         serverRecovery: {
@@ -2039,7 +2047,7 @@ test('#38 empty-search recovery surfaces explicit readable handbook homes withou
             ],
             suggestedPages: [],
         },
-    });
+    }));
     assert.deepEqual(
         staleDenied.actions.map((a) => a.id),
         ['clear-query', 'help'],
@@ -2099,12 +2107,12 @@ test('#38 empty-search recovery surfaces explicit readable handbook homes withou
 });
 
 test('#39 help role and topic matrix aligns visible controls, includes wiki guidance, and searches step text', () => {
-    const editorTopics = buildHelpTopics({
+    const editorTopics = buildHelpTopics(asAny({
         canCreate: true,
         canCreatePost: true,
         canEditPages: true,
         isMac: false,
-    });
+    }));
     assert.deepEqual(
         editorTopics.map((t) => t.id),
         ['editing', 'search', 'capture', 'sharing', 'wiki', 'imports', 'shortcuts']
@@ -2117,24 +2125,24 @@ test('#39 help role and topic matrix aligns visible controls, includes wiki guid
         editorTopics.find((t) => t.id === 'wiki').steps.join(' '),
         /wiki shortcuts stay hidden.*Wiki setup in Export and history.*Verified.*Needs review/
     );
-    const editorWithWikiTopics = buildHelpTopics({
+    const editorWithWikiTopics = buildHelpTopics(asAny({
         canCreate: true,
         canCreatePost: true,
         canEditPages: true,
         hasAccessibleWiki: true,
         isMac: false,
-    });
+    }));
     assert.match(
         editorWithWikiTopics.find((t) => t.id === 'wiki').steps.join(' '),
         /Open a readable handbook from the sidebar below Search.*Favorites.*Verified.*Needs review.*Mark editable wiki pages/
     );
-    const readerWithWikiTopics = buildHelpTopics({
+    const readerWithWikiTopics = buildHelpTopics(asAny({
         canCreate: false,
         canCreatePost: false,
         canEditPages: false,
         hasAccessibleWiki: true,
         isMac: false,
-    });
+    }));
     assert.match(
         readerWithWikiTopics.find((t) => t.id === 'wiki').steps.join(' '),
         /Open a readable handbook from the sidebar below Search.*Favorites.*Verified.*Needs review/
@@ -2145,13 +2153,13 @@ test('#39 help role and topic matrix aligns visible controls, includes wiki guid
         true
     );
 
-    const viewOnlyReader = buildHelpTopics({
+    const viewOnlyReader = buildHelpTopics(asAny({
         canCreate: false,
         canCreatePost: false,
         canEditPages: false,
         hasAccessibleWiki: false,
         pageContext: { isDatabase: false, canEdit: false, canDiscuss: false, canShare: false },
-    });
+    }));
     assert.equal(viewOnlyReader.find((t) => t.id === 'imports').title, 'Exports and recovery');
     assert.doesNotMatch(viewOnlyReader.find((t) => t.id === 'imports').steps.join(' '), /\bImport\b/);
     assert.match(viewOnlyReader.find((t) => t.id === 'imports').steps.join(' '), /Trash next to Help.*WordPress logo next to the profile icon.*wp-admin/);
@@ -2164,12 +2172,12 @@ test('#39 help role and topic matrix aligns visible controls, includes wiki guid
         false
     );
 
-    const commenter = buildHelpTopics({
+    const commenter = buildHelpTopics(asAny({
         canCreate: false,
         canCreatePost: false,
         canEditPages: false,
         pageContext: { isDatabase: false, canEdit: false, canDiscuss: true, canShare: false },
-    });
+    }));
     assert.match(commenter.find((t) => t.id === 'sharing').steps.join(' '), /\bDiscuss\b/, 'Reader with comment access on the open page sees Discuss guidance, still no Share or Import.');
     assert.doesNotMatch(commenter.find((t) => t.id === 'sharing').steps.join(' '), /\bShare\b/);
 
@@ -2322,7 +2330,7 @@ test('#39 editing help matches active page, post, database, record, editor, and 
     assert.equal(activeCreatePost.includes('Choose Edit in the page header'), false);
     assert.match(activeCreatePost, /You are creating a new post in the block editor\. Choose Save in the page header/);
 
-    const dbTopics = buildHelpTopics(editableDbOptions);
+    const dbTopics = buildHelpTopics(asAny(editableDbOptions));
     assert.deepEqual(
         filterHelpTopics(dbTopics, 'open an editable record').map((t) => t.id),
         ['editing']
@@ -2336,7 +2344,7 @@ test('#39 editing help matches active page, post, database, record, editor, and 
 
 test('#416 buildHelpPageContext derives accurate screen type, mode, and fail-closed permissions across workspace routes', () => {
     assert.deepEqual(
-        buildHelpPageContext({
+        buildHelpPageContext(asAny({
             route: { view: 'database', id: 12 },
             header: { database: { id: 12, canEdit: true, canCreateRecord: true } },
             pageAccess: {
@@ -2345,7 +2353,7 @@ test('#416 buildHelpPageContext derives accurate screen type, mode, and fail-clo
                 loaded: true,
                 controls: { edit: true, discuss: false, share: true },
             },
-        }),
+        })),
         {
             objectType: 'database',
             isDatabase: true,
@@ -2359,7 +2367,7 @@ test('#416 buildHelpPageContext derives accurate screen type, mode, and fail-clo
         'Database route: editable, read-only, loading fallback, and fail-closed revocation.'
     );
     assert.deepEqual(
-        buildHelpPageContext({
+        buildHelpPageContext(asAny({
             route: { view: 'database', id: 12 },
             header: { database: { id: 12, canEdit: true, canCreateRecord: true } },
             pageAccess: {
@@ -2368,7 +2376,7 @@ test('#416 buildHelpPageContext derives accurate screen type, mode, and fail-clo
                 loaded: true,
                 controls: { edit: false, discuss: false, share: false },
             },
-        }),
+        })),
         {
             objectType: 'database',
             isDatabase: true,
@@ -2381,11 +2389,11 @@ test('#416 buildHelpPageContext derives accurate screen type, mode, and fail-clo
         }
     );
     assert.deepEqual(
-        buildHelpPageContext({
+        buildHelpPageContext(asAny({
             route: { view: 'database', id: 12 },
             header: { title: 'Database' },
             pageAccess: { hasPage: false, isDatabase: false, loaded: false, controls: null },
-        }),
+        })),
         {
             objectType: 'database',
             isDatabase: true,
@@ -2399,7 +2407,7 @@ test('#416 buildHelpPageContext derives accurate screen type, mode, and fail-clo
     );
 
     assert.deepEqual(
-        buildHelpPageContext({
+        buildHelpPageContext(asAny({
             route: { view: 'read', id: 44 },
             header: { page: { id: 44, postType: 'wp_mem_record', canEdit: true } },
             pageAccess: {
@@ -2409,7 +2417,7 @@ test('#416 buildHelpPageContext derives accurate screen type, mode, and fail-clo
                 loaded: true,
                 controls: { edit: true, discuss: true, share: false },
             },
-        }),
+        })),
         {
             objectType: 'record',
             isDatabase: false,
@@ -2423,7 +2431,7 @@ test('#416 buildHelpPageContext derives accurate screen type, mode, and fail-clo
         'Record, page, and post reading routes + fail-closed access checks.'
     );
     assert.deepEqual(
-        buildHelpPageContext({
+        buildHelpPageContext(asAny({
             route: { view: 'read', id: 45 },
             header: { page: { id: 45, postType: 'post', canEdit: false } },
             pageAccess: {
@@ -2433,7 +2441,7 @@ test('#416 buildHelpPageContext derives accurate screen type, mode, and fail-clo
                 loaded: true,
                 controls: { edit: false, discuss: false, share: false },
             },
-        }),
+        })),
         {
             objectType: 'post',
             isDatabase: false,
@@ -2447,7 +2455,7 @@ test('#416 buildHelpPageContext derives accurate screen type, mode, and fail-clo
     );
 
     assert.deepEqual(
-        buildHelpPageContext({
+        buildHelpPageContext(asAny({
             route: { view: 'edit', id: 44 },
             header: { page: { id: 44, postType: 'page', canEdit: true } },
             pageAccess: {
@@ -2457,7 +2465,7 @@ test('#416 buildHelpPageContext derives accurate screen type, mode, and fail-clo
                 loaded: true,
                 controls: { edit: true, discuss: true, share: true },
             },
-        }),
+        })),
         {
             objectType: 'page',
             isDatabase: false,
@@ -2470,7 +2478,7 @@ test('#416 buildHelpPageContext derives accurate screen type, mode, and fail-clo
         }
     );
     assert.deepEqual(
-        buildHelpPageContext({ route: { view: 'new-post' }, header: { title: 'New post' } }),
+        buildHelpPageContext(asAny({ route: { view: 'new-post' }, header: { title: 'New post' } })),
         {
             objectType: 'post',
             isDatabase: false,
@@ -2483,14 +2491,14 @@ test('#416 buildHelpPageContext derives accurate screen type, mode, and fail-clo
         }
     );
 
-    assert.equal(buildHelpPageContext({ route: { view: 'home' }, header: { title: 'Home' } }), null);
-    assert.equal(buildHelpPageContext({ route: { view: 'databases' }, header: { title: 'Databases' } }), null);
+    assert.equal(buildHelpPageContext(asAny({ route: { view: 'home' }, header: { title: 'Home' } })), null);
+    assert.equal(buildHelpPageContext(asAny({ route: { view: 'databases' }, header: { title: 'Databases' } })), null);
 });
 
 test('#39 readers can find page and database access instructions by searching help for shared material', () => {
-    const [topic] = filterCommands(buildHelpTopics({ canCreate: false }), 'shared');
+    const [topic] = filterCommands(buildHelpTopics(asAny({ canCreate: false })), 'shared');
     assert.equal(topic?.id, 'sharing');
-    assert.match(topic.steps.join(' '), /under Shared in the sidebar.*Ask the page owner.*site administrator/);
+    assert.match(asAny(topic).steps.join(' '), /under Shared in the sidebar.*Ask the page owner.*site administrator/);
 });
 
 test('#17 shouldRouteSidebarToggle routes Ctrl/Cmd+\\ from canvas while ignoring inputs, composition, open menus, and editor shortcuts', () => {
@@ -2532,7 +2540,7 @@ test('#17 shouldRouteSidebarToggle routes Ctrl/Cmd+\\ from canvas while ignoring
     assert.equal(shouldRouteSidebarToggle({ key: '\\', ctrlKey: true, hasOpenOverlay: true }), false);
     assert.equal(shouldRouteSidebarToggle({ key: '\\', ctrlKey: true, defaultPrevented: true }), false);
 
-    const shortcuts = buildHelpTopics({ canCreate: true, isMac: false }).find(({ id }) => id === 'shortcuts');
+    const shortcuts = buildHelpTopics(asAny({ canCreate: true, isMac: false })).find(({ id }) => id === 'shortcuts');
     assert.ok(shortcuts.shortcuts.some((s) => s.keys === 'Ctrl+\\' && /embedded editor/i.test(s.label)));
     assert.ok(shortcuts.shortcuts.some((s) => s.keys === 'Tab / Shift+Tab' && /leave the table/i.test(s.label)));
 });
@@ -2903,7 +2911,7 @@ test('#413 PHP and JS high-contrast return validators keep selected calendar mon
 });
 
 test('#33 capture help explains the draft destination and access only to people who can capture', () => {
-    const steps = (canCreate) => buildHelpTopics({ canCreate }).find(({ id }) => id === 'capture').steps.join(' ');
+    const steps = (canCreate) => buildHelpTopics(asAny({ canCreate })).find(({ id }) => id === 'capture').steps.join(' ');
     assert.match(steps(true), /Quick capture below Home/);
     assert.doesNotMatch(steps(false), /Quick capture below Home/);
     assert.match(steps(true), /draft page under Personal.*can edit the draft.*Share/);

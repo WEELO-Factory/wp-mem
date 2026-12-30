@@ -11,6 +11,14 @@ import * as wikiInventoryModule from '../src/admin/wiki-inventory.mjs';
 
 const check = casesFor('admin/document');
 
+/**
+ * @param {any} value
+ * @returns {any}
+ */
+function asAny(value) {
+    return value;
+}
+
 check(
     82,
     'documentRoute',
@@ -81,6 +89,9 @@ check(
     true,
 );
 
+/**
+ * @returns {{ doc: any, win: any, selection: any }}
+ */
 function createFakeDom() {
     class FakeNode {
         constructor(nodeType) {
@@ -392,17 +403,17 @@ test('#34 captureFindContext and restoreFindContext restore a reader text select
     selection.setBaseAndExtent(p1.firstChild, 5, p1.firstChild, 9);
     assert.equal(selection.toString(), 'here');
 
-    const snapshot = mod.captureFindContext({ root: body, scope: article, doc, win, pageId: 10 });
+    const snapshot = mod.captureFindContext(asAny({ root: body, scope: article, doc, win, pageId: 10 }));
 
     selection.removeAllRanges();
     scroller.scrollTop = 1400;
     win.scrollY = 0;
 
-    const firstMarks = mod.highlightMatches(body, 'target');
+    const firstMarks = mod.highlightMatches(asAny(body), 'target');
     assert.equal(firstMarks.length, 1, 'Simulate Find focusing input (clearing reader selection), scrolling away, and highlighting both target and here.');
     mod.clearHighlights(firstMarks);
 
-    const overlappingMarks = mod.highlightMatches(body, 'here');
+    const overlappingMarks = mod.highlightMatches(asAny(body), 'here');
     assert.equal(overlappingMarks.length, 1);
     assert.equal(p1.children.length, 1);
     mod.clearHighlights(overlappingMarks);
@@ -410,7 +421,7 @@ test('#34 captureFindContext and restoreFindContext restore a reader text select
     assert.equal(p1.children.length, 0);
     assert.equal(p1.textContent, 'Look here first.');
 
-    const restored = mod.restoreFindContext(snapshot, { root: body, scope: article, doc, win, pageId: 10 });
+    const restored = mod.restoreFindContext(asAny(snapshot), { root: body, scope: article, doc, win, pageId: 10 });
     assert.equal(restored, true);
     assert.equal(selection.toString(), 'here');
     assert.equal(selection.anchorNode, p1.firstChild);
@@ -437,22 +448,22 @@ test('#34 restoreFindContext preserves collapsed carets, backward selections, an
     doc.body.append(article);
 
     selection.setBaseAndExtent(p.firstChild, 2, p.firstChild, 2);
-    const caretSnap = mod.captureFindContext({ root: body, scope: article, doc, win, pageId: 11 });
+    const caretSnap = mod.captureFindContext(asAny({ root: body, scope: article, doc, win, pageId: 11 }));
     selection.removeAllRanges();
-    const marks1 = mod.highlightMatches(body, 'Look');
+    const marks1 = mod.highlightMatches(asAny(body), 'Look');
     mod.clearHighlights(marks1);
-    assert.equal(mod.restoreFindContext(caretSnap, { root: body, scope: article, doc, win, pageId: 11 }), true, 'Collapsed caret inside a text node later split by highlights.');
+    assert.equal(mod.restoreFindContext(asAny(caretSnap), { root: body, scope: article, doc, win, pageId: 11 }), true, 'Collapsed caret inside a text node later split by highlights.');
     assert.equal(selection.isCollapsed, true);
     assert.equal(selection.anchorNode, p.firstChild);
     assert.equal(selection.anchorOffset, 2);
 
     const trailingText = p.childNodes[2];
     selection.setBaseAndExtent(trailingText, 4, p.firstChild, 3);
-    const backwardSnap = mod.captureFindContext({ root: body, scope: article, doc, win, pageId: 11 });
+    const backwardSnap = mod.captureFindContext(asAny({ root: body, scope: article, doc, win, pageId: 11 }));
     selection.removeAllRanges();
-    const marks2 = mod.highlightMatches(body, 'here');
+    const marks2 = mod.highlightMatches(asAny(body), 'here');
     mod.clearHighlights(marks2);
-    assert.equal(mod.restoreFindContext(backwardSnap, { root: body, scope: article, doc, win, pageId: 11 }), true, 'Backward selection across inline formatting.');
+    assert.equal(mod.restoreFindContext(asAny(backwardSnap), { root: body, scope: article, doc, win, pageId: 11 }), true, 'Backward selection across inline formatting.');
     assert.equal(selection.toString(), 'k right here now');
     assert.equal(selection.anchorNode, p.childNodes[2]);
     assert.equal(selection.anchorOffset, 4);
@@ -485,21 +496,21 @@ test('#34 restoreFindContext restores focus, text input caret, and compact trigg
     doc.body.append(article, trigger, compactMenu);
 
     link.focus();
-    const linkSnap = mod.captureFindContext({ root: body, scope: article, doc, win, pageId: 12 });
+    const linkSnap = mod.captureFindContext(asAny({ root: body, scope: article, doc, win, pageId: 12 }));
     doc.activeElement = doc.body;
-    assert.equal(mod.restoreFindContext(linkSnap, { root: body, scope: article, doc, win, pageId: 12 }), true, 'Focus on an in-document link restores with preventScroll.');
+    assert.equal(mod.restoreFindContext(asAny(linkSnap), { root: body, scope: article, doc, win, pageId: 12 }), true, 'Focus on an in-document link restores with preventScroll.');
     assert.equal(doc.activeElement, link);
     assert.deepEqual(link.focusCalls.at(-1), { preventScroll: true });
 
     input.focus();
-    const inputSnap = mod.captureFindContext({ root: body, scope: article, doc, win, pageId: 12 });
+    const inputSnap = mod.captureFindContext(asAny({ root: body, scope: article, doc, win, pageId: 12 }));
     doc.activeElement = doc.body;
-    assert.equal(mod.restoreFindContext(inputSnap, { root: body, scope: article, doc, win, pageId: 12 }), true, 'Focus on a text input restores focus and selectionStart/selectionEnd.');
+    assert.equal(mod.restoreFindContext(asAny(inputSnap), { root: body, scope: article, doc, win, pageId: 12 }), true, 'Focus on a text input restores focus and selectionStart/selectionEnd.');
     assert.equal(doc.activeElement, input);
     assert.deepEqual(restoredRange, { start: 2, end: 5, direction: 'forward' });
 
     doc.activeElement = doc.body;
-    const triggerSnap = mod.captureFindContext({
+    const triggerSnap = mod.captureFindContext(asAny({
         root: body,
         scope: article,
         doc,
@@ -507,9 +518,9 @@ test('#34 restoreFindContext restores focus, text input caret, and compact trigg
         pageId: 12,
         trigger,
         fallbackFocus: compactMenu,
-    });
+    }));
     trigger.replaceWith(); // Disconnect trigger as compact dropdown closes.
-    assert.equal(mod.restoreFindContext(triggerSnap, { root: body, scope: article, doc, win, pageId: 12 }), true, 'Disconnected trigger button falls back to compact menu button.');
+    assert.equal(mod.restoreFindContext(asAny(triggerSnap), { root: body, scope: article, doc, win, pageId: 12 }), true, 'Disconnected trigger button falls back to compact menu button.');
     assert.equal(doc.activeElement, compactMenu);
 });
 
@@ -531,7 +542,7 @@ test('#34 restoreFindContext never carries selection, focus, or scroll across pa
 
     scroller.scrollTop = 500;
     selection.setBaseAndExtent(pA.firstChild, 5, pA.firstChild, 9);
-    const snapA = mod.captureFindContext({ root: bodyA, scope: articleA, doc, win, pageId: 20 });
+    const snapA = mod.captureFindContext(asAny({ root: bodyA, scope: articleA, doc, win, pageId: 20 }));
 
     const articleB = doc.createElement('article');
     const bodyB = doc.createElement('div');
@@ -543,11 +554,11 @@ test('#34 restoreFindContext never carries selection, focus, or scroll across pa
     scroller.scrollTop = 0;
     selection.removeAllRanges();
 
-    assert.equal(mod.restoreFindContext(snapA, { root: bodyB, scope: articleB, doc, win, pageId: 21 }), false, 'Must refuse to restore across different pageId.');
+    assert.equal(mod.restoreFindContext(asAny(snapA), { root: bodyB, scope: articleB, doc, win, pageId: 21 }), false, 'Must refuse to restore across different pageId.');
     assert.equal(selection.toString(), '');
     assert.equal(scroller.scrollTop, 0);
 
-    assert.equal(mod.restoreFindContext(snapA, { root: bodyA, scope: articleA, doc, win, pageId: 20 }), false, 'Must also refuse if pageId matches or is omitted when original root/element is detached.');
+    assert.equal(mod.restoreFindContext(asAny(snapA), { root: bodyA, scope: articleA, doc, win, pageId: 20 }), false, 'Must also refuse if pageId matches or is omitted when original root/element is detached.');
     assert.equal(selection.toString(), '');
     assert.equal(scroller.scrollTop, 0);
 });
@@ -742,11 +753,11 @@ test('#27 parseDocumentAnchor and findAnchorTarget handle encoded, malformed, mi
         },
     };
 
-    assert.equal(documentModule.findAnchorTarget(container, 'block-b-123'), target);
-    assert.equal(documentModule.findAnchorTarget(container, '123:special'), special);
-    assert.equal(documentModule.findAnchorTarget(container, 'missing-anchor'), null);
-    assert.equal(documentModule.findAnchorTarget(container, ''), null);
-    assert.equal(documentModule.findAnchorTarget(null, 'block-b-123'), null);
+    assert.equal(documentModule.findAnchorTarget(asAny(container), 'block-b-123'), target);
+    assert.equal(documentModule.findAnchorTarget(asAny(container), '123:special'), special);
+    assert.equal(documentModule.findAnchorTarget(asAny(container), 'missing-anchor'), null);
+    assert.equal(documentModule.findAnchorTarget(asAny(container), ''), null);
+    assert.equal(documentModule.findAnchorTarget(asAny(null), 'block-b-123'), null);
 });
 
 test('#23 resolveDuplicateDestination routes embedded workspace editors into workspace and native editors to editUrl', () => {
@@ -979,8 +990,8 @@ test('#38 wiki inventory state, query params, DataViews mapping, dynamic section
     );
 
     assert.equal(wikiInventoryModule.wikiOwnerLabel({ ownerName: 'Maya' }), 'Maya');
-    assert.equal(wikiInventoryModule.wikiOwnerLabel({ ownerName: null, reviewedByName: 'Bob' }), 'Unassigned');
-    assert.equal(wikiInventoryModule.wikiReviewerLabel({ ownerName: 'Maya', reviewedByName: null }), '—');
+    assert.equal(wikiInventoryModule.wikiOwnerLabel(asAny({ ownerName: null, reviewedByName: 'Bob' })), 'Unassigned');
+    assert.equal(wikiInventoryModule.wikiReviewerLabel(asAny({ ownerName: 'Maya', reviewedByName: null })), '—');
     assert.equal(wikiInventoryModule.wikiReviewedDateLabel({ reviewedAt: '2026-04-12T10:00:00Z' }), '2026-04-12');
     assert.equal(
         wikiInventoryModule.wikiReturnLabel({ tab: 'owned', reviewStatus: 'needs_review' }),
@@ -1058,7 +1069,7 @@ test('#38 workspace router preserves wiki view state and origin across read and 
 test('#38 empty wiki offers search without requiring a root or a configuration change (#437)', () => {
     const dialogs = [];
     const open = name => dialogs.push(name);
-    const notice = wikiModule.wikiEmptyNotice({ rootPageId: 0, rootTitle: null, totalPages: 0 }, open);
+    const notice = wikiModule.wikiEmptyNotice(asAny({ rootPageId: 0, rootTitle: null, totalPages: 0 }), open);
     assert.equal(notice.actions[0].label, 'Search workspace');
     assert.deepEqual(dialogs, []);
     notice.actions[0].onClick();
@@ -1437,10 +1448,10 @@ test('#16 mountPdfPreviews mounts only server-validated PDF slots once, removes 
     };
 
     const supported = createSlotContainer();
-    const count = documentModule.mountPdfPreviews(supported.container, [previewEntry], {
+    const count = documentModule.mountPdfPreviews(asAny(supported.container), [previewEntry], {
         origin: 'https://workspace.example',
         navigator: { pdfViewerEnabled: true },
-        doc: supported.doc,
+        doc: asAny(supported.doc),
     });
     assert.equal(count, 1, 'Supported browser mounts ONLY the first matching server slot and removes forged & replayed slots.');
     assert.equal(supported.createdObjects.length, 1);
@@ -1455,10 +1466,10 @@ test('#16 mountPdfPreviews mounts only server-validated PDF slots once, removes 
     assert.equal(supported.forgedSlot.removed, true);
 
     const unsupported = createSlotContainer();
-    const fallbackCount = documentModule.mountPdfPreviews(unsupported.container, [previewEntry], {
+    const fallbackCount = documentModule.mountPdfPreviews(asAny(unsupported.container), [previewEntry], {
         origin: 'https://workspace.example',
         navigator: { pdfViewerEnabled: false, userAgent: 'Mozilla/5.0 (Linux; Android 14; Mobile)' },
-        doc: unsupported.doc,
+        doc: asAny(unsupported.doc),
     });
     assert.equal(fallbackCount, 0, 'Unsupported browser (e.g. mobile without PDF viewer) removes all preview slots cleanly, leaving download links intact.');
     assert.equal(unsupported.createdObjects.length, 0);
@@ -1516,17 +1527,17 @@ test('#13 extractCodeElementText and copyCodeText preserve literal code across h
     pre.append(code);
     doc.body.append(pre);
 
-    const extracted = documentModule.extractCodeElementText(code);
+    const extracted = documentModule.extractCodeElementText(asAny(code));
     assert.equal(extracted, '\tif (a < b && c > 0) {\n\n\t\treturn "&amp;";\n\t}');
 
     let copied = '';
-    const okResult = await documentModule.copyCodeText({
+    const okResult = await documentModule.copyCodeText(asAny({
         text: extracted,
         codeElement: code,
         nav: { clipboard: { async writeText(v) { copied = v; } } },
         doc,
         win,
-    });
+    }));
     assert.deepEqual(okResult, { ok: true, method: 'clipboard', fallbackSelected: false, reason: null }, 'Clipboard API success writes verbatim text.');
     assert.equal(copied, extracted);
 
@@ -1540,7 +1551,7 @@ test('#13 extractCodeElementText and copyCodeText preserve literal code across h
     selection.addRange = (range) => {
         selectedElement = range.startNode;
     };
-    const deniedResult = await documentModule.copyCodeText({
+    const deniedResult = await documentModule.copyCodeText(asAny({
         text: extracted,
         codeElement: code,
         nav: {
@@ -1552,7 +1563,7 @@ test('#13 extractCodeElementText and copyCodeText preserve literal code across h
         },
         doc,
         win,
-    });
+    }));
     assert.deepEqual(deniedResult, {
         ok: false,
         method: 'fallback',
@@ -1574,7 +1585,7 @@ test('#13 extractCodeElementText and copyCodeText preserve literal code across h
     wrapper.append(bar);
     body.append(wrapper, p);
     doc.body.append(body);
-    const marks = documentModule.highlightMatches(body, 'Copy');
+    const marks = documentModule.highlightMatches(asAny(body), 'Copy');
     assert.equal(marks.length, 1, 'Highlight walker ignores .wm-code-block__bar so Find never highlights toolbar labels.');
     assert.equal(marks[0].parentElement, p);
     documentModule.clearHighlights(marks);
@@ -1740,10 +1751,10 @@ test('#497 register_meta keeps internal section fields out of REST and filter_re
 
 test('#38 inventory trims the request without changing what the editor is typing (#497)', () => {
     for (const tab of ['all_pages', 'owned']) {
-        const state = wikiInventoryModule.nextWikiInventoryState({ tab, page: 2 }, { search: 'Zebra ' });
+        const state = wikiInventoryModule.nextWikiInventoryState(asAny({ tab, page: 2 }), { search: 'Zebra ' });
         assert.equal(wikiInventoryModule.wikiInventoryViewFromState(state).search, 'Zebra ');
         assert.equal(wikiInventoryModule.wikiInventoryQueryParams(state).search, 'Zebra');
-        assert.equal(wikiInventoryModule.wikiInventoryQueryParams({ tab, search: ' ' }).search, undefined);
+        assert.equal(wikiInventoryModule.wikiInventoryQueryParams(asAny({ tab, search: ' ' })).search, undefined);
     }
 });
 

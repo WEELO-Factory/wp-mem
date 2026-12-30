@@ -541,7 +541,7 @@ test('#471 help topics match identically between PHP get-workspace-help and JS b
     );
 
     for (let i = 0; i < editorModeCases.length; i += 1) {
-        const jsTopics = buildHelpTopics(editorModeCases[i].options);
+        const jsTopics = buildHelpTopics(/** @type {any} */ (editorModeCases[i].options));
         assert.deepStrictEqual(
             phpEditorModeResults[i],
             jsTopics,
@@ -874,7 +874,7 @@ test('#471 database layout selection and embed layout normalization match identi
 
         for (let j = 0; j < typeSets.length; j += 1) {
             const types = typeSets[j];
-            const jsResolved = chooseLayout({ layout, types });
+            const jsResolved = chooseLayout({ layout: /** @type {any} */ (layout), types: /** @type {any} */ (types) });
             assert.equal(
                 phpResults.resolved[i][j],
                 jsResolved,
