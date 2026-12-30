@@ -23,6 +23,16 @@ try {
         env: { ...process.env, WP_MEM_E2E_STATE: process.env.WP_MEM_E2E_ROOT },
         stdio: 'inherit',
     });
+    execFileSync('php', [join(here, 'settings-api.php')], {
+        cwd: process.env.WP_MEM_E2E_ROOT,
+        env: { ...process.env, WP_MEM_E2E_STATE: process.env.WP_MEM_E2E_ROOT },
+        stdio: 'inherit',
+    });
+    execFileSync('php', [join(here, 'workspace-settings-rest.php')], {
+        cwd: process.env.WP_MEM_E2E_ROOT,
+        env: { ...process.env, WP_MEM_E2E_STATE: process.env.WP_MEM_E2E_ROOT },
+        stdio: 'inherit',
+    });
 } finally {
     clean();
 }
