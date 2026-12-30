@@ -28,11 +28,13 @@ function approvedPublicRepo() {
 }
 const tracker = github(undefined, approvedPublicRepo());
 
+const rosterIds = () => new Map(people.map(person => [enrollment(person).id, person]));
+
 const connect: Open = async (person, beforeWrite, company) => {
     const { context, page, expected } = await openProfile(person);
     try {
         const mailbox = company ? await prepareMail(page, person, expected, company.delivery) : undefined;
-        const browser = await workspace(page, person, expected, beforeWrite, mailbox);
+        const browser = await workspace(page, person, expected, beforeWrite, mailbox, company ? rosterIds() : undefined);
         return { browser, build: await assetBuild(page), close: () => context.close() };
     } catch (error) {
         await context.close();
@@ -50,10 +52,13 @@ async function probe(company: boolean) {
                 if (mailbox !== undefined && mailbox !== id) throw Error('Different shared mailboxes');
                 mailbox = id;
             }
-            const browser = await workspace(page, person, expected, () => { throw Error('Read-only probe'); }, mailbox);
+            const browser = await workspace(page, person, expected, () => { throw Error('Read-only probe'); },
+                mailbox, company ? rosterIds() : undefined);
             const frame = await browser.capture(person, AbortSignal.timeout(20000));
             if (!frame.png.length) throw Error('No viewport');
-            console.log('OK', person, team[person].zone, await assetBuild(page));
+            if (company && !frame.review?.evidence.available) throw Error('Check Tasks and Email access');
+            console.log('OK', person, team[person].zone, await assetBuild(page),
+                ...(frame.review ? ['assigned', frame.review.evidence.tasks.length] : []));
         } finally { await context.close(); }
     }
 }

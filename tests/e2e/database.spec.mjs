@@ -252,6 +252,54 @@ test('#41 defines custom typed properties, saves typed values, and tracks creato
     await expect(editorPage.getByRole('button', { name: 'Edit Status for Q2 Cloud Spend' })).toHaveText('Review');
 });
 
+test('#50 a teammate can find their own open assignment through a filtered view and acknowledge it (#697)', async ({ site }) => {
+    const db = await createDatabase(site, {
+        title: 'Tasks',
+        visibility: 'workspace',
+        fields: [
+            { id: 'owner', name: 'Owner', type: 'person' },
+            { id: 'status', name: 'Status', type: 'status', options: ['Open', 'Accepted', 'Blocked', 'In review', 'Done'] },
+            { id: 'due_date', name: 'Due by', type: 'date' },
+            { id: 'outcome', name: 'Outcome', type: 'text' },
+            { id: 'evidence', name: 'Evidence', type: 'text' },
+        ],
+    });
+    const editor = await site.login('editor');
+    await site.open(editor);
+    const owner = await editor.evaluate(() => window.wpMemConfig.userId);
+    const view = await createView(site, db.id, {
+        name: 'My open tasks', visibility: 'shared', layout: 'table',
+        filters: [{ field: 'owner', op: 'is_me' }, { field: 'status', op: 'neq', value: 'Done' }],
+    });
+    const task = await createRecord(site, db.id, {
+        title: 'Check the room', visibility: 'workspace',
+        fields: { owner, status: 'Open', due_date: '2027-01-08', outcome: 'Confirm workstation count' },
+    });
+    await createRecord(site, db.id, { title: 'Unassigned work', visibility: 'workspace', fields: { status: 'Open' } });
+    await site.open(editor, `database/${db.id}/${view.id}`);
+    const assigned = editor.getByRole('button', { name: 'Check the room', exact: true });
+    await expect(assigned).toBeVisible();
+    await expect(editor.getByRole('button', { name: 'Unassigned work', exact: true })).toHaveCount(0);
+    await assigned.click();
+    await expect(editor).toHaveURL(new RegExp(`#/read/${task.id}$`));
+    await expect(editor.locator('main article h1')).toHaveText(task.title);
+    const properties = editor.locator('main article .wm-record-properties');
+    await expect(properties).toContainText('Confirm workstation count');
+    await properties.getByRole('button', { name: 'Edit Status for Check the room' }).click();
+    const popover = editor.locator('.wm-property');
+    await popover.getByLabel('Status', { exact: true }).selectOption('Accepted');
+    await popover.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(popover).toBeHidden();
+    const { record } = await site.api('GET', `/wp-mem/v1/databases/${db.id}/records/${task.id}`);
+    expect(record.lastEditor.id).toBe(owner);
+    expect(record.revision).toBeGreaterThan(task.revision);
+    expect(record.fields.status).toBe('Accepted');
+    const reader = await site.login('reader');
+    await site.open(reader, `read/${task.id}`);
+    await expect(reader.locator('.wm-record-properties')).toContainText('Accepted');
+    await expect(reader.getByRole('button', { name: 'Edit properties' })).toHaveCount(0);
+});
+
 test('#41 enforces allowed typed options and protects against stale edits without data loss', async ({ page, site }) => {
     const db = await createDatabase(site, { title: 'Compliance Queue' });
     const record = await createRecord(site, db.id, {

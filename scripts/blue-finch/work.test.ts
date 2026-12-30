@@ -1,0 +1,164 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { workReview, pendingMail, needsReview, type Row } from './work.ts';
+import { type Person } from './models.ts';
+import { runVisit } from './visit.ts';
+
+const members = new Map<number,Person>([[1,'mina'],[2,'jo'],[3,'noor'],[4,'sam']]);
+const row = (id: number, owner: number, status = 'Open', editor = 99, revision = 1): Row => ({
+    id, dbId: 7, title: 'Private task ' + id, postStatus: 'publish', revision,
+    lastEditor: { id: editor }, creator: { id: editor },
+    fields: { owner, status, due_date: '2027-01-03', outcome: 'Private outcome' },
+});
+const first = row(44, 1);
+const home = { record: 0, heading: '', table: 0, safe: true };
+
+test('#697 a visible title or a stale route cannot prove discovery. Response and resolution need a matching owner save', () => {
+    const shift = workReview(1, new Map([[1,'jo']]), [first, row(45, 2), row(46, 1, 'Done')], 0);
+    const wrong = shift.frame({ ...home, heading: first.title });
+    assert.equal(wrong.evidence.tasks.length, 1);
+    assert.equal(wrong.evidence.tasks[0].discovery, 'unseen');
+    assert.equal(shift.frame({ ...home, record: 44, heading: 'Old page' }).focus, undefined);
+    assert.equal(shift.frame({ ...home, safe: false }).assist, false);
+    const natural = shift.frame({ ...home, record: 44, heading: first.title });
+    assert.equal(natural.evidence.tasks[0].discovery, 'found');
+    assert.equal(natural.focus, natural.evidence.tasks[0].ref);
+    assert.ok(needsReview(natural.evidence, 'jo'));
+    assert.doesNotMatch(JSON.stringify(natural), /Private|outcome|2027/);
+    shift.saved(row(44, 1, 'Accepted', 1, 2));
+    assert.equal(shift.frame(home).evidence.tasks[0].response, 'accepted');
+    const done = row(44, 1, 'Done', 1, 3);
+    done.fields.evidence = 'Private result';
+    shift.saved(done);
+    const final = shift.frame(home).evidence;
+    assert.equal(final.tasks[0].completed, true);
+    assert.equal(needsReview(final, 'jo'), false);
+    assert.doesNotMatch(JSON.stringify(final), /Private/);
+});
+
+test('#697 status claims, unrelated edits and wrong-owner saves never acknowledge or complete a task', () => {
+    for (const change of [row(44,1,'Accepted',2,2), row(44,1,'Accepted',1,1), row(44,2,'Accepted',1,2),
+        row(44,1,'Done',1,2), row(44,1,'Blocked',1,2)]) {
+        const shift = workReview(1, members, [first], 0);
+        shift.frame({ ...home, record: 44, heading: first.title });
+        shift.saved(change);
+        const t = shift.frame(home).evidence.tasks[0];
+        assert.equal(t.response, undefined);
+        assert.equal(t.completed, undefined);
+    }
+});
+
+test('#697 a verified handoff belongs to one open parent and a direct report. The recipient discovers it on a later shift', () => {
+    const shift = workReview(1, members, [first], 0);
+    const { focus } = shift.frame({ ...home, record: 44, heading: first.title });
+    shift.saved(row(44, 1, 'Accepted', 1, 2));
+    const child = row(47, 2, 'Open', 1);
+    child.fields.outcome = focus + ' Check the room';
+    shift.saved({ ...child, id: 48, fields: { ...child.fields, owner: 3 } });
+    shift.saved({ ...child, id: 49, fields: { ...child.fields, due_date: '' } });
+    shift.saved(row(50, 2, 'Open', 1));
+    assert.deepEqual(shift.frame(home).evidence.delegated, []);
+    shift.saved(child);
+    const next = workReview(2, members, [first, child], 0).frame(home);
+    assert.deepEqual(shift.frame(home).evidence.delegated, [{ from:focus, to:'jo', task:next.evidence.tasks[0].ref }]);
+    assert.ok(next.assist);
+    assert.ok(needsReview(next.evidence,'jo'));
+});
+
+test('#697 simulated replies only clear earlier messages in the same thread with the same correspondent', () => {
+    const msg = (id:number, from:string, to:string) => ({...row(id,1), title:'one', fields:{from,to}});
+    const a='mina@bfw.invalid', b='jo@bfw.invalid', c='venue@guest.invalid';
+    const rows = [msg(4,a,c),msg(1,b,a),msg(2,c,a),{...msg(3,a,b),title:'two'}];
+    assert.equal(pendingMail('mina', rows), 1);
+    assert.equal(pendingMail('mina', [...rows,msg(5,a,b)]), 0);
+    assert.equal(pendingMail('mina', [...rows,msg(5,a,b),msg(6,c,a)]), 1);
+});
+
+test('#697 a reason must accompany a blocker or challenge, even when status and evidence save separately', () => {
+    for (const [status,response] of [['Blocked','blocked'],['In review','challenged']]) {
+        const shift = workReview(2,members,[row(31,2)],1);
+        shift.frame({ ...home, record:31, heading:'Private task 31' });
+        shift.saved(row(31,2,status,2,2));
+        assert.ok(needsReview(shift.frame(home).evidence,'jo'));
+        const explained = row(31,2,status,2,3);
+        explained.fields.evidence = 'Private constraint';
+        shift.saved(explained);
+        assert.equal(shift.frame(home).evidence.tasks[0].response,response);
+        assert.ok(needsReview(shift.frame(home).evidence,'jo'));
+        assert.ok(needsReview(shift.frame({...home,table:8},8).evidence,'jo'));
+        assert.equal(needsReview(shift.frame({...home,table:8,heading:'Email'},8).evidence,'jo'),false);
+    }
+});
+
+test('#697 both managers must receive a handoff. The next shift retains assignments and existing links', () => {
+    const roster = new Map<number,Person>([...members,[5,'alex']]);
+    const parent = row(55,5,'Accepted',5);
+    const screen = {...home,record:55,heading:parent.title};
+    const shift = workReview(5,roster,[parent],0);
+    const tag = shift.frame(screen).focus;
+    const children = [row(56,1,'Open',5),row(57,3,'Open',5)];
+    for (const child of children) child.fields.outcome = tag + ' Bring the decision';
+    shift.saved(children[0]);
+    assert.ok(needsReview(shift.frame(home).evidence,'alex'));
+    shift.saved(children[1]);
+    assert.equal(needsReview(shift.frame(home).evidence,'alex'),false);
+    const later = workReview(5,roster,[parent,...children],0);
+    assert.ok(needsReview(later.frame(home).evidence,'alex'));
+    const next = later.frame(screen);
+    assert.equal(next.focus,tag);
+    assert.equal(next.evidence.delegated.length,0);
+    assert.equal(needsReview(next.evidence,'alex'),false);
+});
+
+test('#697 the instructor must respond privately and a note cannot verify a shared save', async () => {
+    for (const valid of [false,true]) {
+        const assigned = row(32,4);
+        const shift = workReview(4,members,[assigned],0);
+        const review = shift.frame({...home,record:32,heading:assigned.title});
+        const outcome = await runVisit({ actor:'sam', id:'visit', build:'mock', goal:'A new scenario', journal:[] }, {
+            async capture() { return {png:Buffer.alloc(1),height:840,width:1180,observation:'Task',review}; },
+            async perform() { throw Error('Unexpected shared action'); },
+        }, async visit => {
+            const task = visit.work!.tasks[0];
+            assert.equal(task.privateResponse,valid ? 'accepted' : undefined);
+            assert.equal(task.response,undefined);
+            assert.doesNotMatch(visit.goal,/new scenario/);
+        }, async () => ({kind:'completed',x:0,y:0,text:valid ? review.focus+' accepted' : 'I read it'}),Date.now);
+        assert.equal(outcome,valid ? 'completed' : 'deferred');
+    }
+});
+
+test('#697 finding a later assignment first does not interrupt an unanswered task with a shortcut', () => {
+    const later = row(45,1);
+    const shift = workReview(1,members,[first,later],0);
+    assert.equal(shift.frame({...home,record:45,heading:later.title}).assist,false);
+    assert.equal(shift.frame(home).assist,false);
+    shift.saved(row(45,1,'Accepted',1,2));
+    assert.equal(shift.frame(home).assist,true);
+});
+
+test('#697 use at most one shortcut after five actions and keep the original action limit', async () => {
+    const shift = workReview(1,members,[first],0);
+    let turns = 0;
+    let calls = 0;
+    const outcome = await runVisit({ actor:'mina', id:'visit', build:'mock', goal:'A new scenario', journal:[] }, {
+        async capture() { return {png:Buffer.alloc(1),height:840,width:1180,observation:'Home',review:shift.frame(home)}; },
+        async perform(_, action) {
+            if (action.kind === 'assist') {
+                assert.equal(turns,5);
+                assert.ok(shift.missed(first,first));
+            }
+            turns++;
+            return 'Waiting for display';
+        },
+    }, async v => {
+        assert.equal(v.work?.tasks[0].discovery,'missed');
+        assert.equal(v.evidence.length,52);
+    }, async () => {
+        calls++;
+        return {kind:'wait',x:0,y:0,text:''};
+    },Date.now);
+    assert.equal(turns,25);
+    assert.equal(calls,24);
+    assert.equal(outcome,'interrupted');
+});

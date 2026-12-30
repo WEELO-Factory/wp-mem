@@ -4,6 +4,7 @@ import { site, verify, type Account } from './profile.ts';
 import { safeText, type Browser } from './visit.ts';
 import type { Person } from './models.ts';
 import { validLetter, isAddress } from './mail.ts';
+import { watchWork } from './work-browser.ts';
 
 type Access = 'read' | 'personal' | 'write' | 'block';
 
@@ -90,7 +91,8 @@ function clean(value: string) {
 
 // Install only after the trusted sign-in helper has returned. All inputs are
 // browser gestures. Network restrictions remain in force through context.close().
-export async function workspace(page: Page, person: Person, expected: Account, beforeWrite: () => void, mailbox?: number): Promise<Browser> {
+export async function workspace(page: Page, person: Person, expected: Account, beforeWrite: () => void,
+    mailbox?: number, members?: Map<number,Person>): Promise<Browser> {
     await verify(page, person, expected);
     const context = page.context();
     let blocked = false;
@@ -120,11 +122,14 @@ export async function workspace(page: Page, person: Person, expected: Account, b
         if (blocked || actor !== person) throw Error('Browser policy stop');
         await verify(page, person, expected);
     }
+    const work = mailbox && members ? watchWork(page, person, expected.id, members, mailbox) : undefined;
     return {
         async capture(actor, signal) {
             await check(actor, signal);
             const root = page.locator('#wp-mem-root');
             await root.waitFor({ state: 'visible' });
+            const review = await work?.inspect();
+            await check(actor, signal);
             const focus = page.locator('[role="dialog"]:visible, [role="alert"]:visible, main:visible').last();
             const observation = clean(await (await focus.count() ? focus : root).innerText());
             const fields = page.locator('input:visible, textarea:visible');
@@ -140,10 +145,17 @@ export async function workspace(page: Page, person: Person, expected: Account, b
             await check(actor, signal);
             const size = page.viewportSize();
             if (!size) throw Error('Unknown viewport');
-            return { png, ...size, observation };
+            return { png, ...size, observation, review };
         },
         async perform(actor, action, signal) {
             await check(actor, signal);
+            if (action.kind === 'assist') {
+                if (!work) throw Error('Browser policy stop');
+                const assisted = await work.assist();
+                if (assisted) await delay(450, undefined, { signal });
+                await check(actor, signal);
+                return assisted ? 'Discovery missed. Used the internal task shortcut.' : 'Task shortcut unavailable.';
+            }
             const { kind, text, x, y } = action;
             let evidence: string;
             switch (kind) {

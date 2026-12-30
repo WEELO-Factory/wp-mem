@@ -1,0 +1,187 @@
+import { createHash } from 'node:crypto';
+import { z } from 'zod';
+import { address } from './mail.ts';
+import { people, team, type Person } from './models.ts';
+
+const id = z.int().positive();
+const author = z.object({ id: z.int().nonnegative() });
+export const rowSchema = z.object({
+    id, dbId: id, title: z.string(), postStatus: z.string(), revision: id, lastEditor: author, creator: author,
+    fields: z.record(z.string(), z.unknown()).or(z.tuple([]).transform((): Record<string, unknown> => ({}))),
+});
+export type Row = z.infer<typeof rowSchema>;
+
+const ref = z.string().regex(/^BF-[a-f0-9]{10}$/);
+const status = z.enum(['Open','Accepted','Blocked','In review','Done']);
+const response = z.enum(['accepted','blocked','challenged']);
+const assignment = z.strictObject({
+    ref, discovery: z.enum(['unseen','found','missed','assisted']),
+    status: status.or(z.literal('changed')),
+    needsResponse: z.boolean(),
+    linked: z.array(z.enum(people)).max(people.length),
+    response: response.optional(),
+    privateResponse: response.optional(),
+    completed: z.literal(true).optional(),
+});
+export const workEvidence = z.strictObject({
+    available: z.boolean(), mailChecked: z.boolean(), waiting: z.int().nonnegative(),
+    tasks: z.array(assignment).max(1000),
+    delegated: z.array(z.strictObject({ from: ref, task: ref, to: z.enum(people) })).max(25),
+});
+export type WorkEvidence = z.infer<typeof workEvidence>;
+export type WorkFrame = { evidence: WorkEvidence; focus?: string; assist: boolean };
+export type Screen = { record: number; heading: string; table: number; safe: boolean };
+
+function reference(row: Row) {
+    return 'BF-' + createHash('sha256').update(row.dbId + '/' + row.id).digest('hex').slice(0, 10);
+}
+
+export function pendingMail(actor: Person, rows: Row[]) {
+    const pending = new Set<string>();
+    const me = address(actor);
+    for (const {title, fields, postStatus} of [...rows].sort((a,b) => a.id - b.id)) {
+        if (postStatus !== 'publish') continue;
+        if (fields.to === me) pending.add(JSON.stringify([title,fields.from]));
+        if (fields.from === me) pending.delete(JSON.stringify([title,fields.to]));
+    }
+    return pending.size;
+}
+
+const seen = (task: z.infer<typeof assignment>) => task.discovery === 'found' || task.discovery === 'assisted';
+function delegatedEnough(task: z.infer<typeof assignment>, actor: Person) {
+    if (actor === 'alex') return task.linked.includes('mina') && task.linked.includes('noor');
+    return (actor !== 'mina' && actor !== 'noor') || task.linked.length > 0;
+}
+
+function answered(row: Row, user: number) {
+    const f = row.fields;
+    return row.lastEditor.id === user && (f.status === 'Accepted' ||
+        ((f.status === 'Blocked' || f.status === 'In review') && typeof f.evidence === 'string' && !!f.evidence.trim()));
+}
+
+export function needsReview(work: WorkEvidence, actor: Person) {
+    return !work.available || (work.waiting > 0 && !work.mailChecked) ||
+        work.tasks.some(t => !seen(t) || t.status === 'changed' ||
+            (actor === 'sam' ? !t.privateResponse : t.needsResponse || !delegatedEnough(t, actor)));
+}
+
+export function instructorNote(work: WorkEvidence, note: string) {
+    for (const task of work.tasks) {
+        if (!seen(task)) continue;
+        const answer = new RegExp('(?:^|\\s)' + task.ref + ' (accepted|blocked|challenged)\\b', 'i').exec(note);
+        if (answer) task.privateResponse = response.parse(answer[1].toLowerCase());
+    }
+}
+
+export function workReview(user: number, members: Map<number,Person>, rows: Row[], waiting: number) {
+    const actor = z.enum(people).parse(members.get(user));
+    const before = new Map(rows.map(row => [row.id, row]));
+    const mine = new Map<number,z.infer<typeof assignment>>();
+    const delegated: WorkEvidence['delegated'] = [];
+    let mailChecked = false;
+    for (const row of rows) {
+        if (row.postStatus !== 'publish' || row.fields.owner !== user || row.fields.status === 'Done') continue;
+        mine.set(row.id, { ref: reference(row), discovery: 'unseen', status: status.parse(row.fields.status || 'Open'),
+            needsResponse: !answered(row,user), linked: [] });
+    }
+
+    function handoff(row: Row) {
+        const f = row.fields;
+        const to = typeof f.owner === 'number' && members.get(f.owner);
+        if (row.postStatus !== 'publish' || !to || team[to].reportsTo !== actor ||
+            (row.creator.id !== user && row.lastEditor.id !== user) ||
+            !z.iso.date().safeParse(f.due_date).success || typeof f.outcome !== 'string') return;
+        const [tag, ...words] = f.outcome.trim().split(/\s+/);
+        const parent = [...mine.values()].find(p => p.ref === tag);
+        if (parent && words.length) return { parent, to };
+    }
+
+    function refreshLinks() {
+        for (const task of mine.values()) task.linked = [];
+        for (const row of before.values()) {
+            const link = handoff(row);
+            if (link && !link.parent.linked.includes(link.to)) link.parent.linked.push(link.to);
+        }
+    }
+    refreshLinks();
+
+    function frame(screen: Screen, mailbox?: number): WorkFrame {
+        if (mailbox && screen.table === mailbox && screen.heading === 'Email') mailChecked = true;
+        const task = mine.get(screen.record);
+        const row = before.get(screen.record);
+        let focus: string | undefined;
+        if (task && row && row.title === screen.heading && task.status !== 'changed') {
+            if (!seen(task)) task.discovery = task.discovery === 'missed' ? 'assisted' : 'found';
+            focus = task.ref;
+        }
+        return { evidence: { available:true, waiting, mailChecked, tasks:[...mine.values()], delegated },
+            focus, assist:screen.safe && !focus && !!missing() };
+    }
+
+    function missing() {
+        if (actor !== 'sam' && [...mine.values()].some(t => seen(t) && t.needsResponse)) return;
+        for (const [key, task] of mine) {
+            if (task.discovery === 'unseen' && task.status !== 'changed') return before.get(key);
+            if (!seen(task)) return;
+        }
+    }
+
+    function pending(key: number) {
+        const task = mine.get(key);
+        if (task && !seen(task) && task.status !== 'changed') return before.get(key);
+    }
+
+    function validate(row: Row, current: Row) {
+        const task = mine.get(row.id);
+        if (!task || pending(row.id) !== row) return false;
+        if (current.dbId !== row.dbId || current.id !== row.id || current.revision !== row.revision ||
+            current.fields.owner !== user || current.postStatus !== 'publish' || current.fields.status === 'Done') {
+            task.status = 'changed';
+            return false;
+        }
+        return true;
+    }
+
+    function missed(row: Row, current: Row) {
+        if (missing() !== row || !validate(row,current)) return false;
+        mine.get(row.id)!.discovery = 'missed';
+        return true;
+    }
+
+    function saved(row: Row) {
+        const old = before.get(row.id);
+        if (row.postStatus !== 'publish' || row.lastEditor.id !== user ||
+            (old ? row.dbId !== old.dbId || row.revision <= old.revision : row.creator.id !== user)) return;
+        before.set(row.id, row);
+        const t = mine.get(row.id);
+        const f = row.fields;
+        if (t) {
+            if (t.status === 'changed' || f.owner !== user) { t.status = 'changed'; return; }
+            if (f.status === old?.fields.status && f.evidence === old?.fields.evidence) return;
+            const previous = t.status;
+            t.status = status.parse(f.status);
+            delete t.completed;
+            if (t.status !== 'Done') delete t.response;
+            t.needsResponse = !answered(row,user);
+            const reason = typeof f.evidence === 'string' && f.evidence.trim().length > 0;
+            if (t.status === 'Accepted') t.response = 'accepted';
+            if (t.status === 'Blocked' && reason) t.response = 'blocked';
+            if (t.status === 'In review' && reason) t.response = 'challenged';
+            if (t.status === 'Done' && seen(t) && previous === 'Accepted' && old && answered(old,user) &&
+                reason && delegatedEnough(t,actor)) {
+                t.completed = true;
+                t.needsResponse = false;
+            }
+            return;
+        }
+        refreshLinks();
+        const link = handoff(row);
+        if (!link || f.status !== 'Open' || (old && handoff(old)?.to === link.to && old.fields.outcome === f.outcome)) return;
+        const { parent, to } = link;
+        if (seen(parent) && parent.status === 'Accepted' && !parent.needsResponse &&
+            !delegated.some(d => d.task === reference(row))) {
+            delegated.push({ from:parent.ref, task:reference(row), to });
+        }
+    }
+    return { frame, missing, missed, pending, validate, saved };
+}

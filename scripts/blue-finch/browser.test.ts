@@ -8,6 +8,8 @@ import { loginService, readSiteOrigin } from './credentials.ts';
 import { authenticate, enrollment, launch, site } from './profile.ts';
 import { runVisit, safeText } from './visit.ts';
 import { prepareMail, address } from './mail.ts';
+import type { Person } from './models.ts';
+import type { Row } from './work.ts';
 
 test('only an owner-only file with a single HTTPS origin can select a workspace', t => {
     const dir = mkdtempSync(join(tmpdir(), 'blue-finch-origin-'));
@@ -123,6 +125,127 @@ async function offlinePage(t: TestContext) {
     await page.goto(site);
     return { page, expected };
 }
+
+async function workPage(t: TestContext, rows: Row[], user: number) {
+    const { page, expected } = await offlinePage(t);
+    const members = new Map<number,Person>([[12,'mina'],[14,'jo'],[17,'sam']]);
+    const actor = members.get(user)!;
+    const fields = Object.entries({owner:'person',status:'status',due_date:'date',outcome:'text',evidence:'text'})
+        .map(([id,type]) => ({id,type}));
+    const tasks = { id:7, title:'Tasks', fields, postStatus:'publish' };
+    const email = { id:8, title:'Email', fields:[], postStatus:'publish' };
+    await page.exposeFunction('getTable', (path: string) => {
+        const url = new URL(path,site);
+        if (url.pathname === '/wp-mem/v1/databases') return { databases:[tasks,email] };
+        if (path.includes('/records/')) return {record:rows.find(r => path.endsWith('/'+r.id))};
+        assert.equal(url.searchParams.get('replaceFilters'),'1');
+        const db = url.pathname.endsWith('/7') ? tasks : email;
+        const n = Number(url.searchParams.get('page'));
+        const records = db === tasks ? rows : [];
+        return { database:db, records:records.slice(n-1,n),
+            pagination:{page:n,total:records.length,hasMore:n<records.length} };
+    });
+    await page.evaluate(({user,canCreate}) => {
+        const api = window as unknown as { getTable(path:string):Promise<unknown> };
+        Object.assign(window, { wpMemConfig:{userId:user,canCreate}, wp:{apiFetch:({path}:{path:string}) => api.getTable(path)} });
+        window.addEventListener('hashchange', () => {
+            const id = Number(location.hash.split('/').pop());
+            document.querySelector('main')!.innerHTML = '<article><h1>Task '+id+'</h1><div class="wm-record-properties"><button>Tasks</button></div></article>';
+        });
+    }, {user,canCreate:actor!=='sam'});
+    await page.route('**/wp-json/wp-mem/v1/databases/7/records**', async route => {
+        const {id,fields} = route.request().postDataJSON();
+        const prior = rows.find(r=>r.id===id);
+        const record = { id, title:'Task '+id, dbId:7, postStatus:'publish', creator:prior?.creator ?? {id:user},
+            revision:(prior?.revision ?? 0)+1, lastEditor:{id:user}, fields:{...prior?.fields,...fields} };
+        if (prior) Object.assign(prior,record);
+        else rows.push(record);
+        await route.fulfill({ json:{ ok:true, record } });
+    });
+    const save = (id:number, fields:Row['fields'], create=false) => page.evaluate(async ({id,fields,create}) => {
+        await fetch('/wp-json/wp-mem/v1/databases/7/records'+(create?'':'/'+id), {
+            method:create?'POST':'PATCH', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({id,fields}),
+        });
+    }, {id,fields,create});
+    const browser = await workspace(page,actor,{...expected,id:user},()=>{},8,members);
+    const signal = AbortSignal.timeout(15000);
+    const capture = async () => (await browser.capture(actor,signal)).review!;
+    return { page, browser, capture, save, signal };
+}
+
+function openTask(id:number, owner:number): Row {
+    return { id, title:'Task '+id, dbId:7, postStatus:'publish', creator:{id:99}, lastEditor:{id:99},
+        fields:{owner,status:'Open'}, revision:1 };
+}
+
+test('#697 Chromium verifies discovery, an owner response, a direct report handoff and independent reopening', async t => {
+    const rows = [openTask(29,99),openTask(30,12)];
+    const lead = await workPage(t,rows,12);
+    const first = await lead.capture();
+    assert.equal(first.evidence.tasks.length,1);
+    assert.ok(first.assist);
+    await lead.page.evaluate(() => { location.hash = '/read/30'; });
+    const props = lead.page.locator('.wm-record-properties');
+    await props.evaluate(el => { (el as HTMLElement).style.visibility = 'hidden'; });
+    assert.equal((await lead.capture()).evidence.tasks[0].discovery,'unseen');
+    await props.evaluate(el => { (el as HTMLElement).style.visibility = 'visible'; });
+    const seen = await lead.capture();
+    assert.equal(seen.evidence.tasks[0].discovery,'found');
+    await lead.save(30,{status:'Accepted'});
+    assert.equal((await lead.capture()).evidence.tasks[0].response,'accepted');
+    await lead.save(31,{owner:14,status:'Open',due_date:'2027-01-05',outcome:seen.focus+' Check the room'},true);
+    const [handoff] = (await lead.capture()).evidence.delegated;
+    assert.equal(handoff.to,'jo');
+    const recipient = await workPage(t,rows,14);
+    let turns = 0;
+    const outcome = await runVisit({ id:'receipt', actor:'jo', build:'mock', goal:'Next scenario', journal:['Earlier promise'] },
+        recipient.browser, async v => {
+            assert.equal(v.work?.tasks[0].ref,handoff.task);
+            assert.equal(v.work?.tasks[0].discovery,'assisted');
+            assert.ok(v.evidence.includes('Discovery missed. Used the internal task shortcut.'));
+        }, async req => {
+            const input = JSON.stringify(req.input);
+            assert.match(input,/Earlier promise/);
+            assert.doesNotMatch(input,/Next scenario|Check the room/);
+            if (!turns++) assert.ok(!input.includes(handoff.task));
+            return {kind:'completed',x:0,y:0,text:'I accepted'};
+        },Date.now);
+    assert.equal(turns,2);
+    assert.equal(outcome,'deferred');
+    await recipient.save(31,{status:'Accepted'});
+    assert.equal((await recipient.capture()).evidence.tasks[0].response,'accepted');
+});
+
+test('#697 Chromium rechecks ownership when a teammate finds the task without help', async t => {
+    const task = openTask(31,12);
+    const lead = await workPage(t,[task],12);
+    assert.ok((await lead.capture()).assist);
+    task.fields.owner=14;
+    await lead.page.evaluate(() => { location.hash = '/read/31'; });
+    await lead.page.locator('.wm-record-properties').waitFor();
+    const frame = await lead.capture();
+    assert.equal(frame.evidence.tasks[0].status,'changed');
+    assert.equal(frame.evidence.tasks[0].discovery,'unseen');
+    assert.equal(frame.focus,undefined);
+    assert.equal(frame.assist,false);
+});
+
+test('#697 Chromium protects active edits, read-only profiles and reassigned work during fallback', async t => {
+    const task = openTask(31,17);
+    const sam = await workPage(t,[task],17);
+    assert.ok((await sam.capture()).assist);
+    await sam.page.evaluate(() => {
+        const field = document.createElement('textarea');
+        document.querySelector('main')!.append(field);
+        field.focus();
+    });
+    assert.equal((await sam.capture()).assist,false);
+    await sam.page.evaluate(()=> (document.activeElement as HTMLElement).blur());
+    task.fields.owner=14;
+    await sam.browser.perform('sam',{kind:'assist'},sam.signal);
+    assert.equal(new URL(sam.page.url()).hash,'');
+    assert.equal((await sam.capture()).evidence.tasks[0].status,'changed');
+});
 
 test('#526 sign in with the verified username and look up the Keychain item by email', async t => {
     const { page, expected } = await offlinePage(t);

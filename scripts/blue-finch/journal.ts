@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { people, team, type Person } from './models.ts';
 import { companyTime } from './company.ts';
 import { safeText, type Visit } from './visit.ts';
+import { workEvidence } from './work.ts';
 
 export const repo = 'https://github.com/WEELO-Factory/wp-mem';
 export const branch = 'blue-finch/journal';
@@ -53,6 +54,7 @@ export function journalData(db: DatabaseSync, logins: string[] = []) {
     const visits = rows.map(row => {
         const person = team[row.actor];
         const visit: Visit | null = row.payload ? JSON.parse(row.payload) : null;
+        const work = workEvidence.safeParse(visit?.work).data;
         const period = periods.find(p => row.started >= p.started && row.started < p.ends);
         const details: (Detail | null)[] = JSON.parse(row.details ?? '[]');
         const findings = (observations.all(row.id) as Observation[]).map((o, index) => {
@@ -100,6 +102,7 @@ export function journalData(db: DatabaseSync, logins: string[] = []) {
         const role = row.actor === 'mina' && period?.id !== 3 ? 'workshop operations' : person.job;
         return {
             id: row.id, pilot: period?.id ?? null, actor: row.actor, person: person.name, role, model: person.model,
+            ...(work ? { work } : {}),
             ...(period?.id === 3 ? { companyLocal: clock(companyTime(period.started, row.started), person.zone) } : {}),
             ...(receipt ? { incoming: receipt.record ? 'Simulated mail delivered' : 'Delivery unconfirmed' } : {}),
             scheduled: row.id.startsWith(row.actor + '-') ? 'Scheduled' : 'Manual follow-up',
@@ -107,7 +110,9 @@ export function journalData(db: DatabaseSync, logins: string[] = []) {
             local: clock(row.started, person.zone), zone: person.zone, build: visit?.build ?? null,
             goal: redact(visit?.goal ?? row.goal ?? 'Goal unavailable'), state: row.state, outcome: visit?.outcome ?? null,
             note: row.note ? redact(row.note) : null, reviewed: !!row.reviewed, reviewedAt: iso(row.reviewedAt),
-            resolution: row.resolved, checked: iso(row.checked), write: saved ? 'Save confirmed on screen' :
+            resolution: row.resolved, checked: iso(row.checked), write:
+                work?.tasks.some(t => t.response || t.completed) || work?.delegated.length ? 'Task save verified by readback' :
+                saved ? 'Save confirmed on screen' :
                 row.attempted ? 'Write attempted, confirmation not captured' : 'No content write attempted',
             opened: Array.from(opened, ([title, source]) => ({ title: redact(title), source })),
             findings, steps,

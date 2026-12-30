@@ -12,6 +12,7 @@ import { runtime } from './runtime.ts';
 import { type Visit } from './visit.ts';
 import { type Tracker } from './github.ts';
 import { branch, journalData } from './journal.ts';
+import { documents } from './journal-view.ts';
 import { publisher, writeJournal } from './journal-git.ts';
 
 async function fixture() {
@@ -61,6 +62,29 @@ test('the journal preserves step numbers and issue provenance without passing pr
     const old = journalData(db);
     assert.equal(old.visits[0].findings[0].observed, 'Location missing');
     assert.equal(old.visits[0].findings[0].citations?.[0].step, 1);
+});
+
+test('#697 task references connect two visits locally and malformed evidence stays out of the journal', async t => {
+    const { db, worker } = await fixture();
+    t.after(() => worker.close());
+    const change = db.prepare("UPDATE visits SET payload=json_set(payload,'$.work',json(?)) WHERE id=?");
+    const from = 'BF-0123456789', task = 'BF-abcdef0123';
+    const saved = { ref:from, discovery:'found', status:'Accepted', response:'accepted', needsResponse:false, linked:['jo'] };
+    const work = { available:true, waiting:1, mailChecked:true, tasks:[saved], delegated:[{from,task,to:'jo'}] };
+    change.run(JSON.stringify(work),'mina-1');
+    change.run(JSON.stringify({ ...work, tasks:[{ ...saved, ref:task, discovery:'assisted', linked:[] }], delegated:[] }),'follow-up');
+    change.run(JSON.stringify({ ...work, tasks:[{ ...saved, ref:'private text' }] }),'sam-visit-2');
+    const data = journalData(db);
+    assert.equal(data.visits[0].write,'Task save verified by readback');
+    assert.equal(data.visits[2].work,undefined);
+    const docs = documents(data);
+    for (const text of Object.values(docs)) {
+        assert.doesNotMatch(text,/private text/);
+        assert.equal(text.split(task).length,3);
+    }
+    assert.match(docs['README.md'],/delegated to Jo/);
+    assert.match(docs['README.md'],/opened after shortcut/);
+    assert.match(docs['Journal.html'],/Assignments and handoffs/);
 });
 
 test('the local journal commits once, updates after review, refuses unrelated branches and renders offline', async t => {
