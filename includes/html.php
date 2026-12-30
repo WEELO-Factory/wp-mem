@@ -444,10 +444,6 @@ function wp_mem_html_has_event_handler_attribute( string $html ): bool {
 }
 
 function wp_mem_html_url_is_unsafe( string $url ): bool {
-	if ( ! function_exists( 'wp_kses_bad_protocol' ) || ! function_exists( 'wp_allowed_protocols' ) ) {
-		return true;
-	}
-
 	return wp_kses_bad_protocol( $url, wp_allowed_protocols() ) !== $url;
 }
 
