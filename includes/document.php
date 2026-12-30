@@ -844,25 +844,7 @@ function wp_mem_document_sanitize_html( string $html ): string {
 		$clean = $processor->get_updated_html();
 	}
 
-	$clean = (string) preg_replace_callback(
-		'/<a\b([^>]*?)>/i',
-		function ( array $matches ): mixed {
-			$attrs = $matches[1];
-			if ( preg_match( '/\btarget\s*=\s*["\']?_blank["\']?/i', $attrs ) ) {
-				if ( preg_match( '/\brel\s*=\s*(["\'])(.*?)\1/i', $attrs ) ) {
-					$attrs = (string) preg_replace(
-						'/\brel\s*=\s*(["\'])(.*?)\1/i',
-						'rel="noopener noreferrer"',
-						$attrs
-					);
-				} else {
-					$attrs .= ' rel="noopener noreferrer"';
-				}
-			}
-			return '<a' . $attrs . '>';
-		},
-		$clean
-	);
+	$clean = wp_mem_html_secure_blank_links( $clean );
 
 	return trim( $clean );
 }
@@ -923,9 +905,8 @@ function wp_mem_document_render_with_previews( WP_Post $post ): array {
 			esc_attr( $slot_id )
 		);
 
-		if ( preg_match( '/<div\b[^>]*>/i', (string) $block_content, $m, PREG_OFFSET_CAPTURE ) ) {
-			$insert_at = $m[0][1] + strlen( $m[0][0] );
-			return substr( (string) $block_content, 0, $insert_at ) . $slot_markup . substr( (string) $block_content, $insert_at );
+		if ( wp_mem_html_has_tag( (string) $block_content, 'div' ) ) {
+			return wp_mem_html_insert_after_first_tag( (string) $block_content, 'div', $slot_markup );
 		}
 		return $slot_markup . (string) $block_content;
 	};

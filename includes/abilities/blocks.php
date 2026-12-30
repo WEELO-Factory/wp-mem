@@ -994,13 +994,15 @@ function wp_mem_mcp_blocks_resolve_highlight_attrs( array $input ): array|WP_Err
  */
 function wp_mem_mcp_blocks_extract_code_text( array $block ): string {
 	$html = isset( $block['innerHTML'] ) ? (string) $block['innerHTML'] : '';
-	if ( preg_match( '/<code\b[^>]*>(.*?)<\/code>/is', $html, $m ) ) {
-		$raw = (string) preg_replace( '/<br\s*\/?>/i', "\n", $m[1] );
+	$code = wp_mem_html_inner_html( $html, 'code' );
+	if ( null !== $code ) {
+		$raw = wp_mem_html_br_to_newlines( $code );
 		$raw = str_replace( array( "\r\n", "\r" ), "\n", $raw );
 		return html_entity_decode( $raw, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 	}
-	if ( preg_match( '/<pre\b[^>]*>(.*?)<\/pre>/is', $html, $m ) ) {
-		$raw = (string) preg_replace( '/<br\s*\/?>/i', "\n", $m[1] );
+	$pre = wp_mem_html_inner_html( $html, 'pre' );
+	if ( null !== $pre ) {
+		$raw = wp_mem_html_br_to_newlines( $pre );
 		$raw = str_replace( array( "\r\n", "\r" ), "\n", $raw );
 		return html_entity_decode( wp_strip_all_tags( $raw ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 	}
@@ -1230,9 +1232,10 @@ function wp_mem_mcp_blocks_structured_attrs( array $block ): array {
 
 	switch ( $name ) {
 		case 'core/heading':
-			$level = isset( $attrs['level'] ) ? (int) $attrs['level'] : 2;
-			if ( preg_match( '/<h([1-6])\b/i', (string) ( $block['innerHTML'] ?? '' ), $m ) ) {
-				$level = (int) $m[1];
+			$level      = isset( $attrs['level'] ) ? (int) $attrs['level'] : 2;
+			$html_level = wp_mem_html_heading_level( (string) ( $block['innerHTML'] ?? '' ) );
+			if ( null !== $html_level ) {
+				$level = $html_level;
 			}
 			$out['level'] = $level;
 			break;
@@ -1296,19 +1299,17 @@ function wp_mem_mcp_blocks_structured_attrs( array $block ): array {
 			break;
 
 		case 'core/details':
-			$html       = (string) ( $block['innerHTML'] ?? '' );
-			$summary    = '';
-			if ( preg_match( '/<summary\b[^>]*>(.*?)<\/summary>/is', $html, $m ) ) {
-				$summary = trim( html_entity_decode( wp_strip_all_tags( $m[1] ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
-			}
-			$out['summary'] = $summary;
-			$out['open']    = ! empty( $attrs['showContent'] ) || (bool) preg_match( '/<details\b[^>]*\bopen\b/i', $html );
+			$html    = (string) ( $block['innerHTML'] ?? '' );
+			$summary = wp_mem_html_inner_text( $html, 'summary' );
+			$out['summary'] = is_string( $summary ) ? trim( $summary ) : '';
+			$out['open']    = ! empty( $attrs['showContent'] ) || wp_mem_html_details_is_open( $html );
 			break;
 
 		case 'core/quote':
-			$html = (string) ( $block['innerHTML'] ?? '' );
-			if ( preg_match( '/<cite\b[^>]*>(.*?)<\/cite>/is', $html, $m ) ) {
-				$out['citation'] = trim( html_entity_decode( wp_strip_all_tags( $m[1] ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+			$html     = (string) ( $block['innerHTML'] ?? '' );
+			$citation = wp_mem_html_inner_text( $html, 'cite' );
+			if ( is_string( $citation ) ) {
+				$out['citation'] = trim( $citation );
 			}
 			break;
 
@@ -1379,8 +1380,9 @@ function wp_mem_mcp_blocks_structured_attrs( array $block ): array {
 						$c_html  = (string) ( $child['innerHTML'] ?? '' );
 						$href    = '';
 						$label   = trim( html_entity_decode( wp_strip_all_tags( $c_html ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
-						if ( preg_match( '/<a\b[^>]*\bhref\s*=\s*"([^"]*)"/i', $c_html, $m ) ) {
-							$href = html_entity_decode( $m[1], ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+						$found_href = wp_mem_html_first_tag_attribute( $c_html, 'a', 'href' );
+						if ( is_string( $found_href ) ) {
+							$href = $found_href;
 						}
 
 						$is_internal_page = false;
@@ -1474,10 +1476,9 @@ function wp_mem_mcp_blocks_extract_list_entries( array $block, int $depth = 0, ?
 			}
 			$child_name = (string) ( $child['blockName'] ?? '' );
 			if ( 'core/list-item' === $child_name ) {
-				$raw  = (string) ( $child['innerHTML'] ?? '' );
-				$html = preg_match( '/<li\b[^>]*>(.*)<\/li>/is', $raw, $m )
-					? wp_mem_mcp_blocks_sanitize_inline_html( $m[1] )
-					: wp_mem_mcp_blocks_sanitize_inline_html( $raw );
+				$raw     = (string) ( $child['innerHTML'] ?? '' );
+				$li_html = wp_mem_html_inner_html( $raw, 'li' );
+				$html    = wp_mem_mcp_blocks_sanitize_inline_html( null !== $li_html ? $li_html : $raw );
 				$entries[] = array(
 					'text'        => $html,
 					'depth'       => $depth,
@@ -1550,14 +1551,12 @@ function wp_mem_mcp_blocks_extract_list_entries( array $block, int $depth = 0, ?
 		}
 	}
 
-	if ( preg_match_all( '/<li\b[^>]*>(.*?)<\/li>/is', $raw_html, $matches ) ) {
-		foreach ( $matches[1] as $li_inner ) {
-			$entries[] = array(
-				'text'        => wp_mem_mcp_blocks_sanitize_inline_html( $li_inner ),
-				'depth'       => $depth,
-				'listOrdered' => $depth > 0 && $ordered,
-			);
-		}
+	foreach ( wp_mem_html_collect_tag_inners( $raw_html, 'li' ) as $li_inner ) {
+		$entries[] = array(
+			'text'        => wp_mem_mcp_blocks_sanitize_inline_html( $li_inner ),
+			'depth'       => $depth,
+			'listOrdered' => $depth > 0 && $ordered,
+		);
 	}
 
 	return $entries;
@@ -2497,10 +2496,8 @@ function wp_mem_mcp_blocks_convert_markdown_chunk( string $chunk ): array {
 		if ( 'core/quote' === $name && empty( $block['innerBlocks'] ) ) {
 			$inner_html = (string) ( $block['innerHTML'] ?? '' );
 			$paras      = array();
-			if ( preg_match_all( '/<p\b[^>]*>(.*?)<\/p>/is', $inner_html, $m ) ) {
-				foreach ( $m[1] as $p_html ) {
-					$paras[] = wp_mem_mcp_blocks_sanitize_inline_html( $p_html );
-				}
+			foreach ( wp_mem_html_collect_tag_inners( $inner_html, 'p' ) as $p_html ) {
+				$paras[] = wp_mem_mcp_blocks_sanitize_inline_html( $p_html );
 			}
 			if ( empty( $paras ) ) {
 				$paras[] = wp_mem_mcp_blocks_sanitize_inline_html( wp_strip_all_tags( $inner_html ) );
@@ -3107,31 +3104,32 @@ function wp_mem_mcp_blocks_edit_inline_html( string $html, array $input, ?string
 function wp_mem_mcp_blocks_apply_inline_to_block( array &$block, array $input, ?string $resolved_url = null ): bool|WP_Error {
 	$name = (string) ( $block['blockName'] ?? '' );
 
-	$edit_wrapped_tag = static function ( array &$target_block, string $tag_pattern ) use ( $input, $resolved_url ): mixed {
-		$raw = (string) ( $target_block['innerHTML'] ?? '' );
-		if ( ! preg_match( $tag_pattern, $raw, $m ) ) {
+	$edit_wrapped_tag = static function ( array &$target_block, array $tag_names ) use ( $input, $resolved_url ): mixed {
+		$raw     = (string) ( $target_block['innerHTML'] ?? '' );
+		$wrapped = wp_mem_html_unwrap_single( $raw, $tag_names );
+		if ( null === $wrapped ) {
 			return new WP_Error(
 				'wp_mem_block_not_formattable',
 				__( 'Block markup cannot be inline-formatted safely.', 'wp-mem' ),
 				array( 'status' => 400 )
 			);
 		}
-		$edited = wp_mem_mcp_blocks_edit_inline_html( $m[3], $input, $resolved_url );
+		$edited = wp_mem_mcp_blocks_edit_inline_html( $wrapped['inner'], $input, $resolved_url );
 		if ( is_wp_error( $edited ) ) {
 			return $edited;
 		}
-		$rebuilt                       = $m[1] . $edited . $m[4];
+		$rebuilt                       = $wrapped['prefix'] . $edited . $wrapped['suffix'];
 		$target_block['innerHTML']     = $rebuilt;
 		$target_block['innerContent']  = array( $rebuilt );
 		return true;
 	};
 
 	if ( 'core/paragraph' === $name ) {
-		return $edit_wrapped_tag( $block, '~^(\s*<(p)(?:\s[^>]*)?>)(.*)(</\2>\s*)$~isD' );
+		return $edit_wrapped_tag( $block, array( 'p' ) );
 	}
 
 	if ( 'core/heading' === $name ) {
-		return $edit_wrapped_tag( $block, '~^(\s*<(h[1-6])(?:\s[^>]*)?>)(.*)(</\2>\s*)$~isD' );
+		return $edit_wrapped_tag( $block, array( 'h1', 'h2', 'h3', 'h4', 'h5', 'h6' ) );
 	}
 
 	if ( 'wp-mem/callout' === $name ) {
@@ -3143,8 +3141,8 @@ function wp_mem_mcp_blocks_apply_inline_to_block( array &$block, array $input, ?
 			return new WP_Error( 'wp_mem_block_not_found', __( 'Target nested block inside callout was not found.', 'wp-mem' ), array( 'status' => 404 ) );
 		}
 		$raw = trim( (string) ( $block['innerHTML'] ?? '' ) );
-		if ( '' !== $raw && preg_match( '~^(\s*<(p)(?:\s[^>]*)?>)(.*)(</\2>\s*)$~isD', $raw ) ) {
-			return $edit_wrapped_tag( $block, '~^(\s*<(p)(?:\s[^>]*)?>)(.*)(</\2>\s*)$~isD' );
+		if ( '' !== $raw && null !== wp_mem_html_unwrap_single( $raw, array( 'p' ) ) ) {
+			return $edit_wrapped_tag( $block, array( 'p' ) );
 		}
 		$fallback = isset( $block['attrs']['text'] ) ? (string) $block['attrs']['text'] : '';
 		$edited   = wp_mem_mcp_blocks_edit_inline_html( $fallback, $input, $resolved_url );
@@ -3170,7 +3168,7 @@ function wp_mem_mcp_blocks_apply_inline_to_block( array &$block, array $input, ?
 	if ( 'core/list' === $name ) {
 		$item_index = isset( $input['itemIndex'] ) ? (int) $input['itemIndex'] : 0;
 		if ( ! empty( $block['innerBlocks'] ) && isset( $block['innerBlocks'][ $item_index ] ) && 'core/list-item' === ( $block['innerBlocks'][ $item_index ]['blockName'] ?? '' ) ) {
-			return $edit_wrapped_tag( $block['innerBlocks'][ $item_index ], '~^(\s*<(li)(?:\s[^>]*)?>)(.*)(</\2>\s*)$~isD' );
+			return $edit_wrapped_tag( $block['innerBlocks'][ $item_index ], array( 'li' ) );
 		}
 		return new WP_Error( 'wp_mem_block_not_found', __( 'Target item inside list block was not found.', 'wp-mem' ), array( 'status' => 404 ) );
 	}
@@ -3220,9 +3218,10 @@ function wp_mem_mcp_blocks_apply_inline_to_block( array &$block, array $input, ?
 function wp_mem_mcp_blocks_extract_citation_html( array $block ): string {
 	$name = (string) ( $block['blockName'] ?? '' );
 	if ( 'core/quote' === $name ) {
-		$raw = (string) ( $block['innerHTML'] ?? '' );
-		if ( preg_match( '/<cite\b[^>]*>(.*?)<\/cite>/is', $raw, $m ) ) {
-			return trim( wp_mem_mcp_blocks_sanitize_inline_html( $m[1] ) );
+		$raw  = (string) ( $block['innerHTML'] ?? '' );
+		$cite = wp_mem_html_inner_html( $raw, 'cite' );
+		if ( null !== $cite ) {
+			return trim( wp_mem_mcp_blocks_sanitize_inline_html( $cite ) );
 		}
 		return '';
 	}
@@ -3244,10 +3243,8 @@ function wp_mem_mcp_blocks_extract_container_children( array $block ): array {
 	}
 	$raw   = (string) ( $block['innerHTML'] ?? '' );
 	$paras = array();
-	if ( preg_match_all( '/<p\b[^>]*>(.*?)<\/p>/is', $raw, $matches ) ) {
-		foreach ( $matches[1] as $p_html ) {
-			$paras[] = wp_mem_mcp_blocks_build_paragraph( wp_mem_mcp_blocks_sanitize_inline_html( $p_html ) );
-		}
+	foreach ( wp_mem_html_collect_tag_inners( $raw, 'p' ) as $p_html ) {
+		$paras[] = wp_mem_mcp_blocks_build_paragraph( wp_mem_mcp_blocks_sanitize_inline_html( $p_html ) );
 	}
 	if ( empty( $paras ) && isset( $block['attrs']['text'] ) && is_string( $block['attrs']['text'] ) && '' !== $block['attrs']['text'] ) {
 		$paras[] = wp_mem_mcp_blocks_build_paragraph( wp_mem_mcp_blocks_sanitize_inline_html( $block['attrs']['text'] ) );
@@ -3267,11 +3264,19 @@ function wp_mem_mcp_blocks_extract_rich_inner_html( array $block ): string {
 	$name = (string) ( $block['blockName'] ?? '' );
 	$raw  = (string) ( $block['innerHTML'] ?? '' );
 
-	if ( 'core/paragraph' === $name && preg_match( '/<p\b[^>]*>(.*)<\/p>/is', $raw, $m ) ) {
-		return wp_mem_mcp_blocks_sanitize_inline_html( $m[1] );
+	if ( 'core/paragraph' === $name ) {
+		$inner = wp_mem_html_inner_html( $raw, 'p' );
+		if ( null !== $inner ) {
+			return wp_mem_mcp_blocks_sanitize_inline_html( $inner );
+		}
 	}
-	if ( 'core/heading' === $name && preg_match( '/<h[1-6]\b[^>]*>(.*)<\/h[1-6]>/is', $raw, $m ) ) {
-		return wp_mem_mcp_blocks_sanitize_inline_html( $m[1] );
+	if ( 'core/heading' === $name ) {
+		foreach ( array( 'h1', 'h2', 'h3', 'h4', 'h5', 'h6' ) as $heading_tag ) {
+			$inner = wp_mem_html_inner_html( $raw, $heading_tag );
+			if ( null !== $inner ) {
+				return wp_mem_mcp_blocks_sanitize_inline_html( $inner );
+			}
+		}
 	}
 	if ( 'wp-mem/callout' === $name || 'core/quote' === $name ) {
 		$parts = array();
@@ -3285,8 +3290,8 @@ function wp_mem_mcp_blocks_extract_rich_inner_html( array $block ): string {
 				}
 			}
 		}
-		if ( empty( $parts ) && preg_match_all( '/<p\b[^>]*>(.*?)<\/p>/is', $raw, $matches ) ) {
-			foreach ( $matches[1] as $p ) {
+		if ( empty( $parts ) ) {
+			foreach ( wp_mem_html_collect_tag_inners( $raw, 'p' ) as $p ) {
 				$parts[] = wp_mem_mcp_blocks_sanitize_inline_html( $p );
 			}
 		}

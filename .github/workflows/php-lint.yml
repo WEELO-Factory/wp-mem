@@ -39,6 +39,8 @@ jobs:
         run: composer lint:settings
       - name: Reject duplicate post type registration and hand-built block delimiters
         run: composer lint:core-alignment
+      - name: Ratchet HTML-matching regexes in includes toward WP_HTML_Tag_Processor
+        run: composer lint:html-regex
       - name: Require WordPress REST args schemas on parameterized and write routes
         run: composer lint:rest-args
       - name: Run WPCS security, prepared-SQL, and PHP 8.1+ compatibility checks
