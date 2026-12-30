@@ -1381,7 +1381,11 @@ update_post_meta(
 	)
 );
 
-// with databaseId 0, while completed standalone task stays hidden.
+wp_set_current_user( 1 );
+mcp_call( 'grant-page-access', array( 'pageId' => $standalone_unassigned_id, 'userId' => 2, 'level' => 'view' ) );
+mcp_call( 'grant-page-access', array( 'pageId' => $standalone_assigned_id, 'userId' => 2, 'level' => 'view' ) );
+mcp_call( 'grant-page-access', array( 'pageId' => $standalone_done_id, 'userId' => 2, 'level' => 'view' ) );
+
 wp_set_current_user( 2 );
 $editor_standalone_inbox = mcp_call( 'get-inbox' );
 $editor_standalone_items = $editor_standalone_inbox['followUps'] ?? array();
@@ -1431,7 +1435,13 @@ $standalone_grant = mcp_call(
 		'level'  => 'view',
 	)
 );
-$standalone_grant_id = (string) ( $standalone_grant['grants'][0]['id'] ?? '' );
+$standalone_grant_id = '';
+foreach ( (array) ( $standalone_grant['grants'] ?? array() ) as $standalone_grant_row ) {
+	if ( 3 === (int) ( $standalone_grant_row['userId'] ?? $standalone_grant_row['user_id'] ?? 0 ) ) {
+		$standalone_grant_id = (string) ( $standalone_grant_row['id'] ?? '' );
+		break;
+	}
+}
 wp_set_current_user( 3 );
 $reader_with_task = mcp_call( 'get-inbox' );
 mcp_assert( ( $reader_before_421_count + 1 ) === (int) ( $reader_with_task['followUpCount'] ?? -1 ), 'Granting reader access to the unassigned standalone task surfaces it in get-inbox; revoking removes it immediately. #68 (#421) granting read access adds standalone task to reader followUpCount.');

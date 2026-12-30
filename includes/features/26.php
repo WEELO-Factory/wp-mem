@@ -30,63 +30,17 @@ if ( ! function_exists( 'wp_mem_feature_26_user_can_view_page' ) ) {
 			return false;
 		}
 
-		if ( in_array( $page->post_status, array( 'trash', 'auto-draft', 'inherit' ), true ) ) {
-			return false;
-		}
-
 		if ( function_exists( 'wp_mem_feature_22_is_record' ) && wp_mem_feature_22_is_record( (int) $page->ID ) ) {
 			return false;
 		}
 
-		$current_user_id = (int) get_current_user_id();
-		$user_id         = null === $user_id ? $current_user_id : absint( $user_id );
-		$is_author       = $user_id > 0 && (int) $page->post_author === $user_id;
-		$visibility      = get_post_meta( $page->ID, '_wp_mem_visibility', true );
-		$is_private      = ( 'private' === $page->post_status ) || ( 'private' === $visibility );
-
-		// Enforce password lock consistently for all non-editors.
-		if ( ! empty( $page->post_password ) ) {
-			if ( $user_id <= 0 || ! user_can( $user_id, 'edit_post', $page->ID ) ) {
-				if ( $user_id !== $current_user_id || ! function_exists( 'post_password_required' ) || post_password_required( $page ) ) {
-					return false;
-				}
-			}
-		}
-
-		if ( $user_id <= 0 ) {
-			return 'publish' === $page->post_status && ! $is_private;
-		}
-
-		if ( ! user_can( $user_id, 'read' ) ) {
+		$resolved_user_id = null === $user_id ? (int) get_current_user_id() : absint( $user_id );
+		if ( $resolved_user_id <= 0 ) {
 			return false;
 		}
 
-		$shared_read        = function_exists( 'wp_mem_sharing_can' ) && (bool) wp_mem_sharing_can( $page->ID, 'read', $user_id );
-		$has_explicit_grant = function_exists( 'wp_mem_sharing_active_grant_level' ) && '' !== wp_mem_sharing_active_grant_level( $page->ID, $user_id );
-
-		if ( $is_private && ! ( function_exists( 'wp_mem_is_internal_document' ) && wp_mem_is_internal_document( $page ) ) ) {
-			$allowed_users = get_post_meta( $page->ID, '_wp_mem_allowed_user_ids', true );
-			$private_cap = 'post' === $page->post_type ? 'read_private_posts' : 'read_private_pages';
-			if ( is_array( $allowed_users ) && ! empty( $allowed_users ) ) {
-				$allowed_ids = array_map( 'absint', $allowed_users );
-				if ( ! $is_author && ! $has_explicit_grant && ! in_array( $user_id, $allowed_ids, true ) ) {
-					return false;
-				}
-			} elseif ( ! $is_author && ! $has_explicit_grant && ! user_can( $user_id, $private_cap ) ) {
-				return false;
-			}
-		}
-
-		if ( function_exists( 'wp_mem_sharing_can' ) ) {
-			return $shared_read;
-		}
-
-		if ( 'publish' === $page->post_status || 'private' === $page->post_status ) {
-			return user_can( $user_id, 'read_post', $page->ID );
-		}
-
-		// Drafts, pending, and scheduled pages are visible only to users who can edit them.
-		return user_can( $user_id, 'edit_post', $page->ID );
+		return function_exists( 'wp_mem_permissions_can_read_document' )
+			&& wp_mem_permissions_can_read_document( $page, $resolved_user_id, WP_Mem_Document_Read_Policy::Document );
 	}
 }
 

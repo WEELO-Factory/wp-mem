@@ -25,7 +25,7 @@ function wp_mem_page_owner_unchecked( WP_Post $post ): array {
 }
 
 function wp_mem_page_owner_for_document( WP_Post $post ): array {
-	if ( ! wp_mem_permissions_can_read_document( $post, 0, WP_Mem_Document_Read_Policy::LoginLockedPassword ) ) {
+	if ( ! wp_mem_permissions_can_read_document( $post, null, WP_Mem_Document_Read_Policy::Document ) ) {
 		return array(
 			'ownerId'   => 0,
 			'ownerName' => null,

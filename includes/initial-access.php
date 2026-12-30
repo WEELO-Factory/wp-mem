@@ -766,7 +766,7 @@ function wp_mem_initial_access_can_inspect( int $page_id, int $user_id = 0 ): bo
 		return false;
 	}
 	$post = wp_mem_initial_access_get_valid_parent_page( $page_id );
-	if ( null === $post || ! wp_mem_permissions_can_read_document( $post, $user_id, WP_Mem_Document_Read_Policy::AuthorCookiePrivateEdit ) ) {
+	if ( null === $post || ! wp_mem_permissions_can_read_document( $post, $user_id, WP_Mem_Document_Read_Policy::Document ) ) {
 		return false;
 	}
 	return wp_mem_initial_access_can_manage( (int) $post->ID, $user_id )
@@ -907,7 +907,7 @@ function wp_mem_initial_access_preview_for_parent( int $parent_id, int $creator_
 	$can_create       = wp_mem_initial_access_can_create_pages( $creator_id );
 	$can_publish      = $creator_id > 0 && function_exists( 'user_can' ) && user_can( $creator_id, 'publish_pages' );
 	$parent_post      = $parent_id > 0 ? wp_mem_initial_access_get_valid_parent_page( $parent_id ) : null;
-	$parent_readable  = null !== $parent_post && ( $creator_id > 0 && wp_mem_permissions_can_read_document( $parent_post, $creator_id, WP_Mem_Document_Read_Policy::AuthorCookiePrivateEdit ) );
+	$parent_readable  = null !== $parent_post && ( $creator_id > 0 && wp_mem_permissions_can_read_document( $parent_post, $creator_id, WP_Mem_Document_Read_Policy::Document ) );
 	$parent_title     = ( $parent_readable && null !== $parent_post )
 		? ( function_exists( 'wp_mem_document_safe_title' ) ? wp_mem_document_safe_title( $parent_post ) : (string) $parent_post->post_title )
 		: '';
@@ -1091,7 +1091,7 @@ function wp_mem_initial_access_apply_for_new_page( WP_Post $post, int $creator_i
 
 	$parent_id       = (int) $post->post_parent;
 	$parent_post     = $parent_id > 0 ? wp_mem_initial_access_get_valid_parent_page( $parent_id ) : null;
-	$parent_readable = null !== $parent_post && ( $creator_id > 0 && wp_mem_permissions_can_read_document( $parent_post, $creator_id, WP_Mem_Document_Read_Policy::AuthorCookiePrivateEdit ) );
+	$parent_readable = null !== $parent_post && ( $creator_id > 0 && wp_mem_permissions_can_read_document( $parent_post, $creator_id, WP_Mem_Document_Read_Policy::Document ) );
 	$parent_title    = ( $parent_readable && null !== $parent_post && function_exists( 'wp_mem_document_safe_title' ) )
 		? wp_mem_document_safe_title( $parent_post )
 		: '';
@@ -1477,7 +1477,7 @@ function wp_mem_initial_access_rest_preview( WP_REST_Request $request ): WP_REST
 
 	if ( $parent_id > 0 ) {
 		$parent_post = wp_mem_initial_access_get_valid_parent_page( $parent_id );
-		if ( null === $parent_post || ! ( $user_id > 0 && wp_mem_permissions_can_read_document( $parent_post, $user_id, WP_Mem_Document_Read_Policy::AuthorCookiePrivateEdit ) ) ) {
+		if ( null === $parent_post || ! ( $user_id > 0 && wp_mem_permissions_can_read_document( $parent_post, $user_id, WP_Mem_Document_Read_Policy::Document ) ) ) {
 			return new WP_Error(
 				'wp_mem_invalid_parent',
 				__( 'The selected parent page is unavailable.', 'wp-mem' ),

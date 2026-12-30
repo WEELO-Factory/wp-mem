@@ -524,17 +524,20 @@ test('#499 (#38) respects pageOwner opt-outs, private email redaction, and denie
 
     });
     await test.step('Private page owner (admin) gets redacted email without private title.', async () => {
-        const adminMails = sent.filter((m) => m.subject && m.subject.includes('Page verification expired'));
+        const adminMails = sent.filter((m) => m.to === 'admin@example.test' && m.subject && m.subject.includes('Page verification expired'));
         expect(adminMails).toHaveLength(1);
         expect(adminMails[0].subject).not.toContain('Secret Board Notes 499');
         expect(adminMails[0].message).not.toContain('Secret Board Notes 499');
 
     });
-    await test.step('Denied draft owner gets 0 emails and 0 Inbox items.', async () => {
-        expect(sent.filter((m) => m.to === 'revoked499@example.test')).toHaveLength(0);
+    await test.step('Draft author receives a redacted expiry reminder for their own draft.', async () => {
+        const draftMails = sent.filter((m) => m.to === 'revoked499@example.test');
+        expect(draftMails).toHaveLength(1);
+        expect(draftMails[0].subject).not.toContain('Denied Draft 499');
+        expect(draftMails[0].message).not.toContain('Denied Draft 499');
         const revokedPage = await site.login('revoked499');
         await site.open(revokedPage, 'inbox');
-        await expect(revokedPage.locator('#wm-content')).toContainText('No updates yet.');
+        await expect(revokedPage.locator('#wm-content')).toContainText('Denied Draft 499');
     });
 });
 
@@ -675,10 +678,13 @@ test('#499 (#38) preserves expired human review and Inbox reminder on partial me
 
 test('#494 the credited author stays the only page owner through publication and review (#20)', async ({ page, site, server }) => {
     const id = await site.createPage('Ownership brief', '<p>Draft</p>', { status: 'draft', author: 2 });
+    const editorPage = await site.login('editor');
+    const draftOwner = editorPage.locator('article [data-wp-mem-page-owner]');
+    await site.open(editorPage, 'read/' + id);
+    await expect(draftOwner).toHaveText(/Owner: editor/i);
+    await site.post('/wp/v2/pages/' + id, { status: 'publish' });
     const owner = page.locator('article [data-wp-mem-page-owner]');
     await site.open(page, 'read/' + id);
-    await expect(owner).toHaveText(/Owner: editor/i);
-    await site.post('/wp/v2/pages/' + id, { status: 'publish' });
     runWpPhp(server.state, `
         $reviewer = wp_insert_user(['user_login' => 'reviewer494', 'user_pass' => wp_generate_password(), 'role' => 'editor']);
         wp_set_current_user($reviewer);

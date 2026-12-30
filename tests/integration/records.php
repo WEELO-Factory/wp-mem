@@ -181,7 +181,7 @@ check_record( 'view_list' === record_request( 'GET', $path )['database']['defaul
 wp_set_current_user( 1 );
 wp_update_post( array( 'ID' => $db_id, 'post_status' => 'private' ) );
 wp_set_current_user( $reader );
-check_record( ! wp_mem_permissions_can_read_document( get_post( $ids[1] ), 0, WP_Mem_Document_Read_Policy::LoginLockedPassword ), 'Direct read bypassed database permissions.' );
+check_record( ! wp_mem_permissions_can_read_document( get_post( $ids[1] ), null, WP_Mem_Document_Read_Policy::Document ), 'Direct read bypassed database permissions.' );
 wp_set_current_user( 0 );
 record_request( 'GET', '/wp/v2/wp_mem_record', array(), 403 );
 record_request( 'GET', "/wp/v2/wp_mem_record/$legacy_id", array(), 403 );

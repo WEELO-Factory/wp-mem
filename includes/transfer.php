@@ -6055,7 +6055,7 @@ function wp_mem_transfer_rest_export_page( WP_REST_Request $request ): WP_REST_R
 	}
 
 	$post = get_post( $page_id );
-	if ( ! wp_mem_permissions_can_read_document( $post, 0, WP_Mem_Document_Read_Policy::EditOnlyPassword ) ) {
+	if ( ! wp_mem_permissions_can_read_document( $post, null, WP_Mem_Document_Read_Policy::Document ) ) {
 		return new WP_Error( 'wp_mem_forbidden', __( 'You do not have permission to export this page.', 'wp-mem' ), array( 'status' => 403 ) );
 	}
 
@@ -6704,7 +6704,7 @@ function wp_mem_transfer_rest_list_revisions( WP_REST_Request $request ): WP_RES
 	$page_id = (int) $request->get_param( 'id' );
 	$post    = get_post( $page_id );
 
-	if ( ! wp_mem_permissions_can_read_document( $post, 0, WP_Mem_Document_Read_Policy::EditOnlyPassword ) || ! current_user_can( 'edit_post', $post->ID ) ) {
+	if ( ! wp_mem_permissions_can_read_document( $post, null, WP_Mem_Document_Read_Policy::Document ) || ! current_user_can( 'edit_post', $post->ID ) ) {
 		return new WP_Error( 'wp_mem_forbidden', __( 'You do not have permission to inspect revisions for this page.', 'wp-mem' ), array( 'status' => 403 ) );
 	}
 
@@ -6748,7 +6748,7 @@ function wp_mem_transfer_rest_compare_revisions( WP_REST_Request $request ): WP_
 	$page_id = (int) $request->get_param( 'id' );
 	$post    = get_post( $page_id );
 
-	if ( ! wp_mem_permissions_can_read_document( $post, 0, WP_Mem_Document_Read_Policy::EditOnlyPassword ) || ! current_user_can( 'edit_post', $post->ID ) ) {
+	if ( ! wp_mem_permissions_can_read_document( $post, null, WP_Mem_Document_Read_Policy::Document ) || ! current_user_can( 'edit_post', $post->ID ) ) {
 		return new WP_Error( 'wp_mem_forbidden', __( 'You do not have permission to compare revisions for this page.', 'wp-mem' ), array( 'status' => 403 ) );
 	}
 
@@ -6813,7 +6813,7 @@ function wp_mem_transfer_rest_restore_revision( WP_REST_Request $request ): WP_R
 	$revision_id = (int) $request->get_param( 'revisionId' );
 	$post        = get_post( $page_id );
 
-	if ( ! wp_mem_permissions_can_read_document( $post, 0, WP_Mem_Document_Read_Policy::EditOnlyPassword ) ) {
+	if ( ! wp_mem_permissions_can_read_document( $post, null, WP_Mem_Document_Read_Policy::Document ) ) {
 		return new WP_Error( 'wp_mem_not_found', __( 'Page could not be found.', 'wp-mem' ), array( 'status' => 404 ) );
 	}
 

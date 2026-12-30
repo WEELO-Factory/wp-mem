@@ -226,7 +226,7 @@ test('#353 enforces permissions on associated files, database views, search and 
     const searchData = await searchRes.json();
     const searchTitles = searchData.results.map((r) => r.title);
     expect(searchTitles).toContain('View353 Project Hub');
-    expect(searchTitles).toContain('View353 Shared Task');
+    expect(searchTitles).not.toContain('View353 Shared Task');
     expect(searchTitles).not.toContain('View353 Private Sibling');
     expect(searchTitles).not.toContain('View353 Hidden Record');
 
@@ -434,8 +434,8 @@ test('#353 limited database collaborator creates, reopens, edits draft record an
 
     const collabSearch = await (await sessionRest(reader, readerNonce, 'GET', '/wp-mem/v1/search', { q: 'DraftCollab353' })).json();
     const collabSearchTitles = collabSearch.results.map((r) => r.title);
-    expect(collabSearchTitles, 'Search, CSV export, and Abilities REST include collaborator\'s draft + workspace row and exclude admin\'s private row.').toContain('DraftCollab353 Updated Draft');
-    expect(collabSearchTitles).toContain('DraftCollab353 Shared Row');
+    expect(collabSearchTitles, 'Workspace search omits database records; CSV export and Abilities REST include collaborator\'s draft + workspace row and exclude admin\'s private row.').not.toContain('DraftCollab353 Updated Draft');
+    expect(collabSearchTitles).not.toContain('DraftCollab353 Shared Row');
     expect(collabSearchTitles).not.toContain('DraftCollab353 Private Row');
 
     const collabExport = await (await sessionRest(reader, readerNonce, 'GET', `/wp-mem/v1/transfer/export/database/${db.id}`)).json();
@@ -463,14 +463,15 @@ test('#353 limited database collaborator creates, reopens, edits draft record an
     expect(outsiderSearch.total).toBe(0);
 
     await dbShare.getByLabel('Access for reader').selectOption('view');
-    await expect(dbShare, 'Owner downgrades reader to view -> unpublished draft disappears and edits are denied, while workspace row stays readable.').toContainText('reader · view');
+    await expect(dbShare, 'Owner downgrades reader to view -> the author still reads their draft record, edits are denied, and the workspace row stays readable.').toContainText('reader · view');
 
     await site.open(reader, 'database/' + db.id);
     await expect(reader.locator('#wm-content')).toContainText('DraftCollab353 Shared Row');
-    await expect(reader.locator('#wm-content')).not.toContainText('DraftCollab353 Updated Draft');
+    await expect(reader.locator('#wm-content')).toContainText('DraftCollab353 Updated Draft');
     await expect(reader.getByRole('button', { name: 'New record' })).toHaveCount(0);
-    expect((await sessionRest(reader, readerNonce, 'GET', `/wp-mem/v1/databases/${db.id}/records/${draftRecord.id}`)).status()).toBe(403);
-    expect((await sessionRest(reader, readerNonce, 'GET', `/wp-mem/v1/document/${draftRecord.id}`)).status()).toBe(403);
+    expect((await sessionRest(reader, readerNonce, 'GET', `/wp-mem/v1/databases/${db.id}/records/${draftRecord.id}`)).status()).toBe(200);
+    expect((await sessionRest(reader, readerNonce, 'GET', `/wp-mem/v1/document/${draftRecord.id}`)).status()).toBe(200);
+    expect((await sessionRest(reader, readerNonce, 'PATCH', `/wp-mem/v1/databases/${db.id}/records/${draftRecord.id}`, { title: 'DraftCollab353 Blocked Edit' })).status()).toBe(403);
     expect((await sessionRest(reader, readerNonce, 'GET', `/wp/v2/media/${recAtt.id}`)).status()).toBe(200);
 
     const grantRow = dbShare.locator('span', { hasText: 'reader · view' }).locator('..');

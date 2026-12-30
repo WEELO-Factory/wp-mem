@@ -370,7 +370,7 @@ function wp_mem_mcp_views_remove_embed_at( array $blocks, int $target, int &$see
  */
 function wp_mem_mcp_views_load_page_for_read( int $page_id ): WP_Post|WP_Error {
 	$post = wp_mem_document_get_page( $page_id );
-	if ( null === $post || ! wp_mem_permissions_can_read_document( $post, 0, WP_Mem_Document_Read_Policy::LoginLockedPassword ) ) {
+	if ( null === $post || ! wp_mem_permissions_can_read_document( $post, null, WP_Mem_Document_Read_Policy::Document ) ) {
 		return new WP_Error(
 			'wp_mem_document_unavailable',
 			__( 'This page is not available.', 'wp-mem' ),
@@ -387,7 +387,7 @@ function wp_mem_mcp_views_load_page_for_read( int $page_id ): WP_Post|WP_Error {
  */
 function wp_mem_mcp_views_load_page_for_edit( int $page_id ): WP_Post|WP_Error {
 	$post = wp_mem_document_get_page( $page_id );
-	if ( null === $post || ! wp_mem_document_can_edit( $post ) ) {
+	if ( null === $post || ! wp_mem_permissions_can_read_document( $post, null, WP_Mem_Document_Read_Policy::Document ) || ! wp_mem_document_can_edit( $post ) ) {
 		return new WP_Error(
 			'wp_mem_document_forbidden',
 			__( 'You do not have permission to edit this page.', 'wp-mem' ),
