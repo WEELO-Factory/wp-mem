@@ -36,6 +36,25 @@ test('#697 a visible title or a stale route cannot prove discovery. Response and
     assert.doesNotMatch(JSON.stringify(final), /Private/);
 });
 
+test('#697 owners can confirm a status left by a different editor without changing its value', () => {
+    for (const [status,response] of [['Accepted','accepted'],['Blocked','blocked'],['In review','challenged']]) {
+        const assigned = row(31,2,status);
+        assigned.fields.evidence = 'Prior note';
+        const shift = workReview(2,members,[assigned],0);
+        const opened = shift.frame({...home,record:31,heading:assigned.title});
+        assert.ok(needsReview(opened.evidence,'jo'));
+        const saved = {...assigned, revision:2, lastEditor:{id:2}};
+        shift.saved(saved);
+        const task = shift.frame(home).evidence.tasks[0];
+        assert.equal(task.response,response);
+        assert.equal(task.needsResponse,false);
+        if (status === 'Accepted') {
+            shift.saved({...saved, revision:3, fields:{...saved.fields,status:'Done',evidence:'Room booked'}});
+            assert.equal(shift.frame(home).evidence.tasks[0].completed, true);
+        }
+    }
+});
+
 test('#697 status claims, unrelated edits and wrong-owner saves never acknowledge or complete a task', () => {
     for (const change of [row(44,1,'Accepted',2,2), row(44,1,'Accepted',1,1), row(44,2,'Accepted',1,2),
         row(44,1,'Done',1,2), row(44,1,'Blocked',1,2)]) {
@@ -128,6 +147,18 @@ test('#697 the instructor must respond privately and a note cannot verify a shar
     }
 });
 
+test('#697 a changed assignment cannot prevent discovery of the next one', () => {
+    const later = row(45,1);
+    for (const opened of [true,false]) {
+        const shift = workReview(1,members,[first,later],0);
+        if (opened) shift.frame({...home,record:44,heading:first.title});
+        shift.changed(row(44,2,'Open',3,2));
+        assert.equal(shift.missing(),later);
+        shift.saved(row(44,1,'Accepted',1,3));
+        assert.equal(shift.frame(home).evidence.tasks[0].response,undefined);
+    }
+});
+
 test('#697 finding a later assignment first does not interrupt an unanswered task with a shortcut', () => {
     const later = row(45,1);
     const shift = workReview(1,members,[first,later],0);
@@ -135,6 +166,37 @@ test('#697 finding a later assignment first does not interrupt an unanswered tas
     assert.equal(shift.frame(home).assist,false);
     shift.saved(row(45,1,'Accepted',1,2));
     assert.equal(shift.frame(home).assist,true);
+});
+
+test('#697 verified completion restores pending mail and then the original scenario in the prompt and saved visit', async () => {
+    const assigned = row(31,2,'Accepted',2);
+    const shift = workReview(2,members,[assigned],1);
+    const goals: string[] = [];
+    const brief = {actor:'jo' as const,id:'finish',build:'test',goal:'Prepare a new class',journal:[]};
+    const outcome = await runVisit(brief, {
+        async capture() {
+            const view = goals.length === 2 ? {...home,table:8,heading:'Email'} : {...home,record:31,heading:assigned.title};
+            return {png:Buffer.alloc(1),height:840,width:1180,observation:'Workspace',review:shift.frame(view,8)};
+        },
+        async perform() {
+            if (goals.length === 1) {
+                const done = row(31,2,'Done',2,2);
+                done.fields.evidence = 'Ready';
+                shift.saved(done);
+            }
+            return 'Clicked';
+        },
+    }, async visit => {
+        assert.ok(visit.work?.tasks[0].completed);
+        assert.equal(visit.goal,brief.goal);
+    }, async req => {
+        goals.push((req.input as {goal:string}).goal);
+        return {kind:goals.length < 3 ? 'click' : 'completed',x:0,y:0,text:'Finished'};
+    },Date.now);
+    assert.match(goals[0],/assignments first/);
+    assert.match(goals[1],/unanswered Email/);
+    assert.equal(goals[2],brief.goal);
+    assert.equal(outcome,'completed');
 });
 
 test('#697 use at most one shortcut after five actions and keep the original action limit', async () => {

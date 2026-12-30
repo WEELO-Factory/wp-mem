@@ -1,4 +1,4 @@
-import type { Page, Response } from 'playwright';
+import type { Page, Request, Response } from 'playwright';
 import { z } from 'zod';
 import type { Person } from './models.ts';
 import { site } from './profile.ts';
@@ -14,9 +14,6 @@ const batch = z.object({
     pagination:z.object({ page:id, total:z.int().nonnegative(), hasMore:z.boolean() }),
 });
 const receipt = z.object({ ok:z.literal(true), record:rowSchema });
-const unavailable: WorkFrame['evidence'] = {
-    available:false, waiting:0, mailChecked:false, tasks:[], delegated:[],
-};
 
 async function read(page: Page, path: string) {
     return page.evaluate(async path => {
@@ -68,8 +65,17 @@ export function watchWork(page: Page, actor: Person, user: number, members: Map<
     let db: number;
     let review: ReturnType<typeof workReview> | undefined;
     const writes: Response[] = [];
+    const attempts = new WeakSet<Request>();
+    const writeChecks = { attempted:0, readBack:0 };
     let failed = false;
-    let evidence = unavailable;
+    let evidence: WorkFrame['evidence'] = {
+        available:false, waiting:0, mailChecked:false, tasks:[], delegated:[], writeChecks,
+    };
+
+    function attempt(request: Request) {
+        attempts.add(request);
+        writeChecks.attempted++;
+    }
 
     async function start() {
         const list = z.object({databases:z.array(z.object({ title:z.string() }).passthrough())}).parse(await read(page, ''));
@@ -106,15 +112,20 @@ export function watchWork(page: Page, actor: Person, user: number, members: Map<
                 const { record } = receipt.parse(await response.json());
                 if (record.dbId !== db) throw Error('Unexpected receipt');
                 const stored = await reload(record.id);
-                if (stored.revision !== record.revision || stored.lastEditor.id !== user) {
-                    throw Error('Unconfirmed revision');
+                if (stored.lastEditor.id !== user) {
+                    review.changed(stored);
+                    continue;
                 }
-                review.saved(stored);
+                if (stored.revision !== record.revision || record.lastEditor.id !== user) continue;
+                const request = response.request();
+                review.saved(stored, request.postDataJSON()?.fields ?? {});
+                if (attempts.delete(request)) writeChecks.readBack++;
             }
             const view = await screen(page);
             const opening = review.pending(view.record);
             if (opening) review.validate(opening, await reload(opening.id));
             const frame = review.frame(view, mailbox);
+            frame.evidence.writeChecks = writeChecks;
             evidence = frame.evidence;
             return frame;
         } catch {
@@ -140,5 +151,5 @@ export function watchWork(page: Page, actor: Person, user: number, members: Map<
             return false;
         }
     }
-    return { inspect, assist };
+    return { attempt, inspect, assist };
 }

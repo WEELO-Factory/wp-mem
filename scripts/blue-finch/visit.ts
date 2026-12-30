@@ -107,10 +107,11 @@ export async function runVisit(
         for (let turn = 0; turn <= 25; turn++) {
             signal.throwIfAborted();
             const { png, width, height, observation, review } = await browser.capture(brief.actor, signal);
-            if (review) {
+            const workReview = review && workBrief(review, brief.actor);
+            if (review && workReview) {
                 work = review.evidence;
                 if (!work.available) goal = 'Check outstanding work in the workspace. Automatic review is unavailable. Defer if you cannot verify it.';
-                else if (work.tasks.length) goal = 'Handle outstanding assignments first. Use the actual tasks to decide what to do.';
+                else if (workReview.outstanding) goal = 'Handle outstanding assignments first. Use the actual tasks to decide what to do.';
                 else if (work.waiting && !work.mailChecked) goal = 'Review unanswered Email and earlier commitments before new workshop work.';
                 else goal = identity.goal;
             }
@@ -130,7 +131,7 @@ export async function runVisit(
                 model: person.model, instructions: companyClock ? instructions + ' ' + companyInstructions : instructions, schema: action, png, signal,
                 input: { name: person.name, job: person.job, zone: person.zone, localTime: clock.format(companyClock?.()),
                     goal,
-                    ...(review ? { workReview:workBrief(review, brief.actor) } : {}),
+                    ...(workReview ? { workReview } : {}),
                     ...(companyClock ? { directory } : {}),
                     journal, width, height, actionsRemaining: 25 - turn, history: history.slice(),
                     recent: evidence.slice(-4) },

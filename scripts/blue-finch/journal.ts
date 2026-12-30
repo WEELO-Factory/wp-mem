@@ -2,7 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { people, team, type Person } from './models.ts';
 import { companyTime } from './company.ts';
 import { safeText, type Visit } from './visit.ts';
-import { workEvidence } from './work.ts';
+import { workEvidence, type WorkEvidence } from './work.ts';
 
 export const repo = 'https://github.com/WEELO-Factory/wp-mem';
 export const branch = 'blue-finch/journal';
@@ -22,6 +22,19 @@ type Entry = {
     checked: number | null; resolved: string | null; reviewedAt: number | null; details: string | null;
 };
 type Period = { id: number; started: number; ends: number };
+
+function writeSummary(work: WorkEvidence | undefined, attempted: number, saved: boolean) {
+    const checks = work?.writeChecks;
+    const verified = checks?.readBack || work?.tasks.some(t => t.response || t.completed) || work?.delegated.length;
+    const unconfirmed = 'Write attempted, confirmation not captured';
+    if (!verified) return saved ? 'Save confirmed on screen' : attempted ? unconfirmed : 'No content write attempted';
+    const task = 'Task save verified by readback';
+    if (!checks) return attempted ? task + ' · Any other writes remain unverified' : task;
+    if (checks.attempted > checks.readBack) {
+        return task + ' · ' + (saved ? 'Additional writes lack readback' : unconfirmed);
+    }
+    return task;
+}
 
 // Use the validated account map only for removing identifiers. Never copy a
 // credential, an exception message, a raw capture or an unapproved finding.
@@ -110,10 +123,7 @@ export function journalData(db: DatabaseSync, logins: string[] = []) {
             local: clock(row.started, person.zone), zone: person.zone, build: visit?.build ?? null,
             goal: redact(visit?.goal ?? row.goal ?? 'Goal unavailable'), state: row.state, outcome: visit?.outcome ?? null,
             note: row.note ? redact(row.note) : null, reviewed: !!row.reviewed, reviewedAt: iso(row.reviewedAt),
-            resolution: row.resolved, checked: iso(row.checked), write:
-                work?.tasks.some(t => t.response || t.completed) || work?.delegated.length ? 'Task save verified by readback' :
-                saved ? 'Save confirmed on screen' :
-                row.attempted ? 'Write attempted, confirmation not captured' : 'No content write attempted',
+            resolution: row.resolved, checked: iso(row.checked), write: writeSummary(work, row.attempted, saved),
             opened: Array.from(opened, ([title, source]) => ({ title: redact(title), source })),
             findings, steps,
         };

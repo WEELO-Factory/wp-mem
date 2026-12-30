@@ -25,6 +25,7 @@ const assignment = z.strictObject({
 });
 export const workEvidence = z.strictObject({
     available: z.boolean(), mailChecked: z.boolean(), waiting: z.int().nonnegative(),
+    writeChecks: z.strictObject({ attempted: z.int().nonnegative(), readBack: z.int().nonnegative() }).optional(),
     tasks: z.array(assignment).max(1000),
     delegated: z.array(z.strictObject({ from: ref, task: ref, to: z.enum(people) })).max(25),
 });
@@ -119,11 +120,13 @@ export function workReview(user: number, members: Map<number,Person>, rows: Row[
     }
 
     function missing() {
-        if (actor !== 'sam' && [...mine.values()].some(t => seen(t) && t.needsResponse)) return;
+        let next: Row | undefined;
         for (const [key, task] of mine) {
-            if (task.discovery === 'unseen' && task.status !== 'changed') return before.get(key);
-            if (!seen(task)) return;
+            if (task.status === 'changed') continue;
+            if (task.discovery === 'missed' || (actor !== 'sam' && seen(task) && task.needsResponse)) return;
+            if (task.discovery === 'unseen') next ??= before.get(key);
         }
+        return next;
     }
 
     function pending(key: number) {
@@ -148,17 +151,32 @@ export function workReview(user: number, members: Map<number,Person>, rows: Row[
         return true;
     }
 
-    function saved(row: Row) {
+    function changed(row: Row) {
+        const old = before.get(row.id);
+        if (!old || old.dbId !== row.dbId || old.revision >= row.revision) return;
+        before.set(row.id, row);
+        const task = mine.get(row.id);
+        if (task) {
+            task.status = 'changed';
+            task.needsResponse = true;
+            delete task.completed;
+        } else refreshLinks();
+    }
+
+    function saved(row: Row, submitted: Row['fields'] = row.fields) {
         const old = before.get(row.id);
         if (row.postStatus !== 'publish' || row.lastEditor.id !== user ||
             (old ? row.dbId !== old.dbId || row.revision <= old.revision : row.creator.id !== user)) return;
-        before.set(row.id, row);
         const t = mine.get(row.id);
         const f = row.fields;
+        if (t && f.owner !== user) return changed(row);
+        before.set(row.id, row);
         if (t) {
-            if (t.status === 'changed' || f.owner !== user) { t.status = 'changed'; return; }
-            if (f.status === old?.fields.status && f.evidence === old?.fields.evidence) return;
-            const previous = t.status;
+            const reconfirmed = t.needsResponse && submitted.status === f.status && answered(row,user);
+            if (t.status === 'changed' && (!reconfirmed || old?.fields.owner !== user || row.revision !== old.revision + 1)) return;
+            if (!reconfirmed && f.status === old?.fields.status &&
+                (f.status === 'Accepted' || f.evidence === old?.fields.evidence)) return;
+            const accepted = t.status === 'Accepted' && !t.needsResponse;
             t.status = status.parse(f.status);
             delete t.completed;
             if (t.status !== 'Done') delete t.response;
@@ -167,7 +185,7 @@ export function workReview(user: number, members: Map<number,Person>, rows: Row[
             if (t.status === 'Accepted') t.response = 'accepted';
             if (t.status === 'Blocked' && reason) t.response = 'blocked';
             if (t.status === 'In review' && reason) t.response = 'challenged';
-            if (t.status === 'Done' && seen(t) && previous === 'Accepted' && old && answered(old,user) &&
+            if (t.status === 'Done' && seen(t) && accepted && old && answered(old,user) &&
                 reason && delegatedEnough(t,actor)) {
                 t.completed = true;
                 t.needsResponse = false;
@@ -183,5 +201,5 @@ export function workReview(user: number, members: Map<number,Person>, rows: Row[
             delegated.push({ from:parent.ref, task:reference(row), to });
         }
     }
-    return { frame, missing, missed, pending, validate, saved };
+    return { frame, missing, missed, pending, validate, saved, changed };
 }

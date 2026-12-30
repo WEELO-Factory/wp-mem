@@ -294,6 +294,22 @@ test('#50 a teammate can find their own open assignment through a filtered view 
     expect(record.lastEditor.id).toBe(owner);
     expect(record.revision).toBeGreaterThan(task.revision);
     expect(record.fields.status).toBe('Accepted');
+    const { record: revised } = await site.api('PATCH', `/wp-mem/v1/databases/${db.id}/records/${task.id}`, {
+        revision: record.revision,
+        fields: { due_date: '2027-01-09' },
+    });
+    expect(revised.lastEditor.id).not.toBe(owner);
+    await editor.reload();
+    await properties.getByRole('button', { name: 'Edit properties', exact: true }).click();
+    const dialog = editor.getByRole('dialog', { name: 'Edit properties' });
+    await expect(dialog.getByLabel('Status', { exact: true })).toHaveValue('Accepted');
+    await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(dialog).toBeHidden();
+    const { record: confirmed } = await site.api('GET', `/wp-mem/v1/databases/${db.id}/records/${task.id}`);
+    expect(confirmed.lastEditor.id).toBe(owner);
+    expect(confirmed.revision).toBeGreaterThan(revised.revision);
+    expect(confirmed.fields.status).toBe('Accepted');
+    expect(confirmed.fields.due_date).toBe('2027-01-09');
     const reader = await site.login('reader');
     await site.open(reader, `read/${task.id}`);
     await expect(reader.locator('.wm-record-properties')).toContainText('Accepted');

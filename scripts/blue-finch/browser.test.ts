@@ -154,19 +154,26 @@ async function workPage(t: TestContext, rows: Row[], user: number) {
         });
     }, {user,canCreate:actor!=='sam'});
     await page.route('**/wp-json/wp-mem/v1/databases/7/records**', async route => {
-        const {id,fields} = route.request().postDataJSON();
-        const prior = rows.find(r=>r.id===id);
-        const record = { id, title:'Task '+id, dbId:7, postStatus:'publish', creator:prior?.creator ?? {id:user},
-            revision:(prior?.revision ?? 0)+1, lastEditor:{id:user}, fields:{...prior?.fields,...fields} };
-        if (prior) Object.assign(prior,record);
-        else rows.push(record);
-        await route.fulfill({ json:{ ok:true, record } });
-    });
-    const save = (id:number, fields:Row['fields'], create=false) => page.evaluate(async ({id,fields,create}) => {
-        await fetch('/wp-json/wp-mem/v1/databases/7/records'+(create?'':'/'+id), {
-            method:create?'POST':'PATCH', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({id,fields}),
+        t.mock.method(route, 'continue', async () => {
+            const {title,fields} = route.request().postDataJSON();
+            const id = Number(title?.split(' ').pop() ?? new URL(route.request().url()).pathname.split('/').pop());
+            const prior = rows.find(r=>r.id===id);
+            if (!prior && !title) return route.fulfill({ status:404 });
+            const record = { id, title:'Task '+id, dbId:7, postStatus:'publish', creator:prior?.creator ?? {id:user},
+                revision:(prior?.revision ?? 0)+1, lastEditor:{id:user}, fields:{...prior?.fields,...fields} };
+            if (prior) Object.assign(prior,record);
+            else rows.push(record);
+            await route.fulfill({ json:{ ok:true, record } });
         });
-    }, {id,fields,create});
+        await route.fallback();
+    });
+    const save = (id:number, fields:Row['fields'], create=false) => page.evaluate(async ({id,fields,create,revision}) => {
+        const response = await fetch('/wp-json/wp-mem/v1/databases/7/records'+(create?'':'/'+id), {
+            method:create?'POST':'PATCH', headers:{ 'Content-Type':'application/json' },
+            body:JSON.stringify(create ? {title:'Task '+id,fields,visibility:'workspace'} : {fields,revision}),
+        });
+        return response.status;
+    }, {id,fields,create,revision:rows.find(r=>r.id===id)?.revision ?? 1});
     const browser = await workspace(page,actor,{...expected,id:user},()=>{},8,members);
     const signal = AbortSignal.timeout(15000);
     const capture = async () => (await browser.capture(actor,signal)).review!;
@@ -214,6 +221,56 @@ test('#697 Chromium verifies discovery, an owner response, a direct report hando
     assert.equal(outcome,'deferred');
     await recipient.save(31,{status:'Accepted'});
     assert.equal((await recipient.capture()).evidence.tasks[0].response,'accepted');
+});
+
+test('#697 Chromium keeps reviewing later saves when earlier receipts are superseded', async t => {
+    const first = openTask(31,14);
+    const second = openTask(32,14);
+    const jo = await workPage(t,[first,second],14);
+    await jo.capture();
+    await jo.save(31,{status:'Accepted'});
+    await jo.save(31,{status:'Blocked',evidence:'Waiting for room'});
+    await jo.save(32,{status:'Accepted'});
+    second.lastEditor = {id:12};
+    second.revision++;
+    const review = await jo.capture();
+    assert.ok(review.evidence.available);
+    assert.deepEqual(review.evidence.writeChecks,{attempted:3,readBack:1});
+    assert.equal(review.evidence.tasks[0].response,'blocked');
+    assert.equal(review.evidence.tasks[1].response,undefined);
+    assert.equal(review.evidence.tasks[1].status,'changed');
+    await jo.save(31,{status:'Accepted'});
+    const confirmed = await jo.capture();
+    assert.equal(confirmed.evidence.tasks[0].response,'accepted');
+    assert.deepEqual(confirmed.evidence.writeChecks,{attempted:4,readBack:2});
+    await jo.save(32,{status:'Accepted'});
+    const resubmitted = await jo.capture();
+    assert.equal(resubmitted.evidence.tasks[1].response,'accepted');
+    assert.deepEqual(resubmitted.evidence.writeChecks,{attempted:5,readBack:3});
+});
+
+test('#697 Chromium records an unconfirmed write after a verified save even when interrupted before the next capture', async t => {
+    const jo = await workPage(t,[openTask(31,14)],14);
+    await jo.capture();
+    assert.equal(await jo.save(31,{status:'Accepted'}),200);
+    const { evidence } = await jo.capture();
+    assert.deepEqual(evidence.writeChecks,{attempted:1,readBack:1});
+    assert.equal(await jo.save(32,{status:'Accepted'}),404);
+    assert.deepEqual(evidence.writeChecks,{attempted:2,readBack:1});
+    assert.deepEqual((await jo.capture()).evidence.writeChecks,{attempted:2,readBack:1});
+});
+
+test('#697 Chromium distinguishes an explicit same-status save from an unrelated edit', async t => {
+    const task = openTask(31,14);
+    task.fields.status = 'Accepted';
+    const jo = await workPage(t,[task],14);
+    await jo.capture();
+    await jo.save(31,{due_date:'2027-01-11'});
+    const later = (await jo.capture()).evidence.tasks[0];
+    assert.equal(later.response,undefined);
+    assert.equal(later.needsResponse,true);
+    await jo.save(31,{status:'Accepted'});
+    assert.equal((await jo.capture()).evidence.tasks[0].response,'accepted');
 });
 
 test('#697 Chromium rechecks ownership when a teammate finds the task without help', async t => {

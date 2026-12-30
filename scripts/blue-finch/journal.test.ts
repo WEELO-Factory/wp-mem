@@ -87,6 +87,27 @@ test('#697 task references connect two visits locally and malformed evidence sta
     assert.match(docs['Journal.html'],/Assignments and handoffs/);
 });
 
+test('#697 a verified task never hides a separate unconfirmed write in the journal', async t => {
+    const { db, worker } = await fixture();
+    t.after(() => worker.close());
+    const saved = { ref:'BF-0123456789', discovery:'found', status:'Accepted', response:'accepted', needsResponse:false, linked:[] };
+    const work = { available:true, waiting:0, mailChecked:false, tasks:[saved], delegated:[] };
+    db.exec("UPDATE shifts SET attempted=1 WHERE id='follow-up'");
+    const change = db.prepare("UPDATE visits SET payload=json_set(payload,'$.work',json(?)) WHERE id='follow-up'");
+    change.run(JSON.stringify(work));
+    const legacy = journalData(db).visits[1].write;
+    assert.match(legacy,/Task save verified by readback/);
+    assert.match(legacy,/unverified|unconfirmed/);
+    change.run(JSON.stringify({ ...work, writeChecks:{attempted:2,readBack:1} }));
+    const data = journalData(db);
+    for (const text of Object.values(documents(data))) {
+        assert.match(text,/Task save verified by readback/);
+        assert.match(text,/Write attempted, confirmation not captured/);
+    }
+    change.run(JSON.stringify({ ...work, writeChecks:{attempted:1,readBack:1} }));
+    assert.equal(journalData(db).visits[1].write,'Task save verified by readback');
+});
+
 test('the local journal commits once, updates after review, refuses unrelated branches and renders offline', async t => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'blue-finch-journal-')));
     const root = join(dir, 'blue-finch');

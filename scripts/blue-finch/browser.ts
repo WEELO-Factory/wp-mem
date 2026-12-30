@@ -99,6 +99,7 @@ export async function workspace(page: Page, person: Person, expected: Account, b
     context.on('page', popup => { blocked = true; void popup.close().catch(() => {}); });
     page.on('dialog', dialog => { blocked = true; void dialog.dismiss().catch(() => {}); });
     await context.routeWebSocket('**/*', socket => socket.close());
+    const work = mailbox && members ? watchWork(page, person, expected.id, members, mailbox) : undefined;
     await context.route('**/*', async route => {
         const request = route.request();
         const decision = policy(request, person, expected.id, mailbox);
@@ -110,6 +111,7 @@ export async function workspace(page: Page, person: Person, expected: Account, b
             try {
                 await verify(page, person, expected);
                 beforeWrite();
+                work?.attempt(request);
             } catch {
                 blocked = true;
                 return route.abort();
@@ -122,7 +124,6 @@ export async function workspace(page: Page, person: Person, expected: Account, b
         if (blocked || actor !== person) throw Error('Browser policy stop');
         await verify(page, person, expected);
     }
-    const work = mailbox && members ? watchWork(page, person, expected.id, members, mailbox) : undefined;
     return {
         async capture(actor, signal) {
             await check(actor, signal);
