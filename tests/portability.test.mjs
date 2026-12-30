@@ -193,6 +193,7 @@ function runTransferPhp(snippet, payload = {}) {
             define('WP_MEM_TRANSFER_MAX_ZIP_ENTRY_BYTES', 500);
             define('WP_MEM_TRANSFER_MAX_ZIP_UNCOMPRESSED', 1000);
         }
+        require dirname($argv[1]) . '/../tests/support/core-serialize-block.php';
         require $argv[1];
         ${snippet}
     `;
