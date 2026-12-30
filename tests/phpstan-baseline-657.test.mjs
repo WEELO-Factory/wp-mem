@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,6 +17,14 @@ import {
 } from './support/phpstan-baseline.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+const literalCallScan = join(repoRoot, 'tests', 'support', 'literal-call-user-func.php');
+
+function scanLiteralCallUserFunc(root = repoRoot) {
+	return spawnSync('php', [literalCallScan, root], {
+		cwd: repoRoot,
+		encoding: 'utf8',
+	});
+}
 
 test('#657 neon parser reads phpstan baseline mappings as structured data', () => {
 	const source = readFileSync(join(repoRoot, 'phpstan-baseline.neon'), 'utf8');
@@ -73,6 +82,28 @@ test('#657 adding a net-new baseline error fails the per-identifier and per-file
 	assert.equal(growth.some((item) => item.includes('variable.undefined')), true);
 	assert.equal(growth.some((item) => item.includes('includes/new-file.php')), true);
 	assert.equal(growth.some((item) => item.includes('total ignored errors grew')), true);
+});
+
+test('#657 includes/ has no call_user_func literals that hide typed calls', () => {
+	const result = scanLiteralCallUserFunc();
+	assert.equal(result.status, 0, result.stdout + result.stderr);
+});
+
+test('#657 a literal call_user_func class-and-method array fails the scan', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'wp-mem-call-user-func-657-'));
+	try {
+		const includes = join(dir, 'includes');
+		spawnSync('mkdir', ['-p', includes]);
+		writeFileSync(
+			join(includes, 'hidden.php'),
+			"<?php\n$revalidate_base = (string) call_user_func( array( 'Two_Factor_Core', 'get_user_two_factor_revalidate_url' ) );\n",
+		);
+		const result = scanLiteralCallUserFunc(dir);
+		assert.equal(result.status, 1);
+		assert.match(result.stdout, /includes\/hidden\.php:2: call_user_func uses a literal callable/);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 });
 
 test('#657 a temporary baseline file with an extra ignoreErrors entry is parsed and rejected', () => {
