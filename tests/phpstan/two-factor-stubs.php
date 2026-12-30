@@ -24,10 +24,6 @@ if ( ! class_exists( 'Two_Factor_Core' ) ) {
 			return null;
 		}
 
-		public static function get_user_two_factor_revalidate_url( bool $interim = false ): string {
-			return '';
-		}
-
 		public static function enable_provider_for_user( int $user_id, string $new_provider ): bool {
 			return false;
 		}

@@ -1037,8 +1037,8 @@ function wp_mem_two_factor_self_service_urls(): array {
 	$profile_url = function_exists( 'admin_url' ) ? esc_url_raw( admin_url( 'profile.php#two-factor-options' ) ) : '';
 	$backup_url  = function_exists( 'admin_url' ) ? esc_url_raw( admin_url( 'profile.php#two-factor-backup-codes' ) ) : '';
 
-	if ( wp_mem_two_factor_is_plugin_active() ) {
-		$revalidate_base = Two_Factor_Core::get_user_two_factor_revalidate_url();
+	if ( wp_mem_two_factor_is_plugin_active() && method_exists( 'Two_Factor_Core', 'get_user_two_factor_revalidate_url' ) ) {
+		$revalidate_base = (string) call_user_func( array( 'Two_Factor_Core', 'get_user_two_factor_revalidate_url' ) );
 	} elseif ( function_exists( 'site_url' ) ) {
 		$revalidate_base = site_url( 'wp-login.php?action=revalidate_2fa', 'login' );
 	} else {
