@@ -344,8 +344,8 @@ function wp_mem_mcp_blocks_get_readable_target_page( int $target_id ): ?WP_Post 
 	if ( in_array( $post->post_status, array( 'trash', 'auto-draft', 'inherit' ), true ) ) {
 		return null;
 	}
-	if ( function_exists( 'wp_mem_document_can_read' ) ) {
-		return wp_mem_document_can_read( $post ) ? $post : null;
+	if ( function_exists( 'wp_mem_permissions_can_read_document' ) ) {
+		return wp_mem_permissions_can_read_document( $post, 0, WP_Mem_Document_Read_Policy::LoginLockedPassword ) ? $post : null;
 	}
 	return current_user_can( 'read_post', $post->ID ) ? $post : null;
 }

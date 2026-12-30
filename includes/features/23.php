@@ -24,7 +24,7 @@ if ( ! function_exists( 'wp_mem_feature_23_can_duplicate_page' ) ) {
 		$source  = $post instanceof WP_Post ? $post : get_post( absint( $post ) );
 		$user_id = $user_id > 0 ? absint( $user_id ) : get_current_user_id();
 
-		if ( ! wp_mem_permissions_can_read_document( $source, $user_id, array( 'policy' => 'feature23' ) ) ) {
+		if ( ! wp_mem_permissions_can_read_document( $source, $user_id, WP_Mem_Document_Read_Policy::PageLegacyVisibility ) ) {
 			return false;
 		}
 
@@ -39,7 +39,7 @@ if ( ! function_exists( 'wp_mem_feature_23_can_duplicate_page' ) ) {
 
 		if ( (int) $source->post_parent > 0 ) {
 			$parent = get_post( (int) $source->post_parent );
-			if ( $parent instanceof WP_Post && ! wp_mem_permissions_can_read_document( $parent, $user_id, array( 'policy' => 'feature23' ) ) ) {
+			if ( $parent instanceof WP_Post && ! wp_mem_permissions_can_read_document( $parent, $user_id, WP_Mem_Document_Read_Policy::PageLegacyVisibility ) ) {
 				return false;
 			}
 		}

@@ -15,10 +15,10 @@ $_SERVER['REQUEST_URI']     = '/';
 $_SERVER['SERVER_PROTOCOL'] = 'HTTP/1.1';
 require $root . '/wordpress/wp-load.php';
 
-if ( ! function_exists( 'wp_mem_mcp_pages_require_readable_document' ) ) {
+if ( ! function_exists( 'wp_mem_mcp_pages_unavailable_document_error' ) ) {
 	require_once WP_PLUGIN_DIR . '/wp-mem/includes/abilities/pages.php';
 }
-if ( ! function_exists( 'wp_mem_mcp_navigation_document_readable' ) ) {
+if ( ! function_exists( 'wp_mem_mcp_navigation_favorite_visible' ) ) {
 	require_once WP_PLUGIN_DIR . '/wp-mem/includes/abilities/navigation.php';
 }
 
@@ -235,28 +235,45 @@ foreach ( $users as $user_label => $user_id ) {
 		$post = get_post( $post_id_value );
 		wp_mem_read_matrix_assert( $post instanceof WP_Post, 'Missing fixture ' . $post_label );
 		$row = array(
-			'transfer'     => wp_mem_permissions_can_read_document( $post, 0, array( 'policy' => 'transfer' ) ),
-			'commands'     => wp_mem_permissions_can_read_document( $post, 0, array( 'policy' => 'commands' ) ),
-			'tree'         => wp_mem_permissions_can_read_document( $post, $user_id, array( 'policy' => 'tree' ) ),
-			'document'     => wp_mem_document_can_read( $post ),
-			'mentions'     => wp_mem_permissions_can_read_document( $post, $user_id, array( 'policy' => 'mentions' ) ),
-			'feature23'    => wp_mem_permissions_can_read_document( $post, $user_id, array( 'policy' => 'feature23' ) ),
-			'databases'    => wp_mem_databases_can_read( $post ),
-			'feature22'    => wp_mem_permissions_can_read_document( $post, (int) $user_id, array( 'policy' => 'feature22' ) ),
-			'export'       => wp_mem_workspace_export_document_readable(
+			'transfer'     => wp_mem_permissions_can_read_document( $post, 0, WP_Mem_Document_Read_Policy::EditOnlyPassword ),
+			'commands'     => wp_mem_permissions_can_read_document( $post, 0, WP_Mem_Document_Read_Policy::LoginParentDatabase ),
+			'tree'         => wp_mem_permissions_can_read_document( $post, $user_id, WP_Mem_Document_Read_Policy::AuthorCookiePrivateEdit ),
+			'document'     => wp_mem_permissions_can_read_document( $post, 0, WP_Mem_Document_Read_Policy::LoginLockedPassword ),
+			'mentions'     => wp_mem_permissions_can_read_document( $post, $user_id, WP_Mem_Document_Read_Policy::AnonymousPublicViewable ),
+			'feature23'    => wp_mem_permissions_can_read_document( $post, $user_id, WP_Mem_Document_Read_Policy::PageLegacyVisibility ),
+			'databases'    => wp_mem_permissions_can_read_document( $post, 0, WP_Mem_Document_Read_Policy::LoginEditOnlyPageOrRecord ),
+			'feature22'    => wp_mem_permissions_can_read_document( $post, (int) $user_id, WP_Mem_Document_Read_Policy::AnonymousPublishUnlocked ),
+			'export'       => wp_mem_workspace_export_includes_document(
 				$post,
 				array(
 					'includePrivate' => true,
 					'includeDrafts'  => true,
 				)
 			),
-			'initial'      => wp_mem_initial_access_can_read_parent( $post, $user_id ),
-			'navigation'   => wp_mem_mcp_navigation_document_readable( (int) $post->ID, $user_id ),
-			'pages'        => wp_mem_read_matrix_bool( wp_mem_mcp_pages_require_readable_document( (int) $post->ID ) ),
+			'initial'      => ( $user_id > 0 && wp_mem_permissions_can_read_document( $post, $user_id, WP_Mem_Document_Read_Policy::AuthorCookiePrivateEdit ) ),
+			'navigation'   => wp_mem_mcp_navigation_favorite_visible( (int) $post->ID, $user_id ),
+			'pages'        => wp_mem_read_matrix_bool( wp_mem_mcp_pages_unavailable_document_error( (int) $post->ID ) ),
 			'wiki'         => class_exists( 'WP_Mem_Feature_38_Wiki' ) ? WP_Mem_Feature_38_Wiki::can_read_page( $post, $user_id ) : false,
 			'coreReadPost' => $user_id > 0 ? user_can( $user_id, 'read_post', $post->ID ) : false,
 		);
 		$results[ $user_label ][ $post_label ] = $row;
+		$policy_map = array(
+			WP_Mem_Document_Read_Policy::LoginLockedPassword->value       => $row['document'],
+			WP_Mem_Document_Read_Policy::AuthorCookiePrivateEdit->value   => $row['tree'],
+			WP_Mem_Document_Read_Policy::EditOnlyPassword->value          => $row['transfer'],
+			WP_Mem_Document_Read_Policy::LoginParentDatabase->value       => $row['commands'],
+			WP_Mem_Document_Read_Policy::AnonymousPublicViewable->value   => $row['mentions'],
+			WP_Mem_Document_Read_Policy::AnonymousPublishUnlocked->value  => $row['feature22'],
+			WP_Mem_Document_Read_Policy::PageLegacyVisibility->value      => $row['feature23'],
+			WP_Mem_Document_Read_Policy::LoginEditOnlyPageOrRecord->value => $row['databases'],
+		);
+		foreach ( WP_Mem_Document_Read_Policy::cases() as $policy ) {
+			$policy_user = in_array( $policy, array( WP_Mem_Document_Read_Policy::AuthorCookiePrivateEdit, WP_Mem_Document_Read_Policy::AnonymousPublicViewable, WP_Mem_Document_Read_Policy::PageLegacyVisibility, WP_Mem_Document_Read_Policy::AnonymousPublishUnlocked ), true )
+				? (int) $user_id
+				: 0;
+			$actual = wp_mem_permissions_can_read_document( $post, $policy_user, $policy );
+			wp_mem_read_matrix_assert( $actual === $policy_map[ $policy->value ], 'Policy ' . $policy->value . ' drifted for ' . $user_label . '/' . $post_label );
+		}
 	}
 }
 

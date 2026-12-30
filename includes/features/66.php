@@ -548,7 +548,7 @@ if ( ! function_exists( 'wp_mem_mentions_rest_suggest' ) ) {
 			if ( ! ( $post instanceof WP_Post ) ) {
 				continue;
 			}
-			if ( ! wp_mem_permissions_can_read_document( $post, $user_id, array( 'policy' => 'mentions' ) ) ) {
+			if ( ! wp_mem_permissions_can_read_document( $post, $user_id, WP_Mem_Document_Read_Policy::AnonymousPublicViewable ) ) {
 				continue;
 			}
 
@@ -690,7 +690,7 @@ if ( ! function_exists( 'wp_mem_mentions_render_resolved_html' ) ) {
 					}
 
 					$page = absint( $id ) ? get_post( absint( $id ) ) : null;
-					if ( ! $page || ! wp_mem_permissions_can_read_document( $page, 0, array( 'policy' => 'mentions' ) ) ) {
+					if ( ! $page || ! wp_mem_permissions_can_read_document( $page, 0, WP_Mem_Document_Read_Policy::AnonymousPublicViewable ) ) {
 						return esc_html__( 'Restricted page', 'wp-mem' );
 					}
 					return sprintf( '<a href="%s">%s</a>', esc_url( get_permalink( $page ) ), esc_html( get_the_title( $page ) ) );
@@ -720,7 +720,7 @@ if ( ! function_exists( 'wp_mem_mentions_render_resolved_html' ) ) {
 				if ( 'page' === $kind ) {
 					$page_id = absint( $id );
 					$post    = $page_id > 0 ? get_post( $page_id ) : null;
-					$allowed = ( $post instanceof WP_Post ) && wp_mem_permissions_can_read_document( $post, get_current_user_id(), array( 'policy' => 'mentions' ) );
+					$allowed = ( $post instanceof WP_Post ) && wp_mem_permissions_can_read_document( $post, get_current_user_id(), WP_Mem_Document_Read_Policy::AnonymousPublicViewable );
 
 					if ( $allowed ) {
 						return sprintf(

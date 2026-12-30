@@ -551,7 +551,11 @@ test('#414 (#31) database records resolve in Favorites outside the page tree and
         function wp_mem_record_has_parent_access($id, $viewer) {
             return isset($GLOBALS['allowedDbs'][wp_mem_permissions_record_db_id($id)]);
         }
-        function user_can($viewer, $cap, $id) {
+        function is_user_logged_in() { return get_current_user_id() > 0; }
+        function user_can($viewer, $cap, $id = 0) {
+            if ($cap === 'read') {
+                return $viewer === get_current_user_id();
+            }
             return $viewer === get_current_user_id() && $cap === 'read_post'
                 && (!wp_mem_permissions_record_db_id($id) || isset($GLOBALS['allowedRecords'][$id]));
         }
@@ -1152,7 +1156,7 @@ test('#29 #38 shortcuts follow live wiki discovery, visibility, section rules an
                 require $argv[1];
                 require dirname($argv[1]) . '/features/38.php';
                 $shortcuts = static function() {
-                    $docs = array_filter($GLOBALS['test_posts'], static fn($post) => wp_mem_permissions_can_read_document( $post, 2, array( 'policy' => 'tree' ) ));
+                    $docs = array_filter($GLOBALS['test_posts'], static fn($post) => wp_mem_permissions_can_read_document( $post, 2, WP_Mem_Document_Read_Policy::AuthorCookiePrivateEdit ));
                     return wp_mem_tree_resolve_wiki_homes(2, $docs);
                 };
                 $without_legacy_entries = $shortcuts();

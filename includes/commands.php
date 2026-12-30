@@ -1181,7 +1181,7 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ): WP_REST_Respon
 	);
 
 	foreach ( $page_query as $post ) {
-		if ( ! ( $post instanceof WP_Post ) || ! wp_mem_permissions_can_read_document( $post, 0, array( 'policy' => 'commands' ) ) ) {
+		if ( ! ( $post instanceof WP_Post ) || ! wp_mem_permissions_can_read_document( $post, 0, WP_Mem_Document_Read_Policy::LoginParentDatabase ) ) {
 			continue;
 		}
 
@@ -1294,7 +1294,7 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ): WP_REST_Respon
 			$parent_context = '';
 			if ( 'page' === $post->post_type && $post->post_parent > 0 ) {
 				$parent_post = isset( $page_cache[ $post->post_parent ] ) ? $page_cache[ $post->post_parent ] : get_post( $post->post_parent );
-				if ( $parent_post instanceof WP_Post && 'page' === $parent_post->post_type && wp_mem_permissions_can_read_document( $parent_post, 0, array( 'policy' => 'commands' ) ) ) {
+				if ( $parent_post instanceof WP_Post && 'page' === $parent_post->post_type && wp_mem_permissions_can_read_document( $parent_post, 0, WP_Mem_Document_Read_Policy::LoginParentDatabase ) ) {
 					$parent_context = wp_mem_commands_safe_title( $parent_post );
 				}
 			}
@@ -1338,7 +1338,7 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ): WP_REST_Respon
 		foreach ( wp_mem_commands_search_comments( $comment_scan_args, array( 'user_id' => get_current_user_id() ) ) as $comment ) {
 		$post_id = absint( $comment->comment_post_ID );
 		$post    = isset( $page_cache[ $post_id ] ) ? $page_cache[ $post_id ] : get_post( $post_id );
-		if ( ! ( $post instanceof WP_Post ) || ! wp_mem_permissions_can_read_document( $post, 0, array( 'policy' => 'commands' ) ) ) {
+		if ( ! ( $post instanceof WP_Post ) || ! wp_mem_permissions_can_read_document( $post, 0, WP_Mem_Document_Read_Policy::LoginParentDatabase ) ) {
 			continue;
 		}
 
@@ -1526,7 +1526,7 @@ function wp_mem_commands_rest_search( WP_REST_Request $request ): WP_REST_Respon
  */
 function wp_mem_commands_can_update_capture_target( int|WP_Post $post_or_id ): bool {
 	$post = get_post( $post_or_id );
-	if ( ! ( $post instanceof WP_Post ) || ! wp_mem_permissions_can_read_document( $post, 0, array( 'policy' => 'commands' ) ) ) {
+	if ( ! ( $post instanceof WP_Post ) || ! wp_mem_permissions_can_read_document( $post, 0, WP_Mem_Document_Read_Policy::LoginParentDatabase ) ) {
 		return false;
 	}
 
@@ -2861,7 +2861,7 @@ function wp_mem_commands_rest_capture_matches( WP_REST_Request $request ): WP_RE
 	$snippet_q  = '' !== $title ? $title : $text;
 
 	foreach ( $candidates as $post ) {
-		if ( ! ( $post instanceof WP_Post ) || ! wp_mem_permissions_can_read_document( $post, 0, array( 'policy' => 'commands' ) ) ) {
+		if ( ! ( $post instanceof WP_Post ) || ! wp_mem_permissions_can_read_document( $post, 0, WP_Mem_Document_Read_Policy::LoginParentDatabase ) ) {
 			continue;
 		}
 
@@ -2913,7 +2913,7 @@ function wp_mem_commands_rest_capture_matches( WP_REST_Request $request ): WP_RE
 				: ( 'draft' === $post->post_status && (int) $post->post_author === $user_id ? 'personal' : 'shared' );
 			if ( 'page' === $post->post_type && $post->post_parent > 0 ) {
 				$parent_post = $page_cache[ $post->post_parent ] ?? get_post( $post->post_parent );
-				if ( $parent_post instanceof WP_Post && 'page' === $parent_post->post_type && wp_mem_permissions_can_read_document( $parent_post, 0, array( 'policy' => 'commands' ) ) ) {
+				if ( $parent_post instanceof WP_Post && 'page' === $parent_post->post_type && wp_mem_permissions_can_read_document( $parent_post, 0, WP_Mem_Document_Read_Policy::LoginParentDatabase ) ) {
 					$context = wp_mem_commands_safe_title( $parent_post );
 				}
 			}
@@ -3214,7 +3214,7 @@ function wp_mem_commands_rest_capture( WP_REST_Request $request ): WP_REST_Respo
 		$was_updated = is_array( $cached ) && ! empty( $cached['updated'] );
 		if ( $existing_id > 0 ) {
 			$existing = get_post( $existing_id );
-			if ( $existing instanceof WP_Post && wp_mem_permissions_can_read_document( $existing, 0, array( 'policy' => 'commands' ) ) ) {
+			if ( $existing instanceof WP_Post && wp_mem_permissions_can_read_document( $existing, 0, WP_Mem_Document_Read_Policy::LoginParentDatabase ) ) {
 				$existing_db     = absint( get_post_meta( $existing->ID, '_wp_mem_db', true ) );
 				$existing_db_obj = $existing_db > 0 ? get_post( $existing_db ) : null;
 				$raw_existing_f  = get_post_meta( $existing->ID, '_wp_mem_fields', true );
@@ -3976,7 +3976,7 @@ function wp_mem_commands_get_follow_ups( int $user_id, int $limit = 12, int $pag
 	$items    = array();
 
 	foreach ( $posts as $post ) {
-		if ( ! ( $post instanceof WP_Post ) || ! wp_mem_permissions_can_read_document( $post, 0, array( 'policy' => 'commands' ) ) ) {
+		if ( ! ( $post instanceof WP_Post ) || ! wp_mem_permissions_can_read_document( $post, 0, WP_Mem_Document_Read_Policy::LoginParentDatabase ) ) {
 			continue;
 		}
 		if ( function_exists( 'wp_mem_sharing_can' ) && ! wp_mem_sharing_can( $post->ID, 'read', $user_id ) ) {
@@ -4233,7 +4233,7 @@ function wp_mem_commands_get_permitted_inbox( int $user_id, bool $include_follow
 		}
 
 		$page_id = isset( $entry['pageId'] ) ? absint( $entry['pageId'] ) : 0;
-		if ( $page_id <= 0 || ! wp_mem_permissions_can_read_document( $page_id, 0, array( 'policy' => 'commands' ) ) ) {
+		if ( $page_id <= 0 || ! wp_mem_permissions_can_read_document( $page_id, 0, WP_Mem_Document_Read_Policy::LoginParentDatabase ) ) {
 			continue;
 		}
 
@@ -4346,7 +4346,7 @@ function wp_mem_commands_rest_inbox_read( WP_REST_Request $request ): WP_REST_Re
 		}
 
 		$page_id = isset( $entry['pageId'] ) ? absint( $entry['pageId'] ) : 0;
-		if ( $page_id <= 0 || ! wp_mem_permissions_can_read_document( $page_id, 0, array( 'policy' => 'commands' ) ) ) {
+		if ( $page_id <= 0 || ! wp_mem_permissions_can_read_document( $page_id, 0, WP_Mem_Document_Read_Policy::LoginParentDatabase ) ) {
 			continue;
 		}
 

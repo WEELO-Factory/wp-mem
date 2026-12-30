@@ -563,7 +563,7 @@ if ( ! function_exists( 'wp_mem_feature_25_resolve_reference' ) ) {
 		$target    = $target_id > 0 ? get_post( $target_id ) : null;
 		$can_read  = ( $target instanceof WP_Post )
 			&& ( function_exists( 'wp_mem_permissions_can_read_document' )
-				? wp_mem_permissions_can_read_document( $target, ( null === $user_id ? 0 : (int) $user_id ), array( 'policy' => 'feature22' ) )
+				? wp_mem_permissions_can_read_document( $target, ( null === $user_id ? 0 : (int) $user_id ), WP_Mem_Document_Read_Policy::AnonymousPublishUnlocked )
 				: ( 'publish' === $target->post_status && empty( $target->post_password ) ) );
 
 		if ( $can_read ) {
@@ -624,7 +624,7 @@ if ( ! function_exists( 'wp_mem_feature_25_nav_link_allowed_statuses' ) ) {
 		$post = get_post( $target_id );
 		if ( wp_mem_feature_25_is_internal_document_post( $post )
 			&& function_exists( 'wp_mem_permissions_can_read_document' )
-			&& wp_mem_permissions_can_read_document( $post, 0, array( 'policy' => 'feature22' ) ) ) {
+			&& wp_mem_permissions_can_read_document( $post, 0, WP_Mem_Document_Read_Policy::AnonymousPublishUnlocked ) ) {
 			$allowed_statuses[] = $post->post_status;
 			return array_values( array_unique( $allowed_statuses ) );
 		}

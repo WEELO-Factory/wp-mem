@@ -1223,7 +1223,7 @@ function wp_mem_workspace_export_load_staged( string $export_id, int $user_id = 
  * @param WP_Post              $post    Candidate post.
  * @param array<string, mixed> $options Export options.
  */
-function wp_mem_workspace_export_document_readable( WP_Post $post, array $options ): bool {
+function wp_mem_workspace_export_includes_document( WP_Post $post, array $options ): bool {
 	if ( ! in_array( $post->post_type, array( 'page', 'post' ), true ) ) {
 		return false;
 	}
@@ -1240,7 +1240,7 @@ function wp_mem_workspace_export_document_readable( WP_Post $post, array $option
 		return false;
 	}
 
-	$allowed = wp_mem_permissions_can_read_document( $post, 0, array( 'policy' => 'transfer' ) );
+	$allowed = wp_mem_permissions_can_read_document( $post, 0, WP_Mem_Document_Read_Policy::EditOnlyPassword );
 
 	return (bool) apply_filters( 'wp_mem_workspace_export_can_read_object', $allowed, $post, 'document' );
 }
@@ -1289,8 +1289,8 @@ function wp_mem_workspace_export_can_read_record( WP_Post $record, int $db_id, a
 		return false;
 	}
 
-	$allowed = function_exists( 'wp_mem_databases_can_read' )
-		? wp_mem_databases_can_read( $record )
+	$allowed = function_exists( 'wp_mem_permissions_can_read_document' )
+		? wp_mem_permissions_can_read_document( $record, 0, WP_Mem_Document_Read_Policy::LoginEditOnlyPageOrRecord )
 		: current_user_can( 'read_post', $record->ID );
 
 	return (bool) apply_filters( 'wp_mem_workspace_export_can_read_object', $allowed, $record, 'record' );
@@ -1318,7 +1318,7 @@ function wp_mem_workspace_export_can_read_attachment( WP_Post $att, array $optio
 				$parent_db = (int) get_post_meta( $parent->ID, '_wp_mem_db', true );
 				$allowed   = $parent_db > 0 && wp_mem_workspace_export_can_read_record( $parent, $parent_db, $options );
 			} elseif ( in_array( $parent->post_type, array( 'page', 'post' ), true ) ) {
-				$allowed = wp_mem_workspace_export_document_readable( $parent, $options );
+				$allowed = wp_mem_workspace_export_includes_document( $parent, $options );
 			}
 		}
 	}
@@ -1840,7 +1840,7 @@ function wp_mem_workspace_export_generate( array $args = array() ): array|WP_Err
 		if ( (int) get_post_meta( $doc_post->ID, '_wp_mem_db', true ) > 0 ) {
 			continue;
 		}
-		if ( ! wp_mem_workspace_export_document_readable( $doc_post, $options ) ) {
+		if ( ! wp_mem_workspace_export_includes_document( $doc_post, $options ) ) {
 			++$excluded_counts['pages'];
 			continue;
 		}

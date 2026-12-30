@@ -137,21 +137,21 @@ test('#20 document lookup returns identical unavailable error for password-prote
         $out = [];
         foreach ([10 => 'private_locked', 11 => 'public_locked', 12 => 'private_unshared', 999999 => 'missing'] as $id => $label) {
             $out['sub_rest'][$label] = $describe(wp_mem_document_rest_get(new WP_REST_Request(['id' => $id])));
-            $out['sub_mcp'][$label]  = $describe(wp_mem_mcp_pages_require_readable_document($id));
+            $out['sub_mcp'][$label]  = $describe(wp_mem_mcp_pages_unavailable_document_error($id));
         }
 
         // Subscriber with password cookie unlocked can read published password page, but still not private password page.
         $GLOBALS['pw_unlocked'] = true;
         $out['sub_unlocked_rest_public']  = $describe(wp_mem_document_rest_get(new WP_REST_Request(['id' => 11])));
-        $out['sub_unlocked_mcp_public']   = $describe(wp_mem_mcp_pages_require_readable_document(11));
+        $out['sub_unlocked_mcp_public']   = $describe(wp_mem_mcp_pages_unavailable_document_error(11));
         $out['sub_unlocked_rest_private'] = $describe(wp_mem_document_rest_get(new WP_REST_Request(['id' => 10])));
-        $out['sub_unlocked_mcp_private']  = $describe(wp_mem_mcp_pages_require_readable_document(10));
+        $out['sub_unlocked_mcp_private']  = $describe(wp_mem_mcp_pages_unavailable_document_error(10));
 
         // Editor with edit_post retains access to private password-protected page.
         $GLOBALS['pw_unlocked'] = false;
         $GLOBALS['role'] = 'editor';
         $out['editor_rest_private'] = $describe(wp_mem_document_rest_get(new WP_REST_Request(['id' => 10])));
-        $out['editor_mcp_private']  = $describe(wp_mem_mcp_pages_require_readable_document(10));
+        $out['editor_mcp_private']  = $describe(wp_mem_mcp_pages_unavailable_document_error(10));
 
         echo json_encode($out, JSON_THROW_ON_ERROR);
     `;
