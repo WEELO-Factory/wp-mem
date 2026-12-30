@@ -378,6 +378,9 @@ test('#655 HTML helpers keep the original markup when the processor aborts', () 
                     'remove' => wp_mem_html_remove_empty_elements('<div></div><plaintext>x', 'div'),
                     'inner' => wp_mem_html_inner_html($open, 'div'),
                     'match' => wp_mem_html_first_matching_element($open, 'div', static function () { return true; }),
+                    'collect' => wp_mem_html_collect_tag_inners('<blockquote><p>one</p><p>two<plaintext>drop</p></blockquote>', 'p'),
+                    'summary' => wp_mem_html_inner_text('<summary>Title<script>alert(1)</script></summary>', 'summary'),
+                    'caption' => wp_mem_html_inner_text('<figcaption>Cap<style>p{}</style></figcaption>', 'figcaption'),
                 ), JSON_THROW_ON_ERROR);
             `,
             [dir, rootDir],
@@ -391,6 +394,9 @@ test('#655 HTML helpers keep the original markup when the processor aborts', () 
         assert.equal(out.remove, '<div></div><plaintext>x');
         assert.equal(out.inner, null);
         assert.equal(out.match, null);
+        assert.deepEqual(out.collect, []);
+        assert.equal(out.summary, 'Title');
+        assert.equal(out.caption, 'Cap');
     } finally {
         rmSync(dir, { recursive: true, force: true });
     }

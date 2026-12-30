@@ -234,8 +234,12 @@ function wp_mem_html_collect_tag_inners( string $html, string $tag_name ): array
 			$inner .= $processor->serialize_token();
 		}
 		if ( wp_mem_html_processor_aborted( $processor ) ) {
-			return $inners;
+			return array();
 		}
+	}
+
+	if ( wp_mem_html_processor_aborted( $processor ) ) {
+		return array();
 	}
 
 	return $inners;
