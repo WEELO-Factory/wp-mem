@@ -850,11 +850,11 @@ try {
 
     const settings = document.createElement('form');
     settings.innerHTML =
-        '<div id="wp-mem-dashboard-setting"><input type="hidden" name="default_mode" value="native">' +
-        '<label><input name="default_mode" type="checkbox" value="workspace" checked>Open wp-mem</label>' +
+        '<div id="wp-mem-dashboard-setting"><input type="hidden" name="wp_mem_default_admin_mode" value="native">' +
+        '<label><input name="wp_mem_default_admin_mode" type="checkbox" value="workspace" checked>Open wp-mem</label>' +
         '<p class="description">Choose a dashboard</p></div>';
     document.body.append(settings);
-    const mode = () => new w.FormData(settings).getAll('default_mode').at(-1);
+    const mode = () => new w.FormData(settings).getAll('wp_mem_default_admin_mode').at(-1);
     assert.equal(mode(), 'workspace', 'The checkbox remains a native POST when JavaScript is unavailable. The enhanced switch must submit exactly the same two option values.');
     new Function(readFileSync(new URL('../../assets/admin/settings.js', import.meta.url), 'utf8'))();
     await settle();

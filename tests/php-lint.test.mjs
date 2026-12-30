@@ -360,6 +360,80 @@ test('#604 default php -l covers scripts and tests as well as plugin PHP', () =>
 	assert.ok(Number(match[1]) > 74, `Expected scripts/ and tests/ PHP files in the default syntax check, got ${match[1]}`);
 });
 
+test('#653 raw script check fails on a reintroduced script tag and names the core enqueue fix', () => {
+	const rawPhp = [
+		'<?php',
+		'function wp_mem_raw_script_sample() {',
+		'\techo "<script>alert(1)</script>";',
+		'}',
+		'',
+	].join('\n');
+
+	withTempPhpFile(rawPhp, (file) => {
+		const res = runPhpLint(['--scripts', file]);
+		assert.notEqual(res.status, 0, 'Expected the raw script check to reject a reintroduced <script> tag');
+		assert.match(res.stderr, /raw <script tag is not allowed/);
+		assert.match(res.stderr, /wp_enqueue_script\(\)/);
+		assert.match(res.stderr, /wp_print_inline_script_tag\(\)/);
+	});
+});
+
+test('#653 raw script check ignores a comment that mentions script tags and fails on inline HTML', () => {
+	const commentPhp = [
+		'<?php',
+		'// Example docs mention <script src="app.js"> without emitting markup.',
+		'/** Also ignore <script> inside a doc comment. */',
+		'function wp_mem_comment_script_sample(): void {}',
+		'',
+	].join('\n');
+
+	withTempPhpFile(commentPhp, (file) => {
+		const res = runPhpLint(['--scripts', file]);
+		assert.equal(res.status, 0, res.stderr);
+		assert.match(res.stdout, /Raw script tag check passed/);
+	});
+
+	const inlineHtmlPhp = [
+		'<?php',
+		'function wp_mem_inline_html_script_sample() {',
+		'\t?>',
+		'\t<script>alert(1)</script>',
+		'\t<?php',
+		'}',
+		'',
+	].join('\n');
+
+	withTempPhpFile(inlineHtmlPhp, (file) => {
+		const res = runPhpLint(['--scripts', file]);
+		assert.notEqual(res.status, 0, 'Expected the raw script check to reject <script> in inline HTML');
+		assert.match(res.stderr, /raw <script tag is not allowed/);
+		assert.match(res.stderr, /wp_enqueue_script\(\)/);
+		assert.match(res.stderr, /wp_print_inline_script_tag\(\)/);
+	});
+});
+
+test('#653 raw script check passes when inline JavaScript is printed through wp_print_inline_script_tag', () => {
+	const fixedPhp = [
+		'<?php',
+		'function wp_mem_core_script_sample() {',
+		"\twp_print_inline_script_tag( 'window.wpMemReady = true;' );",
+		'}',
+		'',
+	].join('\n');
+
+	withTempPhpFile(fixedPhp, (file) => {
+		const res = runPhpLint(['--scripts', file]);
+		assert.equal(res.status, 0, res.stderr);
+		assert.match(res.stdout, /Raw script tag check passed/);
+	});
+});
+
+test('#653 includes PHP files pass the raw script tag check', () => {
+	const res = runPhpLint(['--scripts']);
+	assert.equal(res.status, 0, res.stderr);
+	assert.match(res.stdout, /Raw script tag check passed/);
+});
+
 test('#465 PHPCS security and prepared-SQL rules catch real violations', { skip: !existsSync(phpcsBin) }, () => {
 	const insecurePhp = [
 		'<?php',

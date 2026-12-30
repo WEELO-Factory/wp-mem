@@ -1,13 +1,14 @@
 #!/usr/bin/env php
 <?php
 /**
- * PHP syntax check (`php -l`) and PHPCS suppression-reason enforcement for wp-mem.
+ * PHP syntax check (`php -l`), PHPCS suppression-reason enforcement, and raw script-tag rejection for wp-mem.
  *
  * Usage:
- *   php scripts/php-lint.php [--syntax] [--ignores] [path ...]
+ *   php scripts/php-lint.php [--syntax] [--ignores] [--scripts] [path ...]
  *
- * When neither --syntax nor --ignores is passed, runs both checks.
+ * When neither --syntax nor --ignores nor --scripts is passed, runs all three checks.
  * When no paths are passed, checks `wp-mem.php`, `includes/`, `scripts/`, and `tests/`.
+ * The raw script-tag check defaults to `includes/` and skips HTML export builders.
  *
  * @package wp-mem
  */
@@ -154,9 +155,104 @@ function wp_mem_lint_check_ignores( array $files ): array {
 	return $violations;
 }
 
+function wp_mem_lint_is_export_builder( string $file, string $root ): bool {
+	$relative = str_starts_with( $file, $root . '/' ) ? substr( $file, strlen( $root ) + 1 ) : $file;
+	$relative = str_replace( '\\', '/', $relative );
+	return in_array( $relative, array( 'includes/transfer.php', 'includes/workspace-export.php' ), true );
+}
+
+function wp_mem_lint_is_script_output_token( array|string $token ): bool {
+	if ( ! is_array( $token ) ) {
+		return false;
+	}
+
+	return in_array(
+		$token[0],
+		array( T_INLINE_HTML, T_CONSTANT_ENCAPSED_STRING, T_ENCAPSED_AND_WHITESPACE ),
+		true
+	);
+}
+
+/**
+ * @return array<int, int>
+ */
+function wp_mem_lint_raw_script_offsets( string $text ): array {
+	$offsets = array();
+	$length  = strlen( $text );
+	$lower   = strtolower( $text );
+	$pos     = 0;
+
+	while ( $pos < $length ) {
+		$lt = strpos( $lower, '<', $pos );
+		if ( false === $lt ) {
+			break;
+		}
+
+		$cursor = $lt + 1;
+		while ( $cursor < $length && ctype_space( $text[ $cursor ] ) ) {
+			++$cursor;
+		}
+
+		if ( $cursor + 6 <= $length && 'script' === substr( $lower, $cursor, 6 ) ) {
+			$after = $cursor + 6;
+			$next  = $after < $length ? $lower[ $after ] : '';
+			if ( '' === $next || ( ! ctype_alnum( $next ) && '_' !== $next ) ) {
+				$offsets[] = $lt;
+			}
+		}
+
+		$pos = $lt + 1;
+	}
+
+	return $offsets;
+}
+
+/**
+ * @param array<int, string> $files PHP file paths.
+ * @param string             $root  Repository root.
+ * @return array<int, array{file: string, line: int, text: string}>
+ */
+function wp_mem_lint_check_raw_scripts( array $files, string $root ): array {
+	$violations = array();
+
+	foreach ( $files as $file ) {
+		if ( wp_mem_lint_is_export_builder( $file, $root ) ) {
+			continue;
+		}
+
+		$source = file_get_contents( $file );
+		if ( false === $source ) {
+			$violations[] = array(
+				'file' => $file,
+				'line' => 1,
+				'text' => 'Could not read file.',
+			);
+			continue;
+		}
+
+		foreach ( token_get_all( $source ) as $token ) {
+			if ( ! wp_mem_lint_is_script_output_token( $token ) ) {
+				continue;
+			}
+
+			$text = $token[1];
+			foreach ( wp_mem_lint_raw_script_offsets( $text ) as $offset ) {
+				$violations[] = array(
+					'file' => $file,
+					'line' => (int) $token[2] + substr_count( substr( $text, 0, $offset ), "\n" ),
+					'text' => '<script',
+				);
+			}
+		}
+	}
+
+	return $violations;
+}
+
 $args         = array_slice( wp_mem_cli_argv(), 1 );
 $run_syntax   = false;
 $run_ignores  = false;
+$run_scripts  = false;
 $target_paths = array();
 
 foreach ( $args as $arg ) {
@@ -164,17 +260,21 @@ foreach ( $args as $arg ) {
 		$run_syntax = true;
 	} elseif ( '--ignores' === $arg ) {
 		$run_ignores = true;
+	} elseif ( '--scripts' === $arg ) {
+		$run_scripts = true;
 	} else {
 		$target_paths[] = $arg;
 	}
 }
 
-if ( ! $run_syntax && ! $run_ignores ) {
+if ( ! $run_syntax && ! $run_ignores && ! $run_scripts ) {
 	$run_syntax  = true;
 	$run_ignores = true;
+	$run_scripts = true;
 }
 
-$root = dirname( __DIR__ );
+$root              = dirname( __DIR__ );
+$user_passed_paths = ! empty( $target_paths );
 if ( empty( $target_paths ) ) {
 	$target_paths = array(
 		$root . '/wp-mem.php',
@@ -230,6 +330,39 @@ if ( $run_ignores ) {
 		$exit_code = 1;
 	} else {
 		fwrite( STDOUT, 'PHPCS suppression reason check passed (' . count( $files ) . " files).\n" );
+	}
+}
+
+if ( $run_scripts ) {
+	$script_files = $user_passed_paths
+		? $files
+		: wp_mem_lint_collect_php_files( array( $root . '/includes' ) );
+
+	$script_violations = wp_mem_lint_check_raw_scripts( $script_files, $root );
+	if ( ! empty( $script_violations ) ) {
+		foreach ( $script_violations as $violation ) {
+			$display_path = str_starts_with( $violation['file'], $root . '/' )
+				? substr( $violation['file'], strlen( $root ) + 1 )
+				: $violation['file'];
+			fwrite(
+				STDERR,
+				sprintf(
+					"%s:%d: raw <script tag is not allowed. Load the script with wp_enqueue_script() or print inline JavaScript with wp_print_inline_script_tag().\n",
+					$display_path,
+					$violation['line']
+				)
+			);
+		}
+		fwrite(
+			STDERR,
+			sprintf(
+				"Found %d raw <script tag(s). Load scripts with wp_enqueue_script() or print inline JavaScript with wp_print_inline_script_tag().\n",
+				count( $script_violations )
+			)
+		);
+		$exit_code = 1;
+	} else {
+		fwrite( STDOUT, 'Raw script tag check passed (' . count( $script_files ) . " files).\n" );
 	}
 }
 
