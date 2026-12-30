@@ -35,8 +35,7 @@
 		"lint:phpstan-lock": "@php scripts/php-lint-phpstan-lock.php",
 		"lint:phpstan": [
 			"@lint:phpstan-lock",
-			"phpstan analyse --memory-limit=1G",
-			"phpstan analyse -c phpstan-tests.neon.dist --memory-limit=1G"
+			"@php scripts/php-lint-phpstan.php"
 		],
 		"lint": [
 			"@lint:syntax",

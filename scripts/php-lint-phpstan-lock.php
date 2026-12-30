@@ -9,8 +9,9 @@ if ( PHP_SAPI !== 'cli' ) {
 	exit( 1 );
 }
 
-$root = dirname( __DIR__ );
-$lock = $root . '/composer.lock';
+$cli_argv = wp_mem_cli_argv();
+$root     = $cli_argv[1] ?? dirname( __DIR__ );
+$lock     = $root . '/composer.lock';
 $installed = $root . '/vendor/composer/installed.php';
 
 if ( ! is_file( $lock ) || ! is_file( $installed ) ) {
