@@ -77,13 +77,13 @@ function wp_mem_read_matrix_bool( mixed $value ): bool {
 
 function wp_mem_read_matrix_row( WP_Post $post, int $user_id ): array {
 	return array(
-		'transfer'     => wp_mem_permissions_can_read_document( $post, 0, WP_Mem_Document_Read_Policy::Document ),
-		'commands'     => wp_mem_permissions_can_read_document( $post, 0, WP_Mem_Document_Read_Policy::Document ),
+		'transfer'     => wp_mem_permissions_can_read_document( $post, null, WP_Mem_Document_Read_Policy::Document ),
+		'commands'     => wp_mem_permissions_can_read_document( $post, null, WP_Mem_Document_Read_Policy::Document ),
 		'tree'         => wp_mem_permissions_can_read_document( $post, $user_id, WP_Mem_Document_Read_Policy::Document ),
-		'document'     => wp_mem_permissions_can_read_document( $post, 0, WP_Mem_Document_Read_Policy::Document ),
+		'document'     => wp_mem_permissions_can_read_document( $post, null, WP_Mem_Document_Read_Policy::Document ),
 		'mentions'     => wp_mem_permissions_can_read_document( $post, $user_id, WP_Mem_Document_Read_Policy::Document ),
 		'feature23'    => wp_mem_permissions_can_read_document( $post, $user_id, WP_Mem_Document_Read_Policy::Document ),
-		'databases'    => wp_mem_permissions_can_read_document( $post, 0, WP_Mem_Document_Read_Policy::DatabaseView ),
+		'databases'    => wp_mem_permissions_can_read_document( $post, null, WP_Mem_Document_Read_Policy::DatabaseView ),
 		'feature22'    => wp_mem_permissions_can_read_document( $post, (int) $user_id, WP_Mem_Document_Read_Policy::Document ),
 		'export'       => wp_mem_workspace_export_includes_document(
 			$post,
@@ -251,6 +251,16 @@ $password_draft_id = wp_mem_read_matrix_insert(
 	)
 );
 wp_mem_read_matrix_grant_users( $password_draft_id, array( $reader_id ), 'edit' );
+$author_password_draft_id = wp_mem_read_matrix_insert(
+	array(
+		'post_type'     => 'page',
+		'post_status'   => 'draft',
+		'post_title'    => 'Author password draft 677',
+		'post_content'  => 'author-password-draft',
+		'post_password' => 'secret677',
+		'post_author'   => $reader_id,
+	)
+);
 $legacy_private_id = wp_mem_read_matrix_insert(
 	array(
 		'post_type'    => 'page',
@@ -419,6 +429,7 @@ $posts = array(
 	'author_publish'      => $reader_publish_id,
 	'author_pending'      => $reader_pending_id,
 	'author_future'       => $reader_future_id,
+	'author_password_draft' => $author_password_draft_id,
 	'post'                => $post_id,
 	'record'              => $record_id,
 	'orphan_record'       => $orphan_record_id,
@@ -446,7 +457,7 @@ foreach ( $users as $user_label => $user_id ) {
 		);
 		foreach ( WP_Mem_Document_Read_Policy::cases() as $policy ) {
 			wp_mem_read_matrix_assert( isset( $policy_map[ $policy->value ] ), 'Policy ' . $policy->value . ' has no matrix row.' );
-			$actual = wp_mem_permissions_can_read_document( $post, 0, $policy );
+			$actual = wp_mem_permissions_can_read_document( $post, null, $policy );
 			wp_mem_read_matrix_assert( $actual === $policy_map[ $policy->value ], 'Policy ' . $policy->value . ' drifted for ' . $user_label . '/' . $post_label );
 		}
 	}
@@ -478,6 +489,58 @@ $results['reassignment']['old_author_draft'] = wp_mem_permissions_can_read_docum
 wp_set_current_user( $editor_id );
 $results['reassignment']['new_author_draft'] = wp_mem_permissions_can_read_document( $reassigned, $editor_id, WP_Mem_Document_Read_Policy::Document );
 
+wp_set_current_user( $admin_id );
+$results['logged_in_literal_zero'] = array(
+	'publish' => wp_mem_permissions_can_read_document( $publish_id, 0, WP_Mem_Document_Read_Policy::Document ),
+);
+
+$page_editor_id = wp_insert_user(
+	array(
+		'user_login' => 'pageeditor649',
+		'user_email' => 'pageeditor649@example.test',
+		'user_pass'  => wp_generate_password( 24 ),
+		'role'       => 'subscriber',
+	)
+);
+wp_mem_read_matrix_assert( ! is_wp_error( $page_editor_id ), 'Could not create page editor.' );
+$page_editor = new WP_User( (int) $page_editor_id );
+$page_editor->add_cap( 'edit_pages' );
+$page_editor->add_cap( 'publish_pages' );
+$page_editor->add_cap( 'edit_published_pages' );
+$private_db_id = wp_mem_read_matrix_insert(
+	array(
+		'post_type'   => 'wp_mem_db',
+		'post_status' => 'private',
+		'post_title'  => 'Private database 649',
+		'post_author' => $admin_id,
+	)
+);
+$legacy_record_id = wp_mem_read_matrix_insert(
+	array(
+		'post_type'     => 'page',
+		'post_status'   => 'draft',
+		'post_title'    => 'Password legacy record 649',
+		'post_content'  => 'legacy',
+		'post_password' => 'secret649',
+		'post_author'   => (int) $page_editor_id,
+	)
+);
+update_post_meta( $legacy_record_id, '_wp_mem_db', $private_db_id );
+update_post_meta( $legacy_record_id, '_wp_mem_explicit_public', '1' );
+wp_update_post(
+	array(
+		'ID'            => $legacy_record_id,
+		'post_password' => 'secret649',
+	)
+);
+wp_set_current_user( (int) $page_editor_id );
+wp_mem_read_matrix_assert( user_can( (int) $page_editor_id, 'edit_post', $legacy_record_id ), 'Page editor should edit the password-protected legacy record.' );
+wp_mem_read_matrix_assert( ! wp_mem_record_has_parent_access( $legacy_record_id, (int) $page_editor_id ), 'Page editor should lack parent database access.' );
+$results['author_record_without_parent'] = array(
+	'database_view' => wp_mem_permissions_can_read_document( $legacy_record_id, null, WP_Mem_Document_Read_Policy::DatabaseView ),
+	'document'      => wp_mem_permissions_can_read_document( $legacy_record_id, null, WP_Mem_Document_Read_Policy::Document ),
+);
+
 $snapshot_path = getenv( 'WP_MEM_READ_MATRIX_SNAPSHOT' );
 $encoded       = wp_json_encode( $results );
 wp_mem_read_matrix_assert( is_string( $encoded ), 'Could not encode matrix.' );
@@ -492,55 +555,21 @@ if ( is_string( $snapshot_path ) && '' !== $snapshot_path ) {
 	wp_mem_read_matrix_assert( is_array( $expected ), 'Snapshot is not an array.' );
 	wp_mem_read_matrix_assert( $expected === $results, 'Read matrix drifted from the pinned snapshot: ' . wp_json_encode( array( 'expected' => $expected, 'actual' => $results ) ) );
 
-	$page_editor_id = wp_insert_user(
-		array(
-			'user_login' => 'pageeditor649',
-			'user_email' => 'pageeditor649@example.test',
-			'user_pass'  => wp_generate_password( 24 ),
-			'role'       => 'subscriber',
-		)
-	);
-	wp_mem_read_matrix_assert( ! is_wp_error( $page_editor_id ), 'Could not create page editor.' );
-	$page_editor = new WP_User( (int) $page_editor_id );
-	$page_editor->add_cap( 'edit_pages' );
-	$page_editor->add_cap( 'publish_pages' );
-	$page_editor->add_cap( 'edit_published_pages' );
-	$private_db_id = wp_mem_read_matrix_insert(
-		array(
-			'post_type'   => 'wp_mem_db',
-			'post_status' => 'private',
-			'post_title'  => 'Private database 649',
-			'post_author' => $admin_id,
-		)
-	);
-	$legacy_record_id = wp_mem_read_matrix_insert(
-		array(
-			'post_type'     => 'page',
-			'post_status'   => 'draft',
-			'post_title'    => 'Password legacy record 649',
-			'post_content'  => 'legacy',
-			'post_password' => 'secret649',
-			'post_author'   => (int) $page_editor_id,
-		)
-	);
-	update_post_meta( $legacy_record_id, '_wp_mem_db', $private_db_id );
-	update_post_meta( $legacy_record_id, '_wp_mem_explicit_public', '1' );
-	wp_update_post(
-		array(
-			'ID'            => $legacy_record_id,
-			'post_password' => 'secret649',
-		)
-	);
-	wp_set_current_user( (int) $page_editor_id );
-	wp_mem_read_matrix_assert( user_can( (int) $page_editor_id, 'edit_post', $legacy_record_id ), 'Page editor should edit the password-protected legacy record.' );
-	wp_mem_read_matrix_assert( ! wp_mem_record_has_parent_access( $legacy_record_id, (int) $page_editor_id ), 'Page editor should lack parent database access.' );
 	wp_mem_read_matrix_assert(
-		! wp_mem_permissions_can_read_document( $legacy_record_id, 0, WP_Mem_Document_Read_Policy::DatabaseView ),
-		'Database view still requires parent database access, including for the current author.'
+		true === $results['author_record_without_parent']['database_view'],
+		'The current author of a record can read it through DatabaseView without parent database access.'
 	);
 	wp_mem_read_matrix_assert(
-		! wp_mem_permissions_can_read_document( $legacy_record_id, 0, WP_Mem_Document_Read_Policy::Document ),
-		'Database records must stay unreadable through page features.'
+		false === $results['author_record_without_parent']['document'],
+		'Database records must stay unreadable through page features, including for the current author.'
+	);
+	wp_mem_read_matrix_assert(
+		false === $results['logged_in_literal_zero']['publish'],
+		'Literal user ID 0 must stay anonymous even while another user is logged in.'
+	);
+	wp_mem_read_matrix_assert(
+		true === $results['reader']['author_password_draft']['document'],
+		'The current author of a password-protected draft can read it.'
 	);
 
 	wp_set_current_user( $editor_id );

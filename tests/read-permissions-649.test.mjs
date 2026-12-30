@@ -26,7 +26,7 @@ test('#649 read-permission matrix pins publish private internal draft password s
         const snapshot = JSON.parse(readFileSync(snapshotPath, 'utf8'));
         for (const user of ['admin', 'editor', 'reader', 'guest', 'anonymous']) {
             assert.ok(snapshot[user], `missing user ${user}`);
-            for (const post of ['publish', 'private', 'internal', 'draft', 'pending', 'future', 'password', 'shared', 'record', 'author_draft', 'author_private', 'author_password', 'author_publish', 'author_pending', 'author_future', 'password_view_share', 'password_edit_share', 'password_draft', 'legacy_visibility', 'legacy_allowed']) {
+            for (const post of ['publish', 'private', 'internal', 'draft', 'pending', 'future', 'password', 'shared', 'record', 'author_draft', 'author_private', 'author_password', 'author_publish', 'author_pending', 'author_future', 'author_password_draft', 'password_view_share', 'password_edit_share', 'password_draft', 'legacy_visibility', 'legacy_allowed']) {
                 assert.ok(snapshot[user][post], `missing ${user}/${post}`);
             }
         }
@@ -48,8 +48,42 @@ test('#649 read-permission matrix pins publish private internal draft password s
         assert.equal(snapshot.reader.legacy_allowed.feature23, false);
         assert.equal(snapshot.admin.record.document, false);
         assert.equal(snapshot.admin.record.databases, true);
+        assert.equal(snapshot.reader.author_password_draft.document, true);
+        assert.equal(snapshot.author_record_without_parent.database_view, true);
+        assert.equal(snapshot.author_record_without_parent.document, false);
+        assert.equal(snapshot.logged_in_literal_zero.publish, false);
     } finally {
         clean();
+    }
+});
+
+test('#677 a literal 0 current-user argument fails the read-helper scan', () => {
+    const lint = fileURLToPath(new URL('../scripts/php-lint-read-helpers.php', import.meta.url));
+    const baseline = JSON.parse(readFileSync(fileURLToPath(new URL('./support/read-user-zero-baseline.json', import.meta.url)), 'utf8'));
+    const clean = execFileSync('php', [lint], { cwd: repoRoot, encoding: 'utf8' });
+    assert.match(clean, /Duplicate read-helper check passed/);
+    assert.equal(baseline['tests/integration/read-matrix-649.php'], 1);
+    const sources = [];
+    const walk = (dir) => {
+        for (const entry of execFileSync('find', [dir, '-type', 'f', '(', '-name', '*.php', '-o', '-name', '*.mjs', ')'], { encoding: 'utf8' }).trim().split('\n')) {
+            if (entry) sources.push(entry);
+        }
+    };
+    walk(fileURLToPath(new URL('../includes', import.meta.url)));
+    walk(fileURLToPath(new URL('../tests', import.meta.url)));
+    const literalZero = /wp_mem_permissions_can_read_document\s*\(\s*[^,\n]+,\s*0\s*,/g;
+    for (const file of sources) {
+        const text = readFileSync(file, 'utf8');
+        const hits = text.match(literalZero) ?? [];
+        const relative = file.slice(repoRoot.length);
+        if (relative === 'tests/php-lint.test.mjs') {
+            continue;
+        }
+        const allowed = baseline[relative] ?? 0;
+        assert.ok(hits.length <= allowed, `${relative} passes literal 0 where it may mean the current user`);
+        if (relative.endsWith('.mjs')) {
+            assert.equal(hits.length, 0, `${relative} must not pass literal 0 to wp_mem_permissions_can_read_document()`);
+        }
     }
 });
 

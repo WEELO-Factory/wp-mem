@@ -690,7 +690,7 @@ if ( ! function_exists( 'wp_mem_mentions_render_resolved_html' ) ) {
 					}
 
 					$page = absint( $id ) ? get_post( absint( $id ) ) : null;
-					if ( ! $page || ! wp_mem_permissions_can_read_document( $page, 0, WP_Mem_Document_Read_Policy::Document ) ) {
+					if ( ! $page || ! wp_mem_permissions_can_read_document( $page, null, WP_Mem_Document_Read_Policy::Document ) ) {
 						return esc_html__( 'Restricted page', 'wp-mem' );
 					}
 					return sprintf( '<a href="%s">%s</a>', esc_url( get_permalink( $page ) ), esc_html( get_the_title( $page ) ) );

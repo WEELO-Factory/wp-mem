@@ -304,6 +304,22 @@
       "wiki": false,
       "coreReadPost": true
     },
+    "author_password_draft": {
+      "transfer": false,
+      "commands": false,
+      "tree": false,
+      "document": false,
+      "mentions": false,
+      "feature23": false,
+      "databases": false,
+      "feature22": false,
+      "export": false,
+      "initial": false,
+      "navigation": false,
+      "pages": false,
+      "wiki": false,
+      "coreReadPost": true
+    },
     "post": {
       "transfer": true,
       "commands": true,
@@ -659,6 +675,22 @@
       "coreReadPost": true
     },
     "author_future": {
+      "transfer": false,
+      "commands": false,
+      "tree": false,
+      "document": false,
+      "mentions": false,
+      "feature23": false,
+      "databases": false,
+      "feature22": false,
+      "export": false,
+      "initial": false,
+      "navigation": false,
+      "pages": false,
+      "wiki": false,
+      "coreReadPost": true
+    },
+    "author_password_draft": {
       "transfer": false,
       "commands": false,
       "tree": false,
@@ -1044,6 +1076,22 @@
       "wiki": true,
       "coreReadPost": true
     },
+    "author_password_draft": {
+      "transfer": true,
+      "commands": true,
+      "tree": true,
+      "document": true,
+      "mentions": true,
+      "feature23": true,
+      "databases": true,
+      "feature22": true,
+      "export": false,
+      "initial": true,
+      "navigation": true,
+      "pages": true,
+      "wiki": true,
+      "coreReadPost": true
+    },
     "post": {
       "transfer": true,
       "commands": true,
@@ -1399,6 +1447,22 @@
       "coreReadPost": false
     },
     "author_future": {
+      "transfer": false,
+      "commands": false,
+      "tree": false,
+      "document": false,
+      "mentions": false,
+      "feature23": false,
+      "databases": false,
+      "feature22": false,
+      "export": false,
+      "initial": false,
+      "navigation": false,
+      "pages": false,
+      "wiki": false,
+      "coreReadPost": false
+    },
+    "author_password_draft": {
       "transfer": false,
       "commands": false,
       "tree": false,
@@ -1784,6 +1848,22 @@
       "wiki": false,
       "coreReadPost": false
     },
+    "author_password_draft": {
+      "transfer": false,
+      "commands": false,
+      "tree": false,
+      "document": false,
+      "mentions": false,
+      "feature23": false,
+      "databases": false,
+      "feature22": false,
+      "export": false,
+      "initial": false,
+      "navigation": false,
+      "pages": false,
+      "wiki": false,
+      "coreReadPost": false
+    },
     "post": {
       "transfer": false,
       "commands": false,
@@ -1855,5 +1935,12 @@
   "reassignment": {
     "old_author_draft": false,
     "new_author_draft": true
+  },
+  "logged_in_literal_zero": {
+    "publish": false
+  },
+  "author_record_without_parent": {
+    "database_view": true,
+    "document": false
   }
 }

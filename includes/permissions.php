@@ -863,7 +863,7 @@ function wp_mem_permissions_document_user_can_edit( WP_Post $post, int $user_id 
 	return 'edit' === wp_mem_permissions_document_grant_level( (int) $post->ID, $user_id );
 }
 
-function wp_mem_permissions_can_read_document( WP_Post|int|null $post, int $user_id = 0, WP_Mem_Document_Read_Policy $policy = WP_Mem_Document_Read_Policy::Document ): bool {
+function wp_mem_permissions_can_read_document( WP_Post|int|null $post, ?int $user_id = null, WP_Mem_Document_Read_Policy $policy = WP_Mem_Document_Read_Policy::Document ): bool {
 	if ( is_numeric( $post ) || null === $post ) {
 		if ( ! function_exists( 'get_post' ) ) {
 			return false;
@@ -880,9 +880,8 @@ function wp_mem_permissions_can_read_document( WP_Post|int|null $post, int $user
 		return false;
 	}
 
-	$current_user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
-	if ( $user_id <= 0 ) {
-		$user_id = $current_user_id;
+	if ( null === $user_id ) {
+		$user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
 	}
 	if ( $user_id <= 0 ) {
 		return false;
@@ -899,12 +898,13 @@ function wp_mem_permissions_can_read_document( WP_Post|int|null $post, int $user
 	if ( $is_record && $record_db_id <= 0 ) {
 		return false;
 	}
-	if ( $is_record && ( ! function_exists( 'wp_mem_record_has_parent_access' ) || ! wp_mem_record_has_parent_access( $post->ID, $user_id ) ) ) {
-		return false;
-	}
 
 	if ( (int) $post->post_author === $user_id ) {
 		return true;
+	}
+
+	if ( $is_record && ( ! function_exists( 'wp_mem_record_has_parent_access' ) || ! wp_mem_record_has_parent_access( $post->ID, $user_id ) ) ) {
+		return false;
 	}
 
 	$grant_level = wp_mem_permissions_document_grant_level( (int) $post->ID, $user_id );

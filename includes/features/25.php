@@ -561,13 +561,10 @@ if ( ! function_exists( 'wp_mem_feature_25_resolve_reference' ) ) {
 	function wp_mem_feature_25_resolve_reference( int $target_id, string $saved_label, string $saved_url, string $kind = 'page-link', ?int $user_id = null, bool $explicit_default = false ): array {
 		$target_id = absint( $target_id );
 		$target    = $target_id > 0 ? get_post( $target_id ) : null;
-		$explicit_anonymous = null !== $user_id && (int) $user_id <= 0;
-		$can_read           = false;
+		$can_read = false;
 		if ( $target instanceof WP_Post ) {
-			if ( $explicit_anonymous ) {
-				$can_read = false;
-			} elseif ( function_exists( 'wp_mem_permissions_can_read_document' ) ) {
-				$can_read = wp_mem_permissions_can_read_document( $target, ( null === $user_id ? 0 : (int) $user_id ), WP_Mem_Document_Read_Policy::Document );
+			if ( function_exists( 'wp_mem_permissions_can_read_document' ) ) {
+				$can_read = wp_mem_permissions_can_read_document( $target, $user_id, WP_Mem_Document_Read_Policy::Document );
 			} else {
 				$can_read = false;
 			}
@@ -631,7 +628,7 @@ if ( ! function_exists( 'wp_mem_feature_25_nav_link_allowed_statuses' ) ) {
 		$post = get_post( $target_id );
 		if ( wp_mem_feature_25_is_internal_document_post( $post )
 			&& function_exists( 'wp_mem_permissions_can_read_document' )
-			&& wp_mem_permissions_can_read_document( $post, 0, WP_Mem_Document_Read_Policy::Document ) ) {
+			&& wp_mem_permissions_can_read_document( $post, null, WP_Mem_Document_Read_Policy::Document ) ) {
 			$allowed_statuses[] = $post->post_status;
 			return array_values( array_unique( $allowed_statuses ) );
 		}

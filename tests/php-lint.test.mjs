@@ -348,6 +348,11 @@ test('#649 duplicate read-helper lint fails on a reintroduced helper and names t
 		assert.match(res.stderr, /user_can/);
 		assert.doesNotMatch(res.stderr, /can_read_page/);
 	});
+	withTempPhpFile("<?php\nwp_mem_permissions_can_read_document( $post, 0, WP_Mem_Document_Read_Policy::Document );\n", (file) => {
+		const res = spawnSync('php', [lint, file], { cwd: rootDir, encoding: 'utf8' });
+		assert.notEqual(res.status, 0, res.stdout);
+		assert.match(res.stderr, /literal 0 means anonymous/);
+	});
 	const clean = spawnSync('php', [lint], { cwd: rootDir, encoding: 'utf8' });
 	assert.equal(clean.status, 0, clean.stderr);
 });

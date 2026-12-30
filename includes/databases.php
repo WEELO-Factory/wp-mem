@@ -1076,7 +1076,7 @@ function wp_mem_databases_validate_field_value( array $field, mixed $value ): ar
 					return array( 'ok' => false, 'value' => null, 'error' => __( 'Invalid related record ID.', 'wp-mem' ) );
 				}
 				$target_post = get_post( $target_id );
-				if ( ! ( $target_post instanceof WP_Post ) || ! in_array( $target_post->post_type, array( 'page', 'wp_mem_record' ), true ) || ! wp_mem_permissions_can_read_document( $target_post, 0, WP_Mem_Document_Read_Policy::DatabaseView ) ) {
+				if ( ! ( $target_post instanceof WP_Post ) || ! in_array( $target_post->post_type, array( 'page', 'wp_mem_record' ), true ) || ! wp_mem_permissions_can_read_document( $target_post, null, WP_Mem_Document_Read_Policy::DatabaseView ) ) {
 					return array( 'ok' => false, 'value' => null, 'error' => __( 'Target record is unavailable or inaccessible.', 'wp-mem' ) );
 				}
 				$actual_db = (int) get_post_meta( $target_id, '_wp_mem_db', true );
@@ -1613,7 +1613,7 @@ function wp_mem_databases_is_readable_relation_target( int $target_id, int $targ
 	if ( $target_db > 0 && (int) get_post_meta( $tid, '_wp_mem_db', true ) !== (int) $target_db ) {
 		return false;
 	}
-	return wp_mem_permissions_can_read_document( $tpost, 0, WP_Mem_Document_Read_Policy::DatabaseView );
+	return wp_mem_permissions_can_read_document( $tpost, null, WP_Mem_Document_Read_Policy::DatabaseView );
 }
 
 /**
@@ -1664,7 +1664,7 @@ function wp_mem_databases_merge_relation_ids( mixed $existing_ids, mixed $submit
 		if ( $target_db > 0 && (int) get_post_meta( $tid, '_wp_mem_db', true ) !== (int) $target_db ) {
 			continue;
 		}
-		if ( ! wp_mem_permissions_can_read_document( $tpost, 0, WP_Mem_Document_Read_Policy::DatabaseView ) ) {
+		if ( ! wp_mem_permissions_can_read_document( $tpost, null, WP_Mem_Document_Read_Policy::DatabaseView ) ) {
 			$preserved[] = $tid;
 		}
 	}
@@ -2662,7 +2662,7 @@ function wp_mem_databases_format_record( WP_Post $post, int $db_id, array $schem
 			$clean_ids = array();
 			foreach ( $ids as $tid ) {
 				$tpost = get_post( $tid );
-				if ( $tpost instanceof WP_Post && in_array( $tpost->post_type, array( 'page', 'wp_mem_record' ), true ) && (int) get_post_meta( $tid, '_wp_mem_db', true ) === (int) $def['targetDb'] && wp_mem_permissions_can_read_document( $tpost, 0, WP_Mem_Document_Read_Policy::DatabaseView ) ) {
+				if ( $tpost instanceof WP_Post && in_array( $tpost->post_type, array( 'page', 'wp_mem_record' ), true ) && (int) get_post_meta( $tid, '_wp_mem_db', true ) === (int) $def['targetDb'] && wp_mem_permissions_can_read_document( $tpost, null, WP_Mem_Document_Read_Policy::DatabaseView ) ) {
 					$clean_ids[] = $tid;
 					$resolved[]  = array(
 						'id'    => $tid,
@@ -2817,7 +2817,7 @@ function wp_mem_databases_query_accessible_record_posts( int $db_id ): array {
 		if ( (int) get_post_meta( $post->ID, '_wp_mem_db', true ) !== (int) $db_id ) {
 			continue;
 		}
-		if ( wp_mem_permissions_can_read_document( $post, 0, WP_Mem_Document_Read_Policy::DatabaseView ) ) {
+		if ( wp_mem_permissions_can_read_document( $post, null, WP_Mem_Document_Read_Policy::DatabaseView ) ) {
 			$allowed[] = $post;
 		}
 	}
@@ -5780,7 +5780,7 @@ function wp_mem_databases_rest_get_record( WP_REST_Request $request ): WP_REST_R
 	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, array( 'page', 'wp_mem_record' ), true ) || (int) get_post_meta( $record_id, '_wp_mem_db', true ) !== (int) $db->ID ) {
 		return new WP_Error( 'wp_mem_record_not_found', __( 'Record not found in this database.', 'wp-mem' ), array( 'status' => 404 ) );
 	}
-	if ( ! wp_mem_permissions_can_read_document( $post, 0, WP_Mem_Document_Read_Policy::DatabaseView ) ) {
+	if ( ! wp_mem_permissions_can_read_document( $post, null, WP_Mem_Document_Read_Policy::DatabaseView ) ) {
 		return new WP_Error( 'wp_mem_record_forbidden', __( 'You do not have access to this record.', 'wp-mem' ), array( 'status' => 403 ) );
 	}
 
@@ -6172,7 +6172,7 @@ function wp_mem_databases_rest_relation_options( WP_REST_Request $request ): WP_
 function wp_mem_databases_rest_record_context( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 	$record_id = (int) wp_mem_databases_route_param( $request, 'recordId' );
 	$post      = get_post( $record_id );
-	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, array( 'page', 'wp_mem_record' ), true ) || ! wp_mem_permissions_can_read_document( $post, 0, WP_Mem_Document_Read_Policy::DatabaseView ) ) {
+	if ( ! ( $post instanceof WP_Post ) || ! in_array( $post->post_type, array( 'page', 'wp_mem_record' ), true ) || ! wp_mem_permissions_can_read_document( $post, null, WP_Mem_Document_Read_Policy::DatabaseView ) ) {
 		return new WP_Error( 'wp_mem_record_not_found', __( 'Page not found or inaccessible.', 'wp-mem' ), array( 'status' => 404 ) );
 	}
 

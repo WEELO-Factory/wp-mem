@@ -23,7 +23,7 @@ function wp_mem_mcp_navigation_favorite_visible( int $page_id, int $user_id = 0 
 	}
 
 	if ( wp_mem_tree_is_record( $page_id ) && $user_id === (int) get_current_user_id() ) {
-		return wp_mem_permissions_can_read_document( $page_id, 0, WP_Mem_Document_Read_Policy::Document );
+		return wp_mem_permissions_can_read_document( $page_id, null, WP_Mem_Document_Read_Policy::Document );
 	}
 
 	return true;
@@ -909,7 +909,7 @@ function wp_mem_mcp_navigation_jump_to_page( array $input ): array|WP_Error {
 	$db_cache   = array();
 
 	foreach ( $candidates as $post ) {
-		if ( ! ( $post instanceof WP_Post ) || ! wp_mem_permissions_can_read_document( $post, 0, WP_Mem_Document_Read_Policy::Document ) ) {
+		if ( ! ( $post instanceof WP_Post ) || ! wp_mem_permissions_can_read_document( $post, null, WP_Mem_Document_Read_Policy::Document ) ) {
 			continue;
 		}
 
@@ -948,7 +948,7 @@ function wp_mem_mcp_navigation_jump_to_page( array $input ): array|WP_Error {
 			$context = $db_cache[ $db_id ];
 		} elseif ( 'page' === $post->post_type && $post->post_parent > 0 ) {
 			$parent_post = $page_cache[ $post->post_parent ] ?? get_post( $post->post_parent );
-			if ( $parent_post instanceof WP_Post && 'page' === $parent_post->post_type && wp_mem_permissions_can_read_document( $parent_post, 0, WP_Mem_Document_Read_Policy::Document ) ) {
+			if ( $parent_post instanceof WP_Post && 'page' === $parent_post->post_type && wp_mem_permissions_can_read_document( $parent_post, null, WP_Mem_Document_Read_Policy::Document ) ) {
 				$context = wp_mem_commands_safe_title( $parent_post );
 			}
 		}
