@@ -1012,7 +1012,7 @@ function wp_mem_databases_validate_field_value( array $field, mixed $value ): ar
 
 		case 'tags':
 			if ( is_string( $value ) ) {
-				$value = array_filter( array_map( 'trim', explode( ',', $value ) ), 'strlen' );
+				$value = array_filter( array_map( 'trim', explode( ',', $value ) ), static fn ( string $v ): bool => '' !== $v );
 			}
 			if ( ! is_array( $value ) ) {
 				return array( 'ok' => false, 'value' => null, 'error' => __( 'Tags must be a list.', 'wp-mem' ) );
@@ -1707,7 +1707,7 @@ function wp_mem_databases_reconcile_template_fields( mixed $raw_fields, array $s
 
 		if ( 'tags' === $type ) {
 			if ( is_string( $raw_val ) ) {
-				$raw_tags = array_filter( array_map( 'trim', explode( ',', $raw_val ) ), 'strlen' );
+				$raw_tags = array_filter( array_map( 'trim', explode( ',', $raw_val ) ), static fn ( string $v ): bool => '' !== $v );
 			} elseif ( is_array( $raw_val ) ) {
 				$raw_tags = $raw_val;
 			} else {
@@ -2784,7 +2784,7 @@ function wp_mem_databases_query_accessible_record_posts( int $db_id ): array {
 			'post_status'    => array( 'publish', 'private', 'draft', 'pending', 'future' ),
 			'posts_per_page' => -1,
 			'meta_key'       => '_wp_mem_db',
-			'meta_value'     => (int) $db_id,
+			'meta_value'     => (string) $db_id,
 			'orderby'        => 'ID',
 			'order'          => 'ASC',
 			'no_found_rows'  => true,

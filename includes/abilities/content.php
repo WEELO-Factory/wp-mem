@@ -488,8 +488,8 @@ function wp_mem_mcp_content_upload_local_media( array $upload, int $parent_id = 
 			'name'     => $final_name,
 			'type'     => $detected_mime,
 			'tmp_name' => $tmp,
-			'error'    => 0,
-			'size'     => strlen( $bytes ),
+			'error'    => '0',
+			'size'     => (string) strlen( $bytes ),
 		);
 
 		$post_data = array(

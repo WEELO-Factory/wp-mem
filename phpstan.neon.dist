@@ -7,6 +7,7 @@ parameters:
 	phpVersion: 80100
 	bootstrapFiles:
 		- tests/phpstan/bootstrap.php
+		- tests/phpstan/two-factor-stubs.php
 	paths:
 		- wp-mem.php
 		- includes
