@@ -17,7 +17,9 @@
 /.gitignore
 /biome.json
 /tsconfig.json
+/tsconfig.assets.json
 /tsconfig.tests.json
+/assets/checkjs-globals.d.ts
 /composer.json
 /composer.lock
 /phpcs.xml.dist
