@@ -87,6 +87,13 @@ test('#677 a literal 0 current-user argument fails the read-helper scan', () => 
     }
 });
 
+test('#677 legacy page-backed records are marked isRecord for workspace visits', () => {
+    const documentPhp = readFileSync(fileURLToPath(new URL('../includes/document.php', import.meta.url)), 'utf8');
+    const workspace = readFileSync(fileURLToPath(new URL('../src/admin/workspace.jsx', import.meta.url)), 'utf8');
+    assert.match(documentPhp, /'isRecord'\s*=>\s*function_exists\(\s*'wp_mem_permissions_record_db_id'\s*\)\s*&&\s*0\s*!==\s*wp_mem_permissions_record_db_id\(\s*\$post\s*\)/);
+    assert.match(workspace, /header\.page\.postType === 'wp_mem_record' \|\| header\.page\.isRecord/);
+});
+
 test('#677 a new document read policy without a matrix row fails', () => {
     const source = readFileSync(permissionsPhp, 'utf8');
     const enumBody = source.match(/enum WP_Mem_Document_Read_Policy: string \{([\s\S]*?)\}/);

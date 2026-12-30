@@ -1346,6 +1346,7 @@ function wp_mem_document_build_payload( WP_Post $post ): array {
 		'modified'          => $modified_gmt ? (string) $modified_gmt : '',
 		'modifiedFormatted' => $modified_formatted,
 		'authorName'        => $author_name,
+		'isRecord'          => function_exists( 'wp_mem_permissions_record_db_id' ) && 0 !== wp_mem_permissions_record_db_id( $post ),
 	);
 
 	if ( function_exists( 'wp_mem_document_visibility' ) && in_array( $post->post_type, array( 'page', 'post' ), true ) && ! wp_mem_permissions_record_db_id( $post ) ) {

@@ -567,6 +567,11 @@ if ( is_string( $snapshot_path ) && '' !== $snapshot_path ) {
 		false === $results['logged_in_literal_zero']['publish'],
 		'Literal user ID 0 must stay anonymous even while another user is logged in.'
 	);
+	$legacy_payload = wp_mem_document_build_payload( get_post( $legacy_record_id ) );
+	wp_mem_read_matrix_assert(
+		'page' === ( $legacy_payload['postType'] ?? '' ) && true === ( $legacy_payload['isRecord'] ?? false ),
+		'A legacy page-backed record must be marked isRecord in the document payload.'
+	);
 	wp_mem_read_matrix_assert(
 		true === $results['reader']['author_password_draft']['document'],
 		'The current author of a password-protected draft can read it.'

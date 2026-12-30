@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { test, expect, saveEditor } from './fixtures.mjs';
 
 async function createDatabase(site, payload) {
@@ -47,7 +48,7 @@ async function insertWorkspaceDatabaseBlock(page, canvas, { dbTitle, viewLabel }
 }
 
 
-test('#40 creates a database record through the UI, opens it as a page, and edits its body in Gutenberg', async ({ page, site }) => {
+test('#40 creates a database record through the UI, opens it as a page, and edits its body in Gutenberg', async ({ page, site, server }) => {
     const db = await createDatabase(site, { title: 'Product Launch' });
     await site.open(page, `database/${db.id}`);
 
@@ -92,6 +93,39 @@ test('#40 creates a database record through the UI, opens it as a page, and edit
     await expect(page.getByRole('button', { name: 'Edit Notes for Finalize pricing page' })).toHaveText(
         'Tier comparison matrix'
     );
+
+    const legacyId = Number(
+        execFileSync(
+            'php',
+            [
+                '-r',
+                `require 'wordpress/wp-load.php';
+                $id = wp_insert_post([
+                    'post_type' => 'page',
+                    'post_status' => 'publish',
+                    'post_title' => 'Legacy Desk Row',
+                    'post_content' => '<!-- wp:paragraph --><p>Legacy body.</p><!-- /wp:paragraph -->',
+                    'post_author' => 1,
+                ], true);
+                if (is_wp_error($id)) { fwrite(STDERR, $id->get_error_message()); exit(1); }
+                update_post_meta((int) $id, '_wp_mem_db', ${db.id});
+                echo (int) $id;`,
+            ],
+            {
+                cwd: process.env.WP_MEM_E2E_ROOT,
+                env: { ...process.env, WP_MEM_E2E_STATE: server.state },
+                encoding: 'utf8',
+            },
+        ),
+    );
+    expect(legacyId).toBeGreaterThan(0);
+    const legacyDocument = await site.api('GET', `/wp-mem/v1/document/${legacyId}`);
+    expect(legacyDocument.postType).toBe('page');
+    expect(legacyDocument.isRecord).toBe(true);
+    await site.open(page, `read/${legacyId}`);
+    await expect(page.getByRole('heading', { name: 'Legacy Desk Row', level: 1 })).toBeVisible();
+    await expect(page.locator('.wm-notifications')).not.toContainText('You do not have permission to open this page.');
+    await expect(page.locator('#wm-tree')).not.toContainText('Legacy Desk Row');
 });
 
 test('#40 edits record properties from its page view and reflects updates back in the database', async ({ page, site }) => {
