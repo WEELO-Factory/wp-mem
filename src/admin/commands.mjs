@@ -229,7 +229,7 @@ export function inboxCount(input) {
 /**
  * Extract an allowed read-route discussion target from a permitted inbox item, or null.
  *
- * @param {{ scope?: string, threadId?: string|number } | null | undefined} item
+ * @param {{ pageId?: number|string, scope?: string, threadId?: string|number } | null | undefined} item
  * @returns {{ scope: 'comment'|'note', threadId: string } | null}
  */
 export function inboxTarget(item) {
@@ -278,7 +278,7 @@ export function inboxNavigation(item) {
  * Open editorial notes navigate straight to Discuss focused on that note thread, while
  * database tasks, open checklists, and pending pages open the target document directly.
  *
- * @param {{ pageId?: number|string, kind?: string, scope?: string, threadId?: string|number } | null | undefined} item
+ * @param {{ pageId?: number|string, databaseId?: number|string, kind?: string, scope?: string, threadId?: string|number } | null | undefined} item
  * @returns {{ view: 'read', id: number, options?: { scope: 'note', threadId: string } } | null}
  */
 export function inboxFollowUpTarget(item) {
@@ -301,7 +301,7 @@ export function inboxFollowUpTarget(item) {
 /**
  * Build a concise, screen-reader-friendly metadata summary for an Inbox follow-up item.
  *
- * @param {{ overdue?: boolean, dueDate?: string, kind?: string, openCount?: number, status?: string, databaseName?: string, assignedToMe?: boolean } | null | undefined} item
+ * @param {{ overdue?: boolean, dueDate?: string, kind?: string, openCount?: number, status?: string, databaseId?: number, databaseName?: string, assignedToMe?: boolean } | null | undefined} item
  * @returns {string}
  */
 export function formatFollowUpMeta(item) {
@@ -339,7 +339,7 @@ export function formatFollowUpMeta(item) {
  * Keeps page bounds, total count, visible item range, and Previous/Next availability
  * consistent even when an older response omits followUpPagination or access shrinks.
  *
- * @param {{ followUps?: Array<Record<string, any>>, followUpCount?: number, followUpPagination?: { perPage?: number, total?: number, page?: number, hasMore?: boolean } | null } | null | undefined} data
+ * @param {{ followUps?: Array<Record<string, any>>, followUpCount?: number, followUpPagination?: { perPage?: number, total?: number, totalPages?: number, page?: number, hasMore?: boolean } | null } | null | undefined} data
  * @returns {{ page: number, perPage: number, total: number, totalPages: number, hasMore: boolean, hasPrevious: boolean, start: number, end: number }}
  */
 export function followUpPaginationState(data) {
@@ -410,7 +410,7 @@ export function isEditableTarget(target) {
  * Comment results pass an ephemeral discussion target on the read route while
  * keeping page, post, and record navigation on plain `#/read/<id>`.
  *
- * @param {{ route?: { id?: number|string, discussion?: { scope?: string, threadId?: string|number } | null } | null, pageId?: number|string, type?: string, objectId?: number|string, id?: number|string, commentId?: number|string } | null | undefined} item Search result payload.
+ * @param {{ route?: { view?: string, id?: number|string, discussion?: { scope?: string, threadId?: string|number } | null } | null, pageId?: number|string, databaseId?: number|string, type?: string, objectId?: number|string, id?: number|string, commentId?: number|string } | null | undefined} item Search result payload.
  * @returns {{ view: 'read', id: number, options?: { scope: 'comment'|'note', threadId: string } } | null}
  */
 export function searchResultNavigation(item) {
@@ -516,7 +516,7 @@ export function normalizeSearchFilters(raw = {}) {
 /**
  * Filter palette quick actions by query string.
  *
- * @param {Array<{ id: string, title: string, keywords?: string[] }>} commands
+ * @param {Array<{ id: string, title: string, keywords?: string[], steps?: string[] }>} commands
  * @param {string} query
  */
 export function filterCommands(commands, query) {
@@ -811,7 +811,7 @@ export function mapSearchRecoverySuggestion(
  * are accessible, and preserves local recovery when the server payload is unavailable.
  * Never discloses restricted titles or alters Quick capture / notifications.
  *
- * @param {{ query?: string, filters?: { type?: string, author?: number|string, from?: string, to?: string }, accessiblePages?: Array<{ id?: number|string } & Record<string, any>>, accessibleDatabases?: Array<{ id?: number|string } & Record<string, any>>, wikiHomes?: Array<{ id?: number|string, title?: string, kind?: string }>, canCreate?: boolean, canBrowseDatabases?: boolean, canBrowseWiki?: boolean, workspaceEmpty?: boolean, serverRecovery?: { reason?: string, suggestions?: Array<{ id?: string, label?: string, pageId?: number|string }>, suggestedPages?: Array<{ id?: number|string } & Record<string, any>>, wikiHomes?: Array<{ id?: number|string, title?: string, kind?: string }> } | null, existingActionIds?: Iterable<string> }} [input]
+ * @param {{ query?: string, filters?: { type?: string, author?: number|string, from?: string, to?: string }, accessiblePages?: Array<{ id?: number|string } & Record<string, any>>, accessibleDatabases?: Array<{ id?: number|string } & Record<string, any>>, wikiHomes?: Array<{ id?: number|string, title?: string, kind?: string }>, canCreate?: boolean, canBrowseDatabases?: boolean, canBrowseWiki?: boolean, workspaceEmpty?: boolean, serverRecovery?: { reason?: string, accessibleCount?: number, message?: string, suggestions?: Array<{ id?: string, label?: string, pageId?: number|string, ability?: string }>, suggestedPages?: Array<{ id?: number|string } & Record<string, any>>, wikiHomes?: Array<{ id?: number|string, title?: string, kind?: string }> } | null, existingActionIds?: Iterable<string> }} [input]
  * @returns {{ reason: 'workspace_empty'|'filters_active'|'query_no_match', message: string, actions: Array<{ id: string, label: string, view?: 'read', pageId?: number }>, suggestedPages: Array<Record<string, any>> }}
  */
 export function buildSearchRecovery({
@@ -997,7 +997,7 @@ export function filterHelpTopics(topics, query) {
  * Derive screen- and permission-aware Help context from the active workspace
  * route, header object, and loaded sharing controls (#39, #416).
  *
- * @param {{ route?: { view?: string } | null, header?: { page?: { isRecord?: boolean, postType?: string, canEdit?: boolean } | null, database?: { canEdit?: boolean, canCreateRecord?: boolean } | null } | null, pageAccess?: { hasPage?: boolean, isDatabase?: boolean, isRecord?: boolean, loaded?: boolean, controls?: { edit?: boolean, discuss?: boolean, share?: boolean } | null } | null }} [state]
+ * @param {{ route?: { view?: string, id?: number|string } | null, header?: { title?: string, page?: { id?: number|string, title?: string, isRecord?: boolean, postType?: string, canEdit?: boolean } | null, database?: { id?: number|string, title?: string, canEdit?: boolean, canCreateRecord?: boolean } | null } | null, pageAccess?: { hasPage?: boolean, isDatabase?: boolean, isRecord?: boolean, loaded?: boolean, controls?: { edit?: boolean, discuss?: boolean, share?: boolean } | null } | null }} [state]
  */
 export function buildHelpPageContext({ route = null, header = null, pageAccess = null } = {}) {
     const view = typeof route?.view === 'string' ? route.view : '';
@@ -1070,6 +1070,7 @@ export function buildHelpPageContext({ route = null, header = null, pageAccess =
  * and the PHP MCP help ability stay identical.
  *
  * @param {{ canCreate?: boolean, canCreatePost?: boolean, canEditPages?: boolean, canSetAppearance?: boolean, hasAccessibleWiki?: boolean, modules?: string[], isMac?: boolean, platform?: 'mac'|'standard', pageContext?: { objectType?: 'page'|'post'|'record'|'database', isDatabase?: boolean, isRecord?: boolean, mode?: 'read'|'edit'|'create'|'view', canEdit?: boolean, canCreateRecord?: boolean, canDiscuss?: boolean, canShare?: boolean } | null }} [options]
+ * @returns {Array<{ id: string, title: string, summary: string, keywords: string[], steps?: string[], shortcuts?: Array<{ keys: string, label: string }> }>}
  */
 export function buildHelpTopics(options = {}) {
     return buildSharedHelpTopics(options);

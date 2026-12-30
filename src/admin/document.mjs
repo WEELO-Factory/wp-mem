@@ -11,6 +11,18 @@ import { extractSrcsetUrls, isSafeLinkUrl } from '../shared/url.mjs';
 export { isSafeColorValue, sanitizeSafeColorStyle };
 
 /**
+ * @typedef {{ ownerDocument?: FindDocumentLike | null, isConnected?: boolean, focus?: (options?: object) => void, setSelectionRange?: (start: number, end: number, direction?: string) => void, selectionStart?: number, selectionEnd?: number, selectionDirection?: string }} FindElementLike
+ * @typedef {{ activeElement?: FindElementLike | null, body?: FindElementLike | null, documentElement?: FindElementLike | null, defaultView?: FindWindowLike | null, createTreeWalker?: Function, createDocumentFragment?: Function, createElement?: Function, createRange?: Function, execCommand?: (command: string) => boolean }} FindDocumentLike
+ * @typedef {{ getSelection?: () => { setBaseAndExtent?: Function, removeAllRanges?: Function, addRange?: Function } | null, scrollX?: number, scrollY?: number, scrollTo?: Function }} FindWindowLike
+ * @typedef {{ getAttribute?: (name: string) => string | null }} AnchorNodeLike
+ * @typedef {{ querySelector: (selector: string) => AnchorNodeLike | Element | null, querySelectorAll: (selector: string) => Iterable<AnchorNodeLike | Element> }} AnchorContainerLike
+ * @typedef {{ getAttribute?: (name: string) => string | null, remove?: () => void, replaceWith?: (node: object) => void }} PdfSlotLike
+ * @typedef {{ createElement: (tag: string) => { setAttribute: (name: string, value: string) => void, style: { width?: string, height?: string } }, defaultView?: { location?: { origin?: string }, navigator?: object } | null }} PdfDocumentLike
+ * @typedef {{ ownerDocument?: PdfDocumentLike | null, querySelectorAll?: (selector: string) => ArrayLike<PdfSlotLike> }} PdfContainerLike
+ * @typedef {{ nodeType?: number, data?: string, tagName?: string, childNodes?: Iterable<CodeNodeLike>, ownerDocument?: FindDocumentLike | null }} CodeNodeLike
+ */
+
+/**
  * Determine the resolved workspace document view for a page request.
  *
  * @param {{ pageId?: number|null, canRead?: boolean, canEdit?: boolean, mode?: string }} input
@@ -309,7 +321,7 @@ export function resolveDomPoint(point, root) {
  * Wrap all case-insensitive non-overlapping matches of `query` inside `root`
  * with temporary <mark> elements, skipping interactive controls and embeds.
  *
- * @param {Element|null} root
+ * @param {FindElementLike | null} root
  * @param {string} query
  * @returns {HTMLElement[]}
  */
@@ -481,7 +493,7 @@ function isPointAfter(a, b, doc) {
  * Capture reader selection or caret, focused element (with text input range),
  * and ancestor/window scroll positions before opening Find in page (#34).
  *
- * @param {{ root?: Element|null, scope?: Element|null, doc?: Document, win?: Window, pageId?: number, trigger?: Element|null, fallbackFocus?: Element|null }} options
+ * @param {{ root?: FindElementLike|null, scope?: FindElementLike|null, doc?: FindDocumentLike, win?: FindWindowLike, pageId?: number, trigger?: FindElementLike|null, fallbackFocus?: FindElementLike|null }} options
  */
 export function captureFindContext(options = {}) {
 	const root = options.root || null;
@@ -522,7 +534,7 @@ export function captureFindContext(options = {}) {
  * Never carries selection, focus, or scroll across pages or detached DOM.
  *
  * @param {Record<string, any> | null} snapshot
- * @param {{ root?: Element|null, scope?: Element|null, doc?: Document, win?: Window, pageId?: number }} [options]
+ * @param {{ root?: FindElementLike|null, scope?: FindElementLike|null, doc?: FindDocumentLike, win?: FindWindowLike, pageId?: number }} [options]
  * @returns {boolean}
  */
 export function restoreFindContext(snapshot, options = {}) {
@@ -578,8 +590,8 @@ export function restoreFindContext(snapshot, options = {}) {
 	}
 
 	if (snapshot.domSelection && !snapshot.inputSelection && scope && win) {
-		const anchor = resolveDomPoint(snapshot.domSelection.anchor, scope);
-		const focus = resolveDomPoint(snapshot.domSelection.focus, scope);
+		const anchor = resolveDomPoint(snapshot.domSelection.anchor, /** @type {Element} */ (scope));
+		const focus = resolveDomPoint(snapshot.domSelection.focus, /** @type {Element} */ (scope));
 		const selection = win.getSelection?.();
 		if (anchor && focus && selection) {
 			if (typeof selection.setBaseAndExtent === 'function') {
@@ -705,7 +717,7 @@ export function parseDocumentAnchor(hash) {
 /**
  * Find an anchor target element strictly within the rendered document body.
  *
- * @param {Element|null|undefined} container
+ * @param {AnchorContainerLike | null | undefined} container
  * @param {string} anchor
  * @returns {Element|null}
  */
@@ -719,13 +731,13 @@ export function findAnchorTarget(container, anchor) {
 	}
 	if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
 		try {
-			return container.querySelector('#' + CSS.escape(id));
+			return /** @type {Element | null} */ (container.querySelector('#' + CSS.escape(id)));
 		} catch {
 		}
 	}
 	for (const element of container.querySelectorAll('[id]')) {
 		if (element.getAttribute('id') === id) {
-			return element;
+			return /** @type {Element} */ (element);
 		}
 	}
 	return null;
@@ -1035,9 +1047,9 @@ export function resolveSafePdfPreview(entry, expectedOrigin) {
  * <object type="application/pdf"> elements when supported, removing unmatched
  * slots or falling back to download links when inline PDF viewing is unavailable (#16).
  *
- * @param {Element|null} container
+ * @param {PdfContainerLike | null} container
  * @param {Array<object>|null|undefined} pdfPreviews
- * @param {{ origin?: string, navigator?: object|null, doc?: Document }} options
+ * @param {{ origin?: string, navigator?: object|null, doc?: PdfDocumentLike }} options
  * @returns {number} Number of mounted PDF previews.
  */
 export function mountPdfPreviews(container, pdfPreviews = [], options = {}) {
@@ -1087,7 +1099,7 @@ export function mountPdfPreviews(container, pdfPreviews = [], options = {}) {
  * Extract literal code text from a rendered <code> (or <pre>) element while preserving
  * indentation, tabs, blank lines, and single-decoded entities, converting <br> to newlines (#13).
  *
- * @param {Node|null|undefined} element
+ * @param {CodeNodeLike | null | undefined} element
  * @returns {string}
  */
 export function extractCodeElementText(element) {
@@ -1147,7 +1159,7 @@ export function selectElementContents(element, doc, win) {
  * Copy literal code text to the clipboard with an ordinary-selection fallback when
  * clipboard access is denied or unavailable (#13).
  *
- * @param {{ text?: string, codeElement?: Element|null, nav?: Navigator|null, doc?: Document|null, win?: Window|null }} options
+ * @param {{ text?: string, codeElement?: CodeNodeLike|null, nav?: { clipboard?: { writeText?: (value: string) => Promise<void> } | null } | null, doc?: FindDocumentLike|null, win?: FindWindowLike|null }} options
  * @returns {Promise<{ ok: boolean, method: 'clipboard'|'execCommand'|'fallback', fallbackSelected: boolean, reason: string|null }>}
  */
 export async function copyCodeText({ text, codeElement = null, nav = null, doc = null, win = null } = {}) {
@@ -1160,12 +1172,12 @@ export async function copyCodeText({ text, codeElement = null, nav = null, doc =
 			await nav.clipboard.writeText(value);
 			return { ok: true, method: 'clipboard', fallbackSelected: false, reason: null };
 		} catch {
-			const fallbackSelected = selectElementContents(codeElement, resolvedDoc, resolvedWin);
+			const fallbackSelected = selectElementContents(/** @type {Element | null} */ (codeElement), /** @type {Document | null} */ (resolvedDoc), /** @type {Window | null} */ (resolvedWin));
 			return { ok: false, method: 'fallback', fallbackSelected, reason: 'clipboard-denied' };
 		}
 	}
 
-	const fallbackSelected = selectElementContents(codeElement, resolvedDoc, resolvedWin);
+	const fallbackSelected = selectElementContents(/** @type {Element | null} */ (codeElement), /** @type {Document | null} */ (resolvedDoc), /** @type {Window | null} */ (resolvedWin));
 	if (fallbackSelected && resolvedDoc && typeof resolvedDoc.execCommand === 'function') {
 		try {
 			if (resolvedDoc.execCommand('copy')) {

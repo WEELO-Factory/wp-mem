@@ -355,7 +355,7 @@ export function partitionPages(pages = []) {
  * Reconcile a user's recent visits against currently accessible IDs, newest first,
  * without duplicates.
  *
- * @param {Array<number | ({ id: number, visitedAt?: number } & Record<string, any>)>} recents
+ * @param {Array<number | ({ id?: number|string, visitedAt?: number } & Record<string, any>)>} recents
  * @param {Iterable<number>} visibleIds
  * @param {number} limit
  * @returns {Array<{ id: number, visitedAt: number } & Record<string, any>>}

@@ -24,7 +24,7 @@ export const INTERACTIVE_OVERLAY_SELECTOR = [
 /**
  * Determine whether an element is currently visible on screen (and outside #wpadminbar).
  *
- * @param {(Element & { hidden?: boolean }) | null | undefined} el
+ * @param {{ hidden?: boolean, getAttribute?: (name: string) => string | null, closest?: (selector: string) => unknown, ownerDocument?: { defaultView?: { getComputedStyle?: (elt: object) => { display?: string, visibility?: string } } | null } | null, getBoundingClientRect?: () => { width: number, height: number } } | null | undefined} el
  * @returns {boolean}
  */
 export function isVisibleElement(el) {
@@ -41,7 +41,7 @@ export function isVisibleElement(el) {
 	if (!view || typeof view.getComputedStyle !== 'function') {
 		return true;
 	}
-	const style = view.getComputedStyle(el);
+	const style = view.getComputedStyle(/** @type {Element} */ (el));
 	if (style.display === 'none' || style.visibility === 'hidden') {
 		return false;
 	}
@@ -56,7 +56,7 @@ export function isVisibleElement(el) {
  * Determine whether a document currently displays a visible WordPress interactive overlay
  * (modal, inserter, link control, autocomplete, dropdown, or popover menu/listbox/dialog).
  *
- * @param {Document | null | undefined} doc
+ * @param {{ querySelectorAll?: (selector: string) => ArrayLike<object> } | null | undefined} doc
  * @returns {boolean}
  */
 export function hasOpenInteractiveOverlay(doc) {
@@ -65,7 +65,7 @@ export function hasOpenInteractiveOverlay(doc) {
 	}
 	const nodes = doc.querySelectorAll(INTERACTIVE_OVERLAY_SELECTOR);
 	for (let i = 0; i < nodes.length; i += 1) {
-		if (isVisibleElement(nodes[i])) {
+		if (isVisibleElement(/** @type {Parameters<typeof isVisibleElement>[0]} */ (nodes[i]))) {
 			return true;
 		}
 	}

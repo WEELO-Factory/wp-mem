@@ -37,7 +37,7 @@ test('#35 search and discussion use both comment type and restored privacy metad
             $values[] = wp_mem_sharing_comment_is_private($comment);
         }
         echo json_encode($values);
-    `, source]);
+    `, source], { encoding: 'utf8' });
     assert.deepEqual(JSON.parse(results), [false, true, true, true, true, true, true]);
 });
 
@@ -122,7 +122,7 @@ test('#65 core Notes marker extractor captures block references, inline quotes a
         }
         require $argv[1];
         echo json_encode(wp_mem_core_notes_extract_markers('fixture'));
-    `, source]);
+    `, source], { encoding: 'utf8' });
     const parsed = JSON.parse(result);
     assert.equal(parsed['11'].quote, 'deadline');
     assert.equal(parsed['11'].prefix, 'Confirm ');

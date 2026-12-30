@@ -477,6 +477,7 @@ test('#471 help topics match identically between PHP get-workspace-help and JS b
         assert.deepStrictEqual(phpTopics, jsTopics, `Help topic parity mismatch for case: ${c.label}`);
     }
 
+    /** @type {Array<{ label: string, options: { canCreate?: boolean, canCreatePost?: boolean, canEditPages?: boolean, isMac?: boolean, pageContext?: { objectType?: 'page'|'post'|'record'|'database', isRecord?: boolean, mode?: 'read'|'edit'|'create'|'view', canEdit?: boolean, canDiscuss?: boolean, canShare?: boolean } } }>} */
     const editorModeCases = [
         {
             label: 'create page mode',
