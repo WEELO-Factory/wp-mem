@@ -332,64 +332,6 @@ if ( ! function_exists( 'wp_mem_feature_22_record_moved_paths' ) ) {
 	}
 }
 
-if ( ! function_exists( 'wp_mem_feature_22_can_read_target' ) ) {
-	/**
-	 * Check whether the target page is readable by the current viewer (or specified user).
-	 *
-	 * @param WP_Post|int $post    Candidate page post or ID.
-	 * @param int|null    $user_id Optional user ID (defaults to current viewer).
-	 */
-	function wp_mem_feature_22_can_read_target( mixed $post, ?int $user_id = null ): bool {
-		if ( ! function_exists( 'get_post' ) ) {
-			return false;
-		}
-
-		$page = $post instanceof WP_Post ? $post : get_post( absint( $post ) );
-		if ( ! ( $page instanceof WP_Post ) || ! in_array( $page->post_type, array( 'page', 'post' ), true ) ) {
-			return false;
-		}
-
-		if ( in_array( $page->post_status, array( 'trash', 'auto-draft', 'inherit' ), true ) ) {
-			return false;
-		}
-
-		if ( wp_mem_feature_22_is_record( (int) $page->ID ) ) {
-			return false;
-		}
-
-		$current_user_id = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
-		$resolved_user   = null === $user_id ? $current_user_id : absint( $user_id );
-
-		if ( $resolved_user <= 0 ) {
-			return 'publish' === $page->post_status && empty( $page->post_password );
-		}
-
-		if ( $resolved_user === $current_user_id && function_exists( 'wp_mem_document_can_read' ) ) {
-			return (bool) wp_mem_document_can_read( $page );
-		}
-
-		if ( ! user_can( $resolved_user, 'read' ) ) {
-			return false;
-		}
-
-		if ( ! empty( $page->post_password ) && ! user_can( $resolved_user, 'edit_post', $page->ID ) ) {
-			if ( $resolved_user !== $current_user_id || ! function_exists( 'post_password_required' ) || post_password_required( $page ) ) {
-				return false;
-			}
-		}
-
-		if ( function_exists( 'wp_mem_sharing_can' ) ) {
-			return (bool) wp_mem_sharing_can( $page->ID, 'read', $resolved_user );
-		}
-
-		if ( in_array( $page->post_status, array( 'publish', 'private' ), true ) ) {
-			return user_can( $resolved_user, 'read_post', $page->ID );
-		}
-
-		return user_can( $resolved_user, 'edit_post', $page->ID );
-	}
-}
-
 if ( ! function_exists( 'wp_mem_feature_22_resolve_old_path' ) ) {
 	/**
 	 * Resolve a normalized previous page path unambiguously to a single active page ID.
@@ -517,7 +459,7 @@ if ( ! function_exists( 'wp_mem_feature_22_pre_redirect_guess_404' ) ) {
 		$resolved = wp_mem_feature_22_resolve_old_path( $rel_path );
 		if ( 'unique' === $resolved['status'] ) {
 			$target = get_post( $resolved['page_id'] );
-			if ( ! ( $target instanceof WP_Post ) || ! wp_mem_feature_22_can_read_target( $target ) ) {
+			if ( ! ( $target instanceof WP_Post ) || ! wp_mem_permissions_can_read_document( $target, 0, WP_Mem_Document_Read_Policy::AnonymousPublishUnlocked ) ) {
 				return false;
 			}
 
@@ -567,7 +509,7 @@ if ( ! function_exists( 'wp_mem_feature_22_guard_canonical_redirect' ) ) {
 		$candidate_id = max( (int) get_query_var( 'page_id' ), (int) get_query_var( 'p' ) );
 		if ( $candidate_id > 0 ) {
 			$post = get_post( $candidate_id );
-			if ( $post instanceof WP_Post && in_array( $post->post_type, array( 'page', 'post' ), true ) && ! wp_mem_feature_22_can_read_target( $post ) ) {
+			if ( $post instanceof WP_Post && in_array( $post->post_type, array( 'page', 'post' ), true ) && ! wp_mem_permissions_can_read_document( $post, 0, WP_Mem_Document_Read_Policy::AnonymousPublishUnlocked ) ) {
 				return false;
 			}
 		}

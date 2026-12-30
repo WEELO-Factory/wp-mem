@@ -210,43 +210,6 @@ if ( ! function_exists( 'wp_mem_mentions_suggest_dates' ) ) {
 	}
 }
 
-if ( ! function_exists( 'wp_mem_mentions_can_read_page' ) ) {
-	/**
-	 * Unified object-level read check for mentioned pages across suggestions,
-	 * body rendering, REST, and MCP. Uses wp_mem_sharing_can() when available so
-	 * active per-page sharing grants resolve consistently and revocations mask immediately.
-	 *
-	 * @param WP_Post|int|null $post_or_id Candidate post object or ID.
-	 * @param int              $user_id    Viewing user ID (0 for anonymous/public).
-	 */
-	function wp_mem_mentions_can_read_page( mixed $post_or_id, int $user_id = 0 ): bool {
-		$post = $post_or_id instanceof WP_Post ? $post_or_id : get_post( absint( $post_or_id ) );
-		if ( ! ( $post instanceof WP_Post ) ) {
-			return false;
-		}
-		if ( in_array( $post->post_status, array( 'trash', 'auto-draft', 'inherit' ), true ) ) {
-			return false;
-		}
-		if ( ! in_array( $post->post_type, array( 'page', 'post' ), true ) ) {
-			return false;
-		}
-		if ( (int) get_post_meta( (int) $post->ID, '_wp_mem_db', true ) > 0 ) {
-			return false;
-		}
-
-		$user_id = $user_id > 0 ? absint( $user_id ) : get_current_user_id();
-		if ( $user_id <= 0 ) {
-			return is_post_publicly_viewable( $post ) && ! post_password_required( $post );
-		}
-
-		if ( function_exists( 'wp_mem_sharing_can' ) ) {
-			return wp_mem_sharing_can( (int) $post->ID, 'read', $user_id );
-		}
-
-		return ! post_password_required( $post ) && user_can( $user_id, 'read_post', (int) $post->ID );
-	}
-}
-
 if ( ! function_exists( 'wp_mem_mentions_safe_user_label' ) ) {
 	/**
 	 * Produce a safe display label for a user without ever leaking their email address.
@@ -585,7 +548,7 @@ if ( ! function_exists( 'wp_mem_mentions_rest_suggest' ) ) {
 			if ( ! ( $post instanceof WP_Post ) ) {
 				continue;
 			}
-			if ( ! wp_mem_mentions_can_read_page( $post, $user_id ) ) {
+			if ( ! wp_mem_permissions_can_read_document( $post, $user_id, WP_Mem_Document_Read_Policy::AnonymousPublicViewable ) ) {
 				continue;
 			}
 
@@ -727,7 +690,7 @@ if ( ! function_exists( 'wp_mem_mentions_render_resolved_html' ) ) {
 					}
 
 					$page = absint( $id ) ? get_post( absint( $id ) ) : null;
-					if ( ! $page || ! wp_mem_mentions_can_read_page( $page, 0 ) ) {
+					if ( ! $page || ! wp_mem_permissions_can_read_document( $page, 0, WP_Mem_Document_Read_Policy::AnonymousPublicViewable ) ) {
 						return esc_html__( 'Restricted page', 'wp-mem' );
 					}
 					return sprintf( '<a href="%s">%s</a>', esc_url( get_permalink( $page ) ), esc_html( get_the_title( $page ) ) );
@@ -757,7 +720,7 @@ if ( ! function_exists( 'wp_mem_mentions_render_resolved_html' ) ) {
 				if ( 'page' === $kind ) {
 					$page_id = absint( $id );
 					$post    = $page_id > 0 ? get_post( $page_id ) : null;
-					$allowed = ( $post instanceof WP_Post ) && wp_mem_mentions_can_read_page( $post, get_current_user_id() );
+					$allowed = ( $post instanceof WP_Post ) && wp_mem_permissions_can_read_document( $post, get_current_user_id(), WP_Mem_Document_Read_Policy::AnonymousPublicViewable );
 
 					if ( $allowed ) {
 						return sprintf(

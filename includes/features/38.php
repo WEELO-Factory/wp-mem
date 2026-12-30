@@ -627,8 +627,8 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 				&& ( $resolved_user_id !== $current_user_id || ! function_exists( 'post_password_required' ) || post_password_required( $post ) )
 			) {
 				$allowed = false;
-			} elseif ( $resolved_user_id === $current_user_id && function_exists( 'wp_mem_document_can_read' ) ) {
-				$allowed = (bool) wp_mem_document_can_read( $post );
+			} elseif ( $resolved_user_id === $current_user_id && function_exists( 'wp_mem_permissions_can_read_document' ) ) {
+				$allowed = (bool) wp_mem_permissions_can_read_document( $post, 0, WP_Mem_Document_Read_Policy::LoginLockedPassword );
 			} elseif ( function_exists( 'wp_mem_sharing_can' ) ) {
 				$allowed = (bool) wp_mem_sharing_can( $post->ID, 'read', $resolved_user_id );
 			} elseif ( 'publish' === $post->post_status || 'private' === $post->post_status ) {

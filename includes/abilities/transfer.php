@@ -465,7 +465,7 @@ function wp_mem_mcp_transfer_import_content( array $input ): mixed {
 }
 
 function wp_mem_mcp_transfer_can_read_page_input( array $input ): bool {
-	return wp_mem_transfer_can_read_page( (int) ( $input['pageId'] ?? 0 ) );
+	return wp_mem_permissions_can_read_document( (int) ( $input['pageId'] ?? 0 ), 0, WP_Mem_Document_Read_Policy::EditOnlyPassword );
 }
 
 
@@ -589,7 +589,7 @@ function wp_mem_mcp_transfer_can_manage_trash_page( array $input ): bool {
 function wp_mem_mcp_transfer_can_edit_revisions( array $input ): bool {
 	$page_id = (int) ( $input['pageId'] ?? 0 );
 	return $page_id > 0
-		&& wp_mem_transfer_can_read_page( $page_id )
+		&& wp_mem_permissions_can_read_document( $page_id, 0, WP_Mem_Document_Read_Policy::EditOnlyPassword )
 		&& current_user_can( 'edit_post', $page_id );
 }
 

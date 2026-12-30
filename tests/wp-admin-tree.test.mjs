@@ -247,6 +247,7 @@ function runPhp(relativePath, code, payload) {
                 function __($t) { return $t; }
                 function add_action() {}
                 function add_filter() {}
+                require dirname($argv[1]) . '/permissions.php';
                 require $argv[1];
                 $input = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
                 ${code}
@@ -543,11 +544,18 @@ test('#414 (#31) database records resolve in Favorites outside the page tree and
         function apply_filters($tag, $value) { return $value; }
         function get_current_user_id() { return $GLOBALS['input']['viewerId']; }
         function get_post($id) { return $GLOBALS['posts'][$id] ?? null; }
-        function wp_mem_permissions_record_db_id($id) { return $GLOBALS['recordDbMap'][$id] ?? 0; }
+        function wp_mem_permissions_record_db_id($id) {
+            $id = $id instanceof WP_Post ? $id->ID : (int) $id;
+            return $GLOBALS['recordDbMap'][$id] ?? 0;
+        }
         function wp_mem_record_has_parent_access($id, $viewer) {
             return isset($GLOBALS['allowedDbs'][wp_mem_permissions_record_db_id($id)]);
         }
-        function user_can($viewer, $cap, $id) {
+        function is_user_logged_in() { return get_current_user_id() > 0; }
+        function user_can($viewer, $cap, $id = 0) {
+            if ($cap === 'read') {
+                return $viewer === get_current_user_id();
+            }
             return $viewer === get_current_user_id() && $cap === 'read_post'
                 && (!wp_mem_permissions_record_db_id($id) || isset($GLOBALS['allowedRecords'][$id]));
         }
@@ -1143,11 +1151,12 @@ test('#29 #38 shortcuts follow live wiki discovery, visibility, section rules an
                         && isset($GLOBALS['test_meta'][$post->ID][$args['meta_key']])
                     );
                 }
+                require dirname($argv[1]) . '/permissions.php';
                 require $argv[2];
                 require $argv[1];
                 require dirname($argv[1]) . '/features/38.php';
                 $shortcuts = static function() {
-                    $docs = array_filter($GLOBALS['test_posts'], static fn($post) => wp_mem_tree_can_read_page($post, 2));
+                    $docs = array_filter($GLOBALS['test_posts'], static fn($post) => wp_mem_permissions_can_read_document( $post, 2, WP_Mem_Document_Read_Policy::AuthorCookiePrivateEdit ));
                     return wp_mem_tree_resolve_wiki_homes(2, $docs);
                 };
                 $without_legacy_entries = $shortcuts();

@@ -58,7 +58,7 @@ function wp_mem_mcp_wiki_homes_list(): array|WP_Error {
 		if ( ! ( $post instanceof WP_Post ) || wp_mem_tree_is_record( $home_id ) ) {
 			continue;
 		}
-		if ( ! empty( $post->post_password ) && ! wp_mem_tree_can_read_page( $post, $user_id ) ) {
+		if ( ! empty( $post->post_password ) && ! wp_mem_permissions_can_read_document( $post, $user_id, WP_Mem_Document_Read_Policy::AuthorCookiePrivateEdit ) ) {
 			continue;
 		}
 		$homes[] = array(

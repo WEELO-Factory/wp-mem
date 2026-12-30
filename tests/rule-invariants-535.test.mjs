@@ -18,6 +18,7 @@ const transferPhp = fileURLToPath(new URL('../includes/transfer.php', import.met
 const mentionsPhp = fileURLToPath(new URL('../includes/features/66.php', import.meta.url));
 const pageOwnerPhp = fileURLToPath(new URL('../includes/page-owner.php', import.meta.url));
 const databasesPhp = fileURLToPath(new URL('../includes/databases.php', import.meta.url));
+const permissionsPhp = fileURLToPath(new URL('../includes/permissions.php', import.meta.url));
 const loginPhp = fileURLToPath(new URL('../includes/login.php', import.meta.url));
 const guestsPhp = fileURLToPath(new URL('../includes/guests.php', import.meta.url));
 const feature22Php = fileURLToPath(new URL('../includes/features/22.php', import.meta.url));
@@ -162,6 +163,9 @@ test('#535 workspace documents reject attachments, revisions and unrelated post 
         function get_post_meta() { return ''; }
         function is_user_logged_in() { return true; }
         function current_user_can() { return true; }
+        function user_can() { return true; }
+        function get_current_user_id() { return 1; }
+        require $input['permissions'];
         require $input['document'];
         $attachment = new WP_Post(['ID' => 3, 'post_type' => 'attachment']);
         $revision = new WP_Post(['ID' => 4, 'post_type' => 'revision']);
@@ -169,13 +173,13 @@ test('#535 workspace documents reject attachments, revisions and unrelated post 
         $page = new WP_Post(['ID' => 6, 'post_type' => 'page']);
         echo json_encode([
             'types' => WP_MEM_DOCUMENT_TYPES,
-            'attachment' => wp_mem_document_can_read($attachment),
-            'revision' => wp_mem_document_can_read($revision),
-            'product' => wp_mem_document_can_read($shop),
+            'attachment' => wp_mem_permissions_can_read_document( $attachment, 0, WP_Mem_Document_Read_Policy::LoginLockedPassword ),
+            'revision' => wp_mem_permissions_can_read_document( $revision, 0, WP_Mem_Document_Read_Policy::LoginLockedPassword ),
+            'product' => wp_mem_permissions_can_read_document( $shop, 0, WP_Mem_Document_Read_Policy::LoginLockedPassword ),
             'pageTypeAllowed' => in_array($page->post_type, WP_MEM_DOCUMENT_TYPES, true),
         ], JSON_THROW_ON_ERROR);
         `,
-        { document: documentPhp },
+        { document: documentPhp, permissions: permissionsPhp },
     );
     assert.deepEqual(result.types, ['page', 'post', 'wp_mem_record']);
     assert.equal(result.attachment, false);
@@ -452,18 +456,25 @@ test('#535 password-protected pages stay hidden from signed-in non-editors', () 
         ${phpPrelude}
         $GLOBALS['can_edit'] = ! empty($input['canEdit']);
         function get_post($id) { return $id; }
+        function get_current_user_id() { return 2; }
         function is_user_logged_in() { return true; }
-        function current_user_can($cap, $post_id = 0) {
+        function user_can($user_id, $cap, $post_id = 0) {
             if ('edit_post' === $cap) {
                 return ! empty($GLOBALS['can_edit']);
             }
-            return 'read' === $cap;
+            return 'read' === $cap || 'read_post' === $cap;
         }
+        function current_user_can($cap, $post_id = 0) {
+            return user_can(2, $cap, $post_id);
+        }
+        function get_post_meta() { return ''; }
+        if (!defined('WP_MEM_DOCUMENT_TYPES')) define('WP_MEM_DOCUMENT_TYPES', ['page', 'post', 'wp_mem_record']);
+        require $input['permissions'];
         require $input['databases'];
         $page = new WP_Post(['ID' => 21, 'post_type' => 'page', 'post_status' => 'publish', 'post_password' => 'secret']);
-        echo json_encode(['allowed' => wp_mem_databases_can_read_post($page)], JSON_THROW_ON_ERROR);
+        echo json_encode(['allowed' => wp_mem_permissions_can_read_document($page, 0, WP_Mem_Document_Read_Policy::LoginEditOnlyPageOrRecord)], JSON_THROW_ON_ERROR);
         `,
-        { databases: databasesPhp, canEdit: false },
+        { databases: databasesPhp, permissions: permissionsPhp, canEdit: false },
     );
     assert.equal(result.allowed, false);
 
@@ -472,18 +483,25 @@ test('#535 password-protected pages stay hidden from signed-in non-editors', () 
         ${phpPrelude}
         $GLOBALS['can_edit'] = ! empty($input['canEdit']);
         function get_post($id) { return $id; }
+        function get_current_user_id() { return 2; }
         function is_user_logged_in() { return true; }
-        function current_user_can($cap, $post_id = 0) {
+        function user_can($user_id, $cap, $post_id = 0) {
             if ('edit_post' === $cap) {
                 return ! empty($GLOBALS['can_edit']);
             }
-            return 'read' === $cap;
+            return 'read' === $cap || 'read_post' === $cap;
         }
+        function current_user_can($cap, $post_id = 0) {
+            return user_can(2, $cap, $post_id);
+        }
+        function get_post_meta() { return ''; }
+        if (!defined('WP_MEM_DOCUMENT_TYPES')) define('WP_MEM_DOCUMENT_TYPES', ['page', 'post', 'wp_mem_record']);
+        require $input['permissions'];
         require $input['databases'];
         $page = new WP_Post(['ID' => 21, 'post_type' => 'page', 'post_status' => 'publish', 'post_password' => 'secret']);
-        echo json_encode(['allowed' => wp_mem_databases_can_read_post($page)], JSON_THROW_ON_ERROR);
+        echo json_encode(['allowed' => wp_mem_permissions_can_read_document($page, 0, WP_Mem_Document_Read_Policy::LoginEditOnlyPageOrRecord)], JSON_THROW_ON_ERROR);
         `,
-        { databases: databasesPhp, canEdit: true },
+        { databases: databasesPhp, permissions: permissionsPhp, canEdit: true },
     );
     assert.equal(editor.allowed, true);
 });
@@ -604,7 +622,8 @@ test('#535 a shared guest viewing a document still sees the owner', () => {
             ]);
         }
         function wp_strip_all_tags($text) { return strip_tags((string) $text); }
-        function wp_mem_document_can_read($post) { return true; }
+        enum WP_Mem_Document_Read_Policy: string { case LoginLockedPassword = 'login_locked_password'; }
+        function wp_mem_permissions_can_read_document($post, $user_id = 0, $policy = null) { return true; }
         class WP_Mem_Feature_38_Wiki {
             public static function can_read_page($page, $user_id = 0) { return false; }
         }
@@ -633,7 +652,8 @@ test('#535 a wiki viewer still sees the owner', () => {
             ]);
         }
         function wp_strip_all_tags($text) { return strip_tags((string) $text); }
-        function wp_mem_document_can_read($post) { return false; }
+        enum WP_Mem_Document_Read_Policy: string { case LoginLockedPassword = 'login_locked_password'; }
+        function wp_mem_permissions_can_read_document($post, $user_id = 0, $policy = null) { return false; }
         class WP_Mem_Feature_38_Wiki {
             public static function can_read_page($page, $user_id = 0) {
                 return 9 === (int) $user_id;
@@ -664,7 +684,8 @@ test('#535 a denied user does not see the page owner', () => {
             ]);
         }
         function wp_strip_all_tags($text) { return strip_tags((string) $text); }
-        function wp_mem_document_can_read($post) { return false; }
+        enum WP_Mem_Document_Read_Policy: string { case LoginLockedPassword = 'login_locked_password'; }
+        function wp_mem_permissions_can_read_document($post, $user_id = 0, $policy = null) { return false; }
         class WP_Mem_Feature_38_Wiki {
             public static function can_read_page($page, $user_id = 0) { return false; }
         }

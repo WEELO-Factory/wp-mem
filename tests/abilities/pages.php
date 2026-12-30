@@ -776,7 +776,7 @@ try {
 	wp_set_current_user( 3 );
 	mcp_denied( 'get-document', array( 'pageId' => (int) $ov_sub['id'] ), 403 );
 	mcp_denied( 'resolve-block-link', array( 'href' => $old_sub_href ), 403 );
-	mcp_assert( false === wp_mem_feature_22_can_read_target( (int) $ov_sub['id'], 3 ), '#22 denied moved target must not redirect unauthorized reader' );
+	mcp_assert( false === wp_mem_permissions_can_read_document( (int) $ov_sub['id'], 3, WP_Mem_Document_Read_Policy::AnonymousPublishUnlocked ), '#22 denied moved target must not redirect unauthorized reader' );
 	wp_set_current_user( 1 );
 	mcp_assert( (int) $ov_b['id'] > 0, '#22 sibling duplicate-slug page stays distinct' );
 } finally {

@@ -23,6 +23,15 @@ try {
         env: { ...process.env, WP_MEM_E2E_STATE: process.env.WP_MEM_E2E_ROOT },
         stdio: 'inherit',
     });
+    execFileSync('php', [join(here, 'read-matrix-649.php')], {
+        cwd: process.env.WP_MEM_E2E_ROOT,
+        env: {
+            ...process.env,
+            WP_MEM_E2E_STATE: process.env.WP_MEM_E2E_ROOT,
+            WP_MEM_READ_MATRIX_SNAPSHOT: join(here, '../support/read-matrix-649.json'),
+        },
+        stdio: 'inherit',
+    });
     execFileSync('php', [join(here, 'settings-api.php')], {
         cwd: process.env.WP_MEM_E2E_ROOT,
         env: { ...process.env, WP_MEM_E2E_STATE: process.env.WP_MEM_E2E_ROOT },

@@ -12,7 +12,7 @@ require_once dirname( __DIR__ ) . '/shared.php';
  * @param int $page_id Candidate post ID.
  * @param int $user_id Optional user ID (defaults to current user).
  */
-function wp_mem_mcp_navigation_can_read_document( int $page_id, int $user_id = 0 ): bool {
+function wp_mem_mcp_navigation_favorite_visible( int $page_id, int $user_id = 0 ): bool {
 	$user_id = $user_id > 0 ? $user_id : (int) get_current_user_id();
 	if ( $page_id <= 0 || $user_id <= 0 ) {
 		return false;
@@ -23,7 +23,7 @@ function wp_mem_mcp_navigation_can_read_document( int $page_id, int $user_id = 0
 	}
 
 	if ( wp_mem_tree_is_record( $page_id ) && $user_id === (int) get_current_user_id() ) {
-		return wp_mem_commands_can_read_page( $page_id );
+		return wp_mem_permissions_can_read_document( $page_id, 0, WP_Mem_Document_Read_Policy::LoginParentDatabase );
 	}
 
 	return true;
@@ -360,33 +360,33 @@ function wp_mem_mcp_navigation_get_tree( array $input ): array|WP_Error {
 	$pins = array();
 	foreach ( ( isset( $data['pins'] ) && is_array( $data['pins'] ) ? $data['pins'] : array() ) as $pin_id ) {
 		$pin_id = (int) $pin_id;
-		if ( wp_mem_mcp_navigation_can_read_document( $pin_id ) ) {
+		if ( wp_mem_mcp_navigation_favorite_visible( $pin_id ) ) {
 			$pins[] = $pin_id;
 		}
 	}
 
 	$pin_items = array();
 	foreach ( ( isset( $data['pinItems'] ) && is_array( $data['pinItems'] ) ? $data['pinItems'] : array() ) as $item ) {
-		if ( is_array( $item ) && isset( $item['id'] ) && wp_mem_mcp_navigation_can_read_document( (int) $item['id'] ) ) {
+		if ( is_array( $item ) && isset( $item['id'] ) && wp_mem_mcp_navigation_favorite_visible( (int) $item['id'] ) ) {
 			$pin_items[] = $item;
 		}
 	}
 
 	$recents = array();
 	foreach ( ( isset( $data['recents'] ) && is_array( $data['recents'] ) ? $data['recents'] : array() ) as $item ) {
-		if ( is_array( $item ) && isset( $item['id'] ) && wp_mem_mcp_navigation_can_read_document( (int) $item['id'] ) ) {
+		if ( is_array( $item ) && isset( $item['id'] ) && wp_mem_mcp_navigation_favorite_visible( (int) $item['id'] ) ) {
 			$recents[] = $item;
 		}
 	}
 
 	$last_page_id = isset( $data['lastPageId'] ) ? (int) $data['lastPageId'] : 0;
-	if ( $last_page_id > 0 && ! wp_mem_mcp_navigation_can_read_document( $last_page_id ) ) {
+	if ( $last_page_id > 0 && ! wp_mem_mcp_navigation_favorite_visible( $last_page_id ) ) {
 		$last_page_id = 0;
 	}
 
 	$wiki_homes = array();
 	foreach ( ( isset( $data['wikiHomes'] ) && is_array( $data['wikiHomes'] ) ? $data['wikiHomes'] : array() ) as $home ) {
-		if ( is_array( $home ) && isset( $home['id'] ) && wp_mem_mcp_navigation_can_read_document( (int) $home['id'] ) ) {
+		if ( is_array( $home ) && isset( $home['id'] ) && wp_mem_mcp_navigation_favorite_visible( (int) $home['id'] ) ) {
 			$wiki_homes[] = $home;
 		}
 	}
@@ -419,7 +419,7 @@ function wp_mem_mcp_navigation_can_set_tree_branch( array $input ): bool|WP_Erro
 	if ( isset( $input['pageId'] ) ) {
 		$page_id = (int) $input['pageId'];
 		$user_id = (int) get_current_user_id();
-		if ( 'page' !== get_post_type( $page_id ) || wp_mem_tree_is_record( $page_id ) || ! wp_mem_tree_can_read_page( $page_id, $user_id ) ) {
+		if ( 'page' !== get_post_type( $page_id ) || wp_mem_tree_is_record( $page_id ) || ! wp_mem_permissions_can_read_document( $page_id, $user_id, WP_Mem_Document_Read_Policy::AuthorCookiePrivateEdit ) ) {
 			return new WP_Error(
 				'wp_mem_forbidden',
 				__( 'You do not have access to this page.', 'wp-mem' ),
@@ -909,7 +909,7 @@ function wp_mem_mcp_navigation_jump_to_page( array $input ): array|WP_Error {
 	$db_cache   = array();
 
 	foreach ( $candidates as $post ) {
-		if ( ! ( $post instanceof WP_Post ) || ! wp_mem_commands_can_read_page( $post ) ) {
+		if ( ! ( $post instanceof WP_Post ) || ! wp_mem_permissions_can_read_document( $post, 0, WP_Mem_Document_Read_Policy::LoginParentDatabase ) ) {
 			continue;
 		}
 
@@ -948,7 +948,7 @@ function wp_mem_mcp_navigation_jump_to_page( array $input ): array|WP_Error {
 			$context = $db_cache[ $db_id ];
 		} elseif ( 'page' === $post->post_type && $post->post_parent > 0 ) {
 			$parent_post = $page_cache[ $post->post_parent ] ?? get_post( $post->post_parent );
-			if ( $parent_post instanceof WP_Post && 'page' === $parent_post->post_type && wp_mem_commands_can_read_page( $parent_post ) ) {
+			if ( $parent_post instanceof WP_Post && 'page' === $parent_post->post_type && wp_mem_permissions_can_read_document( $parent_post, 0, WP_Mem_Document_Read_Policy::LoginParentDatabase ) ) {
 				$context = wp_mem_commands_safe_title( $parent_post );
 			}
 		}
@@ -1098,7 +1098,7 @@ function wp_mem_mcp_navigation_can_set_wiki_root( array $input ): bool|WP_Error 
 		if ( wp_mem_tree_is_record( $root_page_id )
 			|| ! class_exists( 'WP_Mem_Feature_38_Wiki' )
 			|| ! WP_Mem_Feature_38_Wiki::can_read_page( $root_page_id )
-			|| ! wp_mem_tree_can_read_page( $root_page_id, (int) get_current_user_id() ) ) {
+			|| ! wp_mem_permissions_can_read_document( $root_page_id, (int) get_current_user_id(), WP_Mem_Document_Read_Policy::AuthorCookiePrivateEdit ) ) {
 			return new WP_Error(
 				'forbidden',
 				__( 'Selected wiki root page is not accessible.', 'wp-mem' ),
@@ -1256,7 +1256,7 @@ function wp_mem_mcp_navigation_manage_wiki_sections( array $input ): array|WP_Er
  */
 function wp_mem_mcp_navigation_can_get_command_guide( array $input ): bool|WP_Error {
 	if ( isset( $input['pageId'] ) ) {
-		if ( ! wp_mem_mcp_navigation_can_read_document( (int) $input['pageId'] ) ) {
+		if ( ! wp_mem_mcp_navigation_favorite_visible( (int) $input['pageId'] ) ) {
 			return new WP_Error(
 				'wp_mem_forbidden',
 				__( 'You do not have access to this page.', 'wp-mem' ),
@@ -1637,10 +1637,10 @@ function wp_mem_mcp_navigation_can_read_help_target( int $object_id ): bool {
 	}
 
 	if ( 'wp_mem_db' === $post->post_type ) {
-		return function_exists( 'wp_mem_databases_can_read_post' ) && wp_mem_databases_can_read_post( $post );
+		return function_exists( 'wp_mem_databases_can_read' ) && wp_mem_databases_can_read( $post );
 	}
 
-	return wp_mem_mcp_navigation_can_read_document( $object_id );
+	return wp_mem_mcp_navigation_favorite_visible( $object_id );
 }
 
 /**
@@ -2047,7 +2047,7 @@ wp_mem_mcp_register(
 			'pinned' => (bool) $input['pinned'],
 		)
 	),
-	static fn( array $input ) => wp_mem_mcp_navigation_can_read_document( (int) $input['pageId'] ),
+	static fn( array $input ) => wp_mem_mcp_navigation_favorite_visible( (int) $input['pageId'] ),
 	array(
 		'pins'     => wp_mem_mcp_list( wp_mem_mcp_id( 'Pinned page ID in favorite order.' ) ),
 		'pinItems' => wp_mem_mcp_list( wp_mem_mcp_navigation_schema( 'pin_item' ) ),
@@ -2065,7 +2065,7 @@ wp_mem_mcp_register(
 	),
 	array( 'pageId' ),
 	'wp_mem_mcp_navigation_record_visit',
-	static fn( array $input ) => wp_mem_mcp_navigation_can_read_document( (int) $input['pageId'] ),
+	static fn( array $input ) => wp_mem_mcp_navigation_favorite_visible( (int) $input['pageId'] ),
 	array(
 		'recents'    => wp_mem_mcp_list( wp_mem_mcp_navigation_schema( 'recent_item' ) ),
 		'lastPageId' => wp_mem_mcp_id( 'Most recently visited page ID.' ),

@@ -551,7 +551,7 @@ function wp_mem_entry_frontend(): void {
 
 	// Allow signed-in readers with a scoped grant to open a shared post or page directly by permalink or ID.
 	if ( ! $home && ! $is_document && is_404() && is_user_logged_in() && current_user_can( 'read' )
-		&& function_exists( 'wp_mem_document_get_page' ) && function_exists( 'wp_mem_document_can_read' ) ) {
+		&& function_exists( 'wp_mem_document_get_page' ) && function_exists( 'wp_mem_permissions_can_read_document' ) ) {
 		$parsed_query_vars = array();
 		if ( isset( $GLOBALS['wp'] ) && $GLOBALS['wp'] instanceof WP && is_array( $GLOBALS['wp']->query_vars ) && ! empty( $GLOBALS['wp']->query_vars ) ) {
 			$parsed_query_vars = $GLOBALS['wp']->query_vars;
@@ -572,7 +572,7 @@ function wp_mem_entry_frontend(): void {
 
 		if ( $shared_candidate instanceof WP_Post
 			&& in_array( $shared_candidate->post_type, array( 'post', 'page' ), true )
-			&& wp_mem_document_can_read( $shared_candidate ) ) {
+			&& wp_mem_permissions_can_read_document( $shared_candidate, 0, WP_Mem_Document_Read_Policy::LoginLockedPassword ) ) {
 			$post        = $shared_candidate;
 			$is_document = true;
 			// Prevent core's 404 permalink guesser from redirecting a resolved shared document.

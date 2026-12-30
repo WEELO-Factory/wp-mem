@@ -851,8 +851,8 @@ function wp_mem_media_can_view_in_document( mixed $attachment, ?WP_Post $documen
 		if ( $uid > 0 ) {
 			if ( function_exists( 'wp_mem_sharing_can' ) ) {
 				$can_read_doc = wp_mem_sharing_can( (int) $document->ID, 'read', $uid );
-			} elseif ( function_exists( 'wp_mem_document_can_read' ) && $uid === (int) get_current_user_id() ) {
-				$can_read_doc = wp_mem_document_can_read( $document );
+			} elseif ( function_exists( 'wp_mem_permissions_can_read_document' ) && $uid === (int) get_current_user_id() ) {
+				$can_read_doc = wp_mem_permissions_can_read_document( $document, 0, WP_Mem_Document_Read_Policy::LoginLockedPassword );
 			}
 		} elseif ( wp_mem_media_is_public_document( $document ) ) {
 			$can_read_doc = true;

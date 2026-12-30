@@ -370,7 +370,7 @@ function wp_mem_mcp_views_remove_embed_at( array $blocks, int $target, int &$see
  */
 function wp_mem_mcp_views_load_page_for_read( int $page_id ): WP_Post|WP_Error {
 	$post = wp_mem_document_get_page( $page_id );
-	if ( null === $post || ! wp_mem_document_can_read( $post ) ) {
+	if ( null === $post || ! wp_mem_permissions_can_read_document( $post, 0, WP_Mem_Document_Read_Policy::LoginLockedPassword ) ) {
 		return new WP_Error(
 			'wp_mem_document_unavailable',
 			__( 'This page is not available.', 'wp-mem' ),
@@ -956,7 +956,7 @@ function wp_mem_mcp_views_describe_embed( array $entry, bool $include_records ):
 	}
 
 	$db = get_post( $db_id );
-	if ( ! ( $db instanceof WP_Post ) || 'wp_mem_db' !== $db->post_type || ! wp_mem_databases_can_read_post( $db ) ) {
+	if ( ! ( $db instanceof WP_Post ) || 'wp_mem_db' !== $db->post_type || ! wp_mem_databases_can_read( $db ) ) {
 		return $restricted;
 	}
 
@@ -1062,7 +1062,7 @@ function wp_mem_mcp_views_can_embed_database( array $input ): bool|WP_Error {
  *
  * @param array<string, mixed> $input Input parameters.
  */
-function wp_mem_mcp_views_can_read_page( array $input ): bool|WP_Error {
+function wp_mem_mcp_views_embedded_page_permission( array $input ): bool|WP_Error {
 	$page_id = (int) ( $input['pageId'] ?? 0 );
 	if ( $page_id <= 0 ) {
 		return true;
@@ -2313,7 +2313,7 @@ wp_mem_mcp_register(
 	),
 	array( 'pageId' ),
 	'wp_mem_mcp_views_exec_list_embedded_databases',
-	'wp_mem_mcp_views_can_read_page',
+	'wp_mem_mcp_views_embedded_page_permission',
 	array(
 		'pageId' => wp_mem_mcp_id(),
 		'embeds' => wp_mem_mcp_list( wp_mem_mcp_views_embed_schema() ),

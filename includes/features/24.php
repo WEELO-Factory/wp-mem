@@ -184,12 +184,8 @@ if ( ! function_exists( 'wp_mem_feature_24_get_readable_target_page' ) ) {
 			return ( 'publish' === $post->post_status && empty( $post->post_password ) ) ? $post : null;
 		}
 
-		if ( function_exists( 'wp_mem_feature_22_can_read_target' ) ) {
-			return wp_mem_feature_22_can_read_target( $post, $resolved_user ) ? $post : null;
-		}
-
-		if ( $resolved_user === $current_user_id && function_exists( 'wp_mem_document_can_read' ) ) {
-			return wp_mem_document_can_read( $post ) ? $post : null;
+		if ( function_exists( 'wp_mem_permissions_can_read_document' ) ) {
+			return wp_mem_permissions_can_read_document( $post, (int) $resolved_user, WP_Mem_Document_Read_Policy::AnonymousPublishUnlocked ) ? $post : null;
 		}
 
 		if ( function_exists( 'user_can' ) && ! user_can( $resolved_user, 'read' ) ) {

@@ -33,6 +33,8 @@ jobs:
         run: composer lint:scripts
       - name: Require native types and reject redundant docblock tags
         run: composer lint:types
+      - name: Reject duplicate document read helpers
+        run: composer lint:read-helpers
       - name: Require Settings API instead of admin-post.php handlers
         run: composer lint:settings
       - name: Run WPCS security, prepared-SQL, and PHP 8.1+ compatibility checks

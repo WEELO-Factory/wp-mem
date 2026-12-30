@@ -369,7 +369,7 @@ function wp_mem_mcp_databases_permission_db( int $db_id, string $mode = 'read' )
 	if ( 'create_record' === $mode ) {
 		return wp_mem_databases_can_create_record( $db );
 	}
-	return wp_mem_databases_can_read_post( $db );
+	return wp_mem_databases_can_read( $db );
 }
 
 /**
@@ -393,7 +393,7 @@ function wp_mem_mcp_databases_permission_record( int $db_id, int $record_id, str
 
 	return 'edit' === $mode
 		? wp_mem_databases_can_edit_post( $post )
-		: wp_mem_databases_can_read_post( $post );
+		: wp_mem_permissions_can_read_document( $post, 0, WP_Mem_Document_Read_Policy::LoginEditOnlyPageOrRecord );
 }
 
 
@@ -843,7 +843,7 @@ wp_mem_mcp_register(
 		$post      = $record_id > 0 ? get_post( $record_id ) : null;
 		return ( $post instanceof WP_Post )
 			&& in_array( $post->post_type, array( 'page', 'wp_mem_record' ), true )
-			&& wp_mem_databases_can_read_post( $post );
+			&& wp_mem_permissions_can_read_document( $post, 0, WP_Mem_Document_Read_Policy::LoginEditOnlyPageOrRecord );
 	},
 	array(
 		'isRecord' => array(
