@@ -7,7 +7,7 @@
 /**
  * Detect whether the current editor screen is running embedded inside the wp-mem workspace frame.
  *
- * @param {(Window & { wpMemEmbedConfig?: unknown }) | null | undefined} [win]
+ * @param {{ wpMemEmbedConfig?: unknown, location?: { search?: string } | null } | null | undefined} [win]
  * @returns {boolean}
  */
 export function isEmbeddedEditor(win = typeof window !== 'undefined' ? window : null) {
@@ -31,7 +31,7 @@ export function isEmbeddedEditor(win = typeof window !== 'undefined' ? window : 
  *
  * @param {any} message
  * @param {string} [targetOrigin]
- * @param {Window | null | undefined} [win]
+ * @param {{ parent?: { postMessage?: (message: unknown, targetOrigin: string) => void } | null, location?: { origin?: string } | null } | null | undefined} [win]
  * @returns {boolean}
  */
 export function postToParent(message, targetOrigin, win = typeof window !== 'undefined' ? window : null) {

@@ -506,7 +506,7 @@ export function resolveDiscussionTarget(data, target) {
  * Scoped Discuss focus helper: locates the exact comment/reply/note node inside
  * the Discuss container, scrolls it into view, and applies accessible focus.
  *
- * @param {Element | null | undefined} container Scoped Discuss container element.
+ * @param {{ querySelectorAll: (selector: string) => Iterable<{ getAttribute?: (name: string) => string | null, hasAttribute?: (name: string) => boolean, setAttribute?: (name: string, value: string) => void, scrollIntoView?: (options?: object) => void, focus?: (options?: object) => void }> } | null | undefined} container Scoped Discuss container element.
  * @param {string | null | undefined} targetKey Matching `data-wm-discussion-item` key.
  * @returns {boolean} True when the target element was found and focused.
  */

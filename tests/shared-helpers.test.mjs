@@ -215,7 +215,7 @@ test('#470 triggerBinaryDownload handles both Blob and base64 inputs and shares 
 		URL.revokeObjectURL = (url) => {
 			revokedUrls.push(url);
 		};
-		globalThis.document = {
+		Object.defineProperty(globalThis, 'document', { configurable: true, writable: true, value: {
 			createElement(tag) {
 				const el = {
 					tag,
@@ -240,11 +240,11 @@ test('#470 triggerBinaryDownload handles both Blob and base64 inputs and shares 
 					this.appended.push(el);
 				},
 			},
-		};
-		globalThis.setTimeout = (fn, ms) => {
+		} });
+		Object.defineProperty(globalThis, 'setTimeout', { configurable: true, writable: true, value: (fn, ms) => {
 			scheduled.push({ fn, ms });
 			return scheduled.length;
-		};
+		} });
 
 		const exportBlob = new Blob(['export-data'], { type: 'application/zip' });
 		triggerBinaryDownload('', exportBlob);
@@ -416,7 +416,7 @@ test('#470 browser helper bundles (IIFE and ESM) match canonical helpers and wir
 	assert.equal(sandbox.wpMemHelpers.isSafeColorValue('#ffe082'), true);
 	assert.equal(sandbox.wpMemHelpers.sanitizeSafeColorStyle('background-color:#ffe082;position:fixed'), 'background-color:#ffe082');
 
-	const helpersEsm = await import(new URL('../assets/admin/helpers.mjs', import.meta.url));
+	const helpersEsm = await import(new URL('../assets/admin/helpers.mjs', import.meta.url).href);
 	assert.equal(helpersEsm.isSupportedSpacedDateQuery('in 3 days'), true);
 	assert.equal(helpersEsm.isFormInputTarget({ tagName: 'SELECT' }), true);
 	assert.equal(helpersEsm.isEmbeddedEditor({ wpMemEmbedConfig: {} }), true);
@@ -426,7 +426,7 @@ test('#470 browser helper bundles (IIFE and ESM) match canonical helpers and wir
 	const posted = [];
 	const origWindow = globalThis.window;
 	try {
-		globalThis.window = {
+		Object.defineProperty(globalThis, 'window', { configurable: true, writable: true, value: {
 			wpMemEmbedConfig: { postId: 12 },
 			location: { origin: 'https://workspace.invalid', search: '?wp_mem_embed=1', assign() {} },
 			parent: {
@@ -443,8 +443,8 @@ test('#470 browser helper bundles (IIFE and ESM) match canonical helpers and wir
 					workspaceEditUrl: '/#/page/99',
 				}),
 			},
-		};
-		const actionModule = await import(new URL('../assets/features/23-action.mjs', import.meta.url));
+		} });
+		const actionModule = await import(new URL('../assets/features/23-action.mjs', import.meta.url).href);
 		const action = actionModule.default['wp-mem-duplicate-page'];
 		assert.equal(action.isEligible({ id: 12, type: 'page', status: 'publish' }), true);
 		await action.callback([{ id: 12 }]);
@@ -1007,7 +1007,7 @@ test('#602 triggerFileDownload reuses the shared download helper', () => {
 			return `blob:file-${createdBlobs.length}`;
 		};
 		URL.revokeObjectURL = () => {};
-		globalThis.document = {
+		Object.defineProperty(globalThis, 'document', { configurable: true, writable: true, value: {
 			createElement() {
 				const el = {
 					href: '',
@@ -1020,11 +1020,11 @@ test('#602 triggerFileDownload reuses the shared download helper', () => {
 				return el;
 			},
 			body: { appendChild() {} },
-		};
-		globalThis.setTimeout = (fn) => {
+		} });
+		Object.defineProperty(globalThis, 'setTimeout', { configurable: true, writable: true, value: (fn) => {
 			fn();
 			return 1;
-		};
+		} });
 
 		triggerFileDownload('notes.csv', 'text/csv; charset=utf-8', 'Title,Status\n');
 		assert.equal(createdBlobs[0].type, 'text/csv; charset=utf-8');

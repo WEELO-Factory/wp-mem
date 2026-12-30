@@ -161,6 +161,14 @@ function createFakeDom() {
             this.scrollTop = 0;
             this.scrollLeft = 0;
             this.focusCalls = [];
+            this.selectionStart = 0;
+            this.selectionEnd = 0;
+            this.selectionDirection = 'none';
+        }
+        setSelectionRange(start, end, direction) {
+            this.selectionStart = start;
+            this.selectionEnd = end;
+            this.selectionDirection = direction;
         }
         get children() {
             return this.childNodes.filter((n) => n.nodeType === 1);
@@ -1749,10 +1757,10 @@ test('#497 register_meta keeps internal section fields out of REST and filter_re
 
 test('#38 inventory trims the request without changing what the editor is typing (#497)', () => {
     for (const tab of ['all_pages', 'owned']) {
-        const state = wikiInventoryModule.nextWikiInventoryState({ tab, page: 2 }, { search: 'Zebra ' });
+        const state = wikiInventoryModule.nextWikiInventoryState({ tab: /** @type {'all_pages'|'owned'} */ (tab), page: 2 }, { search: 'Zebra ' });
         assert.equal(wikiInventoryModule.wikiInventoryViewFromState(state).search, 'Zebra ');
         assert.equal(wikiInventoryModule.wikiInventoryQueryParams(state).search, 'Zebra');
-        assert.equal(wikiInventoryModule.wikiInventoryQueryParams({ tab, search: ' ' }).search, undefined);
+        assert.equal(wikiInventoryModule.wikiInventoryQueryParams({ tab: /** @type {'all_pages'|'owned'} */ (tab), search: ' ' }).search, undefined);
     }
 });
 

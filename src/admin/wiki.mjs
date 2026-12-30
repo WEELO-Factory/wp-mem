@@ -197,7 +197,7 @@ export function visibleWikiShortcuts({ wikiHomes = [], pins = [], current = 0, a
  * Prefer the same handbook after regrouping. Leave focus alone if another
  * control already has it by the time the sidebar finishes updating.
  *
- * @param {HTMLElement|null} nav Workspace sidebar.
+ * @param {{ ownerDocument: { activeElement?: { isConnected?: boolean } | null, body?: object | null }, querySelectorAll: (selector: string) => ArrayLike<{ getAttribute?: (name: string) => string | null }>, querySelector: (selector: string) => unknown } | null} nav Workspace sidebar.
  * @param {string|null} key Shortcut focused before the sidebar updated.
  */
 export function wikiShortcutFocusTarget(nav, key) {
@@ -234,7 +234,7 @@ export function wikiCommandItems(wikiHomes = []) {
 /**
  * Build safe guidance and next actions for the Team Wiki screen when the legacy index is empty (#38, #437, #496).
  *
- * @param {{ totalPages?: number, rootPageId?: number, wikiHomes?: Array<{ id?: number|string, title?: string, kind?: string }> }} index
+ * @param {{ totalPages?: number, rootPageId?: number, rootTitle?: string | null, wikiHomes?: Array<{ id?: number|string, title?: string, kind?: string }> }} index
  * @param {(dialog: string) => void} open
  * @param {{ go?: (view: string, id?: number) => void, canConfigure?: boolean }} [options]
  */
