@@ -5,7 +5,7 @@
     const original = /** @type {HTMLInputElement} */ (cell.querySelector('input[type="checkbox"]'));
     const label = original.labels[0].textContent.trim();
     const help = cell.querySelector('.description').textContent.trim();
-    function Setting() {
+    const Setting = function Setting() {
         const [enabled, setEnabled] = useState(original.checked);
         return [
             createElement('input', {
@@ -23,6 +23,6 @@
                 __nextHasNoMarginBottom: true,
             }),
         ];
-    }
+    };
     createRoot(cell).render(createElement(Setting));
 }

@@ -18,7 +18,7 @@
 
 	if ( PluginDocumentSettingPanel ) {
 
-	function BacklinksPanel() {
+	const BacklinksPanel = function BacklinksPanel() {
 		var itemsState = useState( [] );
 		var backlinks = itemsState[ 0 ];
 		var setBacklinks = itemsState[ 1 ];
@@ -118,7 +118,7 @@
 			},
 			body
 		);
-	}
+	};
 
 	registerPlugin( 'wp-mem-page-backlinks', {
 		render: BacklinksPanel,

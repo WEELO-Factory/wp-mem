@@ -21,12 +21,12 @@
 		( wp.editPost && wp.editPost.PluginPostStatusInfo );
 	let useCommand = wp.commands && wp.commands.useCommand;
 
-	function checkEmbeddedEditor() {
+	const checkEmbeddedEditor = function checkEmbeddedEditor() {
 		var helpers = window.wpMemHelpers;
 		return Boolean( helpers && typeof helpers.isEmbeddedEditor === 'function' && helpers.isEmbeddedEditor( window ) );
-	}
+	};
 
-	function openDuplicatedCopy( response, sourceId ) {
+	const openDuplicatedCopy = function openDuplicatedCopy( response, sourceId ) {
 		var helpers;
 		var copyId = response && Number( response.id );
 		var embedded = checkEmbeddedEditor();
@@ -60,9 +60,9 @@
 		}
 
 		return false;
-	}
+	};
 
-	function duplicatePageById( postId, callbacks ) {
+	const duplicatePageById = function duplicatePageById( postId, callbacks ) {
 		var id = Number( postId );
 		if ( ! id || id <= 0 ) {
 			return Promise.resolve( null );
@@ -94,12 +94,12 @@
 				}
 				return null;
 			} );
-	}
+	};
 
 	// Shared entry point used by both the editor plugin slots and the WP 7.2 Page Actions module.
 	window.wpMemDuplicatePage = duplicatePageById;
 
-	function DuplicatePageCommand( props ) {
+	const DuplicatePageCommand = function DuplicatePageCommand( props ) {
 		useCommand( {
 			name: 'wp-mem/duplicate-page',
 			label: __( 'Duplicate page', 'wp-mem' ),
@@ -111,9 +111,9 @@
 			},
 		} );
 		return null;
-	}
+	};
 
-	function DuplicatePageAction() {
+	const DuplicatePageAction = function DuplicatePageAction() {
 		var state = useState( false );
 		var isDuplicating = state[ 0 ];
 		var setIsDuplicating = state[ 1 ];
@@ -216,7 +216,7 @@
 		}
 
 		return createElement( Fragment, null, children );
-	}
+	};
 
 	registerPlugin( 'wp-mem-duplicate-page', {
 		render: DuplicatePageAction,
