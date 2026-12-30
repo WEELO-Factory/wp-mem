@@ -24,7 +24,7 @@ function wp_mem_phpstan_write_config( string $source, string $tmp_dir ): string 
 		exit( 1 );
 	}
 
-	$overlay = $tmp_dir . '/' . basename( $source, '.neon.dist' ) . '-' . bin2hex( random_bytes( 8 ) ) . '.neon';
+	$overlay = $tmp_dir . '/' . basename( $source, '.neon.dist' ) . '.neon';
 	$neon    = "includes:\n\t- " . $source . "\nparameters:\n\ttmpDir: " . $tmp_dir . "\n";
 	if ( false === file_put_contents( $overlay, $neon ) ) {
 		fwrite( STDERR, "Could not write PHPStan cache configuration.\n" );
@@ -63,6 +63,17 @@ if ( ! is_file( $phpstan ) ) {
 	exit( 1 );
 }
 
+if ( ! is_dir( $tmp_dir ) && ! mkdir( $tmp_dir, 0777, true ) && ! is_dir( $tmp_dir ) ) {
+	fwrite( STDERR, "Could not create PHPStan cache directory.\n" );
+	exit( 1 );
+}
+
+$lock = fopen( $tmp_dir . '/lint.lock', 'c' );
+if ( false === $lock || ! flock( $lock, LOCK_EX ) ) {
+	fwrite( STDERR, "Could not lock the PHPStan cache directory.\n" );
+	exit( 1 );
+}
+
 $main_config  = wp_mem_phpstan_write_config( $root . '/phpstan.neon.dist', $tmp_dir );
 $tests_config = wp_mem_phpstan_write_config( $root . '/phpstan-tests.neon.dist', $tmp_dir );
 
@@ -70,13 +81,17 @@ $main_status = wp_mem_phpstan_run(
 	$phpstan,
 	array( 'analyse', '-c', $main_config, '--memory-limit=1G' )
 );
-if ( 0 !== $main_status ) {
-	exit( $main_status );
-}
-
-exit(
-	wp_mem_phpstan_run(
+$tests_status = 1;
+if ( 0 === $main_status ) {
+	$tests_status = wp_mem_phpstan_run(
 		$phpstan,
 		array( 'analyse', '-c', $tests_config, '--memory-limit=1G' )
-	)
-);
+	);
+}
+
+unlink( $main_config );
+unlink( $tests_config );
+flock( $lock, LOCK_UN );
+fclose( $lock );
+
+exit( 0 === $main_status ? $tests_status : $main_status );
