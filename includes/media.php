@@ -965,8 +965,15 @@ function wp_mem_media_validate_file_preview( array $block, ?WP_Post $document = 
 	}
 
 	$label = '';
-	if ( preg_match( '#<a\b(?![^>]*\bdownload\b)[^>]*>(.*?)</a>#is', $html, $m ) ) {
-		$label = trim( html_entity_decode( wp_strip_all_tags( $m[1] ), ENT_QUOTES, 'UTF-8' ) );
+	$file_link = wp_mem_html_first_matching_element(
+		$html,
+		'a',
+		static function ( WP_HTML_Tag_Processor $processor ): bool {
+			return null === $processor->get_attribute( 'download' );
+		}
+	);
+	if ( is_array( $file_link ) ) {
+		$label = trim( $file_link['text'] );
 	}
 	$filename = is_string( $disk_path ) && '' !== $disk_path ? wp_basename( $disk_path ) : '';
 	if ( '' === $label ) {

@@ -3,7 +3,7 @@
  * Plugin Name: wp-mem
  * Description: A private writing workspace on the front end of WordPress with deliberate public publishing.
  * Version: 0.0.22
- * Requires at least: 6.2
+ * Requires at least: 6.9
  * Requires PHP: 8.1
  * License: GPL-2.0-or-later
  * Text Domain: wp-mem

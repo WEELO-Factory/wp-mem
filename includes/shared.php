@@ -13,6 +13,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/html.php';
+
 if ( ! function_exists( 'wp_mem_shared_manifest' ) ) {
 	/**
 	 * Load and cache the declarative PHP/JS workspace manifest.

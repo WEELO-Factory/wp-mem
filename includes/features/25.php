@@ -16,6 +16,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once dirname( __DIR__ ) . '/html.php';
+
 if ( ! defined( 'WP_MEM_PREVIOUS_TITLES_META' ) ) {
 	define( 'WP_MEM_PREVIOUS_TITLES_META', '_wp_mem_previous_titles' );
 }
@@ -758,11 +760,18 @@ if ( ! function_exists( 'wp_mem_feature_25_render_button' ) ) {
 
 		$href        = '';
 		$saved_label = '';
-		if ( preg_match( '/<a\b([^>]*)>(.*?)<\/a>/is', $block_content, $anchor_match ) ) {
-			$saved_label = wp_mem_feature_25_clean_title( $anchor_match[2] );
-			if ( preg_match( '/\bhref\s*=\s*(?:"([^"]*)"|\'([^\']*)\')/i', $anchor_match[1], $href_match ) ) {
-				$raw_href = '' !== $href_match[1] ? $href_match[1] : ( $href_match[2] ?? '' );
-				$href     = html_entity_decode( $raw_href, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		$anchor      = wp_mem_html_first_matching_element(
+			$block_content,
+			'a',
+			static function ( WP_HTML_Tag_Processor $processor ): bool {
+				return true;
+			}
+		);
+		if ( is_array( $anchor ) ) {
+			$saved_label = wp_mem_feature_25_clean_title( $anchor['inner'] );
+			$found_href  = wp_mem_html_first_tag_attribute( $anchor['html'], 'a', 'href' );
+			if ( is_string( $found_href ) ) {
+				$href = $found_href;
 			}
 		}
 
@@ -793,37 +802,22 @@ if ( ! function_exists( 'wp_mem_feature_25_render_button' ) ) {
 		}
 
 		if ( $resolved['restricted_placeholder'] ) {
-			return preg_replace(
-				'/<a\b([^>]*)>.*?<\/a>/is',
-				'<span class="wp-block-button__link wp-element-button" aria-disabled="true">' . esc_html( $resolved['label'] ) . '</span>',
+			return wp_mem_html_replace_first_element(
 				$block_content,
-				1
+				'a',
+				'<span class="wp-block-button__link wp-element-button" aria-disabled="true">' . esc_html( $resolved['label'] ) . '</span>'
 			);
 		}
 
-		$updated = $block_content;
-		if ( class_exists( 'WP_HTML_Tag_Processor' ) ) {
-			$processor = new WP_HTML_Tag_Processor( $updated );
-			if ( $processor->next_tag( array( 'tag_name' => 'A' ) ) ) {
-				$processor->set_attribute( 'href', $resolved['url'] );
-				$updated = $processor->get_updated_html();
-			}
-		} elseif ( '' !== $resolved['url'] ) {
-			$updated = (string) preg_replace(
-				'/(<a\b[^>]*\bhref\s*=\s*)(?:"[^"]*"|\'[^\']*\')/i',
-				'$1"' . esc_url( $resolved['url'] ) . '"',
-				$updated,
-				1
-			);
+		$updated   = $block_content;
+		$processor = new WP_HTML_Tag_Processor( $updated );
+		if ( $processor->next_tag( array( 'tag_name' => 'A' ) ) ) {
+			$processor->set_attribute( 'href', $resolved['url'] );
+			$updated = $processor->get_updated_html();
 		}
 
 		if ( '' !== $resolved['label'] && $resolved['label'] !== $saved_label ) {
-			$updated = (string) preg_replace(
-				'/(<a\b[^>]*>).*?(<\/a>)/is',
-				'$1' . esc_html( $resolved['label'] ) . '$2',
-				$updated,
-				1
-			);
+			$updated = wp_mem_html_replace_first_inner_html( $updated, 'a', esc_html( $resolved['label'] ) );
 		}
 
 		return $updated;

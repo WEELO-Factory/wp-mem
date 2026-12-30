@@ -13,6 +13,8 @@
 
 defined( 'ABSPATH' ) || exit;
 
+require_once dirname( __DIR__ ) . '/html.php';
+
 
 function wp_mem_mcp_content_max_upload_bytes(): int {
 	$hard_cap = 10 * 1024 * 1024;
@@ -997,8 +999,9 @@ function wp_mem_mcp_content_collect_page_media( array $blocks, array &$output, ?
 			}
 
 			$caption = '';
-			if ( preg_match( '#<figcaption\b[^>]*>(.*?)</figcaption>#is', $html, $m ) ) {
-				$caption = trim( html_entity_decode( wp_strip_all_tags( $m[1] ), ENT_QUOTES, 'UTF-8' ) );
+			$caption_text = wp_mem_html_inner_text( $html, 'figcaption' );
+			if ( is_string( $caption_text ) ) {
+				$caption = trim( $caption_text );
 			}
 
 			$output[] = array(
@@ -1085,8 +1088,9 @@ function wp_mem_mcp_content_collect_page_media( array $blocks, array &$output, ?
 			}
 
 			$caption = '';
-			if ( preg_match( '#<figcaption\b[^>]*>(.*?)</figcaption>#is', $html, $m ) ) {
-				$caption = trim( html_entity_decode( wp_strip_all_tags( $m[1] ), ENT_QUOTES, 'UTF-8' ) );
+			$caption_text = wp_mem_html_inner_text( $html, 'figcaption' );
+			if ( is_string( $caption_text ) ) {
+				$caption = trim( $caption_text );
 			}
 
 			$gallery_private = $any_private && ! $any_public;
@@ -1137,8 +1141,15 @@ function wp_mem_mcp_content_collect_page_media( array $blocks, array &$output, ?
 			}
 
 			$label = '';
-			if ( preg_match( '#<a\b(?![^>]*\bdownload\b)[^>]*>(.*?)</a>#is', $html, $m ) ) {
-				$label = trim( html_entity_decode( wp_strip_all_tags( $m[1] ), ENT_QUOTES, 'UTF-8' ) );
+			$file_link = wp_mem_html_first_matching_element(
+				$html,
+				'a',
+				static function ( WP_HTML_Tag_Processor $processor ): bool {
+					return null === $processor->get_attribute( 'download' );
+				}
+			);
+			if ( is_array( $file_link ) ) {
+				$label = trim( $file_link['text'] );
 			}
 			$show_download = ! array_key_exists( 'showDownloadButton', $attrs ) || (bool) $attrs['showDownloadButton'];
 
@@ -1202,8 +1213,9 @@ function wp_mem_mcp_content_collect_page_media( array $blocks, array &$output, ?
 			}
 
 			$caption = '';
-			if ( preg_match( '#<figcaption\b[^>]*>(.*?)</figcaption>#is', $html, $m ) ) {
-				$caption = trim( html_entity_decode( wp_strip_all_tags( $m[1] ), ENT_QUOTES, 'UTF-8' ) );
+			$caption_text = wp_mem_html_inner_text( $html, 'figcaption' );
+			if ( is_string( $caption_text ) ) {
+				$caption = trim( $caption_text );
 			}
 
 			$output[] = array(
@@ -1381,7 +1393,7 @@ function wp_mem_mcp_content_attrs_are_safe( array $attrs ): bool {
 		}
 		$trimmed = ltrim( $value );
 		if ( preg_match( '/^(?:javascript|vbscript|data)\s*:/i', $trimmed )
-			|| preg_match( '/<\s*(?:script|iframe|object|embed|svg)\b/i', $value ) ) {
+			|| wp_mem_html_has_any_tag( $value, array( 'script', 'iframe', 'object', 'embed', 'svg' ) ) ) {
 			return false;
 		}
 	}
@@ -1398,16 +1410,16 @@ function wp_mem_mcp_content_attrs_are_safe( array $attrs ): bool {
  */
 function wp_mem_mcp_content_has_disallowed_markup( string $html, bool $allow_object = false ): bool {
 	$tags = $allow_object
-		? 'script|iframe|frame|frameset|embed|applet|svg|math|style|form|input|textarea|select|meta|link|base|template'
-		: 'script|iframe|frame|frameset|object|embed|applet|svg|math|style|form|input|textarea|select|meta|link|base|template';
+		? array( 'script', 'iframe', 'frame', 'frameset', 'embed', 'applet', 'svg', 'math', 'style', 'form', 'input', 'textarea', 'select', 'meta', 'link', 'base', 'template' )
+		: array( 'script', 'iframe', 'frame', 'frameset', 'object', 'embed', 'applet', 'svg', 'math', 'style', 'form', 'input', 'textarea', 'select', 'meta', 'link', 'base', 'template' );
 
-	if ( preg_match( '/<\s*(?:' . $tags . ')\b/i', $html ) ) {
+	if ( wp_mem_html_has_any_tag( $html, $tags ) ) {
 		return true;
 	}
-	if ( preg_match( '/<[^>]+\bon[a-z]+\s*=/i', $html ) ) {
+	if ( wp_mem_html_has_event_handler_attribute( $html ) ) {
 		return true;
 	}
-	if ( preg_match( '/\b(?:href|src|action|formaction|data|xlink:href)\s*=\s*["\']?\s*(?:javascript|vbscript|data)\s*:/i', $html ) ) {
+	if ( wp_mem_html_has_unsafe_url_attribute( $html ) ) {
 		return true;
 	}
 	return false;
@@ -1557,7 +1569,7 @@ function wp_mem_mcp_content_validate_file_block( array $block, array $allowed_ht
 		}
 	}
 
-	$has_object      = (bool) preg_match( '/<\s*object\b/i', $html );
+	$has_object      = wp_mem_html_has_tag( $html, 'object' );
 	$display_preview = ! empty( $attrs['displayPreview'] );
 
 	if ( ! $has_object && ! $display_preview ) {
@@ -1615,9 +1627,10 @@ function wp_mem_mcp_content_validate_file_block( array $block, array $allowed_ht
 
 	$aria_label = '';
 	if ( $has_object ) {
-		$open_count  = preg_match_all( '/<\s*object\b/i', $html );
-		$close_count = preg_match_all( '/<\s*\/\s*object\s*>/i', $html );
-		if ( 1 !== $open_count || 1 !== $close_count || ! preg_match( '/<object\b[^>]*>\s*<\/object>/i', $html, $obj_match ) ) {
+		$open_count  = wp_mem_html_count_tags( $html, 'object', false );
+		$close_count = wp_mem_html_count_tags( $html, 'object', true );
+		$object_inner = wp_mem_html_inner_html( $html, 'object' );
+		if ( 1 !== $open_count || 1 !== $close_count || null === $object_inner || '' !== trim( $object_inner ) ) {
 			return new WP_Error(
 				'wp_mem_mcp_unsafe_markup',
 				__( 'PDF File block contains malformed or non-empty embedded object markup.', 'wp-mem' ),
@@ -1625,16 +1638,7 @@ function wp_mem_mcp_content_validate_file_block( array $block, array $allowed_ht
 			);
 		}
 
-		$obj_tag = $obj_match[0];
-		if ( ! class_exists( 'WP_HTML_Tag_Processor' ) ) {
-			return new WP_Error(
-				'wp_mem_mcp_unsafe_markup',
-				__( 'Could not verify embedded PDF markup safely.', 'wp-mem' ),
-				array( 'status' => 400 )
-			);
-		}
-
-		$proc = new WP_HTML_Tag_Processor( $obj_tag );
+		$proc = new WP_HTML_Tag_Processor( $html );
 		if ( ! $proc->next_tag( 'OBJECT' ) ) {
 			return new WP_Error(
 				'wp_mem_mcp_unsafe_markup',
@@ -1717,7 +1721,7 @@ function wp_mem_mcp_content_validate_file_block( array $block, array $allowed_ht
 	}
 
 	// Sanitize the non-object portions to extract filename link and download button labels safely.
-	$without_object = (string) preg_replace( '/<object\b[^>]*>\s*<\/object>/i', '', $html );
+	$without_object = wp_mem_html_remove_empty_elements( $html, 'object' );
 	$safe_rest      = wp_kses( $without_object, $allowed_html, $protocols );
 
 	$att_payload   = wp_mem_mcp_content_attachment_payload( $att_post );
@@ -1729,10 +1733,17 @@ function wp_mem_mcp_content_validate_file_block( array $block, array $allowed_ht
 	$file_id       = '';
 	$button_text   = __( 'Download', 'wp-mem' );
 
-	if ( preg_match( '/<a\b(?![^>]*\bwp-block-file__button\b)(?![^>]*\bdownload\b)([^>]*)>(.*?)<\/a>/is', $safe_rest, $link_match ) ) {
+	$filename_link = wp_mem_html_first_matching_element(
+		$safe_rest,
+		'a',
+		static function ( WP_HTML_Tag_Processor $processor ): bool {
+			return ! $processor->has_class( 'wp-block-file__button' ) && null === $processor->get_attribute( 'download' );
+		}
+	);
+	if ( is_array( $filename_link ) ) {
 		$has_filename = true;
-		$label        = sanitize_text_field( trim( html_entity_decode( wp_strip_all_tags( $link_match[2] ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
-		$link_proc    = new WP_HTML_Tag_Processor( $link_match[0] );
+		$label        = sanitize_text_field( trim( $filename_link['text'] ) );
+		$link_proc    = new WP_HTML_Tag_Processor( $filename_link['html'] );
 		if ( $link_proc->next_tag( 'A' ) ) {
 			$cand_href   = (string) $link_proc->get_attribute( 'href' );
 			$cand_id     = (string) $link_proc->get_attribute( 'id' );
@@ -1776,8 +1787,15 @@ function wp_mem_mcp_content_validate_file_block( array $block, array $allowed_ht
 		$text_href = $matches_page ? esc_url_raw( $att_page_url ) : $att_url;
 	}
 
-	if ( preg_match( '/<a\b[^>]*\bwp-block-file__button\b[^>]*>(.*?)<\/a>/is', $safe_rest, $btn_match ) ) {
-		$extracted_btn = sanitize_text_field( trim( html_entity_decode( wp_strip_all_tags( $btn_match[1] ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
+	$button_link = wp_mem_html_first_matching_element(
+		$safe_rest,
+		'a',
+		static function ( WP_HTML_Tag_Processor $processor ): bool {
+			return $processor->has_class( 'wp-block-file__button' );
+		}
+	);
+	if ( is_array( $button_link ) ) {
+		$extracted_btn = sanitize_text_field( trim( $button_link['text'] ) );
 		if ( '' !== $extracted_btn ) {
 			$button_text = $extracted_btn;
 		}
@@ -2145,8 +2163,16 @@ function wp_mem_mcp_content_clone_blocks_fresh_ids( array $blocks, array &$seen_
 		$block['attrs'] = $attrs;
 
 		if ( 'core/file' === $block_name && isset( $block['innerHTML'] ) && is_string( $block['innerHTML'] ) ) {
-			if ( preg_match( '/\bid="(wp-block-file--media-[A-Za-z0-9_-]{1,64})"/', $block['innerHTML'], $fid_match ) ) {
-				$old_fid = $fid_match[1];
+			$old_fid = '';
+			$id_proc = new WP_HTML_Tag_Processor( $block['innerHTML'] );
+			while ( $id_proc->next_tag() ) {
+				$cand_fid = $id_proc->get_attribute( 'id' );
+				if ( is_string( $cand_fid ) && 1 === preg_match( '/^wp-block-file--media-[A-Za-z0-9_-]{1,64}$/', $cand_fid ) ) {
+					$old_fid = $cand_fid;
+					break;
+				}
+			}
+			if ( '' !== $old_fid ) {
 				$att_id  = isset( $attrs['id'] ) ? absint( $attrs['id'] ) : 0;
 				do {
 					try {
