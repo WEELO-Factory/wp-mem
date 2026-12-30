@@ -1,7 +1,7 @@
 #!/usr/bin/env php
 <?php
 /**
- * Extract PHP comments with token_get_all() so comment markers inside strings are ignored.
+ * Extract PHP comments with PhpToken::tokenize() so comment markers inside strings are ignored.
  *
  * Usage:
  *   php scripts/php-comments.php [path ...]
@@ -56,17 +56,14 @@ function wp_mem_comments_collect_php_files( array $targets ): array {
  */
 function wp_mem_comments_extract_from_source( string $source ): array {
 	$comments = array();
-	foreach ( token_get_all( $source ) as $token ) {
-		if ( ! is_array( $token ) ) {
-			continue;
-		}
-		if ( T_COMMENT !== $token[0] && T_DOC_COMMENT !== $token[0] ) {
+	foreach ( PhpToken::tokenize( $source ) as $token ) {
+		if ( ! $token->is( T_COMMENT ) && ! $token->is( T_DOC_COMMENT ) ) {
 			continue;
 		}
 		$comments[] = array(
-			'line' => (int) $token[2],
-			'text' => $token[1],
-			'kind' => T_DOC_COMMENT === $token[0] ? 'doc' : 'comment',
+			'line' => (int) $token->line,
+			'text' => $token->text,
+			'kind' => $token->is( T_DOC_COMMENT ) ? 'doc' : 'comment',
 		);
 	}
 	return $comments;

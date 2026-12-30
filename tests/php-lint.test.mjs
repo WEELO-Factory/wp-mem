@@ -523,6 +523,77 @@ test('#604 wp_mem_cli_argv returns the string argument list', () => {
 	assert.deepEqual(JSON.parse(result.stdout), ['php', 'scripts/php-lint.php', '--syntax']);
 });
 
+function writePhpstanLockFixture(dir, locked, installed) {
+	writeFileSync(
+		join(dir, 'composer.lock'),
+		JSON.stringify({
+			packages: [],
+			'packages-dev': [{ name: 'phpstan/phpstan', version: locked }],
+		}),
+	);
+	mkdirSync(join(dir, 'vendor', 'composer'), { recursive: true });
+	writeFileSync(
+		join(dir, 'vendor', 'composer', 'installed.php'),
+		`<?php\nreturn array('versions' => array('phpstan/phpstan' => array('pretty_version' => '${installed}')));\n`,
+	);
+}
+
+test('#655 PHPStan lock check passes when the installed version matches composer.lock', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'wp-mem-phpstan-lock-'));
+	try {
+		writePhpstanLockFixture(dir, '2.4.1', '2.4.1');
+		const result = spawnSync('php', [join(rootDir, 'scripts', 'php-lint-phpstan-lock.php'), dir], {
+			cwd: rootDir,
+			encoding: 'utf8',
+		});
+		assert.equal(result.status, 0, result.stderr || result.stdout);
+		assert.match(result.stdout, /matches composer\.lock/);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test('#655 PHPStan lock check fails when the installed version drifts from composer.lock', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'wp-mem-phpstan-lock-'));
+	try {
+		writePhpstanLockFixture(dir, '2.4.1', '0.0.0');
+		const result = spawnSync('php', [join(rootDir, 'scripts', 'php-lint-phpstan-lock.php'), dir], {
+			cwd: rootDir,
+			encoding: 'utf8',
+		});
+		assert.notEqual(result.status, 0, result.stdout);
+		assert.match(result.stderr, /does not match composer\.lock/);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test('#655 PHPStan cache directory is keyed by the runtime tokenizer map', () => {
+	const result = spawnSync('php', [join(rootDir, 'scripts', 'php-lint-phpstan.php'), '--print-tmp-dir'], {
+		cwd: rootDir,
+		encoding: 'utf8',
+	});
+	assert.equal(result.status, 0, result.stderr || result.stdout);
+	const ids = spawnSync(
+		'php',
+		['-r', 'echo PHP_VERSION, "-", T_COMMENT, "-", T_DOC_COMMENT, "-", T_OPEN_TAG, "-", T_WHITESPACE;'],
+		{ encoding: 'utf8' },
+	);
+	assert.equal(ids.status, 0, ids.stderr);
+	assert.match(result.stdout.trim(), /\/wp-mem-phpstan-[0-9a-f]{12}-/);
+	assert.equal(result.stdout.trim().endsWith(`-${ids.stdout}`), true);
+	assert.match(readFileSync(join(rootDir, 'scripts', 'php-lint-phpstan.php'), 'utf8'), /LOCK_EX/);
+	assert.match(readFileSync(join(rootDir, 'composer.json'), 'utf8'), /scripts\/php-lint-phpstan\.php/);
+});
+
+test('#655 minimum WordPress checker token handling does not compare token ID integers', () => {
+	const source = readFileSync(join(rootDir, 'tests', 'support', 'minimum-wp-655.php'), 'utf8');
+	assert.match(source, /PhpToken::tokenize/);
+	assert.doesNotMatch(source, /\$token\[0\]/);
+	assert.doesNotMatch(source, /T_WHITESPACE ===/);
+	assert.doesNotMatch(source, /T_OPEN_TAG ===/);
+});
+
 test('#604 PHPStan analyses scripts and tests as well as plugin PHP', () => {
 	const main = readFileSync(join(rootDir, 'phpstan.neon.dist'), 'utf8');
 	assert.match(main, /^\s*- scripts\s*$/m);

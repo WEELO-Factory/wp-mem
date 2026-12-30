@@ -37,29 +37,29 @@ function wp_mem_block_metadata_collect_php_files( array $targets ): array {
 
 function wp_mem_block_metadata_skip_ignored( array $tokens, int $index ): int {
 	$count = count( $tokens );
-	while ( $index < $count && is_array( $tokens[ $index ] ) && in_array( $tokens[ $index ][0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true ) ) {
+	while ( $index < $count && $tokens[ $index ]->isIgnorable() ) {
 		++$index;
 	}
 	return $index;
 }
 
 function wp_mem_block_metadata_token_text( mixed $token ): string {
-	return is_array( $token ) ? (string) $token[1] : (string) $token;
+	return $token instanceof PhpToken ? $token->text : (string) $token;
 }
 
-function wp_mem_block_metadata_token_id( mixed $token ): ?int {
-	return is_array( $token ) ? (int) $token[0] : null;
+function wp_mem_block_metadata_token_is( mixed $token, int|string|array $kind ): bool {
+	return $token instanceof PhpToken && $token->is( $kind );
 }
 
 function wp_mem_block_metadata_token_line( mixed $token, int $fallback = 1 ): int {
-	return is_array( $token ) ? (int) $token[2] : $fallback;
+	return $token instanceof PhpToken ? $token->line : $fallback;
 }
 
 function wp_mem_block_metadata_string_value( mixed $token ): ?string {
-	if ( ! is_array( $token ) || T_CONSTANT_ENCAPSED_STRING !== $token[0] ) {
+	if ( ! $token instanceof PhpToken || ! $token->is( T_CONSTANT_ENCAPSED_STRING ) ) {
 		return null;
 	}
-	$raw = $token[1];
+	$raw = $token->text;
 	if ( strlen( $raw ) < 2 ) {
 		return null;
 	}
@@ -112,7 +112,7 @@ function wp_mem_block_metadata_call_args( array $tokens, int $open ): array {
 function wp_mem_block_metadata_significant( array $tokens ): array {
 	$out = array();
 	foreach ( $tokens as $token ) {
-		if ( is_array( $token ) && in_array( $token[0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true ) ) {
+		if ( $token->isIgnorable() ) {
 			continue;
 		}
 		$out[] = $token;
@@ -176,12 +176,11 @@ function wp_mem_block_metadata_is_path_argument( array $tokens ): bool {
 	$has_dir_marker = false;
 	$has_path_piece = false;
 	foreach ( $significant as $token ) {
-		$id   = wp_mem_block_metadata_token_id( $token );
 		$text = wp_mem_block_metadata_token_text( $token );
-		if ( T_DIR === $id ) {
+		if ( wp_mem_block_metadata_token_is( $token, T_DIR ) ) {
 			$has_dir_marker = true;
 		}
-		if ( T_STRING === $id && ( str_ends_with( $text, '_DIR' ) || in_array( $text, array( 'plugin_dir_path', 'plugin_dir_url' ), true ) ) ) {
+		if ( wp_mem_block_metadata_token_is( $token, T_STRING ) && ( str_ends_with( $text, '_DIR' ) || in_array( $text, array( 'plugin_dir_path', 'plugin_dir_url' ), true ) ) ) {
 			$has_dir_marker = true;
 		}
 		$value = wp_mem_block_metadata_string_value( $token );
@@ -205,10 +204,9 @@ function wp_mem_block_metadata_array_has_key( array $tokens, string $wanted ): b
 
 	$start = 0;
 	$first = wp_mem_block_metadata_token_text( $significant[0] );
-	$id    = wp_mem_block_metadata_token_id( $significant[0] );
 	if ( '[' === $first ) {
 		$start = 1;
-	} elseif ( T_ARRAY === $id ) {
+	} elseif ( wp_mem_block_metadata_token_is( $significant[0], T_ARRAY ) ) {
 		$start = 1;
 		if ( $start < $count && '(' === wp_mem_block_metadata_token_text( $significant[ $start ] ) ) {
 			++$start;
@@ -236,7 +234,7 @@ function wp_mem_block_metadata_array_has_key( array $tokens, string $wanted ): b
 			continue;
 		}
 		$next = $i + 1;
-		if ( $next < $count && T_DOUBLE_ARROW === wp_mem_block_metadata_token_id( $significant[ $next ] ) && $wanted === $key ) {
+		if ( $next < $count && wp_mem_block_metadata_token_is( $significant[ $next ], T_DOUBLE_ARROW ) && $wanted === $key ) {
 			return true;
 		}
 	}
@@ -249,7 +247,7 @@ function wp_mem_block_metadata_variable_name( array $tokens ): ?string {
 	if ( 1 !== count( $significant ) ) {
 		return null;
 	}
-	if ( T_VARIABLE !== wp_mem_block_metadata_token_id( $significant[0] ) ) {
+	if ( ! wp_mem_block_metadata_token_is( $significant[0], T_VARIABLE ) ) {
 		return null;
 	}
 	return wp_mem_block_metadata_token_text( $significant[0] );
@@ -259,7 +257,7 @@ function wp_mem_block_metadata_assigned_arrays( array $tokens ): array {
 	$assigned = array();
 	$count    = count( $tokens );
 	for ( $i = 0; $i < $count; $i++ ) {
-		if ( T_VARIABLE !== wp_mem_block_metadata_token_id( $tokens[ $i ] ) ) {
+		if ( ! wp_mem_block_metadata_token_is( $tokens[ $i ], T_VARIABLE ) ) {
 			continue;
 		}
 		$name = wp_mem_block_metadata_token_text( $tokens[ $i ] );
@@ -272,8 +270,7 @@ function wp_mem_block_metadata_assigned_arrays( array $tokens ): array {
 			continue;
 		}
 		$rhs_text = wp_mem_block_metadata_token_text( $tokens[ $rhs ] );
-		$rhs_id   = wp_mem_block_metadata_token_id( $tokens[ $rhs ] );
-		if ( '[' !== $rhs_text && T_ARRAY !== $rhs_id ) {
+		if ( '[' !== $rhs_text && ! wp_mem_block_metadata_token_is( $tokens[ $rhs ], T_ARRAY ) ) {
 			continue;
 		}
 		$depth = 0;
@@ -297,7 +294,7 @@ function wp_mem_block_metadata_assigned_arrays( array $tokens ): array {
 
 function wp_mem_block_metadata_previous_significant( array $tokens, int $index ): int {
 	$prev = $index - 1;
-	while ( $prev >= 0 && is_array( $tokens[ $prev ] ) && in_array( $tokens[ $prev ][0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true ) ) {
+	while ( $prev >= 0 && $tokens[ $prev ]->isIgnorable() ) {
 		--$prev;
 	}
 	return $prev;
@@ -309,18 +306,18 @@ function wp_mem_block_metadata_collect_aliases( array $tokens ): array {
 	);
 	$count   = count( $tokens );
 	for ( $i = 0; $i < $count; $i++ ) {
-		if ( T_USE !== wp_mem_block_metadata_token_id( $tokens[ $i ] ) ) {
+		if ( ! wp_mem_block_metadata_token_is( $tokens[ $i ], T_USE ) ) {
 			continue;
 		}
 		$j = wp_mem_block_metadata_skip_ignored( $tokens, $i + 1 );
-		if ( $j >= $count || T_FUNCTION !== wp_mem_block_metadata_token_id( $tokens[ $j ] ) ) {
+		if ( $j >= $count || ! wp_mem_block_metadata_token_is( $tokens[ $j ], T_FUNCTION ) ) {
 			continue;
 		}
 		$j = wp_mem_block_metadata_skip_ignored( $tokens, $j + 1 );
-		if ( $j < $count && T_NS_SEPARATOR === wp_mem_block_metadata_token_id( $tokens[ $j ] ) ) {
+		if ( $j < $count && wp_mem_block_metadata_token_is( $tokens[ $j ], T_NS_SEPARATOR ) ) {
 			$j = wp_mem_block_metadata_skip_ignored( $tokens, $j + 1 );
 		}
-		if ( $j >= $count || T_STRING !== wp_mem_block_metadata_token_id( $tokens[ $j ] ) ) {
+		if ( $j >= $count || ! wp_mem_block_metadata_token_is( $tokens[ $j ], T_STRING ) ) {
 			continue;
 		}
 		if ( 'register_block_type' !== strtolower( wp_mem_block_metadata_token_text( $tokens[ $j ] ) ) ) {
@@ -328,9 +325,9 @@ function wp_mem_block_metadata_collect_aliases( array $tokens ): array {
 		}
 		$alias = 'register_block_type';
 		$k     = wp_mem_block_metadata_skip_ignored( $tokens, $j + 1 );
-		if ( $k < $count && T_AS === wp_mem_block_metadata_token_id( $tokens[ $k ] ) ) {
+		if ( $k < $count && wp_mem_block_metadata_token_is( $tokens[ $k ], T_AS ) ) {
 			$k = wp_mem_block_metadata_skip_ignored( $tokens, $k + 1 );
-			if ( $k < $count && T_STRING === wp_mem_block_metadata_token_id( $tokens[ $k ] ) ) {
+			if ( $k < $count && wp_mem_block_metadata_token_is( $tokens[ $k ], T_STRING ) ) {
 				$alias = strtolower( wp_mem_block_metadata_token_text( $tokens[ $k ] ) );
 			}
 		}
@@ -338,7 +335,7 @@ function wp_mem_block_metadata_collect_aliases( array $tokens ): array {
 	}
 
 	for ( $i = 0; $i < $count; $i++ ) {
-		if ( T_VARIABLE !== wp_mem_block_metadata_token_id( $tokens[ $i ] ) ) {
+		if ( ! wp_mem_block_metadata_token_is( $tokens[ $i ], T_VARIABLE ) ) {
 			continue;
 		}
 		$eq = wp_mem_block_metadata_skip_ignored( $tokens, $i + 1 );
@@ -366,23 +363,22 @@ function wp_mem_block_metadata_scan_file( string $file ): array {
 		);
 	}
 
-	$tokens   = token_get_all( $source );
+	$tokens   = PhpToken::tokenize( $source );
 	$count    = count( $tokens );
 	$aliases  = wp_mem_block_metadata_collect_aliases( $tokens );
 	$assigned = wp_mem_block_metadata_assigned_arrays( $tokens );
 	$hits     = array();
 
 	for ( $i = 0; $i < $count; $i++ ) {
-		$id   = wp_mem_block_metadata_token_id( $tokens[ $i ] );
 		$text = wp_mem_block_metadata_token_text( $tokens[ $i ] );
 		$name = null;
 
-		if ( T_STRING === $id || T_VARIABLE === $id ) {
-			$candidate = T_STRING === $id ? strtolower( $text ) : $text;
+		if ( wp_mem_block_metadata_token_is( $tokens[ $i ], T_STRING ) || wp_mem_block_metadata_token_is( $tokens[ $i ], T_VARIABLE ) ) {
+			$candidate = wp_mem_block_metadata_token_is( $tokens[ $i ], T_STRING ) ? strtolower( $text ) : $text;
 			if ( isset( $aliases[ $candidate ] ) ) {
 				$name = $candidate;
 			}
-		} elseif ( in_array( $id, array( T_NAME_FULLY_QUALIFIED, T_NAME_QUALIFIED, T_NAME_RELATIVE ), true ) ) {
+		} elseif ( wp_mem_block_metadata_token_is( $tokens[ $i ], array( T_NAME_FULLY_QUALIFIED, T_NAME_QUALIFIED, T_NAME_RELATIVE ) ) ) {
 			$normalized = strtolower( ltrim( $text, '\\' ) );
 			if ( str_starts_with( $normalized, 'namespace\\' ) ) {
 				$normalized = substr( $normalized, strlen( 'namespace\\' ) );
@@ -398,8 +394,7 @@ function wp_mem_block_metadata_scan_file( string $file ): array {
 
 		$prev = wp_mem_block_metadata_previous_significant( $tokens, $i );
 		if ( $prev >= 0 ) {
-			$prev_id = wp_mem_block_metadata_token_id( $tokens[ $prev ] );
-			if ( in_array( $prev_id, array( T_FUNCTION, T_AS, T_USE, T_NS_SEPARATOR, T_DOUBLE_COLON, T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR ), true ) ) {
+			if ( wp_mem_block_metadata_token_is( $tokens[ $prev ], array( T_FUNCTION, T_AS, T_USE, T_NS_SEPARATOR, T_DOUBLE_COLON, T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR ) ) ) {
 				continue;
 			}
 		}
@@ -455,7 +450,7 @@ function wp_mem_block_metadata_scan_file( string $file ): array {
 	}
 
 	for ( $i = 0; $i < $count; $i++ ) {
-		if ( T_STRING !== wp_mem_block_metadata_token_id( $tokens[ $i ] ) ) {
+		if ( ! wp_mem_block_metadata_token_is( $tokens[ $i ], T_STRING ) ) {
 			continue;
 		}
 		$fn = strtolower( wp_mem_block_metadata_token_text( $tokens[ $i ] ) );
@@ -463,7 +458,7 @@ function wp_mem_block_metadata_scan_file( string $file ): array {
 			continue;
 		}
 		$prev = wp_mem_block_metadata_previous_significant( $tokens, $i );
-		if ( $prev >= 0 && T_FUNCTION === wp_mem_block_metadata_token_id( $tokens[ $prev ] ) ) {
+		if ( $prev >= 0 && wp_mem_block_metadata_token_is( $tokens[ $prev ], T_FUNCTION ) ) {
 			continue;
 		}
 		$open = wp_mem_block_metadata_skip_ignored( $tokens, $i + 1 );

@@ -59,18 +59,15 @@ function wp_mem_min_wp_walk( string $dir, array $skip_prefixes, callable $accept
 }
 
 function wp_mem_min_wp_header_requires( string $source ): ?string {
-	$tokens = token_get_all( $source );
+	$tokens = PhpToken::tokenize( $source );
 	foreach ( $tokens as $token ) {
-		if ( ! is_array( $token ) ) {
-			continue;
-		}
-		if ( ! in_array( $token[0], array( T_COMMENT, T_DOC_COMMENT ), true ) ) {
-			if ( T_WHITESPACE === $token[0] || T_OPEN_TAG === $token[0] ) {
+		if ( ! $token->is( array( T_COMMENT, T_DOC_COMMENT ) ) ) {
+			if ( $token->isIgnorable() || $token->is( T_OPEN_TAG ) ) {
 				continue;
 			}
 			break;
 		}
-		foreach ( preg_split( "/\r\n|\n|\r/", $token[1] ) as $line ) {
+		foreach ( preg_split( "/\r\n|\n|\r/", $token->text ) as $line ) {
 			$trimmed = trim( $line );
 			$trimmed = ltrim( $trimmed, "/* \t" );
 			$trimmed = rtrim( $trimmed, "/* \t" );
@@ -148,12 +145,12 @@ function wp_mem_min_wp_extract_flag_versions( string $source ): array {
 }
 
 function wp_mem_min_wp_token_text( mixed $token ): string {
-	return is_array( $token ) ? (string) $token[1] : (string) $token;
+	return $token instanceof PhpToken ? $token->text : (string) $token;
 }
 
 function wp_mem_min_wp_skip_ignored( array $tokens, int $index ): int {
 	$count = count( $tokens );
-	while ( $index < $count && is_array( $tokens[ $index ] ) && in_array( $tokens[ $index ][0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true ) ) {
+	while ( $index < $count && $tokens[ $index ]->isIgnorable() ) {
 		++$index;
 	}
 	return $index;
@@ -161,17 +158,17 @@ function wp_mem_min_wp_skip_ignored( array $tokens, int $index ): int {
 
 function wp_mem_min_wp_prev_significant( array $tokens, int $index ): int {
 	$index = $index - 1;
-	while ( $index >= 0 && is_array( $tokens[ $index ] ) && in_array( $tokens[ $index ][0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true ) ) {
+	while ( $index >= 0 && $tokens[ $index ]->isIgnorable() ) {
 		--$index;
 	}
 	return $index;
 }
 
 function wp_mem_min_wp_string_value( mixed $token ): ?string {
-	if ( ! is_array( $token ) || T_CONSTANT_ENCAPSED_STRING !== $token[0] ) {
+	if ( ! $token instanceof PhpToken || ! $token->is( T_CONSTANT_ENCAPSED_STRING ) ) {
 		return null;
 	}
-	$raw = $token[1];
+	$raw = $token->text;
 	if ( strlen( $raw ) < 2 ) {
 		return null;
 	}
@@ -230,8 +227,8 @@ function wp_mem_min_wp_compile_string( array $arg_tokens, array $variables ): ?s
 			break;
 		}
 		$value = wp_mem_min_wp_string_value( $arg_tokens[ $i ] );
-		if ( null === $value && is_array( $arg_tokens[ $i ] ) && T_VARIABLE === $arg_tokens[ $i ][0] ) {
-			$name = $arg_tokens[ $i ][1];
+		if ( null === $value && $arg_tokens[ $i ]->is( T_VARIABLE ) ) {
+			$name = $arg_tokens[ $i ]->text;
 			if ( isset( $variables[ $name ] ) && is_string( $variables[ $name ] ) ) {
 				$value = $variables[ $name ];
 			}
@@ -258,15 +255,15 @@ function wp_mem_min_wp_compile_string( array $arg_tokens, array $variables ): ?s
 function wp_mem_min_wp_is_version_source( array $arg_tokens, array $version_vars ): bool {
 	$significant = array();
 	foreach ( $arg_tokens as $token ) {
-		if ( is_array( $token ) && in_array( $token[0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true ) ) {
+		if ( $token->isIgnorable() ) {
 			continue;
 		}
 		$significant[] = $token;
 	}
-	if ( 1 === count( $significant ) && is_array( $significant[0] ) && T_VARIABLE === $significant[0][0] ) {
-		return isset( $version_vars[ $significant[0][1] ] );
+	if ( 1 === count( $significant ) && $significant[0]->is( T_VARIABLE ) ) {
+		return isset( $version_vars[ $significant[0]->text ] );
 	}
-	if ( count( $significant ) >= 3 && is_array( $significant[0] ) && T_VARIABLE === $significant[0][0] && '$GLOBALS' === $significant[0][1] ) {
+	if ( count( $significant ) >= 3 && $significant[0]->is( T_VARIABLE ) && '$GLOBALS' === $significant[0]->text ) {
 		$key = wp_mem_min_wp_string_value( $significant[2] ?? null );
 		return 'wp_version' === $key;
 	}
@@ -288,11 +285,11 @@ function wp_mem_min_wp_collect_aliases( array $tokens ): array {
 	$aliases = array( 'version_compare' => true );
 	$count   = count( $tokens );
 	for ( $i = 0; $i < $count; $i++ ) {
-		if ( ! is_array( $tokens[ $i ] ) || T_USE !== $tokens[ $i ][0] ) {
+		if ( ! $tokens[ $i ]->is( T_USE ) ) {
 			continue;
 		}
 		$j = wp_mem_min_wp_skip_ignored( $tokens, $i + 1 );
-		if ( $j < $count && is_array( $tokens[ $j ] ) && T_FUNCTION === $tokens[ $j ][0] ) {
+		if ( $j < $count && $tokens[ $j ]->is( T_FUNCTION ) ) {
 			$j = wp_mem_min_wp_skip_ignored( $tokens, $j + 1 );
 		}
 		$name = '';
@@ -301,13 +298,13 @@ function wp_mem_min_wp_collect_aliases( array $tokens ): array {
 			if ( ';' === $text || '{' === $text ) {
 				break;
 			}
-			if ( is_array( $tokens[ $j ] ) && in_array( $tokens[ $j ][0], array( T_STRING, T_NAME_FULLY_QUALIFIED, T_NAME_QUALIFIED, T_NS_SEPARATOR ), true ) ) {
+			if ( $tokens[ $j ]->is( array( T_STRING, T_NAME_FULLY_QUALIFIED, T_NAME_QUALIFIED, T_NS_SEPARATOR ) ) ) {
 				$name .= $text;
-			} elseif ( is_array( $tokens[ $j ] ) && T_AS === $tokens[ $j ][0] ) {
+			} elseif ( $tokens[ $j ]->is( T_AS ) ) {
 				$j     = wp_mem_min_wp_skip_ignored( $tokens, $j + 1 );
 				$alias = '';
-				if ( $j < $count && is_array( $tokens[ $j ] ) && T_STRING === $tokens[ $j ][0] ) {
-					$alias = $tokens[ $j ][1];
+				if ( $j < $count && $tokens[ $j ]->is( T_STRING ) ) {
+					$alias = $tokens[ $j ]->text;
 				}
 				$normalized = strtolower( ltrim( $name, '\\' ) );
 				if ( 'version_compare' === $normalized && '' !== $alias ) {
@@ -328,14 +325,14 @@ function wp_mem_min_wp_scan_php_versions( string $file, string $minimum ): array
 	if ( false === $source ) {
 		return array( $file . ': could not read file' );
 	}
-	$tokens       = token_get_all( $source );
+	$tokens       = PhpToken::tokenize( $source );
 	$aliases      = wp_mem_min_wp_collect_aliases( $tokens );
 	$variables    = array();
 	$version_vars = array( '$wp_version' => true );
 	$violations   = array();
 	$count        = count( $tokens );
 	for ( $i = 0; $i < $count; $i++ ) {
-		if ( is_array( $tokens[ $i ] ) && T_VARIABLE === $tokens[ $i ][0] ) {
+		if ( $tokens[ $i ]->is( T_VARIABLE ) ) {
 			$next = wp_mem_min_wp_skip_ignored( $tokens, $i + 1 );
 			if ( $next < $count && '=' === wp_mem_min_wp_token_text( $tokens[ $next ] ) && '=' !== wp_mem_min_wp_token_text( $tokens[ wp_mem_min_wp_skip_ignored( $tokens, $next + 1 ) ] ?? '' ) ) {
 				$end   = $next + 1;
@@ -354,21 +351,21 @@ function wp_mem_min_wp_scan_php_versions( string $file, string $minimum ): array
 				$rhs      = array_slice( $tokens, $next + 1, $end - $next - 1 );
 				$compiled = wp_mem_min_wp_compile_string( $rhs, $variables );
 				if ( null !== $compiled ) {
-					$variables[ $tokens[ $i ][1] ] = $compiled;
+					$variables[ $tokens[ $i ]->text ] = $compiled;
 					if ( 'version_compare' === strtolower( $compiled ) ) {
-						$aliases[ strtolower( $tokens[ $i ][1] ) ] = true;
+						$aliases[ strtolower( $tokens[ $i ]->text ) ] = true;
 					}
 				}
 				if ( wp_mem_min_wp_is_version_source( $rhs, $version_vars ) ) {
-					$version_vars[ $tokens[ $i ][1] ] = true;
+					$version_vars[ $tokens[ $i ]->text ] = true;
 				}
 			}
 		}
 
 		$name = null;
-		if ( is_array( $tokens[ $i ] ) && in_array( $tokens[ $i ][0], array( T_STRING, T_NAME_FULLY_QUALIFIED, T_NAME_QUALIFIED ), true ) ) {
-			$name = strtolower( ltrim( $tokens[ $i ][1], '\\' ) );
-		} elseif ( is_array( $tokens[ $i ] ) && T_VARIABLE === $tokens[ $i ][0] && isset( $aliases[ strtolower( $tokens[ $i ][1] ) ] ) ) {
+		if ( $tokens[ $i ]->is( array( T_STRING, T_NAME_FULLY_QUALIFIED, T_NAME_QUALIFIED ) ) ) {
+			$name = strtolower( ltrim( $tokens[ $i ]->text, '\\' ) );
+		} elseif ( $tokens[ $i ]->is( T_VARIABLE ) && isset( $aliases[ strtolower( $tokens[ $i ]->text ) ] ) ) {
 			$name = 'version_compare';
 		}
 		if ( null !== $name && ( isset( $aliases[ $name ] ) || 'version_compare' === $name ) ) {
@@ -389,7 +386,7 @@ function wp_mem_min_wp_scan_php_versions( string $file, string $minimum ): array
 						$below    = in_array( $op, array( '>', '>=' ), true );
 					}
 					if ( $below && is_string( $compared ) && wp_mem_min_wp_is_version( $compared ) && version_compare( $compared, $minimum, '<' ) ) {
-						$line         = (int) $tokens[ $i ][2];
+						$line         = $tokens[ $i ]->line;
 						$violations[] = $file . ':' . $line . ': version_compare checks WordPress ' . $compared . ' below Requires at least ' . $minimum;
 					}
 				}
@@ -397,7 +394,7 @@ function wp_mem_min_wp_scan_php_versions( string $file, string $minimum ): array
 		}
 
 		$text = wp_mem_min_wp_token_text( $tokens[ $i ] );
-		if ( '<' === $text || ( is_array( $tokens[ $i ] ) && T_IS_SMALLER_OR_EQUAL === $tokens[ $i ][0] ) ) {
+		if ( '<' === $text || $tokens[ $i ]->is( T_IS_SMALLER_OR_EQUAL ) ) {
 			$prev = wp_mem_min_wp_prev_significant( $tokens, $i );
 			$next = wp_mem_min_wp_skip_ignored( $tokens, $i + 1 );
 			$op   = '<' === $text ? '<' : '<=';
@@ -413,7 +410,7 @@ function wp_mem_min_wp_scan_php_versions( string $file, string $minimum ): array
 					$compared = wp_mem_min_wp_compile_string( $left, $variables );
 				}
 				if ( is_string( $compared ) && wp_mem_min_wp_is_version( $compared ) && version_compare( $compared, $minimum, '<' ) ) {
-					$line         = is_array( $tokens[ $prev ] ) ? (int) $tokens[ $prev ][2] : 0;
+					$line         = $tokens[ $prev ]->line;
 					$violations[] = $file . ':' . $line . ': comparison checks WordPress ' . $compared . ' below Requires at least ' . $minimum;
 				}
 			}

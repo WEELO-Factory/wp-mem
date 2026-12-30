@@ -40,22 +40,22 @@ function wp_mem_rest_args_collect_php_files( array $targets ): array {
 }
 
 function wp_mem_rest_args_token_text( mixed $token ): string {
-	return is_array( $token ) ? (string) $token[1] : (string) $token;
+	return $token instanceof PhpToken ? $token->text : (string) $token;
 }
 
 function wp_mem_rest_args_skip_ignored( array $tokens, int $index ): int {
 	$count = count( $tokens );
-	while ( $index < $count && is_array( $tokens[ $index ] ) && in_array( $tokens[ $index ][0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true ) ) {
+	while ( $index < $count && $tokens[ $index ]->isIgnorable() ) {
 		++$index;
 	}
 	return $index;
 }
 
 function wp_mem_rest_args_string_value( mixed $token ): ?string {
-	if ( ! is_array( $token ) || T_CONSTANT_ENCAPSED_STRING !== $token[0] ) {
+	if ( ! $token instanceof PhpToken || ! $token->is( T_CONSTANT_ENCAPSED_STRING ) ) {
 		return null;
 	}
-	$raw = $token[1];
+	$raw = $token->text;
 	if ( strlen( $raw ) < 2 ) {
 		return null;
 	}
@@ -118,12 +118,12 @@ function wp_mem_rest_args_array_bounds( array $tokens ): ?array {
 	if ( $i >= $count ) {
 		return null;
 	}
-	if ( '[' === $tokens[ $i ] ) {
+	if ( '[' === $tokens[ $i ]->text ) {
 		return array( $i, $count );
 	}
-	if ( is_array( $tokens[ $i ] ) && T_ARRAY === $tokens[ $i ][0] ) {
+	if ( $tokens[ $i ]->is( T_ARRAY ) ) {
 		$j = wp_mem_rest_args_skip_ignored( $tokens, $i + 1 );
-		if ( $j < $count && '(' === $tokens[ $j ] ) {
+		if ( $j < $count && '(' === $tokens[ $j ]->text ) {
 			return array( $j, $count );
 		}
 	}
@@ -179,7 +179,7 @@ function wp_mem_rest_args_item_key( array $item ): ?string {
 		return null;
 	}
 	$j = wp_mem_rest_args_skip_ignored( $item, $i + 1 );
-	if ( $j < $count && is_array( $item[ $j ] ) && T_DOUBLE_ARROW === $item[ $j ][0] ) {
+	if ( $j < $count && $item[ $j ]->is( T_DOUBLE_ARROW ) ) {
 		return $key;
 	}
 	return null;
@@ -194,7 +194,7 @@ function wp_mem_rest_args_item_value_tokens( array $item ): array {
 	$key = wp_mem_rest_args_string_value( $item[ $i ] );
 	if ( null !== $key ) {
 		$j = wp_mem_rest_args_skip_ignored( $item, $i + 1 );
-		if ( $j < $count && is_array( $item[ $j ] ) && T_DOUBLE_ARROW === $item[ $j ][0] ) {
+		if ( $j < $count && $item[ $j ]->is( T_DOUBLE_ARROW ) ) {
 			return array_slice( $item, $j + 1 );
 		}
 	}
@@ -205,7 +205,7 @@ function wp_mem_rest_args_methods_are_write( array $tokens ): bool {
 	$write_constants = array( 'CREATABLE', 'EDITABLE', 'DELETABLE', 'ALLMETHODS' );
 	$write_verbs     = array( 'POST', 'PUT', 'PATCH', 'DELETE' );
 	foreach ( $tokens as $token ) {
-		if ( is_array( $token ) && T_STRING === $token[0] && in_array( strtoupper( $token[1] ), $write_constants, true ) ) {
+		if ( $token->is( T_STRING ) && in_array( strtoupper( $token->text ), $write_constants, true ) ) {
 			return true;
 		}
 		$value = wp_mem_rest_args_string_value( $token );
@@ -254,19 +254,19 @@ function wp_mem_rest_args_handler_report( array $handler_tokens, bool $route_has
 }
 
 function wp_mem_rest_args_check_source( string $source, string $display_path ): array {
-	$tokens     = token_get_all( $source );
+	$tokens     = PhpToken::tokenize( $source );
 	$count      = count( $tokens );
 	$violations = array();
 
 	for ( $i = 0; $i < $count; $i++ ) {
-		if ( ! is_array( $tokens[ $i ] ) || T_STRING !== $tokens[ $i ][0] || 'register_rest_route' !== $tokens[ $i ][1] ) {
+		if ( ! $tokens[ $i ]->is( T_STRING ) || 'register_rest_route' !== $tokens[ $i ]->text ) {
 			continue;
 		}
 		$open = wp_mem_rest_args_skip_ignored( $tokens, $i + 1 );
-		if ( $open >= $count || '(' !== $tokens[ $open ] ) {
+		if ( $open >= $count || '(' !== $tokens[ $open ]->text ) {
 			continue;
 		}
-		$line = (int) $tokens[ $i ][2];
+		$line = (int) $tokens[ $i ]->line;
 		$args = wp_mem_rest_args_call_arguments( $tokens, $open );
 		if ( count( $args ) < 3 ) {
 			continue;

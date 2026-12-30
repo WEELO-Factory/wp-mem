@@ -44,14 +44,14 @@ function wp_mem_literal_call_user_func_violations( string $directory ): array {
 }
 
 function wp_mem_literal_call_user_func_in_source( string $source ): array {
-	$tokens = token_get_all( $source );
+	$tokens = PhpToken::tokenize( $source );
 	$count  = count( $tokens );
 	$hits   = array();
 	for ( $i = 0; $i < $count; $i++ ) {
-		if ( ! is_array( $tokens[ $i ] ) || T_STRING !== $tokens[ $i ][0] ) {
+		if ( ! $tokens[ $i ]->is( T_STRING ) ) {
 			continue;
 		}
-		$name = strtolower( $tokens[ $i ][1] );
+		$name = strtolower( $tokens[ $i ]->text );
 		if ( 'call_user_func' !== $name && 'call_user_func_array' !== $name ) {
 			continue;
 		}
@@ -62,8 +62,8 @@ function wp_mem_literal_call_user_func_in_source( string $source ): array {
 		$arg = wp_mem_literal_call_user_func_skip( $tokens, $open + 1 );
 		if ( wp_mem_literal_call_user_func_is_literal_callable( $tokens, $arg ) ) {
 			$hits[] = array(
-				'line' => (int) $tokens[ $i ][2],
-				'call' => $tokens[ $i ][1],
+				'line' => (int) $tokens[ $i ]->line,
+				'call' => $tokens[ $i ]->text,
 			);
 		}
 	}
@@ -75,14 +75,14 @@ function wp_mem_literal_call_user_func_is_literal_callable( array $tokens, int $
 	if ( $index >= $count ) {
 		return false;
 	}
-	if ( is_array( $tokens[ $index ] ) && T_CONSTANT_ENCAPSED_STRING === $tokens[ $index ][0] ) {
+	if ( $tokens[ $index ]->is( T_CONSTANT_ENCAPSED_STRING ) ) {
 		return true;
 	}
 	$text = wp_mem_literal_call_user_func_text( $tokens[ $index ] );
 	if ( '[' === $text ) {
 		return wp_mem_literal_call_user_func_is_literal_pair( $tokens, $index + 1, ']' );
 	}
-	if ( is_array( $tokens[ $index ] ) && T_ARRAY === $tokens[ $index ][0] ) {
+	if ( $tokens[ $index ]->is( T_ARRAY ) ) {
 		$open = wp_mem_literal_call_user_func_skip( $tokens, $index + 1 );
 		if ( $open < $count && '(' === wp_mem_literal_call_user_func_text( $tokens[ $open ] ) ) {
 			return wp_mem_literal_call_user_func_is_literal_pair( $tokens, $open + 1, ')' );
@@ -94,7 +94,7 @@ function wp_mem_literal_call_user_func_is_literal_callable( array $tokens, int $
 function wp_mem_literal_call_user_func_is_literal_pair( array $tokens, int $index, string $close ): bool {
 	$count = count( $tokens );
 	$first = wp_mem_literal_call_user_func_skip( $tokens, $index );
-	if ( $first >= $count || ! is_array( $tokens[ $first ] ) || T_CONSTANT_ENCAPSED_STRING !== $tokens[ $first ][0] ) {
+	if ( $first >= $count || ! $tokens[ $first ]->is( T_CONSTANT_ENCAPSED_STRING ) ) {
 		return false;
 	}
 	$comma = wp_mem_literal_call_user_func_skip( $tokens, $first + 1 );
@@ -102,7 +102,7 @@ function wp_mem_literal_call_user_func_is_literal_pair( array $tokens, int $inde
 		return false;
 	}
 	$second = wp_mem_literal_call_user_func_skip( $tokens, $comma + 1 );
-	if ( $second >= $count || ! is_array( $tokens[ $second ] ) || T_CONSTANT_ENCAPSED_STRING !== $tokens[ $second ][0] ) {
+	if ( $second >= $count || ! $tokens[ $second ]->is( T_CONSTANT_ENCAPSED_STRING ) ) {
 		return false;
 	}
 	$end = wp_mem_literal_call_user_func_skip( $tokens, $second + 1 );
@@ -111,12 +111,12 @@ function wp_mem_literal_call_user_func_is_literal_pair( array $tokens, int $inde
 
 function wp_mem_literal_call_user_func_skip( array $tokens, int $index ): int {
 	$count = count( $tokens );
-	while ( $index < $count && is_array( $tokens[ $index ] ) && in_array( $tokens[ $index ][0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true ) ) {
+	while ( $index < $count && $tokens[ $index ]->isIgnorable() ) {
 		++$index;
 	}
 	return $index;
 }
 
 function wp_mem_literal_call_user_func_text( mixed $token ): string {
-	return is_array( $token ) ? (string) $token[1] : (string) $token;
+	return $token instanceof PhpToken ? $token->text : (string) $token;
 }

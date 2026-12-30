@@ -69,5 +69,7 @@ jobs:
           coverage: none
       - name: Install PHPCS, WordPress Coding Standards, and PHPStan
         run: composer install --no-interaction --no-progress --prefer-dist
+      - name: Verify installed PHPStan matches composer.lock
+        run: composer lint:phpstan-lock
       - name: Run PHPStan Level 5 with WordPress stubs
         run: composer lint:phpstan

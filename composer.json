@@ -32,9 +32,10 @@
 		"lint:block-metadata": "@php scripts/php-lint-block-metadata.php",
 		"lint:phpcs": "phpcs",
 		"lint:enqueued": "@php scripts/php-lint-enqueued-resources.php",
+		"lint:phpstan-lock": "@php scripts/php-lint-phpstan-lock.php",
 		"lint:phpstan": [
-			"phpstan analyse --memory-limit=1G",
-			"phpstan analyse -c phpstan-tests.neon.dist --memory-limit=1G"
+			"@lint:phpstan-lock",
+			"@php scripts/php-lint-phpstan.php"
 		],
 		"lint": [
 			"@lint:syntax",

@@ -59,20 +59,20 @@ function wp_mem_types_collect_php_files( array $targets ): array {
 /**
  * Return the text of one tokenizer token.
  *
- * @param array{0:int,1:string,2:int}|string $token Tokenizer token.
+ * @param PhpToken|string $token Tokenizer token.
  */
-function wp_mem_types_token_text( array|string $token ): string {
-	return is_array( $token ) ? $token[1] : $token;
+function wp_mem_types_token_text( mixed $token ): string {
+	return $token instanceof PhpToken ? $token->text : (string) $token;
 }
 
 /**
  * Advance past whitespace and comments.
  *
- * @param array<int, array{0:int,1:string,2:int}|string> $tokens Tokens.
+ * @param array<int, PhpToken> $tokens Tokens.
  */
 function wp_mem_types_skip_ignored( array $tokens, int $index ): int {
 	$count = count( $tokens );
-	while ( $index < $count && is_array( $tokens[ $index ] ) && in_array( $tokens[ $index ][0], array( T_WHITESPACE, T_COMMENT, T_DOC_COMMENT ), true ) ) {
+	while ( $index < $count && $tokens[ $index ]->isIgnorable() ) {
 		++$index;
 	}
 	return $index;
@@ -211,7 +211,7 @@ function wp_mem_types_parse_doc_line( string $line ): ?array {
  * @return array<int, array{line:int,message:string}>
  */
 function wp_mem_types_check_source( string $source, string $file ): array {
-	$tokens  = token_get_all( $source );
+	$tokens  = PhpToken::tokenize( $source );
 	$count   = count( $tokens );
 	$issues  = array();
 	$allow_untyped = array(
@@ -219,21 +219,21 @@ function wp_mem_types_check_source( string $source, string $file ): array {
 	);
 
 	for ( $i = 0; $i < $count; $i++ ) {
-		if ( ! is_array( $tokens[ $i ] ) || T_FUNCTION !== $tokens[ $i ][0] ) {
+		if ( ! $tokens[ $i ]->is( T_FUNCTION ) ) {
 			continue;
 		}
 
-		$line = (int) $tokens[ $i ][2];
+		$line = (int) $tokens[ $i ]->line;
 		$j    = wp_mem_types_skip_ignored( $tokens, $i + 1 );
-		if ( $j < $count && '&' === $tokens[ $j ] ) {
+		if ( $j < $count && '&' === $tokens[ $j ]->text ) {
 			$j = wp_mem_types_skip_ignored( $tokens, $j + 1 );
 		}
 		$name = '{closure}';
-		if ( $j < $count && is_array( $tokens[ $j ] ) && T_STRING === $tokens[ $j ][0] ) {
-			$name = $tokens[ $j ][1];
+		if ( $j < $count && $tokens[ $j ]->is( T_STRING ) ) {
+			$name = $tokens[ $j ]->text;
 			$j    = wp_mem_types_skip_ignored( $tokens, $j + 1 );
 		}
-		if ( $j >= $count || '(' !== $tokens[ $j ] ) {
+		if ( $j >= $count || '(' !== $tokens[ $j ]->text ) {
 			continue;
 		}
 
@@ -269,14 +269,14 @@ function wp_mem_types_check_source( string $source, string $file ): array {
 					$var_name = '';
 					$type     = '';
 					for ( $p = $start; $p <= $end; $p++ ) {
-						if ( is_array( $tokens[ $p ] ) && T_VARIABLE === $tokens[ $p ][0] ) {
-							$var_name = $tokens[ $p ][1];
+						if ( $tokens[ $p ]->is( T_VARIABLE ) ) {
+							$var_name = $tokens[ $p ]->text;
 							break;
 						}
-						if ( is_array( $tokens[ $p ] ) && in_array( $tokens[ $p ][0], array( T_WHITESPACE, T_COMMENT ), true ) ) {
+						if ( $tokens[ $p ]->is( array( T_WHITESPACE, T_COMMENT ) ) ) {
 							continue;
 						}
-						if ( '&' === $tokens[ $p ] || ( is_array( $tokens[ $p ] ) && T_ELLIPSIS === $tokens[ $p ][0] ) ) {
+						if ( '&' === $tokens[ $p ]->text || ( $tokens[ $p ]->is( T_ELLIPSIS ) ) ) {
 							continue;
 						}
 						$type .= wp_mem_types_token_text( $tokens[ $p ] );
@@ -297,9 +297,9 @@ function wp_mem_types_check_source( string $source, string $file ): array {
 		}
 
 		$after = wp_mem_types_skip_ignored( $tokens, $close + 1 );
-		if ( $after < $count && is_array( $tokens[ $after ] ) && T_USE === $tokens[ $after ][0] ) {
+		if ( $after < $count && $tokens[ $after ]->is( T_USE ) ) {
 			$after = wp_mem_types_skip_ignored( $tokens, $after + 1 );
-			if ( $after < $count && '(' === $tokens[ $after ] ) {
+			if ( $after < $count && '(' === $tokens[ $after ]->text ) {
 				$use_depth = 0;
 				for ( ; $after < $count; $after++ ) {
 					$text = wp_mem_types_token_text( $tokens[ $after ] );
@@ -318,14 +318,14 @@ function wp_mem_types_check_source( string $source, string $file ): array {
 		}
 
 		$return = '';
-		if ( $after < $count && ':' === $tokens[ $after ] ) {
+		if ( $after < $count && ':' === $tokens[ $after ]->text ) {
 			$after = wp_mem_types_skip_ignored( $tokens, $after + 1 );
 			while ( $after < $count ) {
 				$text = wp_mem_types_token_text( $tokens[ $after ] );
 				if ( '{' === $text || ';' === $text ) {
 					break;
 				}
-				if ( ! ( is_array( $tokens[ $after ] ) && T_WHITESPACE === $tokens[ $after ][0] ) ) {
+				if ( ! ( $tokens[ $after ]->is( T_WHITESPACE ) ) ) {
 					$return .= $text;
 				}
 				++$after;
@@ -343,15 +343,15 @@ function wp_mem_types_check_source( string $source, string $file ): array {
 		$doc = '';
 		$doc_line = $line;
 		for ( $d = $i - 1; $d >= 0; $d-- ) {
-			if ( is_array( $tokens[ $d ] ) && in_array( $tokens[ $d ][0], array( T_WHITESPACE, T_COMMENT ), true ) ) {
+			if ( $tokens[ $d ]->is( array( T_WHITESPACE, T_COMMENT ) ) ) {
 				continue;
 			}
-			if ( is_array( $tokens[ $d ] ) && in_array( $tokens[ $d ][0], array( T_PUBLIC, T_PROTECTED, T_PRIVATE, T_STATIC, T_ABSTRACT, T_FINAL ), true ) ) {
+			if ( $tokens[ $d ]->is( array( T_PUBLIC, T_PROTECTED, T_PRIVATE, T_STATIC, T_ABSTRACT, T_FINAL ) ) ) {
 				continue;
 			}
-			if ( is_array( $tokens[ $d ] ) && T_DOC_COMMENT === $tokens[ $d ][0] ) {
-				$doc      = $tokens[ $d ][1];
-				$doc_line = (int) $tokens[ $d ][2];
+			if ( $tokens[ $d ]->is( T_DOC_COMMENT ) ) {
+				$doc      = $tokens[ $d ]->text;
+				$doc_line = (int) $tokens[ $d ]->line;
 			}
 			break;
 		}
