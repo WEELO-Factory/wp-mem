@@ -1,0 +1,36 @@
+{
+	"$schema": "https://schemas.wp.org/trunk/block.json",
+	"apiVersion": 3,
+	"name": "wp-mem/checklist",
+	"title": "Checklist",
+	"description": "Track action items with accessible interactive checkboxes that persist across reloads.",
+	"category": "text",
+	"icon": "yes-alt",
+	"keywords": [ "checklist", "tasks", "todo", "checkbox" ],
+	"textdomain": "wp-mem",
+	"attributes": {
+		"items": {
+			"type": "array",
+			"default": [
+				{
+					"id": "t1",
+					"text": "",
+					"checked": false
+				}
+			]
+		},
+		"ordered": {
+			"type": "boolean",
+			"default": false
+		}
+	},
+	"supports": {
+		"html": false,
+		"anchor": true,
+		"spacing": {
+			"margin": true,
+			"padding": true
+		}
+	},
+	"usesContext": [ "postId" ]
+}

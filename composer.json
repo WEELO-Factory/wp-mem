@@ -29,6 +29,7 @@
 		"lint:core-alignment": "@php scripts/php-lint-core-alignment.php",
 		"lint:html-regex": "@php scripts/php-lint-html-regex.php",
 		"lint:rest-args": "@php scripts/php-lint-rest-args.php",
+		"lint:block-metadata": "@php scripts/php-lint-block-metadata.php",
 		"lint:phpcs": "phpcs",
 		"lint:enqueued": "@php scripts/php-lint-enqueued-resources.php",
 		"lint:phpstan": [
@@ -45,6 +46,7 @@
 			"@lint:core-alignment",
 			"@lint:html-regex",
 			"@lint:rest-args",
+			"@lint:block-metadata",
 			"@lint:phpcs",
 			"@lint:enqueued",
 			"@lint:phpstan"

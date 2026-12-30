@@ -1,0 +1,41 @@
+{
+	"$schema": "https://schemas.wp.org/trunk/block.json",
+	"apiVersion": 3,
+	"name": "wp-mem/callout",
+	"title": "Callout",
+	"description": "Highlight key notes, tips, or warnings with consistent styling in editing and reading views.",
+	"category": "design",
+	"icon": "info-outline",
+	"keywords": [ "callout", "notice", "alert", "warning", "info" ],
+	"textdomain": "wp-mem",
+	"attributes": {
+		"tone": {
+			"type": "string",
+			"default": "info"
+		},
+		"icon": {
+			"type": "string",
+			"default": "info"
+		},
+		"text": {
+			"type": "string",
+			"default": ""
+		},
+		"citation": {
+			"type": "string",
+			"default": ""
+		}
+	},
+	"supports": {
+		"html": false,
+		"anchor": true,
+		"color": {
+			"background": true,
+			"text": true
+		},
+		"spacing": {
+			"margin": true,
+			"padding": true
+		}
+	}
+}

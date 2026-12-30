@@ -100,7 +100,9 @@ test('#469 .deployignore excludes sources and test tooling while keeping compile
     assert.ok(rules.includes('/src/**'), '.deployignore must exclude /src/**');
     for (const file of [
         'tsconfig.json',
+        'tsconfig.assets.json',
         'tsconfig.tests.json',
+        'assets/checkjs-globals.d.ts',
         'phpstan.neon.dist',
         'phpstan-baseline.neon',
         'phpstan-tests.neon.dist',
