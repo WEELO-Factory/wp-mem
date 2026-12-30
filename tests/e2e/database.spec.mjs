@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { test, expect, saveEditor } from './fixtures.mjs';
+import { test, expect, emitWorkspaceEvent, saveEditor } from './fixtures.mjs';
 
 function isRecordContext(url) {
     return /\/wp-mem\/v1\/records\/\d+\/context$/.test(url.searchParams.get('rest_route') || url.pathname);
@@ -64,7 +64,13 @@ test('#40 creates a database record through the UI, opens it as a page, and edit
     await dialog.getByLabel('Title', { exact: true }).fill('Finalize pricing page');
     await dialog.getByLabel('Status', { exact: true }).selectOption('In progress');
     await dialog.getByLabel('Notes', { exact: true }).fill('Tier comparison matrix');
+    const creation = page.waitForResponse((response) =>
+        response.request().method() === 'POST' &&
+        decodeURIComponent(response.url()).includes(`/wp-mem/v1/databases/${db.id}/records`)
+    );
     await dialog.getByRole('button', { name: 'Create', exact: true }).click();
+    const { record } = await (await creation).json();
+    const recordId = record.id;
     await expect(dialog).toBeHidden();
 
     const row = page.locator('.dataviews-view-table__row', { hasText: 'Finalize pricing page' });
@@ -78,6 +84,7 @@ test('#40 creates a database record through the UI, opens it as a page, and edit
     const loading = page.getByRole('status').filter({ hasText: 'Loading record properties' });
     await test.step('#690 Give immediate feedback while properties load and recover from a failed request', async () => {
         const gate = createRequestBarrier();
+        const emitSave = () => emitWorkspaceEvent(page, 'record-saved', { dbId: db.id, record });
         await page.route(
             isRecordContext,
             async (route) => {
@@ -88,18 +95,22 @@ test('#40 creates a database record through the UI, opens it as a page, and edit
         );
         try {
             await row.getByRole('button', { name: 'Finalize pricing page', exact: true }).click();
+            await expect(page).toHaveURL(new RegExp(`#/read/${recordId}$`));
             await expect(page.getByRole('heading', { name: 'Finalize pricing page', level: 1 })).toBeVisible();
             await expect(emptyBody).toHaveCount(0);
             await expect(loading).toBeVisible();
+            await emitSave();
+            await expect(loading, 'A save must preserve the loading announcement').toBeVisible();
         } finally {
             gate.release();
         }
-        await expect(page.getByRole('article').getByText('Properties temporarily unavailable.')).toBeVisible();
+        const error = page.getByRole('article').getByText('Properties temporarily unavailable.');
+        await expect(error).toBeVisible();
+        await emitSave();
+        await expect(error).toBeVisible();
         await expect(emptyBody).toHaveCount(0);
         await page.getByRole('button', { name: 'Retry', exact: true }).click();
     });
-    await expect(page).toHaveURL(/#\/read\/\d+$/);
-    const recordId = Number(page.url().match(/#\/read\/(\d+)$/)[1]);
 
     await expect(page.getByRole('heading', { name: 'Finalize pricing page', level: 1 })).toBeVisible();
     await expect(page.locator('#wm-content').getByRole('button', { name: 'Product Launch', exact: true })).toBeVisible();

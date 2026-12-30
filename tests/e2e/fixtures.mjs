@@ -7,6 +7,30 @@ import { createInterface } from 'node:readline';
 
 export { expect };
 
+export async function emitWorkspaceEvent(page, name, detail) {
+    await page.evaluate(({ name, detail }) => {
+        const root = document.getElementById('wp-mem-root');
+        const fiberKey = Object.keys(root || {}).find(
+            (key) => key.startsWith('__reactContainer') || key.startsWith('__reactFiber'),
+        );
+        const seen = new Set();
+        const stack = fiberKey ? [root[fiberKey]] : [];
+        while (stack.length) {
+            const node = stack.pop();
+            if (!node || seen.has(node)) continue;
+            seen.add(node);
+            const app = node.memoizedProps?.value?.app;
+            if (app && typeof app.emit === 'function') {
+                window.wp.element.flushSync(() => app.emit(name, detail));
+                return;
+            }
+            if (node.child) stack.push(node.child);
+            if (node.sibling) stack.push(node.sibling);
+        }
+        throw new Error('Workspace event handler not found for ' + name);
+    }, { name, detail });
+}
+
 // Core Modal and Command Palette can become visible a frame before
 // useFocusOnMount() moves focus inside the dialog. Wait for focus to enter
 // before returning so immediate keyboard input or Escape is deterministic.

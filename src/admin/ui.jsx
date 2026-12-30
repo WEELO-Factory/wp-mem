@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from '@wordpress/element';
 import { Button, Flex, Modal, Notice, Spinner } from '@wordpress/components';
+import { updateRequestData } from './ui.mjs';
 
 /** @type {import('react').Context<Record<string, any> | null>} */
 export const Workspace = createContext(null);
@@ -87,7 +88,7 @@ export function useRequest(app, path, refresh = 0, delay = 0, keepPrevious = fal
             set({});
             reload((n) => n + 1);
         },
-        update: (change) => set((previous) => ({ path, refresh, serial, data: change(previous.data) })),
+        update: (change) => set((previous) => updateRequestData(previous, { path, refresh, serial }, change)),
     });
 }
 
