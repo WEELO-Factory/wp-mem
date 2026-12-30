@@ -19,6 +19,10 @@
 			"tests/**/*.js",
 			"tests/**/*.ts",
 			"tests/**/*.mts",
+			"assets/features/**/*.js",
+			"assets/features/**/*.mjs",
+			"assets/admin/**/*.js",
+			"assets/admin/**/*.mjs",
 			"!**/node_modules",
 			"!assets/admin/workspace.js",
 			"!assets/admin/dataviews.js",
@@ -34,7 +38,7 @@
 		"enabled": false
 	},
 	"javascript": {
-		"globals": ["wp", "wpMemConfig", "wpMemDataViews", "React"]
+		"globals": ["wp", "wpMemConfig", "wpMemDataViews", "React", "jQuery"]
 	},
 	"overrides": [
 		{
@@ -42,6 +46,28 @@
 			"javascript": {
 				"globals": ["wp", "wpMemConfig", "wpMemDataViews", "data"]
 			},
+			"linter": {
+				"rules": {
+					"suspicious": {
+						"noRedundantUseStrict": "off"
+					}
+				}
+			}
+		},
+		{
+			"includes": [
+				"assets/admin/document-editor.js",
+				"assets/admin/media-warning.js",
+				"assets/admin/ownership-transfer.js",
+				"assets/admin/sharing-editor.js",
+				"assets/admin/two-factor-profile.js",
+				"assets/features/14.js",
+				"assets/features/347.js",
+				"assets/features/38.js",
+				"assets/features/5.js",
+				"assets/features/65.js",
+				"assets/features/66.js"
+			],
 			"linter": {
 				"rules": {
 					"suspicious": {

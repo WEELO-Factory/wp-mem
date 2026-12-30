@@ -14,11 +14,12 @@
 	var addQueryArgs = wp.url.addQueryArgs;
 
 	function getCurrentSourcePostId() {
+		var editor, id;
 		try {
 			if ( wp.data && typeof wp.data.select === 'function' ) {
-				var editor = wp.data.select( 'core/editor' );
+				editor = wp.data.select( 'core/editor' );
 				if ( editor && typeof editor.getCurrentPostId === 'function' ) {
-					var id = Number( editor.getCurrentPostId() || 0 );
+					id = Number( editor.getCurrentPostId() || 0 );
 					if ( Number.isInteger( id ) && id > 0 ) {
 						return id;
 					}
@@ -31,13 +32,14 @@
 	}
 
 	function parseExcludeIds( params ) {
+		var i, parts, j, num;
 		var rawValues = params.getAll( 'exclude' ).concat( params.getAll( 'exclude[]' ) );
 		var ids = [];
 		var seen = {};
-		for ( var i = 0; i < rawValues.length; i += 1 ) {
-			var parts = String( rawValues[ i ] || '' ).split( ',' );
-			for ( var j = 0; j < parts.length; j += 1 ) {
-				var num = Number( parts[ j ].trim() );
+		for ( i = 0; i < rawValues.length; i += 1 ) {
+			parts = String( rawValues[ i ] || '' ).split( ',' );
+			for ( j = 0; j < parts.length; j += 1 ) {
+				num = Number( parts[ j ].trim() );
 				if ( Number.isInteger( num ) && num > 0 && ! seen[ num ] ) {
 					seen[ num ] = true;
 					ids.push( num );
@@ -48,6 +50,7 @@
 	}
 
 	function parsePostSearchRequest( options ) {
+		var i, parts, j, token;
 		if ( ! options || typeof options !== 'object' ) {
 			return null;
 		}
@@ -78,10 +81,10 @@
 
 		var rawSubtypes = params.getAll( 'subtype' ).concat( params.getAll( 'subtype[]' ) );
 		var subtypes = [];
-		for ( var i = 0; i < rawSubtypes.length; i += 1 ) {
-			var parts = String( rawSubtypes[ i ] || '' ).split( ',' );
-			for ( var j = 0; j < parts.length; j += 1 ) {
-				var token = parts[ j ].trim();
+		for ( i = 0; i < rawSubtypes.length; i += 1 ) {
+			parts = String( rawSubtypes[ i ] || '' ).split( ',' );
+			for ( j = 0; j < parts.length; j += 1 ) {
+				token = parts[ j ].trim();
 				if ( token ) {
 					subtypes.push( token );
 				}
@@ -143,9 +146,10 @@
 	}
 
 	function buildExcludeLookup( excludeIds ) {
+		var i;
 		var map = {};
 		if ( Array.isArray( excludeIds ) ) {
-			for ( var i = 0; i < excludeIds.length; i += 1 ) {
+			for ( i = 0; i < excludeIds.length; i += 1 ) {
 				map[ String( excludeIds[ i ] ) ] = true;
 			}
 		}
@@ -170,9 +174,10 @@
 	}
 
 	function buildSubtypeLookup( subtypes ) {
+		var i;
 		var map = {};
 		if ( Array.isArray( subtypes ) ) {
-			for ( var i = 0; i < subtypes.length; i += 1 ) {
+			for ( i = 0; i < subtypes.length; i += 1 ) {
 				map[ String( subtypes[ i ] ) ] = true;
 			}
 		}
@@ -180,23 +185,24 @@
 	}
 
 	function filterValidCoreItems( items, excludeMap, dropSubtypes ) {
+		var i, entry, idKey, entrySubtype, dedupKey;
 		var list = Array.isArray( items ) ? items : [];
 		var out = [];
 		var seen = {};
-		for ( var i = 0; i < list.length; i += 1 ) {
-			var entry = list[ i ];
+		for ( i = 0; i < list.length; i += 1 ) {
+			entry = list[ i ];
 			if ( ! entry || typeof entry !== 'object' ) {
 				continue;
 			}
-			var idKey = String( entry.id || '' );
+			idKey = String( entry.id || '' );
 			if ( idKey && excludeMap[ idKey ] ) {
 				continue;
 			}
-			var entrySubtype = String( entry.subtype || '' );
+			entrySubtype = String( entry.subtype || '' );
 			if ( dropSubtypes && entrySubtype && dropSubtypes[ entrySubtype ] ) {
 				continue;
 			}
-			var dedupKey = String( entry.subtype || entry.type || 'post' ) + ':' + idKey;
+			dedupKey = String( entry.subtype || entry.type || 'post' ) + ':' + idKey;
 			if ( ! seen[ dedupKey ] ) {
 				seen[ dedupKey ] = true;
 				out.push( entry );
@@ -236,6 +242,7 @@
 	}
 
 	function combineMixedResults( workspaceOutcome, coreItems, perPage, excludeIds, requestedSubtypes ) {
+		var i, item, idStr, subtype, key;
 		var excludeMap = buildExcludeLookup( excludeIds );
 
 		// When the workspace lookup failed (e.g. 5xx or network error), preserve core's
@@ -257,11 +264,11 @@
 					: [ 'page' ];
 
 		if ( workspaceOutcome.status === 'ok' && Array.isArray( workspaceOutcome.items ) ) {
-			for ( var i = 0; i < workspaceOutcome.items.length; i += 1 ) {
-				var item = workspaceOutcome.items[ i ];
-				var idStr = String( item && item.id ? item.id : '' );
-				var subtype = item && item.subtype === 'post' ? 'post' : 'page';
-				var key = subtype + ':' + idStr;
+			for ( i = 0; i < workspaceOutcome.items.length; i += 1 ) {
+				item = workspaceOutcome.items[ i ];
+				idStr = String( item && item.id ? item.id : '' );
+				subtype = item && item.subtype === 'post' ? 'post' : 'page';
+				key = subtype + ':' + idStr;
 				if ( ! idStr || excludeMap[ idStr ] || seenItems[ key ] ) {
 					continue;
 				}
@@ -417,8 +424,9 @@
 						return base;
 					},
 					getOptionCompletion: function ( item ) {
+						var label;
 						if ( item && ( item.subtype === 'page' || item.subtype === 'post' ) && item.id ) {
-							var label = item.wpMemCompletionLabel || item.title || '';
+							label = item.wpMemCompletionLabel || item.title || '';
 							return createElement(
 								'a',
 								{

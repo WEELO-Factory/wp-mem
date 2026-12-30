@@ -4,7 +4,7 @@
   "scripts": {
     "build": "node build.mjs",
     "lint": "cd ../.. && biome lint --error-on-warnings",
-    "typecheck": "tsc -p ../../tsconfig.json && tsc -p ../../tsconfig.tests.json"
+    "typecheck": "tsc -p ../../tsconfig.json && tsc -p ../../tsconfig.tests.json && tsc -p ../../tsconfig.assets.json"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",

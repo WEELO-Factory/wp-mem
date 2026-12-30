@@ -1,38 +1,38 @@
-( function ( wp ) {
-	if ( ! wp || ! wp.plugins || ! wp.element || ! wp.data || ! wp.apiFetch ) {
-		return;
-	}
+{
+	const wp = window.wp;
+	if ( wp && wp.plugins && wp.element && wp.data && wp.apiFetch ) {
 
-	var registerPlugin = wp.plugins.registerPlugin;
-	var createElement = wp.element.createElement;
-	var Fragment = wp.element.Fragment;
-	var useState = wp.element.useState;
-	var useSelect = wp.data.useSelect;
-	var useDispatch = wp.data.useDispatch;
-	var apiFetch = wp.apiFetch;
-	var __ = wp.i18n ? wp.i18n.__ : function ( text ) {
+	let registerPlugin = wp.plugins.registerPlugin;
+	let createElement = wp.element.createElement;
+	let Fragment = wp.element.Fragment;
+	let useState = wp.element.useState;
+	let useSelect = wp.data.useSelect;
+	let useDispatch = wp.data.useDispatch;
+	let apiFetch = wp.apiFetch;
+	let __ = wp.i18n ? wp.i18n.__ : function ( text ) {
 		return text;
 	};
-	var Button = wp.components && wp.components.Button;
-	var PluginMoreMenuItem =
+	let Button = wp.components && wp.components.Button;
+	let PluginMoreMenuItem =
 		( wp.editor && wp.editor.PluginMoreMenuItem ) ||
 		( wp.editPost && wp.editPost.PluginMoreMenuItem );
-	var PluginPostStatusInfo =
+	let PluginPostStatusInfo =
 		( wp.editor && wp.editor.PluginPostStatusInfo ) ||
 		( wp.editPost && wp.editPost.PluginPostStatusInfo );
-	var useCommand = wp.commands && wp.commands.useCommand;
+	let useCommand = wp.commands && wp.commands.useCommand;
 
-	function checkEmbeddedEditor() {
+	const checkEmbeddedEditor = function checkEmbeddedEditor() {
 		var helpers = window.wpMemHelpers;
 		return Boolean( helpers && typeof helpers.isEmbeddedEditor === 'function' && helpers.isEmbeddedEditor( window ) );
-	}
+	};
 
-	function openDuplicatedCopy( response, sourceId ) {
+	const openDuplicatedCopy = function openDuplicatedCopy( response, sourceId ) {
+		var helpers;
 		var copyId = response && Number( response.id );
 		var embedded = checkEmbeddedEditor();
 
 		if ( embedded && copyId > 0 && window.parent && window.parent !== window ) {
-			var helpers = window.wpMemHelpers;
+			helpers = window.wpMemHelpers;
 			if ( helpers && typeof helpers.postToParent === 'function' ) {
 				helpers.postToParent(
 					{
@@ -60,9 +60,9 @@
 		}
 
 		return false;
-	}
+	};
 
-	function duplicatePageById( postId, callbacks ) {
+	const duplicatePageById = function duplicatePageById( postId, callbacks ) {
 		var id = Number( postId );
 		if ( ! id || id <= 0 ) {
 			return Promise.resolve( null );
@@ -80,10 +80,11 @@
 				return response;
 			} )
 			.catch( function ( err ) {
+				var notices;
 				if ( callbacks && typeof callbacks.onError === 'function' ) {
 					callbacks.onError( err );
 				} else {
-					var notices = wp.data && wp.data.dispatch ? wp.data.dispatch( 'core/notices' ) : null;
+					notices = wp.data && wp.data.dispatch ? wp.data.dispatch( 'core/notices' ) : null;
 					if ( notices && typeof notices.createErrorNotice === 'function' ) {
 						notices.createErrorNotice(
 							__( 'Unable to duplicate this page.', 'wp-mem' ),
@@ -93,12 +94,12 @@
 				}
 				return null;
 			} );
-	}
+	};
 
 	// Shared entry point used by both the editor plugin slots and the WP 7.2 Page Actions module.
 	window.wpMemDuplicatePage = duplicatePageById;
 
-	function DuplicatePageCommand( props ) {
+	const DuplicatePageCommand = function DuplicatePageCommand( props ) {
 		useCommand( {
 			name: 'wp-mem/duplicate-page',
 			label: __( 'Duplicate page', 'wp-mem' ),
@@ -110,9 +111,9 @@
 			},
 		} );
 		return null;
-	}
+	};
 
-	function DuplicatePageAction() {
+	const DuplicatePageAction = function DuplicatePageAction() {
 		var state = useState( false );
 		var isDuplicating = state[ 0 ];
 		var setIsDuplicating = state[ 1 ];
@@ -215,9 +216,10 @@
 		}
 
 		return createElement( Fragment, null, children );
-	}
+	};
 
 	registerPlugin( 'wp-mem-duplicate-page', {
 		render: DuplicatePageAction,
 	} );
-} )( window.wp );
+	}
+}

@@ -1,18 +1,14 @@
-(function (wp) {
-    'use strict';
-
-    if (!wp || !wp.element || !wp.components || !wp.apiFetch) {
-        return;
-    }
+'use strict';
+{
+    const wp = window.wp;
+    if (wp && wp.element && wp.components && wp.apiFetch) {
 
     const { createElement, useEffect, useRef, useState } = wp.element;
     const { Button, Flex, Modal, Notice, RadioControl, TextControl } = wp.components;
     const apiFetch = wp.apiFetch;
     let latestAccount = window.wpMemAccountConfig && window.wpMemAccountConfig.initial;
 
-    if (!latestAccount) {
-        return;
-    }
+    if (latestAccount) {
 
     function modeLabel(mode) {
         return mode === 'native' ? 'WordPress admin' : 'wp-mem workspace';
@@ -122,7 +118,7 @@
 
         const handoff = account.handoff || {};
         const siteDefaultText = modeLabel(account.siteDefaultMode);
-        const contrastForm = document.getElementById('wp-mem-contrast-form');
+        const contrastForm = /** @type {HTMLFormElement | null} */ (document.getElementById('wp-mem-contrast-form'));
         const hasChanges = displayName !== account.displayName ||
             openingPreference !== (account.openingPreference || 'default');
 
@@ -245,7 +241,7 @@
                         form: contrastForm.id,
                         'aria-pressed': document.body.classList.contains('wp-mem-high-contrast'),
                         disabled: saving || hasChanges,
-                        onClick: () => { contrastForm.elements.wp_mem_return_hash.value = window.location.hash; },
+                        onClick: () => { /** @type {HTMLInputElement} */ (contrastForm.elements.namedItem('wp_mem_return_hash')).value = window.location.hash; },
                     },
                     'High contrast'
                 ),
@@ -301,4 +297,6 @@
     }
 
     window.wpMemAccountConfig.Dialog = AccountDialog;
-})(window.wp);
+    }
+    }
+}

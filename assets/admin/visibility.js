@@ -1,6 +1,7 @@
 // The editor owns the publication date and lifecycle. The audience is saved
 // with the post and only takes effect when WordPress publishes it.
-(function (wp) {
+{
+    const wp = window.wp;
     const { createElement: el, useLayoutEffect, useRef } = wp.element;
     const { __ } = wp.i18n;
     const { useSelect, useDispatch } = wp.data;
@@ -18,7 +19,7 @@
         public: __('Anyone on the web, subject to site privacy settings.', 'wp-mem'),
     };
 
-    function Visibility() {
+    const Visibility = function Visibility() {
         const { id, saved, status, meta, checking, saving, scheduled, protectedPost } = useSelect((select) => {
             const post = select('core/editor');
             const sidebar = post.isPublishSidebarOpened ? post : select('core/edit-post');
@@ -116,7 +117,7 @@
             return el(PluginPrePublishPanel, { initialOpen: true, icon: null }, control);
         }
         return el(PluginPostStatusInfo, null, control);
-    }
+    };
 
     wp.plugins.registerPlugin('wp-mem-visibility', { render: Visibility });
-})(window.wp);
+}

@@ -1,6 +1,7 @@
 (function () {
     'use strict';
 
+    var ownsProperty = Object.prototype.hasOwnProperty;
     var CALLOUT_TONES = {
         info: { label: 'Info', defaultIcon: 'info' },
         warning: { label: 'Warning', defaultIcon: 'alert' },
@@ -139,11 +140,12 @@
     }
 
     function sanitizeClassList(rawClass) {
+        var i;
         var tokens = String(rawClass || '')
             .trim()
             .split(/\s+/);
         var kept = [];
-        for (var i = 0; i < tokens.length; i += 1) {
+        for (i = 0; i < tokens.length; i += 1) {
             if (/^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(tokens[i])) {
                 kept.push(tokens[i]);
             }
@@ -173,9 +175,10 @@
     }
 
     function sanitizeInertNodeChildren(root) {
+        var i, node, tag, attrs, hasValidHref, linkTarget, linkRel, j, attrName, attrVal, target, safeLinkClass, safeCss, safeClass, relTokens;
         var children = Array.prototype.slice.call(root.childNodes || []);
-        for (var i = 0; i < children.length; i += 1) {
-            var node = children[i];
+        for (i = 0; i < children.length; i += 1) {
+            node = children[i];
             if (node.nodeType === 3) {
                 continue;
             }
@@ -185,7 +188,7 @@
                 }
                 continue;
             }
-            var tag = String(node.tagName || '').toUpperCase();
+            tag = String(node.tagName || '').toUpperCase();
             if (REMOVED_UNSAFE_TAGS[tag]) {
                 if (node.parentNode) {
                     node.parentNode.removeChild(node);
@@ -198,13 +201,13 @@
                 continue;
             }
             sanitizeInertNodeChildren(node);
-            var attrs = Array.prototype.slice.call(node.attributes || []);
-            var hasValidHref = false;
-            var linkTarget = '';
-            var linkRel = '';
-            for (var j = 0; j < attrs.length; j += 1) {
-                var attrName = String(attrs[j].name || '').toLowerCase();
-                var attrVal = String(attrs[j].value || '');
+            attrs = Array.prototype.slice.call(node.attributes || []);
+            hasValidHref = false;
+            linkTarget = '';
+            linkRel = '';
+            for (j = 0; j < attrs.length; j += 1) {
+                attrName = String(attrs[j].name || '').toLowerCase();
+                attrVal = String(attrs[j].value || '');
                 if (tag === 'A') {
                     if (attrName === 'href') {
                         if (isAllowedChecklistLinkUrl(attrVal)) {
@@ -223,8 +226,8 @@
                         continue;
                     }
                     if (attrName === 'target') {
-                        var target = attrVal.trim().toLowerCase();
-                        if (Object.prototype.hasOwnProperty.call(ALLOWED_LINK_TARGETS, target)) {
+                        target = attrVal.trim().toLowerCase();
+                        if (ownsProperty.call(ALLOWED_LINK_TARGETS, target)) {
                             linkTarget = target;
                             node.setAttribute('target', linkTarget);
                             continue;
@@ -237,7 +240,7 @@
                         continue;
                     }
                     if (attrName === 'class') {
-                        var safeLinkClass = sanitizeClassList(attrVal);
+                        safeLinkClass = sanitizeClassList(attrVal);
                         if (safeLinkClass) {
                             node.setAttribute('class', safeLinkClass);
                         } else {
@@ -247,7 +250,7 @@
                     }
                 } else if (tag === 'MARK' || tag === 'SPAN') {
                     if (attrName === 'style') {
-                        var safeCss = sanitizeChecklistColorStyle(attrVal);
+                        safeCss = sanitizeChecklistColorStyle(attrVal);
                         if (safeCss) {
                             node.setAttribute('style', safeCss);
                         } else {
@@ -256,7 +259,7 @@
                         continue;
                     }
                     if (attrName === 'class') {
-                        var safeClass = sanitizeClassList(attrVal);
+                        safeClass = sanitizeClassList(attrVal);
                         if (safeClass) {
                             node.setAttribute('class', safeClass);
                         } else {
@@ -276,7 +279,7 @@
                     continue;
                 }
                 // Normalize after reading both attributes, regardless of their order.
-                var relTokens = linkRel.split(/\s+/).filter(function (token) {
+                relTokens = linkRel.split(/\s+/).filter(function (token) {
                     if (!token || /^opener$/i.test(token)) {
                         return false;
                     }
@@ -313,14 +316,15 @@
     }
 
     function nextStableItemId(items) {
+        var i, id, match, num;
         var existing = {};
         var maxNum = 0;
-        for (var i = 0; i < items.length; i += 1) {
-            var id = items[i] && items[i].id ? String(items[i].id) : '';
+        for (i = 0; i < items.length; i += 1) {
+            id = items[i] && items[i].id ? String(items[i].id) : '';
             existing[id] = true;
-            var match = id.match(/^t(\d+)$/);
+            match = id.match(/^t(\d+)$/);
             if (match) {
-                var num = parseInt(match[1], 10);
+                num = parseInt(match[1], 10);
                 if (num > maxNum) {
                     maxNum = num;
                 }
@@ -373,12 +377,13 @@
     }
 
     function collectListBlockItems(blocks, entries, depth, parentOrdered) {
+        var i, block, childOrdered;
         if (!Array.isArray(blocks)) {
             return;
         }
         var level = typeof depth === 'number' && depth > 0 ? Math.min(MAX_CHECKLIST_DEPTH, depth) : 0;
-        for (var i = 0; i < blocks.length; i += 1) {
-            var block = blocks[i];
+        for (i = 0; i < blocks.length; i += 1) {
+            block = blocks[i];
             if (!block) {
                 continue;
             }
@@ -396,7 +401,7 @@
                     collectListBlockItems(block.innerBlocks, entries, level + 1, Boolean(parentOrdered));
                 }
             } else if (block.name === 'core/list') {
-                var childOrdered = Boolean(block.attributes && block.attributes.ordered);
+                childOrdered = Boolean(block.attributes && block.attributes.ordered);
                 if (Array.isArray(block.innerBlocks) && block.innerBlocks.length > 0) {
                     collectListBlockItems(block.innerBlocks, entries, level, childOrdered);
                 } else if (block.attributes && block.attributes.values) {
@@ -425,17 +430,18 @@
     }
 
     function collectListElementItems(listEl, entries, depth, ordered) {
+        var i, child, clone, nestedLists, subNodes, j, k;
         var level = Math.min(MAX_CHECKLIST_DEPTH, Math.max(0, depth || 0));
         var children = listEl.children || [];
-        for (var i = 0; i < children.length; i += 1) {
-            var child = children[i];
+        for (i = 0; i < children.length; i += 1) {
+            child = children[i];
             if (!child || child.tagName !== 'LI') {
                 continue;
             }
-            var clone = child.cloneNode(true);
-            var nestedLists = [];
-            var subNodes = Array.from(clone.children || []);
-            for (var j = 0; j < subNodes.length; j += 1) {
+            clone = child.cloneNode(true);
+            nestedLists = [];
+            subNodes = Array.from(clone.children || []);
+            for (j = 0; j < subNodes.length; j += 1) {
                 if (subNodes[j].tagName === 'UL' || subNodes[j].tagName === 'OL') {
                     nestedLists.push(subNodes[j]);
                     subNodes[j].remove();
@@ -450,7 +456,7 @@
                     Boolean(ordered),
                 ),
             );
-            for (var k = 0; k < nestedLists.length; k += 1) {
+            for (k = 0; k < nestedLists.length; k += 1) {
                 collectListElementItems(
                     nestedLists[k],
                     entries,
@@ -476,20 +482,21 @@
     }
 
     function extractLegacyParagraphHtmls(html) {
+        var fallback, parts, i, part;
         var raw = richTextToHtml(html).trim();
         if (!raw) {
             return [];
         }
         var doc = parseInertHtml(runWpSafeHtml(raw));
         if (!doc || !doc.body) {
-            var fallback = sanitizeChecklistInlineHtml(raw).trim();
+            fallback = sanitizeChecklistInlineHtml(raw).trim();
             return fallback ? [fallback] : [];
         }
         var paragraphs = doc.body.querySelectorAll('p');
         if (paragraphs.length > 0) {
-            var parts = [];
-            for (var i = 0; i < paragraphs.length; i += 1) {
-                var part = sanitizeChecklistInlineHtml(paragraphs[i].innerHTML).trim();
+            parts = [];
+            for (i = 0; i < paragraphs.length; i += 1) {
+                part = sanitizeChecklistInlineHtml(paragraphs[i].innerHTML).trim();
                 if (part) {
                     parts.push(part);
                 }
@@ -501,16 +508,17 @@
     }
 
     function normalizeChecklistItems(rawItems) {
+        var i, item, id, rawDepth, depth;
         if (!Array.isArray(rawItems) || rawItems.length === 0) {
             return [{ id: 't1', text: '', checked: false }];
         }
         var normalized = [];
         var prevDepth = 0;
-        for (var i = 0; i < rawItems.length; i += 1) {
-            var item = rawItems[i] || {};
-            var id = item.id ? String(item.id) : nextStableItemId(normalized);
-            var rawDepth = typeof item.depth === 'number' && isFinite(item.depth) ? Math.floor(item.depth) : 0;
-            var depth = Math.max(0, Math.min(MAX_CHECKLIST_DEPTH, rawDepth));
+        for (i = 0; i < rawItems.length; i += 1) {
+            item = rawItems[i] || {};
+            id = item.id ? String(item.id) : nextStableItemId(normalized);
+            rawDepth = typeof item.depth === 'number' && Number.isFinite(item.depth) ? Math.floor(item.depth) : 0;
+            depth = Math.max(0, Math.min(MAX_CHECKLIST_DEPTH, rawDepth));
             if (normalized.length === 0) {
                 depth = 0;
             } else if (depth > prevDepth + 1) {
@@ -531,12 +539,13 @@
     }
 
     function buildChecklistTree(items) {
+        var i, item, depth, node;
         var roots = [];
         var stack = [];
-        for (var i = 0; i < items.length; i += 1) {
-            var item = items[i];
-            var depth = item.depth || 0;
-            var node = { item: item, index: i, depth: depth, children: [] };
+        for (i = 0; i < items.length; i += 1) {
+            item = items[i];
+            depth = item.depth || 0;
+            node = { item: item, index: i, depth: depth, children: [] };
             while (stack.length > depth) {
                 stack.pop();
             }
@@ -554,9 +563,10 @@
         var tree = buildChecklistTree(items);
         function buildNodes(nodes) {
             return nodes.map(function (node) {
+                var childOrdered;
                 var innerBlocks = [];
                 if (node.children.length > 0) {
-                    var childOrdered = Boolean(node.children[0].item.listOrdered);
+                    childOrdered = Boolean(node.children[0].item.listOrdered);
                     innerBlocks.push(
                         createBlock(
                             'core/list',
@@ -587,6 +597,7 @@
     }
 
     function focusEditableAt(editable, position) {
+        var range, selection;
         if (!editable || typeof editable.focus !== 'function') {
             return;
         }
@@ -597,10 +608,10 @@
             return;
         }
         try {
-            var range = doc.createRange();
+            range = doc.createRange();
             range.selectNodeContents(editable);
             range.collapse(position !== 'end');
-            var selection = win.getSelection();
+            selection = win.getSelection();
             if (selection) {
                 selection.removeAllRanges();
                 selection.addRange(range);
@@ -610,6 +621,7 @@
     }
 
     function splitRichTextAtSelection(editableEl, fallbackHtml) {
+        var value, pieces;
         var rt = window.wp && window.wp.richText;
         var doc = editableEl && editableEl.ownerDocument;
         var win = doc && doc.defaultView;
@@ -632,7 +644,7 @@
             return { before: fallbackHtml, after: '' };
         }
         try {
-            var value = rt.create({
+            value = rt.create({
                 element: editableEl,
                 range: range,
                 __unstableIsEditableTree: true,
@@ -640,7 +652,7 @@
             if (!value || value.start === undefined || value.end === undefined) {
                 return { before: fallbackHtml, after: '' };
             }
-            var pieces = rt.split(value);
+            pieces = rt.split(value);
             if (!Array.isArray(pieces) || pieces.length < 2) {
                 return { before: fallbackHtml, after: '' };
             }
@@ -768,41 +780,7 @@
             };
         });
 
-        registerBlockType('wp-mem/checklist', {
-            apiVersion: 3,
-            title: __('Checklist', 'wp-mem'),
-            description: __(
-                'Track action items with accessible interactive checkboxes that persist across reloads.',
-                'wp-mem',
-            ),
-            category: 'text',
-            icon: 'yes-alt',
-            keywords: [
-                __('checklist', 'wp-mem'),
-                __('tasks', 'wp-mem'),
-                __('todo', 'wp-mem'),
-                __('checkbox', 'wp-mem'),
-            ],
-            attributes: {
-                items: {
-                    type: 'array',
-                    default: [{ id: 't1', text: '', checked: false }],
-                },
-                ordered: {
-                    type: 'boolean',
-                    default: false,
-                },
-            },
-            supports: {
-                html: false,
-                anchor: true,
-                spacing: {
-                    margin: true,
-                    padding: true,
-                },
-            },
-            transforms: {
-                from: [
+        var checklistFromTransforms = /** @type {any[]} */ ([
                     {
                         type: 'block',
                         blocks: ['core/list'],
@@ -846,7 +824,44 @@
                             });
                         },
                     },
-                ].concat(checklistPrefixTransforms),
+                ]);
+        checklistFromTransforms = checklistFromTransforms.concat(checklistPrefixTransforms);
+
+        registerBlockType('wp-mem/checklist', {
+            apiVersion: 3,
+            title: __('Checklist', 'wp-mem'),
+            description: __(
+                'Track action items with accessible interactive checkboxes that persist across reloads.',
+                'wp-mem',
+            ),
+            category: 'text',
+            icon: 'yes-alt',
+            keywords: [
+                __('checklist', 'wp-mem'),
+                __('tasks', 'wp-mem'),
+                __('todo', 'wp-mem'),
+                __('checkbox', 'wp-mem'),
+            ],
+            attributes: {
+                items: {
+                    type: 'array',
+                    default: [{ id: 't1', text: '', checked: false }],
+                },
+                ordered: {
+                    type: 'boolean',
+                    default: false,
+                },
+            },
+            supports: {
+                html: false,
+                anchor: true,
+                spacing: {
+                    margin: true,
+                    padding: true,
+                },
+            },
+            transforms: {
+                from: checklistFromTransforms,
                 to: [
                     {
                         type: 'block',
@@ -903,15 +918,16 @@
                 }, [isSelected]);
 
                 useLayoutEffect(function () {
+                    var i, editable;
                     var target = pendingFocusRef.current;
                     if (!target || !listRef.current) {
                         return;
                     }
                     pendingFocusRef.current = null;
                     var rows = listRef.current.querySelectorAll('.wp-mem-checklist__item');
-                    for (var i = 0; i < rows.length; i += 1) {
+                    for (i = 0; i < rows.length; i += 1) {
                         if (rows[i].getAttribute('data-item-id') === target.id) {
-                            var editable = rows[i].querySelector(
+                            editable = rows[i].querySelector(
                                 ':scope > .wp-mem-checklist__row > .wp-mem-checklist__text',
                             ) || rows[i].querySelector('.wp-mem-checklist__text');
                             if (editable) {
@@ -1023,6 +1039,7 @@
                 }
 
                 function exitChecklistAtEmptyRow(index) {
+                    var headItems, rootClientId, blockIndex, commitExit, preservedHead;
                     var defaultName =
                         typeof getDefaultBlockName === 'function'
                             ? getDefaultBlockName()
@@ -1047,7 +1064,7 @@
                     }
 
                     if (index === items.length - 1) {
-                        var headItems = items.slice(0, index);
+                        headItems = items.slice(0, index);
                         if (
                             blockSelect &&
                             blockDispatch &&
@@ -1056,9 +1073,9 @@
                             typeof blockSelect.getBlockIndex === 'function' &&
                             typeof blockDispatch.insertBlock === 'function'
                         ) {
-                            var rootClientId = blockSelect.getBlockRootClientId(clientId);
-                            var blockIndex = blockSelect.getBlockIndex(clientId);
-                            var commitExit = function () {
+                            rootClientId = blockSelect.getBlockRootClientId(clientId);
+                            blockIndex = blockSelect.getBlockIndex(clientId);
+                            commitExit = function () {
                                 setAttributes({ items: headItems });
                                 blockDispatch.insertBlock(paragraphBlock, blockIndex + 1, rootClientId, true);
                                 if (typeof blockDispatch.selectionChange === 'function') {
@@ -1073,7 +1090,7 @@
                             return;
                         }
                         if (typeof onReplace === 'function') {
-                            var preservedHead = createBlock('wp-mem/checklist', Object.assign({}, attributes, { items: headItems }));
+                            preservedHead = createBlock('wp-mem/checklist', Object.assign({}, attributes, { items: headItems }));
                             onReplace([preservedHead, paragraphBlock]);
                             return;
                         }
@@ -1335,7 +1352,7 @@
                     },
                 },
                 supports: calloutSupports,
-                isEligible: function (attributes, innerBlocks) {
+                isEligible: function (_attributes, innerBlocks) {
                     return !Array.isArray(innerBlocks) || innerBlocks.length === 0;
                 },
                 migrate: function (attributes) {
@@ -1416,11 +1433,12 @@
                         type: 'block',
                         blocks: ['core/quote'],
                         transform: function (attributes, innerBlocks) {
+                            var legacyParas;
                             var children = [];
                             if (Array.isArray(innerBlocks) && innerBlocks.length > 0) {
                                 children = cloneBlockList(innerBlocks);
                             } else if (attributes && attributes.value) {
-                                var legacyParas = extractLegacyParagraphHtmls(attributes.value);
+                                legacyParas = extractLegacyParagraphHtmls(attributes.value);
                                 children = legacyParas.map(function (paraHtml) {
                                     return createBlock('core/paragraph', { content: paraHtml });
                                 });
@@ -1498,7 +1516,7 @@
                     {
                         type: 'block',
                         blocks: ['core/paragraph'],
-                        isMatch: function (attributes, block) {
+                        isMatch: function (_attributes, block) {
                             var children = (block && block.innerBlocks) || [];
                             if (children.length === 0) {
                                 return true;
@@ -1508,10 +1526,11 @@
                             });
                         },
                         transform: function (attributes, innerBlocks) {
+                            var i, child;
                             var result = [];
                             if (Array.isArray(innerBlocks) && innerBlocks.length > 0) {
-                                for (var i = 0; i < innerBlocks.length; i += 1) {
-                                    var child = innerBlocks[i];
+                                for (i = 0; i < innerBlocks.length; i += 1) {
+                                    child = innerBlocks[i];
                                     if (child && child.name === 'core/paragraph') {
                                         result.push(
                                             createBlock('core/paragraph', {
@@ -1594,10 +1613,10 @@
                 var icon = attributes.icon || CALLOUT_TONES[tone].defaultIcon;
                 var citation = richTextToHtml(attributes.citation);
 
-                var useSelect = wp.data && wp.data.useSelect;
+                var readBlockSelection = wp.data && wp.data.useSelect;
                 var selectionInfo =
-                    typeof useSelect === 'function'
-                        ? useSelect(
+                    typeof readBlockSelection === 'function'
+                        ? readBlockSelection(
                               function (select) {
                                   var store = select('core/block-editor');
                                   return {
@@ -1760,6 +1779,7 @@
     }
 
     function initFrontendChecklists() {
+        var i;
         var containers = document.querySelectorAll(
             '[data-wp-mem-checklist="true"][data-editable="true"]',
         );
@@ -1770,7 +1790,7 @@
         var config = window.wpMemFeature5 || {};
         var i18n = config.i18n || {};
 
-        for (var i = 0; i < containers.length; i += 1) {
+        for (i = 0; i < containers.length; i += 1) {
             (function (container) {
                 if (container.getAttribute('data-wp-mem-bound') === 'true') {
                     return;
@@ -1788,7 +1808,7 @@
                 }
 
                 container.addEventListener('change', function (event) {
-                    var input = event.target;
+                    var input = /** @type {HTMLInputElement} */ (event.target);
                     if (!input || !input.classList.contains('wp-mem-checklist__checkbox')) {
                         return;
                     }
