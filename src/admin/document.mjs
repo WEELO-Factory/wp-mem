@@ -15,7 +15,7 @@ export { isSafeColorValue, sanitizeSafeColorStyle };
  * @typedef {{ activeElement?: FindElementLike | null, body?: FindElementLike | null, documentElement?: FindElementLike | null, defaultView?: FindWindowLike | null, createTreeWalker?: Function, createDocumentFragment?: Function, createElement?: Function, createRange?: Function, execCommand?: (command: string) => boolean }} FindDocumentLike
  * @typedef {{ getSelection?: () => { setBaseAndExtent?: Function, removeAllRanges?: Function, addRange?: Function } | null, scrollX?: number, scrollY?: number, scrollTo?: Function }} FindWindowLike
  * @typedef {{ getAttribute?: (name: string) => string | null }} AnchorNodeLike
- * @typedef {{ querySelector?: (selector: string) => AnchorNodeLike | Element | null, querySelectorAll?: (selector: string) => Iterable<AnchorNodeLike | Element> }} AnchorContainerLike
+ * @typedef {{ querySelector: (selector: string) => AnchorNodeLike | Element | null, querySelectorAll: (selector: string) => Iterable<AnchorNodeLike | Element> }} AnchorContainerLike
  * @typedef {{ getAttribute?: (name: string) => string | null, remove?: () => void, replaceWith?: (node: object) => void }} PdfSlotLike
  * @typedef {{ createElement: (tag: string) => { setAttribute: (name: string, value: string) => void, style: { width?: string, height?: string } }, defaultView?: { location?: { origin?: string }, navigator?: object } | null }} PdfDocumentLike
  * @typedef {{ ownerDocument?: PdfDocumentLike | null, querySelectorAll?: (selector: string) => ArrayLike<PdfSlotLike> }} PdfContainerLike
@@ -731,12 +731,12 @@ export function findAnchorTarget(container, anchor) {
 	}
 	if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
 		try {
-			return /** @type {Element | null} */ (container.querySelector?.('#' + CSS.escape(id)) ?? null);
+			return /** @type {Element | null} */ (container.querySelector('#' + CSS.escape(id)));
 		} catch {
 		}
 	}
-	for (const element of container.querySelectorAll?.('[id]') || []) {
-		if (element.getAttribute?.('id') === id) {
+	for (const element of container.querySelectorAll('[id]')) {
+		if (element.getAttribute('id') === id) {
 			return /** @type {Element} */ (element);
 		}
 	}
