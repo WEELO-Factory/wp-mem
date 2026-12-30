@@ -29,10 +29,16 @@ jobs:
         run: composer lint:syntax
       - name: Require -- reason on phpcs suppression comments
         run: composer lint:ignores
+      - name: Reject raw script tags in includes PHP
+        run: composer lint:scripts
       - name: Require native types and reject redundant docblock tags
         run: composer lint:types
+      - name: Require Settings API instead of admin-post.php handlers
+        run: composer lint:settings
       - name: Run WPCS security, prepared-SQL, and PHP 8.1+ compatibility checks
         run: composer lint:phpcs
+      - name: Prove EnqueuedResources rejects raw script tags
+        run: composer lint:enqueued
 
   phpstan:
     name: PHPStan (PHP ${{ matrix.php-version }})
