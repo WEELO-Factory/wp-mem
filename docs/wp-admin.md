@@ -153,7 +153,7 @@ npx @wp-playground/cli@latest run-blueprint --wp=7.2 --site-url=http://example.t
     --blueprint=tests/integration/activation-multisite.json
 ```
 
-Repeat with `--wp=6.2` for the minimum supported version.
+Repeat with `--wp=6.9` for the minimum supported version.
 
 ## Verification before deployment
 

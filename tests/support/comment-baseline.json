@@ -22,7 +22,7 @@
     "assets/features/65.js": 3,
     "docs/qa/0.0.6/phase-2/tests/qa-media.spec.mjs": 2,
     "docs/qa/0.0.6/phase-2/tests/qa-writing.spec.mjs": 3,
-    "includes/abilities.php": 3,
+    "includes/abilities.php": 2,
     "includes/abilities/account.php": 1,
     "includes/abilities/backup.php": 2,
     "includes/abilities/blocks.php": 19,

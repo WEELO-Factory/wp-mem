@@ -4,7 +4,7 @@ wp-mem publishes its workspace operations through the [WordPress Abilities API](
 
 ## Connect a site
 
-1. Use a plugin-enabled WordPress.com site or a Jetpack-connected site with the Abilities API (WordPress 6.9 or later). On earlier WordPress versions the existing workspace continues to load without these registrations. [Review the privacy migration](wp-admin.md#before-activating-or-upgrading) before activating wp-mem.
+1. Use a plugin-enabled WordPress.com site or a Jetpack-connected site. wp-mem requires WordPress 6.9 or later, which includes the Abilities API. [Review the privacy migration](wp-admin.md#before-activating-or-upgrading) before activating wp-mem.
 2. Connect an MCP client to the [standard WordPress.com server](https://wordpress.com/support/mcp/) at `https://public-api.wordpress.com/wpcom/v2/mcp/v1`. Sign in with an account that belongs to the site. Keep the account read-only until the client needs to make changes.
 3. Review the site’s AI tools or Jetpack AI settings under **MCP and Connectors**. Allow only the wp-mem abilities the client needs. Writes require permission at the account, site and individual resource levels. The [ChatGPT WordPress app](https://jetpack.com/support/create-better-content-with-jetpack-ai/mcp/) has a curated tool list and may report wp-mem in `not_offered` even when the site publishes all its abilities.
 4. Ask the client to search for `wp-mem` with `wpcom_site` set to the intended domain or site ID. On the four-tool interface, **search twice**. The default `readonly: false` search returns operations that require approval. Use `readonly: true` to find reads.

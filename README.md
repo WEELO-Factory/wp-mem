@@ -13,7 +13,7 @@ You own the data. Your pages, databases and discussions live on your WordPress s
 > [!WARNING]
 > wp-mem is in early development. Don't use it for critical data. Try it on a separate site with data you can afford to lose. Keep backups outside wp-mem.
 
-You'll need WordPress 6.2 or later, PHP 8.1 or later and permission to install plugins. You can host the site yourself or use [WordPress.com Personal](https://wordpress.com/pricing/) ($4/month, billed annually).
+You'll need WordPress 6.9 or later, PHP 8.1 or later and permission to install plugins. You can host the site yourself or use [WordPress.com Personal](https://wordpress.com/pricing/) ($4/month, billed annually).
 
 **Back up your database before activating or upgrading wp-mem.** The plugin makes published and scheduled posts and pages private, which cancels existing publication schedules. [Deactivating it won't undo those changes](docs/wp-admin.md#before-activating-or-upgrading).
 

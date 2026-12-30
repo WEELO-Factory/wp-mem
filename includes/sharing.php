@@ -1731,7 +1731,7 @@ function wp_mem_sharing_native_collab_info(): array {
 		$active = true;
 	}
 
-	$notes_supported = '' !== $version && version_compare( $version, '6.9', '>=' );
+	$notes_supported = '' !== $version;
 
 	$info = array(
 		'supported'      => (bool) $supported,

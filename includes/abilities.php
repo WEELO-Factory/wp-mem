@@ -10,11 +10,8 @@
 
 defined( 'ABSPATH' ) || exit;
 
-// Keep the rest of the plugin usable on WordPress versions before 6.9.
-if ( function_exists( 'wp_register_ability_category' ) && function_exists( 'wp_register_ability' ) ) {
-	add_action( 'wp_abilities_api_categories_init', 'wp_mem_mcp_category' );
-	add_action( 'wp_abilities_api_init', 'wp_mem_mcp_abilities' );
-}
+add_action( 'wp_abilities_api_categories_init', 'wp_mem_mcp_category' );
+add_action( 'wp_abilities_api_init', 'wp_mem_mcp_abilities' );
 
 function wp_mem_mcp_category(): void {
 	wp_register_ability_category(

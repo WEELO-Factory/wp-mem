@@ -26,7 +26,7 @@ Boards and calendars reuse DataViews search, filter and view controls. wp-mem su
 - In a **calendar**, choose **Date field** to position records. Returning from a record brings you back to the same month and saved view.
 - Each **Workspace Database** block has its own **Rows per page** and **Layout** settings. If a linked view disappears or becomes inaccessible, the block tells you it is unavailable. A document editor can select a replacement without exposing unfiltered records.
 
-On WordPress 6.2 through 7.1, wp-mem uses standard WordPress tables, cards and form controls for records. Board and calendar layouts are also available. Gallery and the DataViews layout controls require WordPress 7.2 or later.
+On WordPress 6.9 through 7.1, wp-mem uses standard WordPress tables, cards and form controls for records. Board and calendar layouts are also available. Gallery and the DataViews layout controls require WordPress 7.2 or later.
 
 ## Why one SQL table
 
