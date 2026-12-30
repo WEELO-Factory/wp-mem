@@ -290,6 +290,54 @@ if ( is_string( $snapshot_path ) && '' !== $snapshot_path ) {
 	$expected = json_decode( (string) file_get_contents( $snapshot_path ), true );
 	wp_mem_read_matrix_assert( is_array( $expected ), 'Snapshot is not an array.' );
 	wp_mem_read_matrix_assert( $expected === $results, 'Read matrix drifted from the pinned snapshot: ' . wp_json_encode( array( 'expected' => $expected, 'actual' => $results ) ) );
+
+	$page_editor_id = wp_insert_user(
+		array(
+			'user_login' => 'pageeditor649',
+			'user_email' => 'pageeditor649@example.test',
+			'user_pass'  => wp_generate_password( 24 ),
+			'role'       => 'subscriber',
+		)
+	);
+	wp_mem_read_matrix_assert( ! is_wp_error( $page_editor_id ), 'Could not create page editor.' );
+	$page_editor = new WP_User( (int) $page_editor_id );
+	$page_editor->add_cap( 'edit_pages' );
+	$page_editor->add_cap( 'publish_pages' );
+	$page_editor->add_cap( 'edit_published_pages' );
+	$private_db_id = wp_mem_read_matrix_insert(
+		array(
+			'post_type'   => 'wp_mem_db',
+			'post_status' => 'private',
+			'post_title'  => 'Private database 649',
+			'post_author' => $admin_id,
+		)
+	);
+	$legacy_record_id = wp_mem_read_matrix_insert(
+		array(
+			'post_type'     => 'page',
+			'post_status'   => 'draft',
+			'post_title'    => 'Password legacy record 649',
+			'post_content'  => 'legacy',
+			'post_password' => 'secret649',
+			'post_author'   => (int) $page_editor_id,
+		)
+	);
+	update_post_meta( $legacy_record_id, '_wp_mem_db', $private_db_id );
+	update_post_meta( $legacy_record_id, '_wp_mem_explicit_public', '1' );
+	wp_update_post(
+		array(
+			'ID'            => $legacy_record_id,
+			'post_password' => 'secret649',
+		)
+	);
+	wp_set_current_user( (int) $page_editor_id );
+	wp_mem_read_matrix_assert( user_can( (int) $page_editor_id, 'edit_post', $legacy_record_id ), 'Page editor should edit the password-protected legacy record.' );
+	wp_mem_read_matrix_assert( ! wp_mem_record_has_parent_access( $legacy_record_id, (int) $page_editor_id ), 'Page editor should lack parent database access.' );
+	wp_mem_read_matrix_assert(
+		wp_mem_permissions_can_read_document( $legacy_record_id, 0, WP_Mem_Document_Read_Policy::LoginEditOnlyPageOrRecord ),
+		'Password-protected legacy record should stay readable to its page editor.'
+	);
+
 	fwrite( STDOUT, "Read matrix matches pinned snapshot.\n" );
 	exit( 0 );
 }

@@ -929,7 +929,8 @@ final class WP_Mem_Document_Read_Rules {
 		public readonly bool $edit_short_circuit,
 		public readonly bool $legacy_visibility,
 		public readonly bool $deny_db_meta,
-		public readonly bool $current_user_uses_login_locked
+		public readonly bool $current_user_uses_login_locked,
+		public readonly bool $password_returns_edit
 	) {}
 }
 
@@ -953,6 +954,7 @@ function wp_mem_permissions_document_read_rules( WP_Mem_Document_Read_Policy $po
 			true,
 			false,
 			false,
+			false,
 			false
 		),
 		WP_Mem_Document_Read_Policy::AuthorCookiePrivateEdit => new WP_Mem_Document_Read_Rules(
@@ -970,6 +972,7 @@ function wp_mem_permissions_document_read_rules( WP_Mem_Document_Read_Policy $po
 			WP_Mem_Read_Access::ReadOrShare,
 			WP_Mem_Read_Access::ReadOrEditOrShare,
 			WP_Mem_Read_Draft::TreeEditOrShare,
+			false,
 			false,
 			false,
 			false,
@@ -993,6 +996,7 @@ function wp_mem_permissions_document_read_rules( WP_Mem_Document_Read_Policy $po
 			false,
 			false,
 			false,
+			false,
 			false
 		),
 		WP_Mem_Document_Read_Policy::LoginParentDatabase => new WP_Mem_Document_Read_Rules(
@@ -1010,6 +1014,7 @@ function wp_mem_permissions_document_read_rules( WP_Mem_Document_Read_Policy $po
 			WP_Mem_Read_Access::ReadOrShare,
 			WP_Mem_Read_Access::ReadOrShare,
 			WP_Mem_Read_Draft::EditOrShare,
+			false,
 			false,
 			false,
 			false,
@@ -1033,6 +1038,7 @@ function wp_mem_permissions_document_read_rules( WP_Mem_Document_Read_Policy $po
 			false,
 			false,
 			true,
+			false,
 			false
 		),
 		WP_Mem_Document_Read_Policy::AnonymousPublishUnlocked => new WP_Mem_Document_Read_Rules(
@@ -1053,7 +1059,8 @@ function wp_mem_permissions_document_read_rules( WP_Mem_Document_Read_Policy $po
 			false,
 			false,
 			false,
-			true
+			true,
+			false
 		),
 		WP_Mem_Document_Read_Policy::PageLegacyVisibility => new WP_Mem_Document_Read_Rules(
 			$policy,
@@ -1072,6 +1079,7 @@ function wp_mem_permissions_document_read_rules( WP_Mem_Document_Read_Policy $po
 			WP_Mem_Read_Draft::EditOrShare,
 			false,
 			true,
+			false,
 			false,
 			false
 		),
@@ -1093,7 +1101,8 @@ function wp_mem_permissions_document_read_rules( WP_Mem_Document_Read_Policy $po
 			false,
 			false,
 			false,
-			false
+			false,
+			true
 		),
 	};
 }
@@ -1183,6 +1192,10 @@ function wp_mem_permissions_can_read_document( WP_Post|int|null $post, int $user
 
 	if ( $opts->deny_db_meta && (int) get_post_meta( (int) $post->ID, '_wp_mem_db', true ) > 0 ) {
 		return false;
+	}
+
+	if ( $opts->password_returns_edit && ! empty( $post->post_password ) ) {
+		return user_can( $user_id, 'edit_post', $post->ID );
 	}
 
 	if ( WP_Mem_Read_Records::Deny === $opts->records ) {
