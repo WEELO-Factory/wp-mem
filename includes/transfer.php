@@ -4548,11 +4548,11 @@ function wp_mem_transfer_sideload_asset( array $asset, int $parent_id = 0 ): arr
 		}
 
 		$file_array = array(
-			'name'     => sanitize_file_name( $asset['fileName'] ),
-			'type'     => $asset['mimeType'],
-			'tmp_name' => $tmp,
-			'error'    => 0,
-			'size'     => strlen( $asset['bytes'] ),
+			'name'     => sanitize_file_name( (string) $asset['fileName'] ),
+			'type'     => (string) $asset['mimeType'],
+			'tmp_name' => (string) $tmp,
+			'error'    => '0',
+			'size'     => (string) strlen( (string) $asset['bytes'] ),
 		);
 
 		$parent_id     = max( 0, (int) $parent_id );
@@ -6623,7 +6623,7 @@ function wp_mem_transfer_rest_list_revisions( WP_REST_Request $request ): WP_RES
 			'id'         => (int) $rev->ID,
 			'title'      => html_entity_decode( $rev->post_title, ENT_QUOTES | ENT_HTML5, 'UTF-8' ),
 			'authorId'   => (int) $rev->post_author,
-			'authorName' => wp_mem_transfer_author_name( $rev->post_author ),
+			'authorName' => wp_mem_transfer_author_name( (int) $rev->post_author ),
 			'date'       => mysql2date( 'c', $rev->post_date_gmt, false ),
 			'isAutosave' => (bool) wp_is_post_autosave( $rev ),
 			'excerpt'    => wp_trim_words( $plain, 18, '...' ),
@@ -6666,7 +6666,7 @@ function wp_mem_transfer_rest_compare_revisions( WP_REST_Request $request ): WP_
 			'id'         => 0,
 			'label'      => __( 'Current version', 'wp-mem' ),
 			'title'      => html_entity_decode( $post->post_title, ENT_QUOTES | ENT_HTML5, 'UTF-8' ),
-			'authorName' => wp_mem_transfer_author_name( $post->post_author ),
+			'authorName' => wp_mem_transfer_author_name( (int) $post->post_author ),
 			'date'       => mysql2date( 'c', $post->post_modified_gmt, false ),
 		);
 	} else {
@@ -6679,7 +6679,7 @@ function wp_mem_transfer_rest_compare_revisions( WP_REST_Request $request ): WP_
 			'id'         => (int) $to_post->ID,
 			'label'      => sprintf( '#%d', (int) $to_post->ID ),
 			'title'      => html_entity_decode( $to_post->post_title, ENT_QUOTES | ENT_HTML5, 'UTF-8' ),
-			'authorName' => wp_mem_transfer_author_name( $to_post->post_author ),
+			'authorName' => wp_mem_transfer_author_name( (int) $to_post->post_author ),
 			'date'       => mysql2date( 'c', $to_post->post_date_gmt, false ),
 		);
 	}
@@ -6694,7 +6694,7 @@ function wp_mem_transfer_rest_compare_revisions( WP_REST_Request $request ): WP_
 			'from'         => array(
 				'id'         => (int) $from_rev->ID,
 				'title'      => $from_title,
-				'authorName' => wp_mem_transfer_author_name( $from_rev->post_author ),
+				'authorName' => wp_mem_transfer_author_name( (int) $from_rev->post_author ),
 				'date'       => mysql2date( 'c', $from_rev->post_date_gmt, false ),
 			),
 			'to'           => $to_meta,

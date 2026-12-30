@@ -9,7 +9,7 @@ parameters:
 		-
 			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
 			identifier: function.alreadyNarrowedType
-			count: 2
+			count: 1
 			path: includes/abilities/blocks.php
 
 		-
@@ -21,12 +21,6 @@ parameters:
 		-
 			message: '#^Call to function is_array\(\) with array\{class\: string, style\: string, dataColor\: string\|null\} will always evaluate to true\.$#'
 			identifier: function.alreadyNarrowedType
-			count: 1
-			path: includes/abilities/blocks.php
-
-		-
-			message: '#^Call to function is_string\(\) with array\<string, mixed\> will always evaluate to false\.$#'
-			identifier: function.impossibleType
 			count: 1
 			path: includes/abilities/blocks.php
 
@@ -63,12 +57,6 @@ parameters:
 		-
 			message: '#^Parameter \#1 \$array \(list\<array\{blockName\: string\|null, attrs\: array, innerBlocks\: array\<array\>, innerHTML\: string, innerContent\: array\}\>\) of array_values is already a list, call has no effect\.$#'
 			identifier: arrayValues.list
-			count: 1
-			path: includes/abilities/blocks.php
-
-		-
-			message: '#^Parameter \#1 \$body_or_blocks of function wp_mem_mcp_blocks_build_callout expects array\<int, array\<string, mixed\>\>\|string, list\<string\> given\.$#'
-			identifier: argument.type
 			count: 1
 			path: includes/abilities/blocks.php
 
@@ -135,12 +123,6 @@ parameters:
 		-
 			message: '#^Parameter \#1 \$array \(list\<array\<string, mixed\>\>\) of array_values is already a list, call has no effect\.$#'
 			identifier: arrayValues.list
-			count: 1
-			path: includes/abilities/content.php
-
-		-
-			message: '#^Parameter \#1 \$file_array of function media_handle_sideload expects array\<string\>, array\<string, int\<0, max\>\|string\> given\.$#'
-			identifier: argument.type
 			count: 1
 			path: includes/abilities/content.php
 
@@ -463,12 +445,6 @@ parameters:
 			path: includes/commands.php
 
 		-
-			message: '#^Parameter \#2 \$callback of function array_filter expects \(callable\(string\)\: bool\)\|null, ''strlen'' given\.$#'
-			identifier: argument.type
-			count: 2
-			path: includes/commands.php
-
-		-
 			message: '#^Property WP_Post\:\:\$post_title \(string\) in isset\(\) is not nullable\.$#'
 			identifier: isset.property
 			count: 1
@@ -496,18 +472,6 @@ parameters:
 			message: '#^Instanceof between WP_User and WP_User will always evaluate to true\.$#'
 			identifier: instanceof.alwaysTrue
 			count: 1
-			path: includes/databases.php
-
-		-
-			message: '#^Parameter \#1 \$args of function get_posts expects array\{numberposts\?\: int, category\?\: int\|string, include\?\: array\<int\>, exclude\?\: array\<int\>, suppress_filters\?\: bool, attachment_id\?\: int, author\?\: int\|string, author_name\?\: string, \.\.\.\}\|null, array\{post_type\: array\{''page'', ''wp_mem_record''\}, post_status\: array\{''publish'', ''private'', ''draft'', ''pending'', ''future''\}, posts_per_page\: \-1, meta_key\: ''_wp_mem_db'', meta_value\: int, orderby\: ''ID'', order\: ''ASC'', no_found_rows\: true\} given\.$#'
-			identifier: argument.type
-			count: 1
-			path: includes/databases.php
-
-		-
-			message: '#^Parameter \#2 \$callback of function array_filter expects \(callable\(string\)\: bool\)\|null, ''strlen'' given\.$#'
-			identifier: argument.type
-			count: 2
 			path: includes/databases.php
 
 		-
@@ -709,12 +673,6 @@ parameters:
 			path: includes/features/25.php
 
 		-
-			message: '#^Parameter \#2 \$callback of function array_filter expects \(callable\(string\)\: bool\)\|null, ''strlen'' given\.$#'
-			identifier: argument.type
-			count: 1
-			path: includes/features/25.php
-
-		-
 			message: '#^Property WP_Rewrite\:\:\$index \(string\) on left side of \?\? is not nullable\.$#'
 			identifier: nullCoalesce.property
 			count: 1
@@ -801,12 +759,6 @@ parameters:
 		-
 			message: '#^Parameter \#1 \$array \(list\<non\-empty\-array\>\) of array_values is already a list, call has no effect\.$#'
 			identifier: arrayValues.list
-			count: 1
-			path: includes/features/38.php
-
-		-
-			message: '#^Parameter \#2 \$callback of function array_filter expects \(callable\(string\)\: bool\)\|null, ''strlen'' given\.$#'
-			identifier: argument.type
 			count: 1
 			path: includes/features/38.php
 
@@ -1567,18 +1519,6 @@ parameters:
 			path: includes/transfer.php
 
 		-
-			message: '#^Parameter \#1 \$file_array of function media_handle_sideload expects array\<string\>, array\<string, mixed\> given\.$#'
-			identifier: argument.type
-			count: 2
-			path: includes/transfer.php
-
-		-
-			message: '#^Parameter \#1 \$user_id of function wp_mem_transfer_author_name expects int, string given\.$#'
-			identifier: argument.type
-			count: 4
-			path: includes/transfer.php
-
-		-
 			message: '#^Right side of && is always true\.$#'
 			identifier: booleanAnd.rightAlwaysTrue
 			count: 3
@@ -1643,48 +1583,6 @@ parameters:
 			identifier: isset.property
 			count: 1
 			path: includes/tree.php
-
-		-
-			message: '#^Call to function method_exists\(\) with ''Two_Factor_Core'' and ''get_user_two_factor…'' will always evaluate to false\.$#'
-			identifier: function.impossibleType
-			count: 1
-			path: includes/two-factor.php
-
-		-
-			message: '#^Call to static method get_available_providers_for_user\(\) on an unknown class Two_Factor_Core\.$#'
-			identifier: class.notFound
-			count: 2
-			path: includes/two-factor.php
-
-		-
-			message: '#^Call to static method get_primary_provider_for_user\(\) on an unknown class Two_Factor_Core\.$#'
-			identifier: class.notFound
-			count: 1
-			path: includes/two-factor.php
-
-		-
-			message: '#^Call to static method get_supported_providers_for_user\(\) on an unknown class Two_Factor_Core\.$#'
-			identifier: class.notFound
-			count: 1
-			path: includes/two-factor.php
-
-		-
-			message: '#^Call to static method get_user_two_factor_revalidate_url\(\) on an unknown class Two_Factor_Core\.$#'
-			identifier: class.notFound
-			count: 1
-			path: includes/two-factor.php
-
-		-
-			message: '#^Call to static method is_current_user_session_two_factor\(\) on an unknown class Two_Factor_Core\.$#'
-			identifier: class.notFound
-			count: 3
-			path: includes/two-factor.php
-
-		-
-			message: '#^Call to static method is_user_using_two_factor\(\) on an unknown class Two_Factor_Core\.$#'
-			identifier: class.notFound
-			count: 1
-			path: includes/two-factor.php
 
 		-
 			message: '#^Offset ''status'' on array\{ok\: false, status\: int, code\?\: string, message\?\: string, data\?\: array\} on left side of \?\? always exists and is not nullable\.$#'
@@ -1861,12 +1759,6 @@ parameters:
 			path: includes/workspace-export.php
 
 		-
-			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
-			identifier: function.alreadyNarrowedType
-			count: 1
-			path: wp-mem.php
-
-		-
 			message: '#^Comparison operation "\>" between int\<1, max\> and 0 is always true\.$#'
 			identifier: greater.alwaysTrue
 			count: 1
@@ -1937,72 +1829,6 @@ parameters:
 			identifier: greater.alwaysTrue
 			count: 2
 			path: tests/abilities/guest-revoke-persistence.php
-
-		-
-			message: '#^Access to constant PROVIDER_USER_META_KEY on an unknown class Two_Factor_Core\.$#'
-			identifier: class.notFound
-			count: 1
-			path: tests/abilities/launch-349.php
-
-		-
-			message: '#^Call to static method calc_totp\(\) on an unknown class Two_Factor_Totp\.$#'
-			identifier: class.notFound
-			count: 1
-			path: tests/abilities/launch-349.php
-
-		-
-			message: '#^Call to static method codes_remaining_for_user\(\) on an unknown class Two_Factor_Backup_Codes\.$#'
-			identifier: class.notFound
-			count: 1
-			path: tests/abilities/launch-349.php
-
-		-
-			message: '#^Call to static method enable_provider_for_user\(\) on an unknown class Two_Factor_Core\.$#'
-			identifier: class.notFound
-			count: 1
-			path: tests/abilities/launch-349.php
-
-		-
-			message: '#^Call to static method generate_key\(\) on an unknown class Two_Factor_Totp\.$#'
-			identifier: class.notFound
-			count: 1
-			path: tests/abilities/launch-349.php
-
-		-
-			message: '#^Call to static method get_instance\(\) on an unknown class Two_Factor_Backup_Codes\.$#'
-			identifier: class.notFound
-			count: 1
-			path: tests/abilities/launch-349.php
-
-		-
-			message: '#^Call to static method get_instance\(\) on an unknown class Two_Factor_Email\.$#'
-			identifier: class.notFound
-			count: 1
-			path: tests/abilities/launch-349.php
-
-		-
-			message: '#^Call to static method get_instance\(\) on an unknown class Two_Factor_Totp\.$#'
-			identifier: class.notFound
-			count: 1
-			path: tests/abilities/launch-349.php
-
-		-
-			message: '#^Call to static method is_user_api_login_enabled\(\) on an unknown class Two_Factor_Core\.$#'
-			identifier: class.notFound
-			count: 2
-			path: tests/abilities/launch-349.php
-
-		-
-			message: '#^Call to static method is_user_using_two_factor\(\) on an unknown class Two_Factor_Core\.$#'
-			identifier: class.notFound
-			count: 4
-			path: tests/abilities/launch-349.php
-
-		-
-			message: '#^Call to static method is_valid_authcode\(\) on an unknown class Two_Factor_Totp\.$#'
-			identifier: class.notFound
-			count: 1
-			path: tests/abilities/launch-349.php
 
 		-
 			message: '#^Comparison operation "\>" between int\<1, max\> and 0 is always true\.$#'
@@ -2165,3 +1991,9 @@ parameters:
 			identifier: greater.alwaysTrue
 			count: 1
 			path: tests/abilities/wiki-homes.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: wp-mem.php
