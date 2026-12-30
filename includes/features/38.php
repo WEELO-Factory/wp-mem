@@ -2954,6 +2954,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 					'permission_callback' => static function (): mixed {
 						return is_user_logged_in() && current_user_can( 'read' );
 					},
+					'args'                => array(),
 				)
 			);
 

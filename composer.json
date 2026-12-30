@@ -26,6 +26,7 @@
 		"lint:types": "@php scripts/php-lint-types.php",
 		"lint:read-helpers": "@php scripts/php-lint-read-helpers.php",
 		"lint:settings": "@php scripts/php-lint-settings.php",
+		"lint:rest-args": "@php scripts/php-lint-rest-args.php",
 		"lint:phpcs": "phpcs",
 		"lint:enqueued": "@php scripts/php-lint-enqueued-resources.php",
 		"lint:phpstan": [
@@ -39,6 +40,7 @@
 			"@lint:types",
 			"@lint:read-helpers",
 			"@lint:settings",
+			"@lint:rest-args",
 			"@lint:phpcs",
 			"@lint:enqueued",
 			"@lint:phpstan"

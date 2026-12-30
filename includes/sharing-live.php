@@ -1506,5 +1506,27 @@ add_action( 'rest_api_init', static function (): void {
 		'methods'             => array( 'GET', 'POST' ),
 		'callback'            => 'wp_mem_live_session',
 		'permission_callback' => 'wp_mem_sharing_perm_logged_in',
+		'args'                => array(
+			'id'        => array(
+				'type'              => 'integer',
+				'validate_callback' => 'rest_validate_request_arg',
+				'required'          => true,
+				'sanitize_callback' => 'absint',
+			),
+			'changes'   => array(
+				'type' => 'object',
+				'validate_callback' => 'rest_validate_request_arg',
+			),
+			'operation' => array(
+				'type'              => 'string',
+				'validate_callback' => 'rest_validate_request_arg',
+				'sanitize_callback' => 'sanitize_text_field',
+			),
+			'version'   => array(
+				'type'              => 'string',
+				'validate_callback' => 'rest_validate_request_arg',
+				'sanitize_callback' => 'sanitize_text_field',
+			),
+		),
 	) );
 } );

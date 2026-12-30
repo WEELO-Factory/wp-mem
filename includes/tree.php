@@ -39,6 +39,7 @@ function wp_mem_tree_register_routes(): void {
 			'methods'             => WP_REST_Server::READABLE,
 			'callback'            => 'wp_mem_tree_rest_get',
 			'permission_callback' => 'wp_mem_tree_rest_permission',
+			'args'                => array(),
 		)
 	);
 
@@ -49,6 +50,14 @@ function wp_mem_tree_register_routes(): void {
 			'methods'             => WP_REST_Server::CREATABLE,
 			'callback'            => 'wp_mem_tree_rest_set_expanded',
 			'permission_callback' => 'wp_mem_tree_rest_permission',
+			'args'                => array(
+				'pageId'   => array(
+					'type'              => 'integer',
+					'validate_callback' => 'rest_validate_request_arg',
+					'sanitize_callback' => 'absint',
+				),
+				'expanded' => array(),
+			),
 		)
 	);
 
@@ -59,6 +68,17 @@ function wp_mem_tree_register_routes(): void {
 			'methods'             => WP_REST_Server::CREATABLE,
 			'callback'            => 'wp_mem_tree_rest_set_pin',
 			'permission_callback' => 'wp_mem_tree_rest_permission',
+			'args'                => array(
+				'pageId' => array(
+					'type'              => 'integer',
+					'validate_callback' => 'rest_validate_request_arg',
+					'sanitize_callback' => 'absint',
+				),
+				'pinned' => array(
+					'type' => 'boolean',
+					'validate_callback' => 'rest_validate_request_arg',
+				),
+			),
 		)
 	);
 
@@ -69,6 +89,13 @@ function wp_mem_tree_register_routes(): void {
 			'methods'             => WP_REST_Server::CREATABLE,
 			'callback'            => 'wp_mem_tree_rest_record_visit',
 			'permission_callback' => 'wp_mem_tree_rest_permission',
+			'args'                => array(
+				'pageId' => array(
+					'type'              => 'integer',
+					'validate_callback' => 'rest_validate_request_arg',
+					'sanitize_callback' => 'absint',
+				),
+			),
 		)
 	);
 }
