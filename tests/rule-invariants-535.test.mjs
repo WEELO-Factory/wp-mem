@@ -738,6 +738,7 @@ test('#535 a blank line continues a Markdown list only when the next item keeps 
         function esc_attr($text) { return htmlspecialchars((string) $text, ENT_QUOTES, 'UTF-8'); }
         function esc_url($url) { return (string) $url; }
         function wp_kses_post($html) { return (string) $html; }
+        require $input['serialize'];
         require $input['transfer'];
         echo json_encode([
             'continued' => wp_mem_transfer_list_index_after_blank_lines(['- One', '', '- Two'], 1, 0, false),
@@ -745,7 +746,10 @@ test('#535 a blank line continues a Markdown list only when the next item keeps 
             'blocks' => wp_mem_transfer_markdown_to_blocks("- One\\n\\n- Two")['blocks'],
         ], JSON_THROW_ON_ERROR);
         `,
-        { transfer: transferPhp },
+        {
+            transfer: transferPhp,
+            serialize: fileURLToPath(new URL('./support/core-serialize-block.php', import.meta.url)),
+        },
     );
     assert.equal(result.continued, 2);
     assert.equal(result.ended, null);

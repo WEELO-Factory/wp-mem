@@ -755,35 +755,7 @@ function wp_mem_mcp_blocks_resolve_selection( array $blocks, array $input ): arr
  * @return array<string, array<string, bool>>
  */
 function wp_mem_mcp_blocks_allowed_inline_html(): array {
-	if ( function_exists( 'wp_mem_feature_5_allowed_inline_html' ) ) {
-		return wp_mem_feature_5_allowed_inline_html();
-	}
-	return array(
-		'a'      => array(
-			'href'   => true,
-			'title'  => true,
-			'target' => true,
-			'rel'    => true,
-		),
-		'strong' => array(),
-		'b'      => array(),
-		'em'     => array(),
-		'i'      => array(),
-		'code'   => array(),
-		'mark'   => array(
-			'data-color' => true,
-			'class'      => true,
-			'style'      => true,
-		),
-		's'      => array(),
-		'del'    => array(),
-		'u'      => array(),
-		'span'   => array(
-			'class' => true,
-			'style' => true,
-		),
-		'br'     => array(),
-	);
+	return wp_mem_feature_5_allowed_inline_html();
 }
 
 /**
