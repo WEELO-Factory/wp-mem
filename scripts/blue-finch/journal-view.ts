@@ -89,17 +89,16 @@ function card(v: JournalVisit) {
     });
     const tags = [v.scheduled === 'Scheduled' ? 'scheduled' : 'manual', v.state, v.opened.length ? 'return' : '',
         v.findings.some(f => f.number) ? 'issue' : 'noissue', v.findings.some(f => f.disposition === 'private') ? 'local' : '',
-        v.steps.length && !v.reviewed ? 'waiting' : '',
-        v.work?.tasks.length || v.work?.delegated.length ? 'assignments' : '',
-        v.work?.tasks.some(t => ['missed','assisted'].includes(t.discovery)) ? 'assistance' : ''];
+        v.steps.length && !v.reviewed ? 'waiting' : ''];
+    if (v.work?.tasks.length || v.work?.delegated.length) tags.push('assignments');
+    if (v.work?.tasks.some(t => ['missed','assisted'].includes(t.discovery))) tags.push('assistance');
     const safeId = esc(v.id);
     return `<article id="${safeId}" data-actor="${esc(v.actor)}" data-day="${v.vienna.slice(0, 10)}" data-tags="${tags.join(' ')}">
     <div class="by"><b>${esc(v.person)}</b><span>${esc(v.role)}</span><strong>${esc(v.state)}</strong></div>
     <small>${v.vienna} Vienna · ${v.local} ${v.zone} · ${v.scheduled}</small>${v.companyLocal ?
         '<small>Company time · ' + v.companyLocal + ' ' + v.zone + (v.incoming ? ' · ' + v.incoming : '') + '</small>' : ''}
     <p class="goal">${esc(v.goal)}</p>
-    <p>${esc(result(v))}</p>
-    ${assignmentLog(v).map(line => '<small>' + esc(line) + '</small>').join('')}
+    <p>${esc(result(v))}</p>${assignmentLog(v).map(line => '\n    <small>' + esc(line) + '</small>').join('')}
     <small>${v.write}${v.checked ? ' · Checked ' + v.checked : ''}</small>
     ${v.opened.length ? '<p class="links">Opened earlier work · ' + v.opened.map(x =>
         '<a href="#' + esc(x.source) + '">' + esc(x.title) + '</a>').join(' · ') + '</p>' : ''}
