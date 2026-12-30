@@ -73,6 +73,19 @@ function wp_mem_transfer_register_routes(): void {
 			'methods'             => WP_REST_Server::CREATABLE,
 			'callback'            => 'wp_mem_transfer_rest_preview',
 			'permission_callback' => 'wp_mem_transfer_can_import',
+			'args'                => array(
+				'filename'    => array(
+					'type'              => 'string',
+					'validate_callback' => 'rest_validate_request_arg',
+					'default'           => '',
+					'sanitize_callback' => 'sanitize_file_name',
+				),
+				'content'     => array(
+					'type' => 'string',
+					'validate_callback' => 'rest_validate_request_arg',
+				),
+				'columnTypes' => array(),
+			),
 		)
 	);
 
@@ -83,6 +96,34 @@ function wp_mem_transfer_register_routes(): void {
 			'methods'             => WP_REST_Server::CREATABLE,
 			'callback'            => 'wp_mem_transfer_rest_import',
 			'permission_callback' => 'wp_mem_transfer_can_import',
+			'args'                => array(
+				'filename'    => array(
+					'type'              => 'string',
+					'validate_callback' => 'rest_validate_request_arg',
+					'default'           => '',
+					'sanitize_callback' => 'sanitize_file_name',
+				),
+				'content'     => array(
+					'type' => 'string',
+					'validate_callback' => 'rest_validate_request_arg',
+				),
+				'columnTypes' => array(),
+				'parentId'    => array(
+					'type'              => 'integer',
+					'validate_callback' => 'rest_validate_request_arg',
+					'default'           => 0,
+					'sanitize_callback' => 'absint',
+				),
+				'status'      => array(
+					'type'              => 'string',
+					'validate_callback' => 'rest_validate_request_arg',
+					'sanitize_callback' => 'sanitize_key',
+				),
+				'title'       => array(
+					'type' => 'string',
+					'validate_callback' => 'rest_validate_request_arg',
+				),
+			),
 		)
 	);
 
@@ -118,7 +159,7 @@ function wp_mem_transfer_register_routes(): void {
 					'required'          => true,
 					'validate_callback' => 'wp_mem_transfer_validate_positive_id',
 				),
-				'query' => array( 'type' => 'string', 'required' => false ),
+				'query' => array( 'type' => 'string', 'required' => false , 'validate_callback' => 'rest_validate_request_arg'),
 			),
 		)
 	);
@@ -130,6 +171,7 @@ function wp_mem_transfer_register_routes(): void {
 			'methods'             => WP_REST_Server::READABLE,
 			'callback'            => 'wp_mem_transfer_rest_list_trash',
 			'permission_callback' => 'wp_mem_transfer_can_access_workspace',
+			'args'                => array(),
 		)
 	);
 
