@@ -830,7 +830,7 @@ export function buildSearchRecovery({
     canCreate = false,
     canBrowseDatabases = true,
     canBrowseWiki = true,
-    workspaceEmpty = false,
+    workspaceEmpty,
     serverRecovery = null,
     existingActionIds = [],
 } = {}) {
@@ -851,7 +851,7 @@ export function buildSearchRecovery({
     // The workspace can also gain its first readable document while Search is open.
     const empty = hasServerRecovery
         ? serverRecovery.reason === 'workspace_empty'
-        : Boolean(workspaceEmpty) || (pages.length === 0 && databases.length === 0);
+        : workspaceEmpty ?? (pages.length === 0 && databases.length === 0);
 
     const seen = new Set();
     if (existingActionIds && typeof existingActionIds[Symbol.iterator] === 'function') {

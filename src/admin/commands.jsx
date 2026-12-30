@@ -916,7 +916,7 @@ function CaptureDestination({
 }
 
 function Search() {
-    const { app, close, open, databaseLinks, tree, workspaceEmpty } = useWorkspace();
+    const { app, close, open, collections, databaseLinks, tree, workspaceEmpty } = useWorkspace();
     const [state, dispatch] = useReducer(reduceWorkspaceSearch, undefined, createWorkspaceSearchState);
     const [filtersOpen, setFiltersOpen] = useState(false);
     const list = useRef(/** @type {HTMLDivElement | null} */ (null));
@@ -997,11 +997,12 @@ function Search() {
     const localCanBrowseWiki = Array.isArray(tree.data?.wikiHomes)
         ? wikiHomes.length > 0
         : Boolean(app.config.hasAccessibleWiki);
+    const searchDirectory = databaseLinks ?? (collections.pending ? collections.data : undefined);
     const recovery = showEmpty
         ? buildSearchRecovery({
               query: params.q,
               filters: params,
-              accessibleDatabases: databaseLinks?.databases || [],
+              accessibleDatabases: searchDirectory?.databases,
               wikiHomes,
               canCreate: Boolean(app.config.canCreate),
               canBrowseDatabases: modules.length === 0 || modules.includes('databases'),

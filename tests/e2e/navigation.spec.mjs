@@ -2512,7 +2512,7 @@ test('#35 searches across pages, drafts, comments, and database records and open
     });
 });
 
-test('#35 enforces permissions in workspace search and offers safe empty-search recovery (#385, #418, #457)', async ({
+test('#35 enforces permissions in workspace search and offers safe empty-search recovery (#385, #418, #457, #688)', async ({
     page,
     site,
 }) => {
@@ -2560,11 +2560,40 @@ test('#35 enforces permissions in workspace search and offers safe empty-search 
     expect(adminWikiRest.recovery?.suggestions?.filter((item) => item.id === 'browse-wiki')).toHaveLength(1);
 
     await site.open(page, 'home');
-    await page.locator('#wm-sidebar [data-wm-action="search"]').click();
     const adminModal = page.getByRole('dialog', { name: 'Search workspace' });
     const adminSearch = adminModal.getByRole('searchbox', { name: 'Search' });
-    await adminSearch.fill('migration');
     const adminResults = adminModal.getByRole('menu', { name: 'Results and actions' });
+    await test.step('Local search recovery keeps browse actions while Quick capture refreshes the directory', async () => {
+        const sidebar = page.locator('#wm-sidebar');
+        await expect(sidebar).toContainText('Ops Tracker');
+        const directory = await holdNextTreeResponse(page, (url) =>
+            (url.searchParams.get('rest_route') || url.pathname).endsWith('/wp-mem/v1/databases')
+        );
+        const missingQuery = (url) => decodeURIComponent(url.href).includes('/wp-mem/v1/search') && url.href.includes('nohits688');
+        await page.route(missingQuery, async (route) => {
+            const response = await route.fetch();
+            await route.fulfill({ response, json: { ...(await response.json()), recovery: null } });
+        });
+        try {
+            await sidebar.locator('[data-wm-action="capture"]').click();
+            const capture = page.getByRole('dialog', { name: 'Quick capture' });
+            await capture.getByLabel('Title').fill('Review the schedule');
+            await capture.getByRole('button', { name: 'Save', exact: true }).click();
+            await directory.captured;
+            await sidebar.locator('[data-wm-action="search"]').click();
+            await adminSearch.fill('nohits688');
+            await expect(adminResults).toContainText('No matching results.');
+            await expect(adminResults.getByRole('menuitem', { name: 'Browse databases' })).toBeVisible();
+            await expect(adminResults.getByRole('menuitem', { name: 'Browse Team Wiki' })).toBeVisible();
+            await expect(adminResults).not.toContainText('Ops Tracker');
+        } finally {
+            directory.release();
+        }
+        await expect(sidebar).toContainText('Ops Tracker');
+        await page.unroute(missingQuery);
+    });
+
+    await adminSearch.fill('migration');
     await expect(adminResults).toContainText('Public Migration Guide');
     await expect(adminResults).toContainText('Executive Migration Plan');
     await expect(adminResults).not.toContainText('Private Migration Task');
