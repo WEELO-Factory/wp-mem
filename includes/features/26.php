@@ -744,13 +744,10 @@ if ( ! function_exists( 'wp_mem_feature_26_append_backlinks_to_content' ) ) {
 if ( ! function_exists( 'wp_mem_feature_26_register_block_and_index' ) ) {
 	
 	function wp_mem_feature_26_register_block_and_index(): void {
-		if ( function_exists( 'register_block_type' ) ) {
+		if ( function_exists( 'register_block_type' ) && defined( 'WP_MEM_DIR' ) ) {
 			register_block_type(
-				'wp-mem/backlinks',
+				WP_MEM_DIR . 'blocks/backlinks',
 				array(
-					'api_version'     => 3,
-					'title'           => __( 'Page Backlinks', 'wp-mem' ),
-					'category'        => 'widgets',
 					'render_callback' => static function (): mixed {
 						$page_id = get_the_ID();
 						return $page_id ? wp_mem_feature_26_render_backlinks_markup( $page_id ) : '';

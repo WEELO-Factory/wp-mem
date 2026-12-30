@@ -46,7 +46,7 @@ export default function setup() {
             '4d1b0f8e5d82e24876c2b4e86f119122e28a8dbaf76dfde495173226c3356f37', plugins);
         cpSync(join(plugins, 'sqlite-database-integration/db.copy'), join(content, 'db.php'));
         // The live editor also loads its collaboration module from src/.
-        for (const path of ['wp-mem.php', 'includes', 'assets', 'src']) {
+        for (const path of ['wp-mem.php', 'includes', 'assets', 'src', 'blocks']) {
             cpSync(resolve(here, '../..', path), join(plugins, 'wp-mem', path), { recursive: true });
         }
         cpSync(join(here, 'wordpress/config.php'), join(root, 'wp-config.php'));

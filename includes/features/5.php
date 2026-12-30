@@ -145,84 +145,17 @@ function wp_mem_feature_5_register_blocks(): void {
 	);
 
 	register_block_type(
-		'wp-mem/checklist',
+		WP_MEM_DIR . 'blocks/checklist',
 		array(
-			'api_version'     => 3,
-			'title'           => __( 'Checklist', 'wp-mem' ),
-			'description'     => __( 'Track action items with accessible interactive checkboxes that persist across reloads.', 'wp-mem' ),
-			'category'        => 'text',
-			'icon'            => 'yes-alt',
-			'keywords'        => array( 'checklist', 'tasks', 'todo', 'checkbox' ),
-			'attributes'      => array(
-				'items'   => array(
-					'type'    => 'array',
-					'default' => array(
-						array(
-							'id'      => 't1',
-							'text'    => '',
-							'checked' => false,
-						),
-					),
-				),
-				'ordered' => array(
-					'type'    => 'boolean',
-					'default' => false,
-				),
-			),
-			'supports'        => array(
-				'html'    => false,
-				'anchor'  => true,
-				'spacing' => array(
-					'margin'  => true,
-					'padding' => true,
-				),
-			),
 			'editor_script'   => 'wp-mem-feature-5-editor',
-			'uses_context'    => array( 'postId' ),
 			'style'           => 'wp-mem-feature-5-style',
 			'render_callback' => 'wp_mem_feature_5_render_checklist',
 		)
 	);
 
 	register_block_type(
-		'wp-mem/callout',
+		WP_MEM_DIR . 'blocks/callout',
 		array(
-			'api_version'     => 3,
-			'title'           => __( 'Callout', 'wp-mem' ),
-			'description'     => __( 'Highlight key notes, tips, or warnings with consistent styling in editing and reading views.', 'wp-mem' ),
-			'category'        => 'design',
-			'icon'            => 'info-outline',
-			'keywords'        => array( 'callout', 'notice', 'alert', 'warning', 'info' ),
-			'attributes'      => array(
-				'tone'     => array(
-					'type'    => 'string',
-					'default' => 'info',
-				),
-				'icon'     => array(
-					'type'    => 'string',
-					'default' => 'info',
-				),
-				'text'     => array(
-					'type'    => 'string',
-					'default' => '',
-				),
-				'citation' => array(
-					'type'    => 'string',
-					'default' => '',
-				),
-			),
-			'supports'        => array(
-				'html'    => false,
-				'anchor'  => true,
-				'color'   => array(
-					'background' => true,
-					'text'       => true,
-				),
-				'spacing' => array(
-					'margin'  => true,
-					'padding' => true,
-				),
-			),
 			'editor_script'   => 'wp-mem-feature-5-editor',
 			'style'           => 'wp-mem-feature-5-style',
 			'render_callback' => 'wp_mem_feature_5_render_callout',

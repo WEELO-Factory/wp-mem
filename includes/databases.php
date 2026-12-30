@@ -78,36 +78,15 @@ function wp_mem_databases_register_types_and_block(): void {
 			$editor_script = 'wp-mem-databases-block';
 		}
 
-		register_block_type(
-			'wp-mem/database',
-			array(
-				'api_version'     => 3,
-				'title'           => __( 'Workspace Database', 'wp-mem' ),
-				'category'        => 'widgets',
-				'icon'            => 'database',
-				'description'     => __( 'Embed a live database or linked saved view inside a page.', 'wp-mem' ),
-				'editor_script'   => $editor_script,
-				'render_callback' => 'wp_mem_databases_render_block',
-				'attributes'      => array(
-					'databaseId' => array(
-						'type'    => 'integer',
-						'default' => 0,
-					),
-					'viewId'     => array(
-						'type'    => 'string',
-						'default' => '',
-					),
-					'layout'     => array(
-						'type'    => 'string',
-						'default' => '',
-					),
-					'perPage'    => array(
-						'type'    => 'integer',
-						'default' => 25,
-					),
-				),
-			)
-		);
+		if ( defined( 'WP_MEM_DIR' ) ) {
+			register_block_type(
+				WP_MEM_DIR . 'blocks/database',
+				array(
+					'editor_script'   => $editor_script,
+					'render_callback' => 'wp_mem_databases_render_block',
+				)
+			);
+		}
 	}
 }
 

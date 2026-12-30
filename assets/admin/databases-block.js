@@ -22,17 +22,6 @@
     var apiFetch = wp.apiFetch;
 
     registerBlockType('wp-mem/database', {
-        apiVersion: 3,
-        title: 'Workspace Database',
-        icon: 'database',
-        category: 'widgets',
-        description: 'Embed a live wp-mem database or linked saved view inside this page.',
-        attributes: {
-            databaseId: { type: 'number', default: 0 },
-            viewId: { type: 'string', default: '' },
-            layout: { type: 'string', default: '' },
-            perPage: { type: 'number', default: 25 },
-        },
         edit: function EditDatabaseBlock(props) {
             var attributes = props.attributes;
             var setAttributes = props.setAttributes;
