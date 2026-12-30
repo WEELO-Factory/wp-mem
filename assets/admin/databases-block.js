@@ -99,13 +99,14 @@
                     ? [{ label: '— Saved view unavailable —', value: attributes.viewId, disabled: true }]
                     : []
             )
-                .concat([{ label: 'Default saved view', value: '' }])
+                .concat([{ label: 'Default saved view', value: '', disabled: false }])
                 .concat(
                     selectedDb && Array.isArray(selectedDb.views)
                         ? selectedDb.views.map(function (v) {
                               return {
                                   label: v.name + ' (' + (v.effectiveLayout || v.layout) + ')',
                                   value: v.id,
+                                  disabled: false,
                               };
                           })
                         : [],

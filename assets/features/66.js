@@ -1,9 +1,7 @@
-(function (wp) {
-    'use strict';
-
-    if (!wp || !wp.richText || !wp.element || !wp.components || !wp.blockEditor) {
-        return;
-    }
+'use strict';
+{
+    const wp = window.wp;
+    if (wp && wp.richText && wp.element && wp.components && wp.blockEditor) {
 
     const { registerFormatType, insert, create, applyFormat, slice, getTextContent } = wp.richText;
     const { createElement: el, Fragment, useState, useEffect, useRef, useCallback } = wp.element;
@@ -530,4 +528,5 @@
             return null;
         },
     });
-})(window.wp);
+    }
+}

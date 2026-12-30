@@ -71,15 +71,16 @@
 	}
 
 	function scanShortcutFrames() {
+		var i, frame;
 		attachSidebarShortcutBridge(document);
 		var iframes = document.querySelectorAll('iframe[name="editor-canvas"]');
-		for (var i = 0; i < iframes.length; i += 1) {
-			var frame = iframes[i];
+		for (i = 0; i < iframes.length; i += 1) {
+			frame = /** @type {HTMLIFrameElement} */ (iframes[i]);
 			if (!observedFrames.has(frame)) {
 				observedFrames.add(frame);
 				frame.addEventListener('load', function (ev) {
 					try {
-						attachSidebarShortcutBridge(ev.currentTarget.contentDocument);
+						attachSidebarShortcutBridge(/** @type {HTMLIFrameElement} */ (ev.currentTarget).contentDocument);
 					} catch (_err) {
 						// Ignore cross-origin iframes.
 					}
@@ -184,17 +185,17 @@
 	}
 
 	function syncInitialPrivateMeta(value) {
+		var selectEditor, dispatchEditor, currentMeta, currentFlag, nextMeta;
 		initialPrivate = Boolean(value);
 		if (window.wp && window.wp.data && typeof window.wp.data.dispatch === 'function') {
 			try {
-				var selectEditor = window.wp.data.select('core/editor');
-				var dispatchEditor = window.wp.data.dispatch('core/editor');
+				selectEditor = window.wp.data.select('core/editor');
+				dispatchEditor = window.wp.data.dispatch('core/editor');
 				if (selectEditor && dispatchEditor && typeof dispatchEditor.editPost === 'function') {
-					var currentMeta =
-						typeof selectEditor.getEditedPostAttribute === 'function'
+					currentMeta = typeof selectEditor.getEditedPostAttribute === 'function'
 							? selectEditor.getEditedPostAttribute('meta')
 							: null;
-					var currentFlag = Boolean(
+					currentFlag = Boolean(
 						currentMeta &&
 							typeof currentMeta === 'object' &&
 							currentMeta._wp_mem_initial_access_private
@@ -202,7 +203,7 @@
 					if (currentFlag === initialPrivate) {
 						return;
 					}
-					var nextMeta = Object.assign(
+					nextMeta = Object.assign(
 						{},
 						currentMeta && typeof currentMeta === 'object' ? currentMeta : {},
 						{ _wp_mem_initial_access_private: initialPrivate }
@@ -222,6 +223,7 @@
 		}
 
 		function ensureInitialAttributes(state) {
+			var dispatchEditor;
 			if (!state || !state.postId) {
 				return;
 			}
@@ -233,7 +235,7 @@
 			) {
 				appliedInitialParent = true;
 				try {
-					var dispatchEditor = window.wp.data.dispatch('core/editor');
+					dispatchEditor = window.wp.data.dispatch('core/editor');
 					if (dispatchEditor && typeof dispatchEditor.editPost === 'function') {
 						dispatchEditor.editPost({ parent: Number(config.parentId) }, { undoIgnore: true });
 					}
@@ -262,6 +264,7 @@
 		});
 
 		window.wp.data.subscribe(function () {
+			var reportedParent;
 			var next = readBlockEditorState();
 			if (!next) {
 				return;
@@ -305,8 +308,7 @@
 				next.postId !== prev.postId ||
 				next.parent !== prev.parent
 			) {
-				var reportedParent =
-					!appliedInitialParent && config.isNew && Number(config.parentId) > 0
+				reportedParent = !appliedInitialParent && config.isNew && Number(config.parentId) > 0
 						? Number(config.parentId)
 						: next.parent;
 				emitEditorEvent('state', {
@@ -327,6 +329,7 @@
 	}
 
 	function setupClassicEditorBridge() {
+		var hidden;
 		var form = document.getElementById('post');
 		if (!form) {
 			return false;
@@ -334,16 +337,16 @@
 
 		// Preserve wp_mem_embed=1 across classic form submissions.
 		if (!form.querySelector('input[name="wp_mem_embed"]')) {
-			var hidden = document.createElement('input');
+			hidden = document.createElement('input');
 			hidden.type = 'hidden';
 			hidden.name = 'wp_mem_embed';
 			hidden.value = '1';
 			form.appendChild(hidden);
 		}
 
-		var titleInput = document.getElementById('title');
-		var contentInput = document.getElementById('content');
-		var postIdInput = document.getElementById('post_ID');
+		var titleInput = /** @type {HTMLInputElement | null} */ (document.getElementById('title'));
+		var contentInput = /** @type {HTMLTextAreaElement | null} */ (document.getElementById('content'));
+		var postIdInput = /** @type {HTMLInputElement | null} */ (document.getElementById('post_ID'));
 		var dirty = false;
 
 		function currentPostId() {
@@ -415,6 +418,7 @@
 	}
 
 	window.addEventListener('message', function (event) {
+		var editor, submitBtn, state;
 		if (event.origin !== origin || event.source !== window.parent) {
 			return;
 		}
@@ -440,7 +444,7 @@
 					if (config.isNew && initialPrivate) {
 						syncInitialPrivateMeta(true);
 					}
-					var editor = window.wp.data.dispatch('core/editor');
+					editor = window.wp.data.dispatch('core/editor');
 					if (editor && typeof editor.savePost === 'function') {
 						editor.savePost();
 						return;
@@ -449,8 +453,7 @@
 					// Fall through to classic button click.
 				}
 			}
-			var submitBtn =
-				document.getElementById('publish') || document.getElementById('save-post');
+			submitBtn = document.getElementById('publish') || document.getElementById('save-post');
 			if (submitBtn && typeof submitBtn.click === 'function') {
 				submitBtn.click();
 			}
@@ -458,7 +461,7 @@
 		}
 
 		if (data.command === 'request-state') {
-			var state = readBlockEditorState();
+			state = readBlockEditorState();
 			if (state) {
 				emitEditorEvent('state', {
 					postId: state.postId,
@@ -473,9 +476,10 @@
 	});
 
 	function boot() {
+		var shortcutObserver;
 		scanShortcutFrames();
 		if (typeof MutationObserver === 'function' && document.documentElement) {
-			var shortcutObserver = new MutationObserver(scanShortcutFrames);
+			shortcutObserver = new MutationObserver(scanShortcutFrames);
 			shortcutObserver.observe(document.documentElement, { childList: true, subtree: true });
 		}
 		window.addEventListener('load', scanShortcutFrames);

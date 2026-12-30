@@ -1,27 +1,24 @@
-( function ( wp ) {
-	if ( ! wp || ! wp.plugins || ! wp.element || ! wp.data || ! wp.apiFetch ) {
-		return;
-	}
+{
+	const wp = window.wp;
+	if ( wp && wp.plugins && wp.element && wp.data && wp.apiFetch ) {
 
-	var registerPlugin = wp.plugins.registerPlugin;
-	var createElement = wp.element.createElement;
-	var useState = wp.element.useState;
-	var useEffect = wp.element.useEffect;
-	var useSelect = wp.data.useSelect;
-	var apiFetch = wp.apiFetch;
-	var Spinner = wp.components && wp.components.Spinner;
-	var __ = wp.i18n ? wp.i18n.__ : function ( text ) {
+	let registerPlugin = wp.plugins.registerPlugin;
+	let createElement = wp.element.createElement;
+	let useState = wp.element.useState;
+	let useEffect = wp.element.useEffect;
+	let useSelect = wp.data.useSelect;
+	let apiFetch = wp.apiFetch;
+	let Spinner = wp.components && wp.components.Spinner;
+	let __ = wp.i18n ? wp.i18n.__ : function ( text ) {
 		return text;
 	};
-	var PluginDocumentSettingPanel =
+	let PluginDocumentSettingPanel =
 		( wp.editor && wp.editor.PluginDocumentSettingPanel ) ||
 		( wp.editPost && wp.editPost.PluginDocumentSettingPanel );
 
-	if ( ! PluginDocumentSettingPanel ) {
-		return;
-	}
+	if ( PluginDocumentSettingPanel ) {
 
-	function BacklinksPanel() {
+	const BacklinksPanel = function BacklinksPanel() {
 		var itemsState = useState( [] );
 		var backlinks = itemsState[ 0 ];
 		var setBacklinks = itemsState[ 1 ];
@@ -121,9 +118,11 @@
 			},
 			body
 		);
-	}
+	};
 
 	registerPlugin( 'wp-mem-page-backlinks', {
 		render: BacklinksPanel,
 	} );
-} )( window.wp );
+	}
+	}
+}

@@ -1,10 +1,8 @@
 /* Hooked workspace and Users-admin UI for ownership transfer (#359 / Notion 072). */
-(function (wp) {
-    'use strict';
-
-    if (!wp || !wp.element || !wp.components || !wp.apiFetch) {
-        return;
-    }
+'use strict';
+{
+    const wp = window.wp;
+    if (wp && wp.element && wp.components && wp.apiFetch) {
 
     const config = window.wpMemOwnershipConfig || {};
     const { createElement: el, createRoot, useCallback, useEffect, useState } = wp.element;
@@ -573,4 +571,5 @@
             mountAdmin();
         }
     }
-})(window.wp);
+    }
+}

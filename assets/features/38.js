@@ -81,7 +81,7 @@
             const error = new Error(
                 (data && data.message) || (response.status === 403 ? i18n.forbidden : i18n.error) || 'Request failed',
             );
-            error.status = response.status;
+            Object.assign(error, { status: response.status });
             throw error;
         }
 
@@ -450,8 +450,8 @@
             }
             if (!saving) return;
             saving = false;
-            const box = document.querySelector('[data-wp-mem-wiki-metabox]');
-            const initial = box?.querySelector('[name="wp_mem_wiki_initial_status"]');
+            const box = /** @type {HTMLElement | null} */ (document.querySelector('[data-wp-mem-wiki-metabox]'));
+            const initial = /** @type {HTMLInputElement | null} */ (box?.querySelector('[name="wp_mem_wiki_initial_status"]'));
             if (initial?.value !== 'verified' || !editor.didPostSaveRequestSucceed()) return;
             window.wp.apiFetch({ path: '/wp-mem/v1/document/' + box.dataset.pageId + '?_fields=wiki' }).then(({ wiki }) => {
                 if (wiki?.reviewStatusReason === 'content_changed' && initial.value === 'verified') {
@@ -462,7 +462,7 @@
     }
 
     document.addEventListener('change', async function (event) {
-        const select = event.target && event.target.closest('[data-wp-mem-wiki-section-select]');
+        const select = /** @type {HTMLSelectElement | null} */ (event.target && /** @type {Element} */ (event.target).closest('[data-wp-mem-wiki-section-select]'));
         if (!select) {
             return;
         }
@@ -487,9 +487,9 @@
             }
             if (indexRoot) {
                 updateIndexView(indexRoot, result.index);
-                const nextSelect = indexRoot.querySelector(
+                const nextSelect = /** @type {HTMLElement | null} */ (indexRoot.querySelector(
                     '[data-wp-mem-wiki-row="' + pageId + '"] [data-wp-mem-wiki-section-select]'
-                );
+                ));
                 if (nextSelect && typeof nextSelect.focus === 'function') {
                     nextSelect.focus();
                 }
@@ -509,7 +509,7 @@
     });
 
     document.addEventListener('click', async function (event) {
-        const homeButton = event.target && event.target.closest('[data-wp-mem-wiki-home-action]');
+        const homeButton = /** @type {HTMLButtonElement | null} */ (event.target && /** @type {Element} */ (event.target).closest('[data-wp-mem-wiki-home-action]'));
         if (homeButton) {
             const action = homeButton.getAttribute('data-wp-mem-wiki-home-action');
             const pageId = Number(homeButton.getAttribute('data-page-id'));
@@ -528,7 +528,7 @@
                 homeButton.textContent = isHome
                     ? i18n.undoWiki || 'Undo wiki'
                     : i18n.turnIntoWiki || 'Turn into wiki';
-                const checkbox = metaBox ? metaBox.querySelector('#wp-mem-wiki-home') : null;
+                const checkbox = /** @type {HTMLInputElement | null} */ (metaBox ? metaBox.querySelector('#wp-mem-wiki-home') : null);
                 if (checkbox) {
                     checkbox.checked = isHome;
                 }
@@ -549,7 +549,7 @@
             return;
         }
 
-        const button = event.target && event.target.closest('[data-wp-mem-wiki-action]');
+        const button = /** @type {HTMLButtonElement | null} */ (event.target && /** @type {Element} */ (event.target).closest('[data-wp-mem-wiki-action]'));
         if (!button) {
             return;
         }
@@ -569,10 +569,10 @@
         const payload = { status: status };
 
         if (metaBox) {
-            const noteField = metaBox.querySelector('#wp-mem-wiki-review-note');
-            const categoryField = metaBox.querySelector('#wp-mem-wiki-category');
-            const originalCategory = metaBox.querySelector('[name="wp_mem_wiki_original_category"]');
-            const expiryField = metaBox.querySelector('#wp-mem-wiki-review-expires-at');
+            const noteField = /** @type {HTMLInputElement | HTMLTextAreaElement | null} */ (metaBox.querySelector('#wp-mem-wiki-review-note'));
+            const categoryField = /** @type {HTMLInputElement | HTMLSelectElement | null} */ (metaBox.querySelector('#wp-mem-wiki-category'));
+            const originalCategory = /** @type {HTMLInputElement | null} */ (metaBox.querySelector('[name="wp_mem_wiki_original_category"]'));
+            const expiryField = /** @type {HTMLInputElement | null} */ (metaBox.querySelector('#wp-mem-wiki-review-expires-at'));
             payload.note = noteField ? noteField.value : '';
             if (categoryField && originalCategory && categoryField.value !== originalCategory.value) {
                 payload.category = categoryField.value;
@@ -582,8 +582,8 @@
             }
         } else {
             const row = button.closest('[data-wp-mem-wiki-row]');
-            const noteInput = row ? row.querySelector('input[name="note"]') : null;
-            const expiryInput = row ? row.querySelector('input[name="expires_at"]') : null;
+            const noteInput = /** @type {HTMLInputElement | null} */ (row ? row.querySelector('input[name="note"]') : null);
+            const expiryInput = /** @type {HTMLInputElement | null} */ (row ? row.querySelector('input[name="expires_at"]') : null);
             payload.note = noteInput ? noteInput.value : '';
             if (status === 'verified' && expiryInput) {
                 payload.expires_at = expiryValue(expiryInput);
@@ -605,11 +605,12 @@
             }
             if (indexRoot && result && result.index) {
                 updateIndexView(indexRoot, result.index);
-                const nextButton =
+                const nextButton = /** @type {HTMLElement | null} */ (
                     indexRoot.querySelector(
                         '[data-wp-mem-wiki-row="' + pageId + '"] [data-wp-mem-wiki-action="' + status + '"]'
                     ) ||
-                    indexRoot.querySelector('[data-wp-mem-wiki-row="' + pageId + '"] button, [data-wp-mem-wiki-row="' + pageId + '"] a');
+                    indexRoot.querySelector('[data-wp-mem-wiki-row="' + pageId + '"] button, [data-wp-mem-wiki-row="' + pageId + '"] a')
+                );
                 if (nextButton && typeof nextButton.focus === 'function') {
                     nextButton.focus();
                     restoredFocus = true;
@@ -631,7 +632,7 @@
         rootForm.addEventListener('submit', async function (event) {
             event.preventDefault();
             const indexRoot = rootForm.closest('[data-wp-mem-wiki-index]');
-            const select = rootForm.querySelector('#wp-mem-wiki-root-select');
+            const select = /** @type {HTMLSelectElement | null} */ (rootForm.querySelector('#wp-mem-wiki-root-select'));
             const rootPageId = select ? Number(select.value || 0) : 0;
 
             try {
