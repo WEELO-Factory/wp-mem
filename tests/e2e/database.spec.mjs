@@ -700,7 +700,26 @@ test('#42 navigates from the Databases directory and sidebar saved-view menu to 
         await expect(rows).toContainText('Safari toolbar alignment');
     });
 
-    await page.locator('#wm-sidebar').getByRole('button', { name: 'Views for Bug Triage' }).click();
+    const sidebar = page.locator('#wm-sidebar');
+    await test.step('A failed directory refresh keeps navigation available while counts wait for Retry', async () => {
+        await page.route(
+            (url) => (url.searchParams.get('rest_route') || url.pathname).endsWith('/wp-mem/v1/databases'),
+            (route) =>
+                route.fulfill({
+                    status: 503,
+                    json: { code: 'unavailable', message: 'Directory unavailable', data: { status: 503 } },
+                }),
+            { times: 1 }
+        );
+        await sidebar.getByText('All databases', { exact: true }).click();
+        await expect(page.locator('#wm-content')).toContainText('Directory unavailable');
+        await expect(triage).toHaveCount(0);
+        await expect(sidebar.getByRole('button', { name: 'Views for Bug Triage' })).toBeVisible();
+        await page.locator('#wm-content').getByRole('button', { name: 'Retry' }).click();
+        await expect(triage.getByText('1', { exact: true })).toBeVisible();
+    });
+
+    await sidebar.getByRole('button', { name: 'Views for Bug Triage' }).click();
     await page.getByRole('menuitem', { name: 'Board', exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`#/database/${triageDb.id}/view_board$`));
     await expect(page.getByRole('heading', { name: 'Bug Triage', level: 1 })).toBeVisible();

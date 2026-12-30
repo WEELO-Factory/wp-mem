@@ -801,6 +801,48 @@ try {
     await settle();
     assert.match(q('#wm-content').textContent, /Directory unavailable/);
     assert.doesNotMatch(q('#wm-content').textContent, /Projects/, '#688 A failed request must not restore stale rows');
+    assert.match(q('#wm-sidebar').textContent, /Projects/, '#688 A failed refresh keeps database navigation');
+    await app.go('home');
+    await settle();
+    assert.equal(homeTitle(17), 'Projects', '#688 Home keeps the last successful destination');
+    searchHandler = () => ({ results: [], authors: [] });
+    q('[data-wm-action="search"]').click();
+    await settle();
+    assert.match(
+        document.querySelector('.components-modal__frame').textContent,
+        /Try broader terms/,
+        '#688 Search still sees a reachable database instead of reporting an empty workspace'
+    );
+    searchHandler = null;
+    await app.go('databases');
+    await settle();
+
+    const retryRead = Promise.withResolvers();
+    directoryHandler = () => retryRead.promise;
+    q('#wm-content .components-notice button').click();
+    await settle();
+    assert.match(q('#wm-sidebar').textContent, /Projects/, '#688 Retry keeps database navigation');
+    assert.doesNotMatch(q('#wm-content').textContent, /Projects|Directory unavailable/);
+    retryRead.resolve({ databases: [], canCreate: false });
+    await settle();
+    assert.doesNotMatch(q('#wm-sidebar').textContent, /Projects/, '#688 An empty list replaces old destinations');
+
+    directoryHandler = null;
+    await app.go('home');
+    await app.go('databases');
+    await settle();
+    assert.match(q('#wm-sidebar').textContent, /Projects/);
+    directoryHandler = () => Promise.reject({ message: 'Access denied', data: { status: 403 } });
+    await app.go('home');
+    await app.go('databases');
+    await settle();
+    assert.match(q('#wm-content').textContent, /Access denied/);
+    assert.doesNotMatch(q('#wm-sidebar').textContent, /Projects/, '#688 Denied access clears navigation');
+    directoryHandler = () => Promise.reject(new Error('Offline'));
+    q('#wm-content .components-notice button').click();
+    await settle();
+    assert.match(q('#wm-content').textContent, /Offline/);
+    assert.doesNotMatch(q('#wm-sidebar').textContent, /Projects/, '#688 Retry cannot revive revoked links');
     directoryHandler = null;
     q('#wm-content .components-notice button').click();
     await settle();

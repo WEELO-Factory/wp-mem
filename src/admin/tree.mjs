@@ -40,6 +40,12 @@ export function treeAccessDenied(error) {
     return status === 401 || status === 403;
 }
 
+export function databaseNavigation(directory, saved, revision) {
+    if (!directory.pending && directory.data) return directory.data;
+    if (treeAccessDenied(directory.error) || saved?.revision !== revision) return undefined;
+    return saved?.data;
+}
+
 function acceptOrRecheck(state, tree, merged) {
     if (merged) return { ...state, data: merged };
     // Keep the current epoch so other pending writes still reach the sidebar.

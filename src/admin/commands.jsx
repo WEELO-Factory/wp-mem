@@ -916,7 +916,7 @@ function CaptureDestination({
 }
 
 function Search() {
-    const { app, close, open, collections, tree, workspaceEmpty } = useWorkspace();
+    const { app, close, open, databaseLinks, tree, workspaceEmpty } = useWorkspace();
     const [state, dispatch] = useReducer(reduceWorkspaceSearch, undefined, createWorkspaceSearchState);
     const [filtersOpen, setFiltersOpen] = useState(false);
     const list = useRef(/** @type {HTMLDivElement | null} */ (null));
@@ -1001,7 +1001,7 @@ function Search() {
         ? buildSearchRecovery({
               query: params.q,
               filters: params,
-              accessibleDatabases: collections.data?.databases || [],
+              accessibleDatabases: databaseLinks?.databases || [],
               wikiHomes,
               canCreate: Boolean(app.config.canCreate),
               canBrowseDatabases: modules.length === 0 || modules.includes('databases'),
@@ -1399,8 +1399,8 @@ function FollowUpList({ followUps, pagination, busy, error, onPageChange, app })
 }
 
 export function Inbox() {
-    const { app, inbox, open, tree, collections } = useWorkspace();
-    const database = collections.pending ? null : databaseAction(collections.data);
+    const { app, inbox, open, tree, collections, databaseLinks } = useWorkspace();
+    const database = collections.pending ? null : databaseAction(databaseLinks);
     const [showFollowUps, setShowFollowUps] = useState(false);
     const [paging, setPaging] = useState(false);
     const [pageError, setPageError] = useState('');
