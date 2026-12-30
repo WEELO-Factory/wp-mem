@@ -339,3 +339,59 @@ test('#655 includes/html.php defines only helpers that something calls', () => {
     assert.equal(source.includes('class_exists'), false);
     assert.equal(source.includes('wp_mem_html_can_tokenize'), false);
 });
+
+test('#655 HTML helpers keep the original markup when the processor aborts', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wp-mem-655-abort-'));
+    try {
+        extract(WORDPRESS_ARCHIVE.url, WORDPRESS_ARCHIVE.checksum, dir);
+        const result = runPhp(
+            `
+                define('ABSPATH', $argv[1] . '/');
+                $wp = $argv[1] . '/wordpress/wp-includes';
+                require $wp . '/compat.php';
+                require $wp . '/utf8.php';
+                require $wp . '/formatting.php';
+                require $wp . '/class-wp-token-map.php';
+                require $wp . '/html-api/class-wp-html-span.php';
+                require $wp . '/html-api/class-wp-html-attribute-token.php';
+                require $wp . '/html-api/class-wp-html-tag-processor.php';
+                require $wp . '/html-api/class-wp-html-unsupported-exception.php';
+                require $wp . '/html-api/class-wp-html-token.php';
+                require $wp . '/html-api/class-wp-html-processor-state.php';
+                require $wp . '/html-api/class-wp-html-open-elements.php';
+                require $wp . '/html-api/class-wp-html-active-formatting-elements.php';
+                require $wp . '/html-api/class-wp-html-stack-event.php';
+                require $wp . '/html-api/class-wp-html-text-replacement.php';
+                require $wp . '/html-api/html5-named-character-references.php';
+                require $wp . '/html-api/class-wp-html-decoder.php';
+                require $wp . '/html-api/class-wp-html-doctype-info.php';
+                require $wp . '/html-api/class-wp-html-processor.php';
+                require $argv[2] . '/includes/html.php';
+                $table = '<table>hello</table>';
+                $form = '<form><div>x</form>y';
+                $open = '<div>keep<plaintext>drop</div>';
+                echo json_encode(array(
+                    'br' => wp_mem_html_br_to_newlines($table),
+                    'insert' => wp_mem_html_insert_after_first_tag($form, 'div', 'SLOT'),
+                    'replace_inner' => wp_mem_html_replace_first_inner_html($open, 'div', 'NEW'),
+                    'replace_el' => wp_mem_html_replace_first_element($open, 'div', 'NEW'),
+                    'remove' => wp_mem_html_remove_empty_elements('<div></div><plaintext>x', 'div'),
+                    'inner' => wp_mem_html_inner_html($open, 'div'),
+                    'match' => wp_mem_html_first_matching_element($open, 'div', static function () { return true; }),
+                ), JSON_THROW_ON_ERROR);
+            `,
+            [dir, rootDir],
+        );
+        assert.equal(result.status, 0, result.stderr);
+        const out = JSON.parse(result.stdout);
+        assert.equal(out.br, '<table>hello</table>');
+        assert.equal(out.insert, '<form><div>x</form>y');
+        assert.equal(out.replace_inner, '<div>keep<plaintext>drop</div>');
+        assert.equal(out.replace_el, '<div>keep<plaintext>drop</div>');
+        assert.equal(out.remove, '<div></div><plaintext>x');
+        assert.equal(out.inner, null);
+        assert.equal(out.match, null);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
