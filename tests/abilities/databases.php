@@ -545,6 +545,13 @@ $pub_project_id     = (int) mcp_call( 'create-record', array( 'databaseId' => $c
 $secret_project_id  = (int) mcp_call( 'create-record', array( 'databaseId' => $client_projects_id, 'title' => 'Secret Project' ) )['record']['id'];
 mcp_assert( 'private' === get_post_status( $secret_project_id ), 'A native WordPress editor save also advances revision and rejects stale MCP updates. Creation must persist private status by default.');
 
+foreach ( array( 3 => 1, 1 => 2 ) as $viewer_id => $expected_count ) {
+	wp_set_current_user( $viewer_id );
+	$directory_counts = array_column( mcp_call( 'list-databases' )['databases'], 'recordCount', 'id' );
+	$table            = mcp_call( 'get-database', array( 'databaseId' => $client_projects_id, 'viewId' => 'view_table' ) );
+	mcp_assert( $expected_count === $directory_counts[ $client_projects_id ] && $expected_count === $table['pagination']['total'], '#688 directory and unfiltered table count only the records this viewer can read' );
+}
+
 $shared_tasks_db = mcp_call(
 	'create-database',
 	array(

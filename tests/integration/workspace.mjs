@@ -176,6 +176,7 @@ const searchPayload = {
 };
 let searchHandler = null;
 let treeHandler = null;
+let directoryHandler = null;
 let pinHandler = null;
 let wikiHomesState = [];
 let pinsState = [];
@@ -235,6 +236,7 @@ const fetch = async ({ path, method = 'GET', data, signal }) => {
             editUrl: 'https://demo.invalid/wp-admin/post-new.php?post_type=page&wp_mem_embed=1',
             canEdit: true,
         };
+    if (route === '/databases' && directoryHandler) return directoryHandler();
     if (route === '/databases')
         return {
             databases: [{ id: 17, title: 'Projects', recordCount: 3, schema: [], views: [] }],
@@ -789,6 +791,20 @@ try {
     assert(database.querySelector('button.is-primary').disabled);
     database.querySelector('button.is-tertiary').click();
     await settle();
+
+    const directoryRead = Promise.withResolvers();
+    directoryHandler = () => directoryRead.promise;
+    await app.go('databases');
+    await settle();
+    assert.doesNotMatch(q('#wm-content').textContent, /Projects/, '#688 Hide the old count while refreshing');
+    directoryRead.reject(new Error('Directory unavailable'));
+    await settle();
+    assert.match(q('#wm-content').textContent, /Directory unavailable/);
+    assert.doesNotMatch(q('#wm-content').textContent, /Projects/, '#688 A failed request must not restore stale rows');
+    directoryHandler = null;
+    q('#wm-content .components-notice button').click();
+    await settle();
+    assert.match(q('#wm-content').textContent, /Projects3/, '#688 Retry displays the current directory count');
 
     await app.go('database', 17);
     const optionsMenu = '#wm-content button[aria-label="Database options"]';

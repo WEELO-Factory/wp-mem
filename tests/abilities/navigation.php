@@ -320,6 +320,16 @@ $empty_flags = array_column( $drafts['results'], 'isEmptyDraft', 'pageId' );
 mcp_assert( $empty_flags[ $empty_draft ] && false === $empty_flags[ $board_id ], '#446 distinguish blank and populated drafts from search results' );
 mcp_assert( false === $empty_flags[ $media_only_draft ] && false === $empty_flags[ $empty_pub_page ] && false === $empty_flags[ $empty_priv_page ], '#446 media-only and non-draft pages stay non-empty in search' );
 
+$capture_schema = wp_get_ability( 'wp-mem/find-capture-matches' )->get_output_schema();
+$match_props    = $capture_schema['properties']['matches']['items']['properties'];
+mcp_assert( isset( $match_props['hasShares'], $match_props['visibility'], $match_props['isEmptyDraft'] ), '#33 (#684, #685) match schema describes sharing, visibility and empty drafts' );
+$deck_query     = array( 'title' => 'Board Deck', 'limit' => 10 );
+$owner_matches  = array_column( mcp_call( 'find-capture-matches', $deck_query )['matches'], null, 'id' );
+foreach ( array( $board_id, $empty_draft, $media_only_draft, $empty_pub_page, $empty_priv_page ) as $id ) {
+	mcp_assert( $empty_flags[ $id ] === $owner_matches[ $id ]['isEmptyDraft'], '#685 capture matches agree with Search for blank, populated, media-only and non-draft items' );
+}
+mcp_assert( false === $owner_matches[ $empty_draft ]['hasShares'] && 'private' === $owner_matches[ $empty_draft ]['visibility'], '#684 unshared draft reports its actual sharing and audience' );
+
 mcp_call( 'record-page-visit', array( 'pageId' => $empty_pub_page ) );
 mcp_call( 'record-page-visit', array( 'pageId' => $empty_priv_page ) );
 mcp_call( 'record-page-visit', array( 'pageId' => $media_only_draft ) );
@@ -359,6 +369,10 @@ wp_set_current_user( 3 );
 mcp_denied( 'record-page-visit', array( 'pageId' => $secret_id ), 403 );
 mcp_denied( 'record-page-visit', array( 'pageId' => $empty_draft ), 403 );
 $reader_empty_recents = mcp_call( 'get-tree' );
+$reader_matches       = array_column( mcp_call( 'find-capture-matches', $deck_query )['matches'], null, 'id' );
+mcp_assert( ! isset( $reader_matches[ $empty_draft ] ), '#684 capture omits unshared drafts for the reader' );
+mcp_assert( true === $reader_matches[ $board_id ]['hasShares'] && false === $reader_matches[ $board_id ]['canEdit'], '#684 explicit sharing and edit access remain independent' );
+mcp_assert( true === $reader_matches[ $restricted_media_draft ]['isEmptyDraft'], '#685 capture checks the body visible to this reader after restricted media is filtered' );
 mcp_assert( empty( $reader_empty_recents['recents'] ) && 0 === $reader_empty_recents['lastPageId'], '#32 reader starts with empty recents' );
 mcp_assert( ! in_array( $empty_draft, $nav_ids( $reader_empty_recents['pages'] ), true ), '#456 unshared empty draft omitted from reader get-tree' );
 $reader_page_empty = array_column( $reader_empty_recents['pages'], 'isEmptyDraft', 'id' );

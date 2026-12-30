@@ -17,6 +17,7 @@ import {
     buildSearchRecovery,
     buildSearchRequestPath,
     canSaveCapture,
+    captureMatchMeta,
     captureMatchQuery,
     captureSubmitLabel,
     commandPaletteResultLabel,
@@ -2924,6 +2925,22 @@ test('#33 tasks need a current, editable database while notes can be saved witho
     assert.equal(canSaveCapture(task, { canCreate: true, databases: [{ id: 18 }] }), false);
     assert.equal(canSaveCapture({ ...task, kind: 'note' }, { canCreate: true, databases: [] }), true);
     assert.equal(canSaveCapture({ ...task, kind: 'note' }, { canCreate: false, databases: [] }), false);
+});
+
+test('#33 capture matches distinguish sharing from sidebar sections and editing rights (#684)', () => {
+    const draft = { type: 'page', section: 'shared', status: 'draft', canEdit: true };
+    assert.equal(captureMatchMeta({ ...draft, hasShares: false }), 'draft · Not shared');
+    assert.equal(captureMatchMeta({ ...draft, context: 'Handbook', hasShares: true, canEdit: false }), 'Handbook · draft · Shared · Read-only');
+    assert.equal(captureMatchMeta(draft), 'draft');
+    assert.equal(captureMatchMeta({ ...draft, status: 'private', visibility: 'internal', hasShares: false }), 'private · Internal');
+    assert.equal(captureMatchMeta({ ...draft, status: 'publish', hasShares: true }), 'publish');
+});
+
+test('#33 capture shows the empty draft marker independently of snippets and sharing (#685)', () => {
+    const post = { type: 'post', status: 'draft', canEdit: true, hasShares: true, snippet: '' };
+    assert.equal(captureMatchMeta({ ...post, isEmptyDraft: true }), 'Empty draft · Shared');
+    assert.equal(captureMatchMeta({ ...post, isEmptyDraft: false }), 'draft · Shared');
+    assert.equal(captureMatchMeta({ ...post, type: 'record', context: 'Tasks', isEmptyDraft: true }), 'Tasks · Record');
 });
 
 test('#33 capture draft helpers distinguish intentional updates from new captures (#381)', () => {

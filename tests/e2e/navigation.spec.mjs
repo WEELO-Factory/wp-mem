@@ -1504,7 +1504,7 @@ test('#32 keeps latest visit first across sidebar and Home when A, B, A occur wi
 });
 
 
-test('#33 captures a quick note without leaving the current page and saves it as a personal draft', async ({
+test('#33 captures a quick note without leaving the current page and saves it as a personal draft (#684)', async ({
     page,
     site,
 }) => {
@@ -1550,6 +1550,21 @@ test('#33 captures a quick note without leaving the current page and saves it as
     await site.open(editor);
     await expect(sidebarPanel(editor, 'Shared')).not.toContainText('Follow up on webhook retries');
     await expect(editor.locator('#wm-sidebar')).not.toContainText('Follow up on webhook retries');
+
+    await test.step('Quick capture distinguishes role access, explicit grants and hidden drafts', async () => {
+        const byRole = await site.createPage('Webhook plan', '<p>Planning</p>', { status: 'private' });
+        const draft = await site.createPage('Webhook budget', '<p>Costs</p>', { status: 'draft', author: 2 });
+        const shared = await site.createPage('Webhook agenda', '<p>Meet at noon</p>', { status: 'draft' });
+        await site.post(`/wp-mem/v1/sharing/pages/${shared}/grants`, { user_id: 2, level: 'edit' });
+        await editor.locator('#wm-sidebar [data-wm-action="capture"]').click();
+        const matches = editor.getByRole('dialog', { name: 'Quick capture' });
+        await matches.getByLabel('Title').fill('Webhook');
+        await expect(matches.locator(`[data-wm-capture-match="${byRole}"] small`)).toHaveText('private · Not shared');
+        await expect(matches.locator(`[data-wm-capture-match="${draft}"] small`)).toHaveText('draft · Not shared');
+        await expect(matches.locator(`[data-wm-capture-match="${shared}"] small`)).toHaveText('draft · Shared');
+        await expect(matches).not.toContainText('Follow up on webhook retries');
+    });
+
     const reader = await site.login('reader');
     await site.open(reader);
     await expect(treeRow(reader, 'API Spec')).toBeVisible();
@@ -1900,13 +1915,20 @@ test('#33 switching to Task by keyboard explains missing databases, sets up a ta
     });
 });
 
-test('#33 surfaces accessible existing notes and updates one intentionally without overwriting (#381)', async ({
+test('#33 surfaces accessible existing notes and updates one intentionally without overwriting (#381, #685)', async ({
     page,
     site,
 }) => {
     const planId = await site.createPage('Workshop Plan', '<p>Active planning document.</p>');
     await site.createPage('Shared instructor brief overview', '<p>Shared reference for instructors.</p>');
     await site.createPage('Confidential instructor brief budget', '<p>Admin private budget.</p>', { status: 'private' });
+
+    const blank = await site.createPage('Instructor brief outline', '<!-- wp:paragraph --><p></p><!-- /wp:paragraph -->', {
+        status: 'draft',
+    });
+    const image = await site.createPage('Instructor brief diagram', '<img src="/diagram.png" alt="Plan">', {
+        status: 'draft',
+    });
 
     await site.open(page, `read/${planId}`);
     await page.locator('#wm-sidebar [data-wm-action="capture"]').click();
@@ -1940,7 +1962,12 @@ test('#33 surfaces accessible existing notes and updates one intentionally witho
             hasText: 'Follow up on instructor brief for Sam',
         });
         await expect(existingRow).toBeVisible();
-
+        await expect(existingRow.locator('small')).toHaveText('draft · Not shared');
+        const emptyRow = matchesRegion.locator(`[data-wm-capture-match="${blank}"]`);
+        await expect(emptyRow.locator('small')).toHaveText('Empty draft · Not shared');
+        await expect(emptyRow.getByRole('button', { name: 'Update this' })).toBeVisible();
+        await expect(emptyRow.getByRole('button', { name: 'Open' })).toBeVisible();
+        await expect(matchesRegion.locator(`[data-wm-capture-match="${image}"] small`)).toHaveText('draft · Not shared');
     });
     await test.step('Selecting Update this preserves draft, toggles cleanly back and forth, and appends without overwriting.', async () => {
         await existingRow.getByRole('button', { name: 'Update this', exact: true }).click();
@@ -1967,6 +1994,8 @@ test('#33 surfaces accessible existing notes and updates one intentionally witho
         await expect(followupMatches).toHaveText([
             'Confidential instructor brief budget',
             'Follow up on instructor brief for Sam',
+            'Instructor brief diagram',
+            'Instructor brief outline',
         ]);
         await expect(
             sidebarPanel(page, 'Personal').getByRole('button', { name: 'Instructor brief', exact: true })

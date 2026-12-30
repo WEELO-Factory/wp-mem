@@ -39,7 +39,7 @@ import {
     upload,
     wordpress,
 } from '@wordpress/icons';
-import { accountIdentity, creationActions, frameState, isWorkspaceEmpty, itemIconName } from './frame.mjs';
+import { accountIdentity, creationActions, frameState, isWorkspaceEmpty, itemIconName, nextWorkspaceRoute } from './frame.mjs';
 import { databaseAccessGuidance, sharedPageGuidance, shouldRouteSidebarToggle } from './commands.mjs';
 import {
     disclosureKeyAction,
@@ -829,7 +829,10 @@ function useSidebarTree(app, revision, route) {
 }
 
 function Shell({ app, ready }) {
-    const [route, setRoute] = useState(/** @type {{ view: string, id: number, generation?: number, [key: string]: unknown }} */ ({ view: 'home', id: 0 }));
+    const [route, setRoute] = useState(
+        /** @type {{ view: string, id: number, generation: number, directoryRevision: number, [key: string]: unknown }} */
+        ({ view: 'home', id: 0, generation: 0, directoryRevision: 0 })
+    );
     const [header, setHeader] = useState(/** @type {Record<string, any>} */ ({}));
     const [dialog, open] = useState(null);
     const [displayName, setDisplayName] = useState(app.config.userName);
@@ -853,7 +856,7 @@ function Shell({ app, ready }) {
     const toggle = (event) => setDrawer((previous) => drawerState({ ...previous, event, compact: mq.matches }));
     const current = header.page?.id || (['read', 'edit'].includes(route.view) ? route.id : 0);
     const tree = useSidebarTree(app, revision, route);
-    const collections = useResource('/databases', revision);
+    const collections = useResource('/databases', revision + route.directoryRevision);
     const inbox = useResource(route.view === 'inbox' ? '/inbox' : '/inbox?summary=1', revision);
     const unread = inbox.data?.unread || 0;
     const View = destinations[route.view] || Home;
@@ -926,7 +929,7 @@ function Shell({ app, ready }) {
             app.register(name, (next) => {
                 // A grant may have been revoked since the previous visit in this tab.
                 if (name === 'inbox') tree.retry();
-                setRoute((previous) => ({ ...next, generation: (previous.generation || 0) + 1 }));
+                setRoute((previous) => nextWorkspaceRoute(previous, next));
                 setHeader({
                     title: {
                         home: 'Home',

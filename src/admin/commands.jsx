@@ -33,6 +33,7 @@ import {
     canRequestCaptureAccess,
     buildSearchRecovery,
     canSaveCapture,
+    captureMatchMeta,
     captureMatchQuery,
     captureSubmitLabel,
     commandPaletteResultLabel,
@@ -442,13 +443,6 @@ function CaptureMatches({ app, draft, matches, selectTarget, clearTarget }) {
                             {items.map((item) => {
                                 const selected = targetId === item.id;
                                 const stale = selected && item.baseVersion && item.baseVersion !== draft.baseVersion;
-                                const meta = [
-                                    item.context,
-                                    item.type === 'record' ? 'Record' : item.status,
-                                    !item.canEdit ? 'Read-only' : '',
-                                ]
-                                    .filter(Boolean)
-                                    .join(' · ');
                                 return (
                                     <Flex
                                         key={item.id}
@@ -463,7 +457,7 @@ function CaptureMatches({ app, draft, matches, selectTarget, clearTarget }) {
                                                 <strong>{item.title}</strong>
                                             </div>
                                             <div>
-                                                <small>{meta}</small>
+                                                <small>{captureMatchMeta(item)}</small>
                                             </div>
                                             {item.snippet && <div>{item.snippet}</div>}
                                         </FlexItem>

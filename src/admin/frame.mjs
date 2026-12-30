@@ -14,6 +14,15 @@ const VALID_DESTINATIONS = new Set([
     'roles',
 ]);
 
+export function nextWorkspaceRoute(previous, next) {
+    const refreshDirectory = previous.generation > 0 && next.view === 'databases';
+    return {
+        ...next,
+        generation: (previous.generation || 0) + 1,
+        directoryRevision: (previous.directoryRevision || 0) + (refreshDirectory ? 1 : 0),
+    };
+}
+
 export function accountIdentity(displayName, login) {
     if (!login) return displayName || 'Account';
     return displayName ? `${displayName} - @${login}` : `@${login}`;

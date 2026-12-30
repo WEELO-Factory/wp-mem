@@ -63,7 +63,8 @@ When `canReassignOwner` is true, use the WordPress editor’s Author control or 
 
 Read `wp-mem/get-workspace-help` with `{"topic":"capture"}` and check `wp-mem/list-capture-destinations` before saving. If `canCreate` is false, this account cannot capture notes or tasks.
 
-- Before creating another follow-up, call `wp-mem/find-capture-matches` with your draft `title` and `text` to surface relevant accessible pages or records. Each match reports `canEdit` and a `baseVersion` concurrency token.
+- Before creating another follow-up, call `wp-mem/find-capture-matches` with your draft `title` and `text`. Each match reports `canEdit` and a `baseVersion` concurrency token.
+- For matching pages and posts, check `isEmptyDraft` for a blank draft, `hasShares` for active grants or links and `visibility` for the publication audience. Treat missing sharing information as unknown. The sidebar `section` can be `shared` because of a WordPress role alone. The `context` field gives a readable parent or database title when available.
 - To intentionally update an editable existing follow-up without overwriting its title or prior content, call `wp-mem/quick-capture` with `{"kind":"note","targetId":42,"baseVersion":"...","text":"Add follow-up details"}`. Concurrent changes reject stale updates with HTTP 409 so you can refresh matches before retrying.
 - Use `wp-mem/quick-capture` with `{"kind":"note","text":"Review the handoff"}` to save a new draft page under **Personal**. People who can edit the draft can read it. To share it with another account, use **Share** on the saved page or `wp-mem/grant-page-access` with the returned page ID.
 - For a database task, pass `{"kind":"task","title":"Review the handoff","databaseId":42,"ownerId":2,"dueDate":"2026-07-10"}` with an editable database ID and optional `ownerId` from `wp-mem/list-capture-destinations`. If `databases` is empty, create a task database with `wp-mem/create-database` (when `canCreateDatabase` is true) or call `wp-mem/request-capture-access` (passing a `databaseId` from `readableDatabases` or omitting it to ask a site administrator for a new task database). Use `wp-mem/save-capture-draft` and `wp-mem/discard-capture-draft` to persist or clear a private per-site, per-account pending task draft (returned as `pendingDraft` in `wp-mem/list-capture-destinations`, never shared with other users, sites, or access-request recipients, and cleared automatically when a task is saved). Access requests finish once edit access is granted so a fresh `wp-mem/request-capture-access` after revocation reaches the manager once instead of deduplicating against a completed request. The workspace form lets you create a database or request access without losing your task draft across reloads. The ability also supports standalone task pages when you omit `databaseId`.
@@ -76,7 +77,9 @@ The caller needs permission to edit the document and read the database and repla
 
 ## Find shared work
 
-Call `wp-mem/get-tree` with `{"section":"shared"}` for shared pages, including pages with active share links. See `sectionNotes.personal` for how WordPress roles affect access. Use `wp-mem/list-databases` for readable databases.
+Call `wp-mem/get-tree` with `{"section":"shared"}` for shared pages, including pages with active share links. See `sectionNotes.personal` for how WordPress roles affect access.
+
+Call `wp-mem/list-databases` when opening the directory to get a current `recordCount` for each readable database. Compare it with `pagination.total` from `wp-mem/get-database` for the same account and an unfiltered table. A filtered view can have fewer records.
 
 Call `wp-mem/search-workspace` with `{}` for the same initial results as opening Search. Filter with `q`, `type`, `author`, `from` and `to`. Reversed dates return a 400 error. The response includes `results`, `total` and `hasMore`. Use `limit` and `offset` to page beyond the first 25 matches.
 

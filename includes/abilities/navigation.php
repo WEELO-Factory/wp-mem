@@ -2222,8 +2222,11 @@ wp_mem_mcp_register(
 					'title'        => wp_mem_mcp_string( 'Existing plain-text title.' ),
 					'snippet'      => wp_mem_mcp_string( 'Permission-filtered plain-text excerpt.' ),
 					'status'       => wp_mem_mcp_string( 'WordPress post status.' ),
-					'section'      => wp_mem_mcp_string( 'Location section.', array( 'personal', 'shared', 'database' ) ),
-					'context'      => wp_mem_mcp_string( 'Readable parent page, section, or database title.' ),
+					'section'      => wp_mem_mcp_string( 'Sidebar grouping. Use hasShares to check explicit sharing.', array( 'personal', 'shared', 'database' ) ),
+					'context'      => wp_mem_mcp_string( 'Readable parent page or database title, otherwise empty.' ),
+					'isEmptyDraft' => array( 'type' => 'boolean', 'description' => 'For pages and posts, whether this is a draft with no visible body content.' ),
+					'hasShares'    => array( 'type' => 'boolean', 'description' => 'For pages and posts, active sharing grants or links, independent of WordPress roles, publication and resharing policy.' ),
+					'visibility'   => wp_mem_mcp_string( 'For pages and posts, selected audience at publication.', array( 'private', 'internal', 'public' ) ),
 					'databaseId'   => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Owning database ID for records, or 0.' ),
 					'databaseName' => wp_mem_mcp_string( 'Owning database title for records, or empty string.' ),
 					'fields'       => array(
