@@ -61,7 +61,7 @@ test('#35 marks empty drafts without mistaking media, embeds or dynamic blocks f
         require $argv[1];
         $cases = json_decode(stream_get_contents(STDIN), true);
         echo json_encode(array_map(fn($case) => wp_mem_commands_is_empty_draft($case[0], $case[1]), $cases));
-    `, fileURLToPath(new URL('../includes/commands.php', import.meta.url))], { input: JSON.stringify(cases) });
+    `, fileURLToPath(new URL('../includes/commands.php', import.meta.url))], { input: JSON.stringify(cases), encoding: 'utf8' });
     assert.deepEqual(JSON.parse(result), cases.map(([, , empty]) => empty));
 });
 
@@ -2193,6 +2193,7 @@ test('#39 editing help matches active page, post, database, record, editor, and 
     const editingOf = (options) => buildHelpTopics(options).find((t) => t.id === 'editing');
     const sharingOf = (options) => buildHelpTopics(options).find((t) => t.id === 'sharing');
 
+    /** @type {{ canCreate: boolean, canCreatePost: boolean, canEditPages: boolean, pageContext: { objectType: 'database', isDatabase: boolean, canEdit: boolean, canCreateRecord: boolean, canDiscuss: boolean, canShare: boolean } }} */
     const editableDbOptions = {
         canCreate: true,
         canCreatePost: true,

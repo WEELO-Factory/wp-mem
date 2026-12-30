@@ -126,7 +126,7 @@ test('#357 wrong signed-in identity is rejected without consuming the invitation
 });
 
 test('#357 invalid, wrong-page, revoked and expired invitations are rejected', () => {
-    for (const [label, overrides, expectedCode] of [
+    for (const [label, overrides, expectedCode] of /** @type {Array<[string, Record<string, unknown>, string]>} */ ([
         ['missing invite', { invite: null }, 'wp_mem_invite_invalid'],
         ['trashed or invalid target page', { targetPageValid: false }, 'wp_mem_invite_invalid'],
         ['mismatched page ID', { targetPageId: 99 }, 'wp_mem_invite_invalid'],
@@ -134,7 +134,7 @@ test('#357 invalid, wrong-page, revoked and expired invitations are rejected', (
         ['revoked status', { invite: { ...baseInvite, status: 'revoked' } }, 'wp_mem_invite_revoked'],
         ['expired invitation', { now: 1_700_100_000 }, 'wp_mem_invite_expired'],
         ['invalid level', { invite: { ...baseInvite, level: 'admin' } }, 'wp_mem_invite_invalid'],
-    ]) {
+    ])) {
         const result = callPhp('wp_mem_guest_evaluate_invite', {
             invite: baseInvite,
             now: 1_700_000_500,

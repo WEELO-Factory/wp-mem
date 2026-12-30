@@ -337,7 +337,7 @@ function reconstructTrace(nodes, index) {
 /**
  * Check liveness: every expired or malformed row is reclaimable by some actor.
  *
- * @param {Array<{state: object}>} nodes Explored BFS nodes.
+ * @param {Array<{state: {row: {kind?: string, raw?: string, expires?: number, token?: string, hold?: string}|null, now: number, actors: Array<{id: number, crashed?: boolean, depth: number, token?: string, hold?: string}>}}>} nodes Explored BFS nodes.
  * @returns {{invariant: string, detail: string, stateIdx: number}|null}
  */
 function checkLiveness(nodes) {
@@ -367,7 +367,7 @@ function checkLiveness(nodes) {
  * Exhaustively explore the bounded lock protocol with BFS.
  *
  * @param {Partial<typeof DEFAULT_BOUNDS>} [overrides]
- * @returns {{ok: boolean, statesExplored: number, transitionsExplored: number, violation: object|null, sawReentrant: boolean, sawMalformedReclaim: boolean, sawExpiryReclaim: boolean}}
+ * @returns {{ok: boolean, statesExplored: number, transitionsExplored: number, violation: {invariant: string, detail: string, trace?: string[]}|null, sawReentrant: boolean, sawMalformedReclaim: boolean, sawExpiryReclaim: boolean, sawOlderHandle: boolean, sawStaleRelease: boolean, holderAfterExplore?: unknown}}
  */
 export function runLockModelCheck(overrides = {}) {
     const bounds = { ...DEFAULT_BOUNDS, ...overrides };

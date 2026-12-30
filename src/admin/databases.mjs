@@ -330,7 +330,7 @@ export function resolveRecordReturnRoute(origin, db) {
  * schema field types. Falls back to "table" for unknown layouts or when a required
  * field type (status for board, date for calendar) is absent.
  *
- * @param {{ layout?: string, types?: string[] }} input
+ * @param {{ layout?: unknown, types?: unknown[] }} input
  * @returns {'table' | 'list' | 'grid' | 'board' | 'calendar'}
  */
 export function chooseLayout({ layout, types = [] } = {}) {

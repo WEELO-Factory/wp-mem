@@ -23,17 +23,6 @@
 	"exclude": [
 		"tests/**/node_modules",
 		"tests/e2e",
-		"tests/integration",
-		"tests/formal-live-editing.test.mjs",
-		"tests/formal-lock.test.mjs",
-		"tests/formal/lock-model.mjs",
-		"tests/launch-356.test.mjs",
-		"tests/launch-357.test.mjs",
-		"tests/php-js-parity.test.mjs",
-		"tests/shared-helpers.test.mjs",
-		"tests/wp-admin-commands.test.mjs",
-		"tests/wp-admin-document.test.mjs",
-		"tests/wp-admin-sharing.test.mjs",
-		"tests/wp-admin-tree.test.mjs"
+		"tests/integration"
 	]
 }
