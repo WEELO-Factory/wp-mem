@@ -2131,7 +2131,7 @@ if ( ! class_exists( 'WP_Mem_Feature_38_Wiki' ) ) {
 								(string) ( $entry['reviewNote'] ?? '' ),
 								(string) ( $entry['reviewedByName'] ?? '' ),
 							),
-							'strlen'
+							static fn ( string $v ): bool => '' !== $v
 						)
 					);
 					if ( ! self::matches_query( $haystack, $query ) ) {

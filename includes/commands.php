@@ -803,7 +803,7 @@ function wp_mem_commands_sanitize_fields( mixed $raw, mixed $record, int $db_id 
 					$parts[] = sanitize_text_field( (string) $item );
 				}
 			}
-			$clean[ $field_key ] = implode( ', ', array_filter( $parts, 'strlen' ) );
+			$clean[ $field_key ] = implode( ', ', array_filter( $parts, static fn ( string $v ): bool => '' !== $v ) );
 		}
 	}
 
@@ -1928,7 +1928,7 @@ function wp_mem_commands_build_append_blocks( string $existing_title, string $dr
 		}
 	}
 
-	return implode( "\n\n", array_filter( $parts, 'strlen' ) );
+	return implode( "\n\n", array_filter( $parts, static fn ( string $v ): bool => '' !== $v ) );
 }
 
 /**

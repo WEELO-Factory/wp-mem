@@ -2035,7 +2035,7 @@ function wp_mem_mcp_blocks_build_separator( array $attrs = array() ): array {
  * Build an InnerBlocks-backed wp-mem/callout block using the plugin's tone, icon,
  * core color supports, and optional citation attributes (#5, #10).
  *
- * @param string|array<int, array<string, mixed>> $body_or_blocks Sanitized inline HTML body or nested inner blocks.
+ * @param string|array<int, array<string, mixed>|string> $body_or_blocks Sanitized inline HTML body or nested inner blocks.
  * @param string                                  $tone           Callout tone key.
  * @param string                                  $icon           Optional callout icon key.
  * @param array<string, mixed>                    $attrs          Optional extra block attributes.

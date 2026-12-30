@@ -67,7 +67,7 @@ if ( ! function_exists( 'wp_mem_feature_25_record_previous_title' ) ) {
 		}
 
 		$existing = get_post_meta( (int) $post_id, WP_MEM_PREVIOUS_TITLES_META, true );
-		$titles   = is_array( $existing ) ? array_values( array_filter( array_map( 'strval', $existing ), 'strlen' ) ) : array();
+		$titles   = is_array( $existing ) ? array_values( array_filter( array_map( 'strval', $existing ), static fn ( string $v ): bool => '' !== $v ) ) : array();
 		if ( ! in_array( $old_title, $titles, true ) ) {
 			$titles[] = $old_title;
 			if ( count( $titles ) > 50 ) {
