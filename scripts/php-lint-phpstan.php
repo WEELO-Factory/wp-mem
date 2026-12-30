@@ -9,8 +9,8 @@ if ( PHP_SAPI !== 'cli' ) {
 	exit( 1 );
 }
 
-function wp_mem_phpstan_tmp_dir(): string {
-	$parts = array( PHP_VERSION );
+function wp_mem_phpstan_tmp_dir( string $root ): string {
+	$parts = array( substr( hash( 'sha256', $root ), 0, 12 ), PHP_VERSION );
 	foreach ( array( 'T_COMMENT', 'T_DOC_COMMENT', 'T_OPEN_TAG', 'T_WHITESPACE' ) as $name ) {
 		$parts[] = defined( $name ) ? (string) constant( $name ) : 'undef';
 	}
@@ -24,7 +24,7 @@ function wp_mem_phpstan_write_config( string $source, string $tmp_dir ): string 
 		exit( 1 );
 	}
 
-	$overlay = $tmp_dir . '/' . basename( $source, '.neon.dist' ) . '.neon';
+	$overlay = $tmp_dir . '/' . basename( $source, '.neon.dist' ) . '-' . bin2hex( random_bytes( 8 ) ) . '.neon';
 	$neon    = "includes:\n\t- " . $source . "\nparameters:\n\ttmpDir: " . $tmp_dir . "\n";
 	if ( false === file_put_contents( $overlay, $neon ) ) {
 		fwrite( STDERR, "Could not write PHPStan cache configuration.\n" );
@@ -46,13 +46,17 @@ function wp_mem_phpstan_run( string $phpstan, array $arguments ): int {
 }
 
 $cli_argv = wp_mem_cli_argv();
-$tmp_dir  = wp_mem_phpstan_tmp_dir();
+$root     = dirname( __DIR__ );
+$resolved = realpath( $root );
+if ( is_string( $resolved ) ) {
+	$root = $resolved;
+}
+$tmp_dir = wp_mem_phpstan_tmp_dir( $root );
 if ( in_array( '--print-tmp-dir', $cli_argv, true ) ) {
 	fwrite( STDOUT, $tmp_dir . "\n" );
 	exit( 0 );
 }
 
-$root    = dirname( __DIR__ );
 $phpstan = $root . '/vendor/bin/phpstan';
 if ( ! is_file( $phpstan ) ) {
 	fwrite( STDERR, "vendor/bin/phpstan is required.\n" );

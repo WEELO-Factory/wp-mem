@@ -580,7 +580,9 @@ test('#655 PHPStan cache directory is keyed by the runtime tokenizer map', () =>
 		{ encoding: 'utf8' },
 	);
 	assert.equal(ids.status, 0, ids.stderr);
-	assert.equal(result.stdout.trim().endsWith(`wp-mem-phpstan-${ids.stdout}`), true);
+	assert.match(result.stdout.trim(), /\/wp-mem-phpstan-[0-9a-f]{12}-/);
+	assert.equal(result.stdout.trim().endsWith(`-${ids.stdout}`), true);
+	assert.match(readFileSync(join(rootDir, 'scripts', 'php-lint-phpstan.php'), 'utf8'), /random_bytes/);
 	assert.match(readFileSync(join(rootDir, 'composer.json'), 'utf8'), /scripts\/php-lint-phpstan\.php/);
 });
 
