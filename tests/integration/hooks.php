@@ -172,7 +172,7 @@ $GLOBALS['user'] = 0;
 wp_mem_entry_enqueue_assets();
 expect( empty( $GLOBALS['scripts'] ), 'Anonymous visitor got workspace scripts' );
 $GLOBALS['user'] = 7;
-foreach ( array( '6.2', '7.2' ) as $version ) {
+foreach ( array( '6.9', '7.2' ) as $version ) {
 	$GLOBALS['wp_test_version'] = $version;
 	wp_mem_entry_enqueue_assets();
 	$deps = $GLOBALS['scripts']['wp-mem-workspace'];
@@ -181,7 +181,7 @@ foreach ( array( '6.2', '7.2' ) as $version ) {
 	foreach ( array( 'wp-block-code', 'wp-block-table' ) as $handle ) {
 		expect( ( '7.2' === $version ) === in_array( $handle, $styles, true ), 'Use separate block styles only when registered' );
 	}
-	expect( ( '6.2' === $version ) === in_array( 'wp-block-library-theme', $styles, true ), 'The workspace must load as an ordinary bundled script, including on 6.2. Use the bundled fallback when separate block styles are absent' );
+	expect( ( '6.9' === $version ) === in_array( 'wp-block-library-theme', $styles, true ), 'The workspace must load as an ordinary bundled script, including on 6.9. Use the bundled fallback when separate block styles are absent' );
 	expect( in_array( 'wp-components', $deps, true ) && in_array( 'wp-element', $deps, true ), 'Missing core UI dependencies' );
 	expect( ( '7.2' === $version ) === in_array( 'wp-mem-dataviews', $deps, true ), 'Unexpected DataViews version gate' );
 	expect( str_starts_with( $GLOBALS['inline']['wp-mem-workspace']['before'], 'window.wpMemConfig = ' ), 'Missing configuration' );
