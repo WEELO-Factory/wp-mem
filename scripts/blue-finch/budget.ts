@@ -17,6 +17,28 @@ const limit = 5_000_000;
 const day = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Vienna', dateStyle: 'short' });
 export class BudgetPaused extends Error {}
 
+export type BudgetState = ReturnType<ReturnType<typeof budget>['status']>;
+const minimumVisit = 0.60;
+const finalVisitAndReview = 1.40;
+
+export function spendingRoom(time: number, state: BudgetState) {
+    const pilot = state.pilot;
+    if (!pilot || state.paused || state.remaining < minimumVisit ||
+        pilot.limit - pilot.spent - pilot.held < finalVisitAndReview ||
+        time + 15 * 60000 >= Date.parse(pilot.ends)) return;
+    const midnight = (utc: number) => {
+        const date = new Date(utc).toISOString().slice(0,10);
+        const hours = day.format(utc - 7200000) === date ? 2 : 1;
+        return utc - hours * 3600000;
+    };
+    const date = Date.parse(state.date + 'T00:00:00Z');
+    const start = Math.max(midnight(date), Date.parse(pilot.started));
+    const end = Math.min(midnight(date + 86400000), Date.parse(pilot.ends));
+    if (time < start || time >= end || day.format(time) !== state.date) return;
+    const used = state.spent + state.held;
+    return (used + state.remaining) * (time - start) / (end - start) - used;
+}
+
 type Pilot = { id: number; started: number; ends: number; baseline: number; exhausted: number };
 export function pilotWindow(db: DatabaseSync) {
     return db.prepare('SELECT * FROM pilot ORDER BY id DESC LIMIT 1').get() as Pilot | undefined;

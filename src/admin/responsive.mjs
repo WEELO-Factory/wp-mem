@@ -1,4 +1,8 @@
 export const COMPACT_BREAKPOINT = 900;
+export const SIDEBAR_DRAWER_BREAKPOINT = 600;
+export const SIDEBAR_DRAWER_LANDSCAPE_MAX_WIDTH = 900;
+export const SIDEBAR_DRAWER_LANDSCAPE_MAX_HEIGHT = 500;
+export const SIDEBAR_DRAWER_MEDIA_QUERY = `(max-width: ${SIDEBAR_DRAWER_BREAKPOINT}px), (max-width: ${SIDEBAR_DRAWER_LANDSCAPE_MAX_WIDTH}px) and (max-height: ${SIDEBAR_DRAWER_LANDSCAPE_MAX_HEIGHT}px)`;
 
 const STORAGE_PREFIX = 'wp-mem:sidebar-collapsed:';
 
@@ -12,6 +16,53 @@ export function isCompactWidth(width, breakpoint = COMPACT_BREAKPOINT) {
         ? numericBreakpoint
         : COMPACT_BREAKPOINT;
     return numericWidth <= threshold;
+}
+
+export function isSidebarDrawerViewport(width, height) {
+    const numericWidth = Number(width);
+    if (!Number.isFinite(numericWidth) || numericWidth <= 0) {
+        return false;
+    }
+    if (numericWidth <= SIDEBAR_DRAWER_BREAKPOINT) {
+        return true;
+    }
+    const numericHeight = Number(height);
+    if (!Number.isFinite(numericHeight) || numericHeight <= 0) {
+        return false;
+    }
+    return numericWidth <= SIDEBAR_DRAWER_LANDSCAPE_MAX_WIDTH && numericHeight <= SIDEBAR_DRAWER_LANDSCAPE_MAX_HEIGHT;
+}
+
+export function computeSafeAreaTrim({ vwWidth = 0, rootLeft = 0, rootWidth = 0, rawLeft = 0, rawRight = 0 } = {}) {
+    const vw = Number(vwWidth);
+    const left = Math.max(0, Number(rootLeft) || 0);
+    const width = Number(rootWidth);
+    const safeLeft = Math.max(0, Number(rawLeft) || 0);
+    const safeRight = Math.max(0, Number(rawRight) || 0);
+    if (!Number.isFinite(vw) || !Number.isFinite(width) || vw <= 0 || width <= 0) {
+        return { left: 0, right: 0 };
+    }
+    const horizontalGap = Math.max(0, vw - width);
+    if (horizontalGap < 1) {
+        return { left: 0, right: 0 };
+    }
+    if (left > 0) {
+        const rightGap = Math.max(0, vw - (left + width));
+        return {
+            left: Math.min(safeLeft, left),
+            right: Math.min(safeRight, rightGap),
+        };
+    }
+    if (safeRight > 0 && safeLeft === 0) {
+        return { left: 0, right: Math.min(safeRight, horizontalGap) };
+    }
+    if (safeLeft > 0 && safeRight === 0) {
+        return { left: Math.min(safeLeft, horizontalGap), right: 0 };
+    }
+    return {
+        left: 0,
+        right: Math.min(safeRight, horizontalGap),
+    };
 }
 
 /**

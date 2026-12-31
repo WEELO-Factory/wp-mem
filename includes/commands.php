@@ -1717,7 +1717,7 @@ function wp_mem_commands_lowercase( string $text ): string {
  */
 function wp_mem_commands_normalize_match_text( string $text ): string {
 	$lower = wp_mem_commands_lowercase( (string) $text );
-	$clean = preg_replace( '/[^\p{L}\p{N}]+/u', ' ', $lower );
+	$clean = preg_replace( '/[^\p{L}\p{M}\p{N}]+/u', ' ', $lower );
 	return trim( (string) preg_replace( '/\s+/u', ' ', (string) $clean ) );
 }
 
@@ -1755,8 +1755,20 @@ function wp_mem_commands_tokenize_capture_text( string $text ): array {
 	return array_values( $tokens );
 }
 
+const WP_MEM_CAPTURE_UNSPACED_SCRIPTS = '\p{Han}\p{Hiragana}\p{Katakana}\x{30FC}\x{FF70}\p{Thai}\p{Lao}\p{Khmer}\p{Myanmar}';
+
+function wp_mem_commands_unspaced_title( string $text ): bool {
+	return ! str_contains( $text, ' ' ) && 1 === preg_match( '/[' . WP_MEM_CAPTURE_UNSPACED_SCRIPTS . ']/u', $text );
+}
+
+function wp_mem_commands_contains_capture_words( string $text, string $phrase ): bool {
+	$word_pattern = '/(?:\p{N}|[^ ' . WP_MEM_CAPTURE_UNSPACED_SCRIPTS . '])++/u';
+	$bounded      = preg_replace( $word_pattern, ' $0 ', array( $text, $phrase ) );
+	return isset( $bounded[0], $bounded[1] ) && str_contains( $bounded[0], $bounded[1] );
+}
+
 /**
- * Check whether a token matches any token in a list by exact match or close prefix (pure, CLI-safe).
+ * Match whole words in unspaced text and allow close prefixes in space-delimited words.
  *
  * @param string   $token           Query token.
  * @param string[] $haystack_tokens Candidate tokens.
@@ -1767,13 +1779,24 @@ function wp_mem_commands_token_matches_list( string $token, array $haystack_toke
 		if ( $token === $cand ) {
 			return true;
 		}
-		if ( $token_len >= 4 ) {
-			$cand_len = wp_mem_commands_strlen( $cand );
-			if ( $cand_len >= 4 && abs( $cand_len - $token_len ) <= 3 ) {
-				if ( 0 === strpos( $cand, $token ) || 0 === strpos( $token, $cand ) ) {
-					return true;
-				}
+		if ( str_contains( $cand, $token ) ) {
+			$longer  = $cand;
+			$shorter = $token;
+		} elseif ( str_contains( $token, $cand ) ) {
+			$longer  = $token;
+			$shorter = $cand;
+		} else {
+			continue;
+		}
+		if ( wp_mem_commands_unspaced_title( $longer ) ) {
+			if ( wp_mem_commands_contains_capture_words( $longer, $shorter ) ) {
+				return true;
 			}
+			continue;
+		}
+		$cand_len = wp_mem_commands_strlen( $cand );
+		if ( min( $token_len, $cand_len ) >= 4 && abs( $cand_len - $token_len ) <= 3 && str_starts_with( $longer, $shorter ) ) {
+			return true;
 		}
 	}
 	return false;
@@ -1829,8 +1852,14 @@ function wp_mem_commands_score_capture_match( array $draft, array $candidate ): 
 	} elseif ( ! empty( $draft_title_tokens ) && ! empty( $cand_title_tokens ) ) {
 		$draft_len = wp_mem_commands_strlen( $draft_title_norm );
 		$cand_len  = wp_mem_commands_strlen( $cand_title_norm );
-		if ( ( $draft_len >= 3 && false !== strpos( $cand_title_norm, $draft_title_norm ) )
-			|| ( $cand_len >= 3 && false !== strpos( $draft_title_norm, $cand_title_norm ) ) ) {
+		$contains_phrase = static function ( string $title, string $phrase, bool $shorter ): bool {
+			if ( wp_mem_commands_unspaced_title( $phrase ) ) {
+				return wp_mem_commands_contains_capture_words( $title, $phrase );
+			}
+			return ( ! $shorter || str_contains( $phrase, ' ' ) ) && str_contains( " $title ", " $phrase " );
+		};
+		if ( ( $draft_len >= 3 && $contains_phrase( $cand_title_norm, $draft_title_norm, false ) )
+			|| ( $cand_len >= 3 && $contains_phrase( $draft_title_norm, $cand_title_norm, true ) ) ) {
 			$score       += 65;
 			$title_phrase = true;
 		}
@@ -1863,8 +1892,9 @@ function wp_mem_commands_score_capture_match( array $draft, array $candidate ): 
 	$qualified = $exact_title
 		|| $title_phrase
 		|| $title_to_title >= 2
-		|| ( 1 === $title_to_title && ( count( $draft_title_tokens ) <= 2 || ( $title_to_body + $body_to_title + $body_to_body ) >= 1 ) )
-		|| ( 0 === $title_to_title && ( $body_to_title >= 2 || ( $body_to_title >= 1 && ( $title_to_body + $body_to_body ) >= 1 ) || ( $title_to_body + $body_to_body ) >= 3 ) );
+		|| ( 1 === $title_to_title && ( 1 === count( $draft_title_tokens ) || $title_to_body + $body_to_title >= 1 ) )
+		|| ( $title_to_body >= 2 && $body_to_title >= 1 )
+		|| ( empty( $draft_title_tokens ) && ( $body_to_title >= 2 || ( $body_to_title >= 1 && $body_to_body >= 1 ) || $body_to_body >= 3 ) );
 
 	if ( ! $qualified || $score <= 0 ) {
 		return 0;

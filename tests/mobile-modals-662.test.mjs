@@ -82,10 +82,10 @@ test('#662 AccountMenu, AppearanceMenu, and PersonalInfo popovers enable flip an
 
 test('#662 short landscape modal rules use full usable height and smooth scrolling', () => {
     const block = extractMediaBlock(frameCss, '@media (max-height: 500px)');
-    assert.match(block, /\.wp-mem-ready\s+\.components-modal__frame:not\(\.is-full-screen\)\s*\{[^}]*max-height:\s*calc\(100dvh\s*-\s*max\(16px,\s*env\(safe-area-inset-top,\s*0px\)\)\s*-\s*env\(safe-area-inset-bottom,\s*0px\)\);[^}]*margin-block-start:\s*env\(safe-area-inset-top,\s*0px\);/);
-    assert.match(block, /\.wp-mem-ready\s+\.components-modal__header\s*\{[^}]*height:\s*52px;/);
-    assert.match(block, /\.wp-mem-ready\s+\.components-modal__content\s*\{[^}]*margin-top:\s*52px;[^}]*overflow-y:\s*auto;[^}]*overscroll-behavior:\s*contain;/);
-    assert.match(block, /\.wm-sidebar-modal\.components-modal__frame\s*\{[^}]*max-height:\s*calc\(100dvh\s*-\s*max\(16px,\s*env\(safe-area-inset-top,\s*0px\)\)\s*-\s*env\(safe-area-inset-bottom,\s*0px\)\);[^}]*margin-block-start:\s*env\(safe-area-inset-top,\s*0px\);/);
+    assert.match(block, /\.wp-mem-ready\s+\.components-modal__frame:not\(\.is-full-screen\):not\(\.wm-sidebar-modal\)\s*\{[^}]*max-height:\s*calc\(100dvh\s*-\s*max\(16px,\s*env\(safe-area-inset-top,\s*0px\)\)\s*-\s*env\(safe-area-inset-bottom,\s*0px\)\);[^}]*margin-block-start:\s*env\(safe-area-inset-top,\s*0px\);/);
+    assert.match(block, /\.wp-mem-ready\s+\.components-modal__frame:not\(\.wm-sidebar-modal\)\s+\.components-modal__header\s*\{[^}]*height:\s*52px;/);
+    assert.match(block, /\.wp-mem-ready\s+\.components-modal__frame:not\(\.wm-sidebar-modal\)\s+\.components-modal__content\s*\{[^}]*margin-top:\s*52px;[^}]*overflow-y:\s*auto;[^}]*overscroll-behavior:\s*contain;/);
+    assert.match(block, /\.wp-mem-ready\s+\.wm-sidebar-modal\.components-modal__frame\s*\{[^}]*max-height:\s*100%;[^}]*height:\s*100%;/);
     assert.match(block, /\.wm-sidebar-modal\s+#wm-sidebar\s+\.wm-site\s*\{[^}]*min-height:\s*0;/);
     assert.match(block, /\.wm-sidebar-modal\s+\.wm-destinations\s*\{[^}]*min-height:\s*80px;/);
 });

@@ -7,7 +7,7 @@ import type { Ticket, Tracker } from './github.ts';
 import { observer, type Person, type Request } from './models.ts';
 import { runtime } from './runtime.ts';
 import type { Visit } from './visit.ts';
-import type { Finding } from './observer.ts';
+import { observe, type Finding } from './observer.ts';
 
 const visit: Visit = {
     id: 'visit-1', actor: 'jo', build: '0.0.5', goal: 'Find the right pickup task',
@@ -19,6 +19,36 @@ const finding: Finding = {
     expected: 'Each result identifies its project', observed: 'Both tasks look identical',
     impact: 'Opened an unrelated task', evidence: [{ visit: visit.id, step: 2 }], duplicateOf: 0,
 };
+
+test('#700 compact reviews keep the whole latest visit, the relevant handoff, evidence positions and the entire issue index', async () => {
+    const tickets: Ticket[] = Array.from({length:400},(_,i) => ({
+        id:'id'+i, number:i+1, title:'The workspace could show matching projects '+i, body:'never send bodies',
+        state:i%2 ? 'CLOSED' : 'OPEN',
+    }));
+    tickets[3].title = 'Contact private@example.invalid';
+    const prior: Visit[] = Array.from({length:10},(_,i) => ({
+        ...visit, actor:'mina', id:'visit-'+(i+2),
+        evidence:Array.from({length:40},(_,k)=>'Step '+k+' '+'Workspace view '.repeat(22)),
+    }));
+    prior[0].work = { available:true, waiting:0, mailChecked:true, tasks:[],
+        delegated:[{ from:'BF-0000000000', task:'BF-1234567890', to:'jo' }] };
+    const baseline = structuredClone(prior);
+    await observe(visit, prior, tickets, async ({model,input}) => {
+        assert.equal(model,observer);
+        const data = input as { latest:Visit; prior:Visit[]; issues:unknown[] };
+        assert.deepEqual(data.latest,visit);
+        const handoff = data.prior.find(p=>p.id===prior[0].id);
+        assert.deepEqual(handoff?.work,prior[0].work);
+        assert.equal(handoff?.evidence.length,40);
+        assert.ok(handoff?.evidence[27].startsWith('Step 27 '));
+        assert.equal(data.issues.length,tickets.length);
+        assert.match(JSON.stringify(data.issues[399]),/399/);
+        assert.doesNotMatch(JSON.stringify(data),/never send bodies|private@example/);
+        assert.ok(Buffer.byteLength(JSON.stringify(data.prior))<=10000);
+        return { findings:[] };
+    });
+    assert.deepEqual(prior,baseline);
+});
 
 function fake() {
     const issues: Ticket[] = [];
@@ -97,6 +127,44 @@ test('the actor remembers earlier checks while typed drafts stay out of the revi
     });
     assert.equal(outcome, 'deferred');
     assert.equal(worker.status().unreviewed.length, 0);
+    worker.close();
+});
+
+test('#700 a company visit can recover from one unsupported key without executing it or echoing private input', async () => {
+    let turns = 0;
+    const worker = runtime(':memory:',fake().tracker,async ({model,input}) => {
+        if (model === observer) return { findings:[] };
+        if (!turns++) return { kind:'press',x:0,y:0,text:'private unsupported key' };
+        assert.doesNotMatch(JSON.stringify(input),/private unsupported key/);
+        assert.match(JSON.stringify(input),/Unsupported key/);
+        return {kind:'completed',x:0,y:0,text:'Reviewed.'};
+    });
+    const outcome=await worker.visit({actor:'mina',id:'mina-work',goal:'Check tasks',journal:[],build:'test'},{
+        async capture(){return {width:1180,height:840,observation:'Home',png:Buffer.alloc(1)};},
+        async perform(){assert.fail('No keys or browser actions allowed');},
+    },()=>0);
+    assert.equal(outcome,'completed');
+    assert.equal(turns,2);
+    worker.close();
+});
+
+test('#700 repeating an unsupported key still stops the visit and sends the interruption for review', async () => {
+    let turns=0, reviews=0;
+    const worker = runtime(':memory:',fake().tracker,async ({model,input}) => {
+        if (model === observer) {
+            assert.doesNotMatch(JSON.stringify(input),/sensitive shortcut/);
+            reviews++;
+            return {findings:[]};
+        }
+        turns++;
+        return {kind:'press',x:0,y:0,text:'sensitive shortcut'};
+    });
+    await assert.rejects(worker.visit({actor:'mina',id:'mina-work',goal:'Check tasks',journal:[],build:'test'},{
+        async capture(){return {width:1180,height:840,observation:'Home',png:Buffer.alloc(1)};},
+        async perform(){assert.fail('No keys or browser actions allowed');},
+    },()=>0),/Invalid key/);
+    assert.equal(turns,2);
+    assert.equal(reviews,1);
     worker.close();
 });
 

@@ -1,10 +1,12 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
-import { pilotWindow, startPilot, type Duration } from './budget.ts';
+import { pilotWindow, spendingRoom, startPilot, type Duration } from './budget.ts';
 import { calendar, openingQuestion, original, weeklyGoal, type Slot } from './calendar.ts';
 import { companyTime, deliveryFor, localTime, schedule, type Shift } from './company.ts';
 import type { Delivery } from './mail.ts';
 import { team, people, type Person } from './models.ts';
+import { choose, opportunities, type History } from './dispatch.ts';
+import type { Priorities } from './work.ts';
 import { ProfileError } from './profile.ts';
 import type { Browser } from './visit.ts';
 import type { runtime } from './runtime.ts';
@@ -13,8 +15,11 @@ export type Open = (person: Person, beforeWrite: () => void, company?: { deliver
     browser: Browser; build: string; close(): Promise<void>;
 }>;
 const minute = 60000;
+const routineAdvance = 0.15;
+const handoffAdvance = 0.60;
 
-export function scheduler(db: DatabaseSync, worker: ReturnType<typeof runtime>, open: Open, now = Date.now) {
+export function scheduler(db: DatabaseSync, worker: ReturnType<typeof runtime>, open: Open, now = Date.now,
+    checkWork?: (person: Person) => Promise<Priorities>) {
     db.exec(
         'CREATE TABLE IF NOT EXISTS control(id INTEGER PRIMARY KEY, enabled INTEGER DEFAULT 0, ' +
             'heartbeat INTEGER, retry INTEGER DEFAULT 0, reportingError INTEGER DEFAULT 0);' +
@@ -148,6 +153,56 @@ export function scheduler(db: DatabaseSync, worker: ReturnType<typeof runtime>, 
         }
     }
 
+    const waiting = db.prepare(
+        "SELECT DISTINCT json_extract(d.value,'$.to') AS actor FROM shifts s JOIN visits v ON v.id=s.id " +
+        "JOIN json_each(v.payload,'$.work.delegated') d WHERE s.started>=? AND json_extract(v.payload,'$.work.available')=1 " +
+        "AND NOT EXISTS(SELECT 1 FROM shifts r WHERE r.actor=json_extract(d.value,'$.to') AND r.started>=s.started)"
+    );
+    let checkingWork = false;
+    let nextIdleCheck = 0;
+    async function companyShift(start: number, clock: () => number) {
+        const slots = companyPlan(start);
+        const manual = db.prepare('SELECT actor,id,goal FROM requests ORDER BY queued').all();
+        const held = db.prepare("SELECT 1 FROM shifts WHERE actor=? AND state IN ('active','uncertain','login')");
+        const available = (actor: Person) => !held.get(actor) && worker.canVisit(actor);
+        for (const row of manual) {
+            const actor = row.actor as Person;
+            if (available(actor)) {
+                return perform({ actor, id:String(row.id), local:localTime(actor,clock()), goal:String(row.goal) },clock);
+            }
+        }
+        function plan() {
+            const time = now();
+            const state = worker.status();
+            const room = spendingRoom(time,state.budget);
+            if (room === undefined || room < -handoffAdvance || !enabled() || state.unreviewed.length) return;
+            const history = db.prepare('SELECT actor,started,state FROM shifts WHERE started>=?').all(start) as History[];
+            const all = opportunities(start,time,slots,history,available);
+            const early = room < -routineAdvance;
+            const pending = early ? new Set(waiting.all(start).map(row => row.actor)) : undefined;
+            const options = pending ? all.filter(c => pending.has(c.actor)) : all;
+            if (options.length) return { options, early, count:history.length };
+        }
+        if (checkingWork) return;
+        const initial = plan();
+        if (!initial) return;
+        let work: Priorities | undefined;
+        if (checkWork) {
+            const rotationDue = !initial.early && initial.options.some(c => c.routine);
+            if (now() < nextIdleCheck && !rotationDue) return;
+            nextIdleCheck = now() + 6 * minute;
+            checkingWork = true;
+            try { work = await checkWork(initial.options[0].actor); }
+            catch { work = undefined; }
+            finally { checkingWork = false; }
+        }
+        const fresh = plan();
+        if (!fresh) return;
+        const options = fresh.early ? fresh.options.filter(c => work?.get(c.actor) === 'handoff') : fresh.options;
+        const slot = choose(options,work,fresh.count);
+        if (slot) await perform(slot,clock);
+    }
+
     async function tick() {
         const time = now();
         if (expired()) setEnabled(false);
@@ -169,20 +224,7 @@ export function scheduler(db: DatabaseSync, worker: ReturnType<typeof runtime>, 
         const run = pilotWindow(db);
         if (run?.id === 3) {
             const clock = () => companyTime(run.started, now());
-            const current = clock();
-            const slots = companyPlan(run.started);
-            const due: (Slot | Shift)[] = [];
-            for (const actor of people) {
-                const manual = db.prepare('SELECT id,goal FROM requests WHERE actor=?').get(actor);
-                if (manual) {
-                    due.push({ actor, id: String(manual.id), local: localTime(actor, current), goal: String(manual.goal) });
-                    continue;
-                }
-                const slot = slots.find(s => s.actor === actor && s.at <= current && current - s.at < 60 * minute);
-                if (slot) due.push(slot);
-            }
-            await Promise.all(due.map(s => perform(s, clock)));
-            return;
+            return companyShift(run.started,clock);
         }
         const due = original.flatMap(person => {
             const planned = calendar(person, time);

@@ -41,6 +41,18 @@ export function localTime(person: Person, time: number) {
 export type Shift = Slot & { at: number; cycle: number; workshop: string };
 const series = ['Lantern', 'Tidepool', 'Ridgeline'];
 
+function workshopFor(start: number, cycle: number) {
+    const date = new Date(start + (cycle * 6 + 12) * day).toISOString().slice(0,10);
+    return series[cycle % series.length] + ' on ' + date;
+}
+
+export function returnVisit(actor: Person, start: number, current: number): Slot {
+    const local = localTime(actor,current);
+    const workshop = workshopFor(start,Math.floor((current - start) / (6 * day)));
+    return { actor, local, id: actor + '-work-' + local.slice(0,10),
+        goal: 'Check team blockers while preparing ' + workshop + '. ' + work[actor] };
+}
+
 // A 24-hour block can omit a local hour at a clock change. Use the closest
 // working hour in that block, preserving a full hour for the last shift too.
 function dutyStart(actor: Person, base: number, target: number) {
@@ -63,7 +75,7 @@ export function schedule(start: number): Shift[] {
     const slots: Shift[] = [];
     for (let cycle = 0; cycle < companyDays * speed / 6; cycle++) {
         const first = start + cycle * 6 * day;
-        const workshop = series[cycle % series.length] + ' on ' + new Date(first + 12 * day).toISOString().slice(0, 10);
+        const workshop = workshopFor(start,cycle);
         for (const [i, actor] of people.entries()) {
             const index = (i < 6 ? i + cycle : 11 - i + 2 * cycle) % 6;
             const base = first + index * day;
