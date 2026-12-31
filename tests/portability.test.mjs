@@ -2996,6 +2996,13 @@ test('#70 maps fields independently and keeps ambiguous or late exceptions intac
     const queue = preview.databases.find(db => db.title === 'Queue');
     assert.equal(queue.fields.Status.type, 'text');
     assert.equal(queue.view.origin, 'generated');
+    const combined = structuredClone(entries);
+    combined[0].content += '\n\nsort:\nStatus: ascending';
+    const [sorted] = inspectNotion(combined);
+    const sortedQueue = sorted.databases.find(db => db.title === 'Queue');
+    assert.deepEqual(sortedQueue.view.sort, {field:'csv_2',direction:'asc'});
+    assert.deepEqual(sortedQueue.view.filters, []);
+    assert.ok(sorted.warnings.some(w => w.code === 'unresolved_view'));
     assert.ok(queue.aliases.includes(root + '.md'));
     assert.ok(queue.aliases.includes(root + '.csv'));
     assert.deepEqual(preview.databases.find(db => db.title === 'Empty').fields.Status.options, ['A','B']);

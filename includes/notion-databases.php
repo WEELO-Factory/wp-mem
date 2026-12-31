@@ -35,7 +35,7 @@ function wp_mem_notion_wrappers( array &$pages, array &$databases, array &$warni
 			continue;
 		}
 		$settings = trim( $parts[1] ?? '' );
-		if ( '' !== $settings && ! preg_match( '/^(?:sort|filter):/i', $settings ) ) {
+		if ( '' !== $settings && ( ! preg_match( '/^(?:sort|filter):/i', $settings ) || preg_match( '/\n\s*\n(?!sort:|filter:)\S/i', $settings ) ) ) {
 			wp_mem_transfer_push_warning( $warnings, 'wrapper_content', __( 'Kept the additional document content as a separate page.', 'wp-mem' ), array( 'path' => $page['path'] ) );
 			continue;
 		}
@@ -219,9 +219,15 @@ function wp_mem_notion_database( array &$db, array $settings, array &$warnings )
 	$hints = $db['sourceSettings'] ?? '';
 	$ids = array_column( $db['fields'], 'id', 'name' );
 	if ( '' !== $hints ) {
-		if ( preg_match( '/^sort:[ \t]*\n([^:\n]+):\s*(ascending|descending)$/iD', $hints, $match ) && isset( $ids[ $match[1] ] ) ) {
-			$view['sort'] ??= array( 'field' => $match[1], 'direction' => 'descending' === strtolower( $match[2] ) ? 'desc' : 'asc' );
-		} else {
+		$remaining = $hints;
+		if ( 1 === preg_match_all( '/^sort:[ \t]*\n([^:\n]+):[ \t]*(ascending|descending)[ \t]*$/im', $hints, $matches, PREG_SET_ORDER ) ) {
+			$match = $matches[0];
+			if ( isset( $ids[ $match[1] ] ) ) {
+				$view['sort'] ??= array( 'field' => $match[1], 'direction' => 'descending' === strtolower( $match[2] ) ? 'desc' : 'asc' );
+				$remaining = trim( str_replace( $match[0], '', $hints ) );
+			}
+		}
+		if ( '' !== $remaining ) {
 			wp_mem_transfer_push_warning( $warnings, 'unresolved_view', __( 'Saved the original view notes. Confirm the full sort and filter rules before using them.', 'wp-mem' ), array( 'path' => $db['path'] ) );
 		}
 	}
@@ -230,7 +236,7 @@ function wp_mem_notion_database( array &$db, array $settings, array &$warnings )
 	$sort = $view['sort'] ?? array( 'field' => 'id', 'direction' => 'asc' );
 	$filters = $view['filters'] ?? array();
 	if ( array_diff( array_keys( $view ), array( 'name', 'layout', 'groupBy', 'columns', 'sort', 'filters', 'dateField' ) )
-		|| ! in_array( $layout, array( 'table', 'list', 'board', 'calendar' ), true ) || ! wp_mem_notion_names( $columns ) || array_diff( $columns, array_keys( $ids ) )
+		|| ! in_array( $layout, array( 'table', 'list', 'grid', 'board', 'calendar' ), true ) || ! wp_mem_notion_names( $columns ) || array_diff( $columns, array_keys( $ids ) )
 		|| ! is_array( $sort ) || ! is_string( $sort['field'] ?? null ) || ! in_array( $sort['direction'] ?? null, array( 'asc', 'desc' ), true )
 		|| ! is_array( $filters ) || ! array_is_list( $filters ) || ! is_string( $view['groupBy'] ?? '' ) || ! is_string( $view['dateField'] ?? '' )
 		|| ! wp_mem_notion_names( array( $view['name'] ?? 'Table' ) ) ) {

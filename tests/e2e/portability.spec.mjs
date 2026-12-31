@@ -174,7 +174,7 @@ test('#70 imports a Notion ZIP archive with nested folders, database, attachment
 
     await expect(dialog.getByText('2 pages · 1 databases · 1 attachments')).toBeVisible();
     await expect(dialog.getByText(childPath)).toBeVisible();
-    await expect(dialog.getByRole('list').getByText(dbPath)).toBeVisible();
+    await expect(dialog.getByRole('list').getByText(dbPath, { exact: true })).toBeVisible();
     await expect(dialog.getByText(assetPath)).toBeVisible();
 
     await dialog.getByRole('button', { name: 'Import', exact: true }).click();

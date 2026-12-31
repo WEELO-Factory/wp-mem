@@ -33,8 +33,8 @@ function wp_mem_notion_source( array $item, array $metadata, array $identities, 
 		return array();
 	}
 	$info = $metadata[ $id ];
-	if ( ! is_array( $info ) || array_diff( array_keys( $info ), array( 'path', 'icon', 'editedAt', 'toggles', 'mentions' ) )
-		|| ! wp_mem_notion_names( $info['toggles'] ?? array() ) || ! is_array( $info['mentions'] ?? array() ) || count( $info['mentions'] ?? array() ) > 100 ) {
+	if ( ! is_array( $info ) || in_array( null, $info, true ) || array_diff( array_keys( $info ), array( 'path', 'icon', 'editedAt', 'toggles', 'mentions' ) )
+		|| ! wp_mem_notion_names( $info['toggles'] ?? array() ) || ! is_array( $info['mentions'] ?? array() ) || ! array_is_list( $info['mentions'] ?? array() ) || count( $info['mentions'] ?? array() ) > 100 ) {
 		return wp_mem_notion_invalid( $item['path'] );
 	}
 	if ( 1 !== $identities[ $id ] || ( $info['path'] ?? $item['path'] ) !== $item['path'] ) {
@@ -49,7 +49,7 @@ function wp_mem_notion_source( array $item, array $metadata, array $identities, 
 	}
 	$labels = array();
 	foreach ( $info['mentions'] ?? array() as $i => $mention ) {
-		if ( ! is_array( $mention ) || ! is_string( $mention['text'] ?? null ) || '' === trim( $mention['text'] ) || strlen( $mention['text'] ) > 512 || isset( $labels[ $mention['text'] ] ) || isset( $mention['date'] ) === isset( $mention['page'] ) ) {
+		if ( ! is_array( $mention ) || array_diff( array_keys( $mention ), array( 'page', 'date', 'text' ) ) || ! is_string( $mention['text'] ?? null ) || '' === trim( $mention['text'] ) || strlen( $mention['text'] ) > 512 || isset( $labels[ $mention['text'] ] ) || isset( $mention['date'] ) === isset( $mention['page'] ) ) {
 			return wp_mem_notion_invalid( 'mentions' );
 		}
 		$labels[ $mention['text'] ] = true;
@@ -166,7 +166,10 @@ function wp_mem_notion_select( array &$pages, array &$databases, array &$records
 		'coverage' => $coverage,
 		'audience' => array( 'pages' => $status, 'databases' => $db_status, 'records' => $status ),
 		'notice' => __( 'Only this archive and any supplied inventory can be checked. Directory and agent pages are static copies. No accounts, invitations or automations are created. Source permissions, original authors, icons, edit dates, mentions and view settings cannot be inferred. WordPress records the importer and local dates. Unconfirmed links and dates stay ordinary text or links. Email, URL, people and system properties remain text. Choice lists, colors and groups require confirmation.', 'wp-mem' ),
-		'access' => __( 'Nothing is published. The importer can read all three kinds. Administrators and Editors can access drafts they can edit and private content they can read, including database names and fields. Reading a record requires both database and row access. Subscribers and signed-out visitors receive no access by default. Drafts cannot guarantee author-only access.', 'wp-mem' ),
+		'access' => ( 'draft' === $status
+			? __( 'In the workspace, draft pages and records are visible to the importer and accounts with a grant. Administrators and Editors can still edit drafts through WordPress and see database names and field definitions.', 'wp-mem' )
+			: __( 'The importer, Administrators and Editors with permission to read private content can see private pages, database definitions and records.', 'wp-mem' ) )
+			. ' ' . __( 'Records require database and row access. Subscribers and signed-out visitors receive no access by default. Nothing is published. WordPress roles prevent a guarantee of author-only access.', 'wp-mem' ),
 	);
 }
 

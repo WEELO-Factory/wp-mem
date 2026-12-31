@@ -47,6 +47,51 @@ Start with a test site. These are ability inputs, separate from the server’s s
 - Use `preview-import` before `import-content`. Preview uses a POST body to keep file data out of URLs and therefore needs write access. Send a filename and text or base64 content, never a path. For Notion ZIP archives, both `preview-import` and `import-content` emit matching path-specific warnings (`unsupported_parent`, `missing_parent`, `ambiguous_parent`) whenever a page nested under a database record, database, missing folder, or ambiguous folder must be imported at the top level while keeping rewritten links from records working. For CSV files, pass optional `columnTypes` to `preview-import` to inspect all blocking `errors` (`errorCount`) and non-blocking `warnings` (`warningCount`, such as values normalized by a `number` or `boolean` column) before importing. Markdown imports preserve intraword underscores, formatted link labels, nested lists, GFM tables and `- [ ]` / `- [x]` checklists (`wp-mem/checklist`), and return `warnings` when unsupported constructs are preserved as literal text. Host request limits can be lower than the plugin’s limits.
 - Use `export-page` (`format: "markdown"` or `"html"`) to download a single readable page using its canonical stored title without WordPress `Private:` prefixes, preserving nested lists, GFM tables, checklists and viewer-permitted attachments while excluding restricted attachments, unrelated pages and discussions. Use `export-database` (with or without `viewId` / filter args) for permission-filtered CSV exports with unique column headers, preserved multiline text and readable labels for people, accessible relations and tags.
 
+## Preview a Notion export
+
+Call `wp-mem/preview-import` with a ZIP `filename` and `contentBase64`. This reads the archive without creating content. Check `totals`, `report.records`, `report.roots`, `report.access` and every `warnings` entry. Each warning includes a code, a count and a path when it applies to a file. A database wrapper, CSV and full CSV can be aliases for one database. Use the canonical CSV path from `databases` for field mappings. A record without a Markdown file uses its CSV path and row number.
+
+To change the selection, pass `notionOptions` as a JSON **string** on the next preview. The example below shows its decoded value. Replace the paths, field names and IDs with values from the export. An omitted `roots` includes all available roots. An empty list selects none.
+
+```json
+{
+  "roots": ["Hub 11111111111111111111111111111111.md"],
+  "audience": "draft",
+  "databases": {
+    "Hub/Jobs 44444444444444444444444444444444_all.csv": {
+      "description": "Work queue",
+      "fields": {
+        "Status": { "type": "status", "options": ["Ready", "Done"], "default": "Ready",
+                    "groups": {"Ready": "Open"}, "colors": {"Done": "green"} },
+        "Tags": { "type": "tags", "options": ["A", "B", "C, D"], "values": {"A, B": ["A", "B"]} },
+        "Cost": "number",
+        "Due": "date"
+      },
+      "view": {
+        "name": "Queue", "layout": "board", "groupBy": "Status",
+        "columns": ["Status", "Due"], "sort": {"field": "Due", "direction": "desc"},
+        "filters": [{"field": "Cost", "op": "gte", "value": 10}]
+      }
+    }
+  },
+  "metadata": {
+    "11111111111111111111111111111111": {
+      "icon": "📚", "editedAt": "2025-03-08", "toggles": ["Review"],
+      "mentions": [{"text": "@Plan", "page": "33333333333333333333333333333333"},
+                   {"text": "December 1, 2026", "date": "2026-12-01"}]
+    }
+  },
+  "inventory": {"11111111111111111111111111111111": "expected"}
+}
+```
+
+- A ZIP only establishes what it contains. The optional inventory uses 32-character lowercase source IDs. Mark known static copies as `directory` or `agent`. Mark missing or unwanted items as `inaccessible`, `deleted` or `excluded`. Review `report.coverage` and unresolved links before continuing. Importing a directory creates no accounts or invitations.
+- The `standard` audience uses the requested page and record status, defaulting to draft, and private databases for publishers. Select `draft` to create drafts throughout. Site administrators and editors retain their WordPress permissions. Neither setting restores Notion sharing rules. Review the separate media warning.
+- Choose `text` to preserve identifiers. Other field types are `boolean`, `date`, `number`, `status` and `tags`. Supply exact tag splits when commas could belong to labels. People and system values remain text. A calendar view needs `dateField`. Incomplete wrapper hints stay available in `sourceSettings` for review.
+- Supply metadata only for confirmed pages and record bodies. An optional `path` guards against a stale match. The source edit date and icon are separate from local authorship and timestamps. Confirm only exact mention text and toggle labels that should convert throughout that document. Other links keep their labels.
+
+After approval, call `wp-mem/import-content` with the same bytes, status and settings. Compare the returned totals, rejected rows and warnings with the last preview. Verify the resulting IDs with `get-document`, `get-database`, `get-record-context` and `get-backlinks`. A second import can create another copy.
+
 ## Check media privacy
 
 Read the description of `wp-mem/upload-media`, `wp-mem/attach-file`, `wp-mem/import-content` or `wp-mem/restore-workspace-backup` before sending files. WordPress.com uses standard uploads by default. Anyone with the file URL can open it on a public site, even when the page is private. Tell the user about this before uploading or restoring. For a ZIP, check `wp-mem/preview-import` or `wp-mem/validate-workspace-backup` for the `public_media_url` warning before importing or restoring.

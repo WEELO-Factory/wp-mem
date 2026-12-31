@@ -400,6 +400,9 @@ function wp_mem_mcp_transfer_preview_import( array $input ): mixed {
 	}
 
 	$extra = array();
+	if ( isset( $input['status'] ) ) {
+		$extra['status'] = $input['status'];
+	}
 	if ( isset( $input['notionOptions'] ) ) {
 		if ( 'zip' !== $prepared['kind'] ) {
 			return wp_mem_notion_invalid( 'notionOptions' );
@@ -627,6 +630,7 @@ wp_mem_mcp_register(
 	array(
 		'filename'      => wp_mem_mcp_string( 'Plain filename with supported extension (.zip, .md, .markdown, .txt, .text, .csv). Path separators and URLs are rejected.' ),
 		'content'       => wp_mem_mcp_string( 'UTF-8 file content for Markdown, plain text, or CSV files (max 2 MB). Mutually exclusive with contentBase64.' ),
+		'status'        => wp_mem_mcp_string( 'Requested page and row status for the ZIP access preview.', array( 'draft', 'private' ) ),
 		'notionOptions' => wp_mem_mcp_string( 'Optional ZIP settings as JSON. Use roots (archive paths), audience (standard or draft), databases keyed by CSV path (fields, view, description), metadata and inventory keyed by Notion ID. Preview and submit the same settings.' ),
 		'contentBase64' => wp_mem_mcp_string( 'Base64-encoded file bytes (required for .zip up to 20 MB; also accepted for text formats up to 2 MB). Mutually exclusive with content.' ),
 		'columnTypes'   => wp_mem_mcp_transfer_column_types_schema( 'Optional CSV column type overrides to validate against CSV rows during preview without mutating.' ),
