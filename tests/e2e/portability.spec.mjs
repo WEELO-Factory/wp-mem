@@ -174,7 +174,7 @@ test('#70 imports a Notion ZIP archive with nested folders, database, attachment
 
     await expect(dialog.getByText('2 pages · 1 databases · 1 attachments')).toBeVisible();
     await expect(dialog.getByText(childPath)).toBeVisible();
-    await expect(dialog.getByText(dbPath)).toBeVisible();
+    await expect(dialog.getByRole('list').getByText(dbPath)).toBeVisible();
     await expect(dialog.getByText(assetPath)).toBeVisible();
 
     await dialog.getByRole('button', { name: 'Import', exact: true }).click();
@@ -230,6 +230,76 @@ test('#70 imports a Notion ZIP archive with nested folders, database, attachment
         await expect(page.locator('#wm-content .wm-database h1')).toHaveText('Sprint Tasks');
         await expect(page.locator('#wm-content')).toContainText('Ship importer');
         await expect(page.locator('#wm-content')).toContainText('Verify links');
+    });
+    await test.step('#701–720 Review and import a Notion archive with confirmed settings', async () => {
+        await site.open(page);
+        const dialog = await openImportDialog(page);
+        const sample = JSON.parse(readFileSync(new URL('../support/notion-export.json', import.meta.url), 'utf8'));
+        const archive = buildZip([...sample, {path: 'Exclude.md', content: '# Exclude'}]);
+        await chooseFile(page, dialog, { name: 'sample.zip', mimeType: 'application/zip', buffer: archive });
+        await expect(dialog.getByText('4 pages · 1 databases · 0 attachments · 1 records')).toBeVisible();
+        await expect(dialog).toContainText('unsupported_markdown × 2');
+        await expect(dialog).toContainText('Administrators and Editors');
+        await dialog.getByLabel('Include Exclude.md').uncheck();
+        await dialog.getByLabel('Destination', {exact:true}).selectOption('draft');
+        await dialog.getByText('Map Jobs', { exact: false }).click();
+        await expect(dialog.getByLabel('Cost · EUR')).toHaveValue('');
+        await dialog.getByLabel('Status', { exact: true }).selectOption('status');
+        await dialog.getByText('Source metadata and advanced mappings').click();
+        const json = dialog.getByLabel('Notion settings (JSON)');
+        const options = JSON.parse(await json.inputValue());
+        options.metadata = {
+            ['1'.repeat(32)]: { icon: '📚', editedAt: '2025-03-08', toggles: ['Review', 'Actions'] },
+            ['2'.repeat(32)]: { mentions: [{text: 'December 1, 2026', date: '2026-12-01'}] },
+        };
+        await json.fill(JSON.stringify(options));
+        const submit = dialog.getByRole('button', {name:'Import', exact:true});
+        await expect(submit).toBeDisabled();
+        const response = action => page.waitForResponse(r => decodeURIComponent(r.url()).includes('/transfer/' + action));
+        const [review] = await Promise.all([response('preview'),dialog.getByRole('button', {name:'Update preview'}).click()]);
+        const preview = await review.json();
+        expect(preview.totals.pages).toBe(3);
+        expect(preview.databases[0].fields.Status.type).toBe('status');
+        await expect(dialog).toContainText('Database definitions · draft');
+        const [created] = await Promise.all([response('import'),submit.click()]);
+        const result = await created.json();
+        expect(result.warnings).toEqual(preview.warnings);
+        expect(result.totals).toEqual(preview.totals);
+        const done = page.getByRole('dialog', { name: 'Import complete' });
+        await expect(done).toContainText('unsupported_markdown × 2');
+        await done.getByRole('button', { name: 'Hub',exact:true }).click();
+        const article = page.locator('#wm-content > article');
+        const body = article.locator('.wm-doc-body');
+        await expect(article).toContainText('Edited in Notion on 2025-03-08');
+        await expect(body.locator('.wp-mem-callout')).toContainText('💡');
+        await expect(body.locator('u')).toHaveText('Shift');
+        await expect(body.locator('details')).toHaveCount(2);
+        await expect(body.locator('pre.language-json')).toContainText('ready');
+        await expect(article.getByRole('heading', {name:'Subpages'})).toHaveCount(0);
+        await expect(body.locator('a')).toHaveText(['Zulu', 'Alpha', 'Jobs']);
+        await body.getByRole('link', {name:'Alpha'}).click();
+        const backlinks = body.locator('.wp-mem-backlinks a');
+        await expect(backlinks).toHaveText(['Task','Zulu']);
+        await backlinks.first().press('Enter');
+        await expect(article.locator('h1')).toHaveText('Task');
+        await expect(body.locator('.wp-mem-callout')).toContainText('Note');
+        await page.goBack();
+        await expect(article.locator('h1')).toHaveText('Alpha');
+        await page.reload();
+        await backlinks.last().click();
+        await expect(article.locator('h1')).toHaveText('Zulu');
+        await expect(body.locator('time')).toHaveText('2026-12-01');
+        const hub = result.pages.find(p => p.title === 'Hub');
+        const canvas = await site.editor(page, hub.id);
+        await expect(canvas.locator('.block-editor-warning')).toHaveCount(0);
+        await canvas.getByText('Shift', {exact:true}).click();
+        await page.keyboard.press('End');
+        await page.keyboard.type(' Saved');
+        await saveEditor(page);
+        const reopened = await site.editor(page, hub.id);
+        await expect(reopened.locator('.block-editor-warning')).toHaveCount(0);
+        await expect(reopened.locator('body')).toContainText('Saved');
+        await expect(reopened.locator('u')).toContainText('Shift');
     });
 });
 

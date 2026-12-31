@@ -940,7 +940,7 @@ function wp_mem_document_render_with_previews( WP_Post $post ): array {
 	if ( in_array( $post->post_type, array( 'page', 'post' ), true )
 		&& ( ! function_exists( 'wp_mem_permissions_record_db_id' ) || 0 === wp_mem_permissions_record_db_id( $post ) )
 		&& function_exists( 'wp_mem_feature_26_maybe_append_backlinks' ) ) {
-		$rendered = wp_mem_feature_26_maybe_append_backlinks( $rendered, $post );
+		$rendered = wp_mem_feature_26_maybe_append_backlinks( $rendered, $post, true );
 	}
 
 	return array(
@@ -1055,6 +1055,11 @@ function wp_mem_document_get_children( mixed $post ): array {
 
 	$children = array();
 	$seen     = array();
+	if ( str_contains( (string) $post->post_content, 'wp-mem-child-link' ) && function_exists( 'wp_mem_feature_26_structural_child' ) ) {
+		foreach ( parse_blocks( $post->post_content ) as $block ) {
+			$seen[ wp_mem_feature_26_structural_child( $block, (int) $post->ID ) ] = true;
+		}
+	}
 	foreach ( wp_mem_document_iter_child_pages( (int) $post->ID ) as $child ) {
 		if ( ! ( $child instanceof WP_Post ) || 'page' !== $child->post_type ) {
 			continue;
@@ -1308,6 +1313,8 @@ function wp_mem_document_build_payload( WP_Post $post ): array {
 		'id'                => (int) $post->ID,
 		'postType'          => $post->post_type,
 		'title'             => wp_mem_document_safe_title( $post ),
+		'sourceIcon'        => (string) get_post_meta( $post->ID, '_wp_mem_icon', true ),
+		'sourceEditedAt'    => (string) get_post_meta( $post->ID, '_wp_mem_notion_edited_at', true ),
 		'canEdit'           => $can_edit,
 		'canNativeEdit'     => $can_native_edit,
 		'canDelete'         => current_user_can( 'delete_post', $post->ID ),

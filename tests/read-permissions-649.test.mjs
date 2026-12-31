@@ -99,7 +99,7 @@ test('#677 a new document read policy without a matrix row fails', () => {
     const enumBody = source.match(/enum WP_Mem_Document_Read_Policy: string \{([\s\S]*?)\}/);
     assert.ok(enumBody, 'missing WP_Mem_Document_Read_Policy');
     const cases = [...enumBody[1].matchAll(/case\s+(\w+)\s*=/g)].map((match) => match[1]);
-    assert.deepEqual(cases, ['Document', 'DatabaseView']);
+    assert.deepEqual(cases, ['Document', 'DatabaseView', 'BacklinkSource']);
     const matrix = readFileSync(matrixPhp, 'utf8');
     for (const policy of cases) {
         assert.match(matrix, new RegExp(`WP_Mem_Document_Read_Policy::${policy}`));

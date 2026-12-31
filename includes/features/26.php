@@ -231,6 +231,19 @@ if ( ! function_exists( 'wp_mem_feature_26_extract_hrefs_from_html' ) ) {
 	}
 }
 
+function wp_mem_feature_26_structural_child( array $block, int $parent_id ): int {
+	if ( 'core/paragraph' !== ( $block['blockName'] ?? '' ) || 'wp-mem-child-link' !== ( $block['attrs']['className'] ?? '' ) ) {
+		return 0;
+	}
+	$links = wp_mem_feature_26_extract_hrefs_from_html( $block['innerHTML'] ?? '' );
+	if ( 1 !== count( $links ) ) {
+		return 0;
+	}
+	$id = wp_mem_feature_26_resolve_internal_url_to_page_id( $links[0] );
+	$child = $id ? get_post( $id ) : null;
+	return $child instanceof WP_Post && (int) $child->post_parent === $parent_id ? $id : 0;
+}
+
 if ( ! function_exists( 'wp_mem_feature_26_collect_targets_from_blocks' ) ) {
 	/**
 	 * Recursively inspect parsed blocks to collect referenced page IDs.
@@ -241,7 +254,7 @@ if ( ! function_exists( 'wp_mem_feature_26_collect_targets_from_blocks' ) ) {
 	 */
 	function wp_mem_feature_26_collect_targets_from_blocks( array $blocks, int $source_id, array &$target_ids ): void {
 		foreach ( $blocks as $block ) {
-			if ( ! is_array( $block ) ) {
+			if ( ! is_array( $block ) || wp_mem_feature_26_structural_child( $block, $source_id ) ) {
 				continue;
 			}
 
@@ -413,10 +426,10 @@ if ( ! function_exists( 'wp_mem_feature_26_index_page' ) ) {
 	 */
 	function wp_mem_feature_26_index_page( int $post_id, mixed $post = null ): void {
 		$page = $post instanceof WP_Post ? $post : get_post( absint( $post_id ) );
-		if ( ! ( $page instanceof WP_Post ) || ! in_array( $page->post_type, array( 'page', 'post' ), true ) ) {
+		if ( ! ( $page instanceof WP_Post ) || ! in_array( $page->post_type, array( 'page', 'post', 'wp_mem_record' ), true ) ) {
 			return;
 		}
-		if ( function_exists( 'wp_mem_feature_22_is_record' ) && wp_mem_feature_22_is_record( (int) $page->ID ) ) {
+		if ( 'wp_mem_record' !== $page->post_type && function_exists( 'wp_mem_feature_22_is_record' ) && wp_mem_feature_22_is_record( (int) $page->ID ) ) {
 			return;
 		}
 
@@ -452,7 +465,7 @@ if ( ! function_exists( 'wp_mem_feature_26_on_trash_post' ) ) {
 	 * @param int $post_id Trashed post ID.
 	 */
 	function wp_mem_feature_26_on_trash_post( int $post_id ): void {
-		if ( ! in_array( get_post_type( $post_id ), array( 'page', 'post' ), true ) ) {
+		if ( ! in_array( get_post_type( $post_id ), array( 'page', 'post', 'wp_mem_record' ), true ) ) {
 			return;
 		}
 
@@ -467,7 +480,7 @@ if ( ! function_exists( 'wp_mem_feature_26_on_untrash_post' ) ) {
 	 * @param int $post_id Restored post ID.
 	 */
 	function wp_mem_feature_26_on_untrash_post( int $post_id ): void {
-		if ( ! in_array( get_post_type( $post_id ), array( 'page', 'post' ), true ) ) {
+		if ( ! in_array( get_post_type( $post_id ), array( 'page', 'post', 'wp_mem_record' ), true ) ) {
 			return;
 		}
 
@@ -486,7 +499,7 @@ if ( ! function_exists( 'wp_mem_feature_26_on_delete_post' ) ) {
 	 * @param int $post_id Post ID being deleted.
 	 */
 	function wp_mem_feature_26_on_delete_post( int $post_id ): void {
-		if ( ! in_array( get_post_type( $post_id ), array( 'page', 'post' ), true ) ) {
+		if ( ! in_array( get_post_type( $post_id ), array( 'page', 'post', 'wp_mem_record' ), true ) ) {
 			return ;
 		}
 
@@ -518,7 +531,7 @@ if ( ! function_exists( 'wp_mem_feature_26_on_delete_post' ) ) {
 if ( ! function_exists( 'wp_mem_feature_26_maybe_index_existing_pages' ) ) {
 	
 	function wp_mem_feature_26_maybe_index_existing_pages(): void {
-		if ( '2' === get_option( 'wp_mem_backlinks_index_version' ) ) {
+		if ( '3' === get_option( 'wp_mem_backlinks_index_version' ) ) {
 			return;
 		}
 
@@ -526,7 +539,7 @@ if ( ! function_exists( 'wp_mem_feature_26_maybe_index_existing_pages' ) ) {
 		do {
 			$query = new WP_Query(
 				array(
-					'post_type'              => array( 'page', 'post' ),
+					'post_type'              => array( 'page', 'post', 'wp_mem_record' ),
 					'post_status'            => array( 'publish', 'private', 'draft', 'pending', 'future' ),
 					'posts_per_page'         => 100,
 					'paged'                  => $paged,
@@ -545,7 +558,7 @@ if ( ! function_exists( 'wp_mem_feature_26_maybe_index_existing_pages' ) ) {
 			++$paged;
 		} while ( 100 === $count );
 
-		update_option( 'wp_mem_backlinks_index_version', '2', false );
+		update_option( 'wp_mem_backlinks_index_version', '3', false );
 	}
 }
 
@@ -558,6 +571,7 @@ if ( ! function_exists( 'wp_mem_feature_26_get_visible_backlinks' ) ) {
 	 */
 	function wp_mem_feature_26_get_visible_backlinks( int $target_page_id, ?int $user_id = null ): array {
 		$target_page_id = absint( $target_page_id );
+		$user_id ??= get_current_user_id();
 		if ( $target_page_id <= 0 ) {
 			return array();
 		}
@@ -582,14 +596,19 @@ if ( ! function_exists( 'wp_mem_feature_26_get_visible_backlinks' ) ) {
 			$seen[ $source_id ] = true;
 
 			$source = get_post( $source_id );
-			if ( ! wp_mem_feature_26_user_can_view_page( $source, $user_id ) ) {
+			$record = $source instanceof WP_Post && 'wp_mem_record' === $source->post_type;
+			if ( $record ) {
+				if ( ! wp_mem_permissions_can_read_document( $source, $user_id, WP_Mem_Document_Read_Policy::BacklinkSource ) ) {
+					continue;
+				}
+			} elseif ( ! wp_mem_feature_26_user_can_view_page( $source, $user_id ) ) {
 				continue;
 			}
 
 			$backlinks[] = array(
 				'id'    => (int) $source->ID,
 				'title' => get_the_title( $source ),
-				'url'   => get_permalink( $source ),
+				'url'   => $record ? wp_mem_entry_workspace_url() . '#/read/' . $source_id : get_permalink( $source ),
 			);
 		}
 
@@ -610,7 +629,7 @@ if ( ! function_exists( 'wp_mem_feature_26_render_backlinks_markup' ) ) {
 	 *
 	 * @param int $page_id Target page ID.
 	 */
-	function wp_mem_feature_26_render_backlinks_markup( int $page_id ): string {
+	function wp_mem_feature_26_render_backlinks_markup( int $page_id, bool $workspace = false ): string {
 		// Shared by the automatic section and the dynamic block in rendered REST content.
 		if ( ! is_user_logged_in() ) {
 			return '';
@@ -625,7 +644,7 @@ if ( ! function_exists( 'wp_mem_feature_26_render_backlinks_markup' ) ) {
 		foreach ( $backlinks as $item ) {
 			$items .= sprintf(
 				'<li><a href="%1$s">%2$s</a></li>',
-				esc_url( $item['url'] ),
+				esc_url( $workspace ? wp_mem_entry_workspace_url() . '#/read/' . $item['id'] : $item['url'] ),
 				esc_html( $item['title'] )
 			);
 		}
@@ -649,7 +668,7 @@ if ( ! function_exists( 'wp_mem_feature_26_maybe_append_backlinks' ) ) {
 	 * @param string      $content Rendered page HTML.
 	 * @param WP_Post|int $post    Target page object or ID.
 	 */
-	function wp_mem_feature_26_maybe_append_backlinks( string $content, mixed $post ): string {
+	function wp_mem_feature_26_maybe_append_backlinks( string $content, mixed $post, bool $workspace = false ): string {
 		$page = $post instanceof WP_Post ? $post : get_post( absint( $post ) );
 		if ( ! ( $page instanceof WP_Post ) || ! in_array( $page->post_type, array( 'page', 'post' ), true ) ) {
 			return $content;
@@ -666,7 +685,7 @@ if ( ! function_exists( 'wp_mem_feature_26_maybe_append_backlinks' ) ) {
 			return $content;
 		}
 
-		$markup = wp_mem_feature_26_render_backlinks_markup( $page->ID );
+		$markup = wp_mem_feature_26_render_backlinks_markup( $page->ID, $workspace );
 		if ( '' === $markup ) {
 			return $content;
 		}
@@ -798,6 +817,7 @@ if ( ! function_exists( 'wp_mem_feature_26_enqueue_editor_assets' ) ) {
 
 add_action( 'save_post_page', 'wp_mem_feature_26_on_save_page', 20, 3 );
 add_action( 'save_post_post', 'wp_mem_feature_26_on_save_page', 20, 3 );
+add_action( 'save_post_wp_mem_record', 'wp_mem_feature_26_on_save_page', 20, 3 );
 add_action( 'wp_trash_post', 'wp_mem_feature_26_on_trash_post', 20, 1 );
 add_action( 'untrash_post', 'wp_mem_feature_26_on_untrash_post', 20, 1 );
 add_action( 'before_delete_post', 'wp_mem_feature_26_on_delete_post', 20, 1 );

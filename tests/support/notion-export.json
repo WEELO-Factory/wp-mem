@@ -1,0 +1,26 @@
+[
+    {
+        "path": "Hub 11111111111111111111111111111111.md",
+        "content": "# Hub\n\n<aside>\n💡\n\nTry **this**.\n\n</aside>\n\nUse <u>Shift</u>.\n\n- Review\n    \n    ### Scope\n    \n    Read this.\n\n- Actions\n    - [x]  Done\n    - [ ]  Open\n\n```json\n{\"ready\":true}\n```\n\n[Zulu](Hub/Zulu%2022222222222222222222222222222222.md)\n\n[Alpha](Hub/Alpha%2033333333333333333333333333333333.md)\n\n[Jobs](Hub/Jobs%2044444444444444444444444444444444_all.csv)"
+    },
+    {
+        "path": "Hub/Zulu 22222222222222222222222222222222.md",
+        "content": "# Zulu\n\nSee [Alpha](Alpha%2033333333333333333333333333333333.md) on December 1, 2026."
+    },
+    {
+        "path": "Hub/Alpha 33333333333333333333333333333333.md",
+        "content": "# Alpha\n\nOne paragraph.\n\n<section>Example</section>\n\n<section>Again</section>"
+    },
+    {
+        "path": "Hub/Jobs 44444444444444444444444444444444.md",
+        "content": "# Jobs\n\n[Jobs](Jobs%2044444444444444444444444444444444_all.csv)\n\nsort: \nDue: descending"
+    },
+    {
+        "path": "Hub/Jobs 44444444444444444444444444444444_all.csv",
+        "content": "Name,Owner,Due,Cost,Done,Status,Tags,Site,Email\r\nTask,,\"December 1, 2026\",\"€9,500.00\",Yes,Ready,\"A, B\",https://example.org,a@example.org\r\n"
+    },
+    {
+        "path": "Hub/Jobs/Task 55555555555555555555555555555555.md",
+        "content": "# Task\n\nOwner: Sample user\nDue: December 1, 2026\nCost: €9,500.00\nDone: Yes\nStatus: Ready\nTags: A, B\nSite: https://example.org\nEmail: a@example.org\n\nSee [Alpha](../Alpha%2033333333333333333333333333333333.md).\n\n<aside>\nℹ️\n\nNote\n\n</aside>\n\n<section>Literal</section>"
+    }
+]

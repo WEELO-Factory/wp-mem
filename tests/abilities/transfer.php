@@ -58,6 +58,61 @@ mcp_assert( true === ( $preview_annotations['idempotent'] ?? false ), 'preview-i
 // unsafe entry protection, warnings, and temporary file cleanup.
 wp_set_current_user( 1 );
 
+$sample = json_decode( file_get_contents( __DIR__ . '/../support/notion-export.json' ), true, 32, JSON_THROW_ON_ERROR );
+$csv_path = $sample[4]['path'];
+$settings = array(
+	'audience' => 'draft',
+	'databases' => array(
+		$csv_path => array(
+			'fields' => array(
+				'Status' => array( 'type' => 'status', 'options' => array( 'Ready', 'Done' ), 'default' => 'Ready', 'colors' => array( 'Done' => 'green' ), 'groups' => array( 'Ready' => 'Open' ) ),
+				'Tags' => array( 'type' => 'tags', 'options' => array( 'A', 'B', 'C, D' ), 'values' => array( 'A, B' => array( 'A', 'B' ) ) ),
+			),
+			'view' => array( 'name' => 'Queue', 'layout' => 'board', 'groupBy' => 'Status', 'columns' => array( 'Status', 'Due' ) ),
+			'description' => 'Work queue',
+		),
+	),
+	'metadata' => array(
+		str_repeat( '1', 32 ) => array( 'icon' => '📚', 'editedAt' => '2025-03-08', 'toggles' => array( 'Actions', 'Review' ) ),
+		str_repeat( '2', 32 ) => array( 'mentions' => array( array( 'text' => 'December 1, 2026', 'date' => '2026-12-01' ) ) ),
+	),
+);
+$args = array( 'filename' => 'sample.zip', 'contentBase64' => $build_zip_b64( $sample ), 'notionOptions' => wp_json_encode( $settings ) );
+$invalid = array( 'notionOptions' => '{"databases":{"missing.csv":{"fields":{"Owner":"person"}}}}' ) + $args;
+mcp_denied( 'preview-import', $invalid, 400 );
+mcp_denied( 'import-content', $invalid, 400 );
+$dry = mcp_call( 'preview-import', $args );
+mcp_assert( 3 === $dry['totals']['pages'] && 1 === $dry['totals']['records'] && 'draft' === $dry['report']['audience']['databases'], '#701 #702 #718 preview' );
+$done = mcp_call( 'import-content', $args );
+mcp_assert( $dry['warnings'] === $done['warnings'] && $dry['totals'] === $done['totals'], '#701 Same warning counts and paths.' );
+$sample_ids = array_column( $done['pages'], 'id', 'title' );
+$sample_db = (int) $done['databases'][0]['id'];
+$details = mcp_call( 'get-database', array( 'databaseId' => $sample_db ) );
+$sample_view = $details['database']['views'][0];
+mcp_assert( 'Queue' === $sample_view['name'] && 'board' === $sample_view['layout'] && 'csv_6' === $sample_view['groupBy'] && 'csv_3' === $sample_view['sort'][0]['field'] && 'desc' === $sample_view['sort'][0]['direction'], '#707 view reloaded' );
+$sample_row = (int) $details['records'][0]['id'];
+$sample_fields = get_post_meta( $sample_row, '_wp_mem_fields', true );
+mcp_assert( 'Sample user' === $sample_fields['csv_2'] && '2026-12-01' === $sample_fields['csv_3'] && 9500 === (int) $sample_fields['csv_4'] && array( 'A', 'B' ) === $sample_fields['csv_7'], '#703 #704 #705 native fields' );
+$hub_doc = mcp_call( 'get-document', array( 'pageId' => $sample_ids['Hub'] ) );
+mcp_assert( str_contains( $hub_doc['html'], 'wp-mem-callout' ) && str_contains( $hub_doc['html'], '<details' ) && str_contains( $hub_doc['html'], 'language-json' ), '#708 #709 #711 rendered blocks' );
+mcp_assert( str_contains( get_post( $sample_row )->post_content, 'wp:wp-mem/callout' ), '#708 row body' );
+mcp_assert( str_contains( get_post( $sample_ids['Zulu'] )->post_content, 'data-wp-mem-mention-kind="date"' ), '#716 explicit date only' );
+mcp_assert( '📚' === get_post_meta( $sample_ids['Hub'], '_wp_mem_icon', true ), '#719 explicit icon' );
+$citations = static fn() => mcp_call( 'get-backlinks', array( 'pageId' => $sample_ids['Alpha'] ) );
+mcp_assert( array( 'Task', 'Zulu' ) === array_column( $citations()['backlinks'], 'title' ), '#713 #714 ordinary and record citations only' );
+mcp_assert( empty( wp_mem_document_get_children( get_post( $sample_ids['Hub'] ) ) ) && array( 'Zulu', 'Alpha' ) === array_column( $hub_doc['children'], 'title' ), '#712 listed children omitted from the automatic list' );
+wp_trash_post( $sample_row );
+mcp_assert( 1 === $citations()['count'], '#714 no trashed record' );
+wp_untrash_post( $sample_row );
+mcp_assert( 2 === $citations()['count'], '#714 restored record' );
+wp_update_post( array( 'ID' => $sample_row, 'post_content' => 'No citation' ) );
+mcp_assert( 1 === $citations()['count'], '#714 edited record' );
+wp_set_current_user( 3 );
+mcp_denied( 'preview-import', $args, 403 );
+mcp_denied( 'import-content', $args, 403 );
+mcp_denied( 'get-backlinks', array( 'pageId' => $sample_ids['Alpha'] ), 403 );
+wp_set_current_user( 1 );
+
 $folder     = 'Project Hub 1234567890abcdef1234567890abcdef';
 $child_path = $folder . '/Design Spec aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.md';
 $db_path    = $folder . '/Sprint Tasks bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.csv';

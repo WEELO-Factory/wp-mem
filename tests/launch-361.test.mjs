@@ -406,6 +406,9 @@ test('#361 guards the Notion ZIP importer against accidentally importing wp-mem 
 	const sandbox = mkdtempSync(join(tmpdir(), 'wpmem-361-guard-'));
 	try {
 		const wrapper = `
+			function current_user_can($cap) { return false; }
+			function wp_kses_post($html) { return $html; }
+			require dirname($argv[1], 2) . '/tests/support/core-serialize-block.php';
 			define('ABSPATH', dirname($argv[1]) . '/');
 			class WP_Error {
 				public $code; public $message; public $data;
