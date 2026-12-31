@@ -2994,7 +2994,7 @@ test('#33 capture draft helpers distinguish intentional updates from new capture
     assert.equal(canSaveCapture({ ...base, targetId: 19, targetCanEdit: true }, { canCreate: false, databases: [] }), false);
 });
 
-test('#33 capture matching scores shorter titles and builds non-overwriting append blocks (#381)', () => {
+test('#33 capture matching scores shorter titles and builds non-overwriting append blocks (#381, #694)', () => {
     const file = fileURLToPath(new URL('../includes/commands.php', import.meta.url));
     const runPhp = (code, payload) =>
         JSON.parse(
@@ -3029,6 +3029,53 @@ test('#33 capture matching scores shorter titles and builds non-overwriting appe
         `,
         {
             cases: {
+                starter: {
+                    draft: { title: 'Workshop briefing about accessibility', text: 'Write a new page for this event.' },
+                    candidate: { title: 'About', body: 'This is a new example page. Write about your site.' },
+                },
+                generic: { draft: { title: 'New page' }, candidate: { title: 'About', body: 'Write a new page here.' } },
+                phrase: { draft: { title: 'Prepare the workshop tomorrow' }, candidate: { title: 'The workshop' } },
+                unspaced: { draft: { title: '研讨会' }, candidate: { title: '春季研讨会计划' } },
+                prolongedKana: { draft: { title: 'ワークショップ' }, candidate: { title: '春のワークショップ計画' } },
+                thai: { draft: { title: 'ประชุม' }, candidate: { title: 'กำหนดประชุมประจำเดือน' } },
+                mixed: { draft: { title: '第3回AI研修' }, candidate: { title: '春の第3回AI研修のお知らせ' } },
+                mixedEdges: { draft: { title: 'AI研修3' }, candidate: { title: '春のAI研修3案内' } },
+                closeHan: { draft: { title: '年度計画 来年' }, candidate: { title: '来年 年度計画書' } },
+                completeLatin: { draft: { title: 'Agenda' }, candidate: { title: 'Agenda案内' } },
+                reverseLatin: { draft: { title: 'Agenda案内' }, candidate: { title: 'Agenda' } },
+                longSuffix: { draft: { title: 'Agenda' }, candidate: { title: 'Agenda参加者向けの案内' } },
+                shortLatin: { draft: { title: 'FAQ' }, candidate: { title: 'FAQ案内' } },
+                shortNumber: { draft: { title: '202' }, candidate: { title: '202会議室の予約' } },
+                reverseNumber: { draft: { title: '第202会議室の予約' }, candidate: { title: '202' } },
+                embeddedWord: { draft: { title: 'FAQ' }, candidate: { title: '参加者FAQ案内' } },
+                embeddedFragment: { draft: { title: 'FAQ' }, candidate: { title: '参加者MyFAQ案内' } },
+                cyrillic: { draft: { title: 'план' }, candidate: { title: '春のплан案内' } },
+                cyrillicFragment: { draft: { title: 'план' }, candidate: { title: 'генплан案内' } },
+                greekFragment: { draft: { title: '新しいθέματα' }, candidate: { title: 'θέμα' } },
+                hangulFragment: { draft: { title: '사업계획書' }, candidate: { title: '계획書' } },
+                fullHangul: { draft: { title: '계획書' }, candidate: { title: '新しい계획書' } },
+                markedFragment: { draft: { title: 'שִׁיר' }, candidate: { title: 'שִׁירים案内' } },
+                thaiDigits: { draft: { title: '๒๐๒' }, candidate: { title: '๒๐๒๖会議' } },
+                shortFragment: { draft: { title: '202' }, candidate: { title: '2026会議室の予約' } },
+                mixedTokens: { draft: { title: 'FAQ Agenda' }, candidate: { title: 'Agenda参加者向けの案内 FAQ案内' } },
+                partialLatin: { draft: { title: 'Agenda' }, candidate: { title: 'Agendas案内' } },
+                partialNumber: { draft: { title: '2026' }, candidate: { title: '20261年度' } },
+                latinSuffix: { draft: { title: 'shop研修' }, candidate: { title: 'workshop研修' } },
+                numberPrefix: { draft: { title: '年度計画2' }, candidate: { title: '年度計画24' } },
+                latinPrefix: { draft: { title: '講習work' }, candidate: { title: '冬の講習workshops' } },
+                reverse: { draft: { title: '春のワークショップ計画' }, candidate: { title: 'ワークショップ' } },
+                incidental: {
+                    draft: { title: 'Workshop briefing' },
+                    candidate: { title: 'Workshop schedule' },
+                },
+                substring: {
+                    draft: { title: 'Spring workshop' },
+                    candidate: { title: 'Shop' },
+                },
+                topic: {
+                    draft: { title: 'Workshop' },
+                    candidate: { title: 'Workshop schedule' },
+                },
                 shorterTitle: {
                     draft: {
                         kind: 'note',
@@ -3102,6 +3149,41 @@ test('#33 capture matching scores shorter titles and builds non-overwriting appe
     );
 
     assert.ok(scores.shorterTitle > 50, 'Shorter title + extra details must score strongly');
+    assert.equal(scores.starter, 0);
+    assert.equal(scores.generic, 0);
+    assert.ok(scores.phrase > 0);
+    assert.ok(scores.unspaced > 0);
+    assert.ok(scores.reverse > 0);
+    assert.ok(scores.prolongedKana > 0);
+    assert.ok(scores.thai > 0);
+    assert.ok(scores.mixed > 0);
+    assert.ok(scores.mixedEdges > 0);
+    assert.ok(scores.closeHan > 0);
+    assert.ok(scores.completeLatin > 0);
+    assert.ok(scores.reverseLatin > 0);
+    assert.ok(scores.longSuffix > 0);
+    assert.ok(scores.shortLatin > 0);
+    assert.ok(scores.shortNumber > 0);
+    assert.ok(scores.reverseNumber > 0);
+    assert.ok(scores.embeddedWord > 0);
+    assert.equal(scores.embeddedFragment, 0);
+    assert.ok(scores.cyrillic > 0);
+    assert.equal(scores.cyrillicFragment, 0);
+    assert.equal(scores.greekFragment, 0);
+    assert.equal(scores.hangulFragment, 0);
+    assert.ok(scores.fullHangul > 0);
+    assert.equal(scores.markedFragment, 0);
+    assert.equal(scores.thaiDigits, 0);
+    assert.equal(scores.shortFragment, 0);
+    assert.ok(scores.mixedTokens > 0);
+    assert.equal(scores.partialLatin, 0);
+    assert.equal(scores.partialNumber, 0);
+    assert.equal(scores.latinSuffix, 0);
+    assert.equal(scores.numberPrefix, 0);
+    assert.equal(scores.latinPrefix, 0);
+    assert.equal(scores.incidental, 0);
+    assert.equal(scores.substring, 0);
+    assert.ok(scores.topic > 0);
     assert.ok(scores.reorderedTokens > 30, 'Reordered overlapping tokens must score strongly');
     assert.equal(scores.stopWordsOnly, 0, 'Stopwords alone must not trigger matches');
     assert.equal(scores.unrelated, 0, 'Unrelated pages must score 0');
