@@ -158,7 +158,6 @@ test('#706 prevents asymmetric inline safe-area padding inside centered modals a
     await page.setViewportSize({ width: 867, height: 669 });
 
     const contentMetrics = await page.evaluate(() => {
-        // Measure before a resize callback can replace the simulated trim with the real viewport's value.
         const root = document.documentElement.style;
         root.setProperty('--wm-safe-inline-end', '84px');
         root.setProperty('--wm-safe-trim-right', '84px');
