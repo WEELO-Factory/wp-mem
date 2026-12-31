@@ -158,7 +158,8 @@ export function scheduler(db: DatabaseSync, worker: ReturnType<typeof runtime>, 
         "JOIN json_each(v.payload,'$.work.delegated') d WHERE s.started>=? AND json_extract(v.payload,'$.work.available')=1 " +
         "AND NOT EXISTS(SELECT 1 FROM shifts r WHERE r.actor=json_extract(d.value,'$.to') AND r.started>=s.started)"
     );
-    let nextCheck = 0;
+    let checkingWork = false;
+    let nextIdleCheck = 0;
     async function companyShift(start: number, clock: () => number) {
         const slots = companyPlan(start);
         const manual = db.prepare('SELECT actor,id,goal FROM requests ORDER BY queued').all();
@@ -182,14 +183,18 @@ export function scheduler(db: DatabaseSync, worker: ReturnType<typeof runtime>, 
             const options = pending ? all.filter(c => pending.has(c.actor)) : all;
             if (options.length) return { options, early, count:history.length };
         }
-        if (now() < nextCheck) return;
+        if (checkingWork) return;
         const initial = plan();
         if (!initial) return;
         let work: Priorities | undefined;
         if (checkWork) {
-            nextCheck = now() + 6 * minute;
+            const rotationDue = !initial.early && initial.options.some(c => c.routine);
+            if (now() < nextIdleCheck && !rotationDue) return;
+            nextIdleCheck = now() + 6 * minute;
+            checkingWork = true;
             try { work = await checkWork(initial.options[0].actor); }
             catch { work = undefined; }
+            finally { checkingWork = false; }
         }
         const fresh = plan();
         if (!fresh) return;

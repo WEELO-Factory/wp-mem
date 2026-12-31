@@ -116,6 +116,42 @@ test('#700 a failed work check falls back to a real rotation window without repl
     assert.equal(f.plan.report().visits[0].id,slot.id);
 });
 
+test('#700 a failed check just before a rotation still delivers its customer message once', async t => {
+    const f = fixture(t, true);
+    f.scan.mock.mockImplementation(async () => { throw Error('Read failed'); });
+    const slot = schedule(start).find(s => s.actor === 'jo')!;
+    f.advance((slot.at - start) / speed / minute - 5 / 60);
+    await f.plan.tick();
+    await f.plan.tick();
+    assert.equal(f.scan.mock.callCount(), 1);
+    assert.deepEqual(f.actors, []);
+    const tickSeconds = 61;
+    for (let i = 0; i < 6; i++) {
+        f.advance(tickSeconds / 60);
+        await f.plan.tick();
+    }
+    await f.restart().tick();
+    assert.deepEqual(f.actors, ['jo']);
+    const [visit] = f.plan.report().visits;
+    assert.equal(visit.id, slot.id);
+    assert.equal(visit.deliveredRecord, 1);
+    assert.equal(visit.reviewed, 1);
+});
+
+test('#700 a rotation cannot preempt a handoff while another tick is checking work', async t => {
+    const f = fixture(t, true);
+    const slot = schedule(start).find(s => s.actor === 'jo')!;
+    f.advance((slot.at - start) / speed / minute);
+    const check = Promise.withResolvers<Priorities>();
+    f.scan.mock.mockImplementationOnce(() => check.promise);
+    const first = f.plan.tick();
+    await f.plan.tick();
+    check.resolve(new Map([['leo', 'handoff']]));
+    await first;
+    assert.deepEqual(f.actors, ['leo']);
+    assert.equal(f.plan.report().visits[0].deliveredRecord, null);
+});
+
 test('#700 held and off-duty profiles cannot scan or claim work, even after restart', async t => {
     const f=fixture(t);
     f.priorities.set('alex','handoff');
