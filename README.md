@@ -1,17 +1,17 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.22](https://github.com/WEELO-Factory/wp-mem/tree/eb783dffaf923c9e99230b325cf4cc8147741c8a) · 2026-12-31 01:49 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.22](https://github.com/WEELO-Factory/wp-mem/tree/eb783dffaf923c9e99230b325cf4cc8147741c8a) · 2026-12-31 03:17 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
-**83 of 326 verified** · 112 features tracked · 97 issues completed · 279/426 QA checks confirmed
+**83 of 326 verified** · 112 features tracked · 97 issues completed · 284/426 QA checks confirmed
 
 ![Parity status by scope, with exact counts in the following table](overview.svg)
 
 | Scope | Features | Verified | Needs QA | Open | Gap | Untracked |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| All features | 326 | **83** | 1 | 23 | 5 | 214 |
+| All features | 326 | **83** | 1 | 22 | 6 | 214 |
 | Launch | 88 | **83** | 0 | 0 | 5 | 0 |
 | Must-have | 73 | **68** | 0 | 0 | 5 | 0 |
-| [Nice to have - Already in WordPress core](#nice-to-have---already-in-wordpress-core) | 23 | **0** | 0 | 23 | 0 | 0 |
+| [Nice to have - Already in WordPress core](#nice-to-have---already-in-wordpress-core) | 23 | **0** | 0 | 22 | 1 | 0 |
 | [Nice to have - Needs to be built](#nice-to-have---needs-to-be-built) | 162 | **0** | 1 | 0 | 0 | 161 |
 | Settings & admin | 68 | **15** | 0 | 0 | 0 | 53 |
 
@@ -32,6 +32,7 @@ A completed issue needs a passing test, completed QA checklist and `parity:verif
 | [326](https://www.notion.com/product/all-features#feature-1VETkqm7VIj88P7oVcc0fp) | Bring in a ZIP archive | Gap | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 12/12 | 5/54 | [#70](https://github.com/WEELO-Factory/wp-mem/issues/70), [#412](https://github.com/WEELO-Factory/wp-mem/issues/412), [#701](https://github.com/WEELO-Factory/wp-mem/issues/701), [#702](https://github.com/WEELO-Factory/wp-mem/issues/702), [#703](https://github.com/WEELO-Factory/wp-mem/issues/703), [#704](https://github.com/WEELO-Factory/wp-mem/issues/704), [#705](https://github.com/WEELO-Factory/wp-mem/issues/705), [#707](https://github.com/WEELO-Factory/wp-mem/issues/707), [#708](https://github.com/WEELO-Factory/wp-mem/issues/708), [#709](https://github.com/WEELO-Factory/wp-mem/issues/709), [#710](https://github.com/WEELO-Factory/wp-mem/issues/710), [#711](https://github.com/WEELO-Factory/wp-mem/issues/711), [#712](https://github.com/WEELO-Factory/wp-mem/issues/712), [#713](https://github.com/WEELO-Factory/wp-mem/issues/713), [#716](https://github.com/WEELO-Factory/wp-mem/issues/716), [#718](https://github.com/WEELO-Factory/wp-mem/issues/718), [#719](https://github.com/WEELO-Factory/wp-mem/issues/719), [#720](https://github.com/WEELO-Factory/wp-mem/issues/720) |
 | [174](https://www.notion.com/product/all-features#feature-4euiq7xQtLHRDEJzd0il6y) | Read Markdown and plain-text files | Gap | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/js/dist/blocks.js#L8140-L8168) | 4/4 | 2/8 | [#71](https://github.com/WEELO-Factory/wp-mem/issues/71), [#710](https://github.com/WEELO-Factory/wp-mem/issues/710), [#711](https://github.com/WEELO-Factory/wp-mem/issues/711) |
 | [077](https://www.notion.com/product/all-features#feature-5bHzqhze97H9pbTXnt5HuJ) | Turn CSV files into databases | Gap | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 5/5 | 3/10 | [#72](https://github.com/WEELO-Factory/wp-mem/issues/72), [#704](https://github.com/WEELO-Factory/wp-mem/issues/704), [#705](https://github.com/WEELO-Factory/wp-mem/issues/705) |
+| [061](https://www.notion.com/product/all-features#feature-7uS8sTg9LiBiRAPKBqv6kz) | Side-by-side columns<br>Columns and Column arrange independently editable blocks side by side. | Gap | [Yes](https://developer.wordpress.org/block-editor/reference-guides/core-blocks/) | — | 2/4 | [#724](https://github.com/WEELO-Factory/wp-mem/issues/724) |
 
 ## Launch queue
 
@@ -159,8 +160,8 @@ Every launch feature has an issue.
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
-| [044](https://www.notion.com/product/all-features#feature-26lyDLNF4KcSyySRoIGaNc) | Text color and block backgrounds<br>Many blocks expose text, background and link colors. Palette choices depend on the theme. | Open | [Yes](https://make.wordpress.org/core/2026/12/07/roster-of-design-tools-per-block-wordpress-7-2/) | — | 0/4 | [#723](https://github.com/WEELO-Factory/wp-mem/issues/723) |
-| [061](https://www.notion.com/product/all-features#feature-7uS8sTg9LiBiRAPKBqv6kz) | Side-by-side columns<br>Columns and Column arrange independently editable blocks side by side. | Open | [Yes](https://developer.wordpress.org/block-editor/reference-guides/core-blocks/) | — | 0/4 | [#724](https://github.com/WEELO-Factory/wp-mem/issues/724) |
+| [044](https://www.notion.com/product/all-features#feature-26lyDLNF4KcSyySRoIGaNc) | Text color and block backgrounds<br>Many blocks expose text, background and link colors. Palette choices depend on the theme. | Open | [Yes](https://make.wordpress.org/core/2026/12/07/roster-of-design-tools-per-block-wordpress-7-2/) | — | 3/4 | [#723](https://github.com/WEELO-Factory/wp-mem/issues/723) |
+| [061](https://www.notion.com/product/all-features#feature-7uS8sTg9LiBiRAPKBqv6kz) | Side-by-side columns<br>Columns and Column arrange independently editable blocks side by side. | Gap | [Yes](https://developer.wordpress.org/block-editor/reference-guides/core-blocks/) | — | 2/4 | [#724](https://github.com/WEELO-Factory/wp-mem/issues/724) |
 | [135](https://www.notion.com/product/all-features#feature-19PU66gTW18ZE8Np6vVPpJ) | Expand a page to the available width<br>Assign a template to just this page. Set its Content block to full width and turn off the width constraint on inner blocks. | Open | [Yes](https://wordpress.org/documentation/article/post-content-block/) | — | 0/4 | [#725](https://github.com/WEELO-Factory/wp-mem/issues/725) |
 | [219](https://www.notion.com/product/all-features#feature-5k3SFcpWm83RbYyWkNUQK2) | Select a typeface for a page<br>Use a template assigned only to this page. Choose a font family on its Content block. Text with its own font keeps that setting. | Open | [Yes](https://wordpress.org/documentation/article/post-content-block/) | — | 0/4 | [#726](https://github.com/WEELO-Factory/wp-mem/issues/726) |
 | [282](https://www.notion.com/product/all-features#feature-1xE6VYPFoVKQ4RpMmWr427) | Use smaller text on one page<br>Set a smaller font size on the Content block in a template used only by this page. Blocks with an explicit size keep it. | Open | [Yes](https://wordpress.org/documentation/article/post-content-block/) | — | 0/4 | [#727](https://github.com/WEELO-Factory/wp-mem/issues/727) |
