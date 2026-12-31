@@ -1,17 +1,17 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.22](https://github.com/WEELO-Factory/wp-mem/tree/eb783dffaf923c9e99230b325cf4cc8147741c8a) · 2026-12-31 01:40 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.22](https://github.com/WEELO-Factory/wp-mem/tree/eb783dffaf923c9e99230b325cf4cc8147741c8a) · 2026-12-31 01:47 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
-**83 of 326 verified** · 89 features tracked · 97 issues completed · 279/334 QA checks confirmed
+**83 of 326 verified** · 90 features tracked · 97 issues completed · 279/338 QA checks confirmed
 
 ![Parity status by scope, with exact counts in the following table](overview.svg)
 
 | Scope | Features | Verified | Needs QA | Open | Gap | Untracked |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| All features | 326 | **83** | 1 | 0 | 5 | 237 |
+| All features | 326 | **83** | 1 | 1 | 5 | 236 |
 | Launch | 88 | **83** | 0 | 0 | 5 | 0 |
 | Must-have | 73 | **68** | 0 | 0 | 5 | 0 |
-| [Nice to have - Already in WordPress core](#nice-to-have---already-in-wordpress-core) | 23 | **0** | 0 | 0 | 0 | 23 |
+| [Nice to have - Already in WordPress core](#nice-to-have---already-in-wordpress-core) | 23 | **0** | 0 | 1 | 0 | 22 |
 | [Nice to have - Needs to be built](#nice-to-have---needs-to-be-built) | 162 | **0** | 1 | 0 | 0 | 161 |
 | Settings & admin | 68 | **15** | 0 | 0 | 0 | 53 |
 
@@ -155,11 +155,11 @@ Every launch feature has an issue.
 ## Nice to have - Already in WordPress core
 
 <details>
-<summary><strong>Document layout and reuse</strong> · 0/13 verified · 0 tracked</summary>
+<summary><strong>Document layout and reuse</strong> · 0/13 verified · 1 tracked</summary>
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
-| [044](https://www.notion.com/product/all-features#feature-26lyDLNF4KcSyySRoIGaNc) | Text color and block backgrounds<br>Many blocks expose text, background and link colors. Palette choices depend on the theme. | Untracked | [Yes](https://make.wordpress.org/core/2026/12/07/roster-of-design-tools-per-block-wordpress-7-2/) | — | — | [Create issue](https://github.com/WEELO-Factory/wp-mem/issues/new?title=Verify+Text+color+and+block+backgrounds&body=%5BNotion+044+%E2%80%94+Text+color+and+block+backgrounds%5D%28https%3A%2F%2Fwww.notion.com%2Fproduct%2Fall-features%23feature-26lyDLNF4KcSyySRoIGaNc%29%0A%0ABasic+emphasis+and+headings+already+give+a+document+hierarchy.%0A%0A%23%23+Acceptance+criteria%0A%0A-+%5B+%5D+Text+color+and+block+backgrounds%0A-+%5B+%5D+Compare+with+Notion+and+record+any+differences+in+a+comment.) |
+| [044](https://www.notion.com/product/all-features#feature-26lyDLNF4KcSyySRoIGaNc) | Text color and block backgrounds<br>Many blocks expose text, background and link colors. Palette choices depend on the theme. | Open | [Yes](https://make.wordpress.org/core/2026/12/07/roster-of-design-tools-per-block-wordpress-7-2/) | — | 0/4 | [#723](https://github.com/WEELO-Factory/wp-mem/issues/723) |
 | [061](https://www.notion.com/product/all-features#feature-7uS8sTg9LiBiRAPKBqv6kz) | Side-by-side columns<br>Columns and Column arrange independently editable blocks side by side. | Untracked | [Yes](https://developer.wordpress.org/block-editor/reference-guides/core-blocks/) | — | — | [Create issue](https://github.com/WEELO-Factory/wp-mem/issues/new?title=Verify+Side-by-side+columns&body=%5BNotion+061+%E2%80%94+Side-by-side+columns%5D%28https%3A%2F%2Fwww.notion.com%2Fproduct%2Fall-features%23feature-7uS8sTg9LiBiRAPKBqv6kz%29%0A%0AA+single+column+covers+routine+writing.+Side-by-side+layouts+help+with+dashboards.%0A%0A%23%23+Acceptance+criteria%0A%0A-+%5B+%5D+Side-by-side+columns%0A-+%5B+%5D+Compare+with+Notion+and+record+any+differences+in+a+comment.) |
 | [135](https://www.notion.com/product/all-features#feature-19PU66gTW18ZE8Np6vVPpJ) | Expand a page to the available width<br>Assign a template to just this page. Set its Content block to full width and turn off the width constraint on inner blocks. | Untracked | [Yes](https://wordpress.org/documentation/article/post-content-block/) | — | — | [Create issue](https://github.com/WEELO-Factory/wp-mem/issues/new?title=Verify+Expand+a+page+to+the+available+width&body=%5BNotion+135+%E2%80%94+Expand+a+page+to+the+available+width%5D%28https%3A%2F%2Fwww.notion.com%2Fproduct%2Fall-features%23feature-19PU66gTW18ZE8Np6vVPpJ%29%0A%0AWide+layouts+help+with+dense+embedded+tables.%0A%0A%23%23+Acceptance+criteria%0A%0A-+%5B+%5D+Expand+a+page+to+the+available+width%0A-+%5B+%5D+Compare+with+Notion+and+record+any+differences+in+a+comment.) |
 | [219](https://www.notion.com/product/all-features#feature-5k3SFcpWm83RbYyWkNUQK2) | Select a typeface for a page<br>Use a template assigned only to this page. Choose a font family on its Content block. Text with its own font keeps that setting. | Untracked | [Yes](https://wordpress.org/documentation/article/post-content-block/) | — | — | [Create issue](https://github.com/WEELO-Factory/wp-mem/issues/new?title=Verify+Select+a+typeface+for+a+page&body=%5BNotion+219+%E2%80%94+Select+a+typeface+for+a+page%5D%28https%3A%2F%2Fwww.notion.com%2Fproduct%2Fall-features%23feature-5k3SFcpWm83RbYyWkNUQK2%29%0A%0AMore+typography+choices+help+with+presentation.%0A%0A%23%23+Acceptance+criteria%0A%0A-+%5B+%5D+Select+a+typeface+for+a+page%0A-+%5B+%5D+Compare+with+Notion+and+record+any+differences+in+a+comment.) |
