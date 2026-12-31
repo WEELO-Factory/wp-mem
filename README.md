@@ -1,8 +1,8 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.22](https://github.com/WEELO-Factory/wp-mem/tree/eb783dffaf923c9e99230b325cf4cc8147741c8a) · 2026-12-31 03:19 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.22](https://github.com/WEELO-Factory/wp-mem/tree/eb783dffaf923c9e99230b325cf4cc8147741c8a) · 2026-12-31 03:21 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
-**83 of 326 verified** · 112 features tracked · 97 issues completed · 330/426 QA checks confirmed
+**83 of 326 verified** · 112 features tracked · 97 issues completed · 335/426 QA checks confirmed
 
 ![Parity status by scope, with exact counts in the following table](overview.svg)
 
@@ -224,8 +224,8 @@ Every launch feature has an issue.
 | --- | --- | --- | --- | ---: | ---: | --- |
 | [030](https://www.notion.com/product/all-features#feature-7FH06V7Ys8mqyqb397MMIK) | Read and write workspace content through an API<br>The REST API reads and writes pages, posts and other supported resources under the caller’s permissions. | Open | [Yes](https://developer.wordpress.org/rest-api/reference/pages/) | — | 3/4 | [#742](https://github.com/WEELO-Factory/wp-mem/issues/742) |
 | [259](https://www.notion.com/product/all-features#feature-4n5cqI1pD7hqGZ2YRRJ5wV) | Official client libraries for developers<br>Core bundles a JavaScript REST client. This covers browser integration, without a multi-language SDK suite. | Open | [Yes](https://developer.wordpress.org/rest-api/using-the-rest-api/backbone-javascript-client/) | — | 3/4 | [#743](https://github.com/WEELO-Factory/wp-mem/issues/743) |
-| [069](https://www.notion.com/product/all-features#feature-5grBwmC9M9WAxMj8uuX7iC) | Browse supported service connections<br>Settings → Connectors lists registered services. Actually connecting a provider may require a plugin and credentials. | Open | [Yes](https://make.wordpress.org/core/2026/03/18/introducing-the-connectors-api-in-wordpress-7-0/) | — | 0/4 | [#744](https://github.com/WEELO-Factory/wp-mem/issues/744) |
-| [153](https://www.notion.com/product/all-features#feature-2wgfOEurPUCT9iuui6iDzs) | Discover and install integration packages<br>Plugins → Add Plugin provides directory search and installation. This covers discovery and installation only. | Open | [Yes](https://wordpress.org/documentation/article/plugins-add-new-screen/) | — | 0/4 | [#745](https://github.com/WEELO-Factory/wp-mem/issues/745) |
+| [069](https://www.notion.com/product/all-features#feature-5grBwmC9M9WAxMj8uuX7iC) | Browse supported service connections<br>Settings → Connectors lists registered services. Actually connecting a provider may require a plugin and credentials. | Open | [Yes](https://make.wordpress.org/core/2026/03/18/introducing-the-connectors-api-in-wordpress-7-0/) | — | 3/4 | [#744](https://github.com/WEELO-Factory/wp-mem/issues/744) |
+| [153](https://www.notion.com/product/all-features#feature-2wgfOEurPUCT9iuui6iDzs) | Discover and install integration packages<br>Plugins → Add Plugin provides directory search and installation. This covers discovery and installation only. | Open | [Yes](https://wordpress.org/documentation/article/plugins-add-new-screen/) | — | 2/4 | [#745](https://github.com/WEELO-Factory/wp-mem/issues/745) |
 
 </details>
 
