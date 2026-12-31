@@ -560,10 +560,10 @@ $private_task     = mcp_call(
 $starter_id = $nav_page( 'About', '<p>This is a new example page. Write about your site.</p>' );
 $briefing   = mcp_call( 'find-capture-matches', array( 'title' => 'Workshop briefing about accessibility', 'text' => 'Write a new page for this event.' ) );
 mcp_assert( ! in_array( $starter_id, array_column( $briefing['matches'], 'id' ), true ), '#33 (#694) omit unrelated starter content' );
-foreach ( array( 'Agenda', 'FAQ', '202' ) as $term ) {
+foreach ( array( 'Agenda' => 'Agendas', 'FAQ' => 'FAQs', '202' => '2026', '계획' => '사업계획' ) as $term => $longer ) {
 	$complete = $nav_page( $term . '参加者向けの案内', '' );
-	$partial  = $nav_page( $term . 's参加者向けの案内', '' );
-	$matches  = mcp_call( 'find-capture-matches', array( 'title' => $term ) );
+	$partial  = $nav_page( $longer . '参加者向けの案内', '' );
+	$matches  = mcp_call( 'find-capture-matches', array( 'title' => (string) $term ) );
 	$ids      = array_column( $matches['matches'], 'id' );
 	mcp_assert( in_array( $complete, $ids, true ) && ! in_array( $partial, $ids, true ), '#33 (#694) match a complete word before a Japanese suffix: ' . $term );
 }

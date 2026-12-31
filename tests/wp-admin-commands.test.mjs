@@ -3049,6 +3049,13 @@ test('#33 capture matching scores shorter titles and builds non-overwriting appe
                 reverseNumber: { draft: { title: '第202会議室の予約' }, candidate: { title: '202' } },
                 embeddedWord: { draft: { title: 'FAQ' }, candidate: { title: '参加者FAQ案内' } },
                 embeddedFragment: { draft: { title: 'FAQ' }, candidate: { title: '参加者MyFAQ案内' } },
+                cyrillic: { draft: { title: 'план' }, candidate: { title: '春のплан案内' } },
+                cyrillicFragment: { draft: { title: 'план' }, candidate: { title: 'генплан案内' } },
+                greekFragment: { draft: { title: '新しいθέματα' }, candidate: { title: 'θέμα' } },
+                hangulFragment: { draft: { title: '사업계획書' }, candidate: { title: '계획書' } },
+                fullHangul: { draft: { title: '계획書' }, candidate: { title: '新しい계획書' } },
+                markedFragment: { draft: { title: 'שִׁיר' }, candidate: { title: 'שִׁירים案内' } },
+                thaiDigits: { draft: { title: '๒๐๒' }, candidate: { title: '๒๐๒๖会議' } },
                 shortFragment: { draft: { title: '202' }, candidate: { title: '2026会議室の予約' } },
                 mixedTokens: { draft: { title: 'FAQ Agenda' }, candidate: { title: 'Agenda参加者向けの案内 FAQ案内' } },
                 partialLatin: { draft: { title: 'Agenda' }, candidate: { title: 'Agendas案内' } },
@@ -3160,6 +3167,13 @@ test('#33 capture matching scores shorter titles and builds non-overwriting appe
     assert.ok(scores.reverseNumber > 0);
     assert.ok(scores.embeddedWord > 0);
     assert.equal(scores.embeddedFragment, 0);
+    assert.ok(scores.cyrillic > 0);
+    assert.equal(scores.cyrillicFragment, 0);
+    assert.equal(scores.greekFragment, 0);
+    assert.equal(scores.hangulFragment, 0);
+    assert.ok(scores.fullHangul > 0);
+    assert.equal(scores.markedFragment, 0);
+    assert.equal(scores.thaiDigits, 0);
     assert.equal(scores.shortFragment, 0);
     assert.ok(scores.mixedTokens > 0);
     assert.equal(scores.partialLatin, 0);

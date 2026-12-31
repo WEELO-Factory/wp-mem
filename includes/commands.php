@@ -1755,12 +1755,16 @@ function wp_mem_commands_tokenize_capture_text( string $text ): array {
 	return array_values( $tokens );
 }
 
+const WP_MEM_CAPTURE_UNSPACED_SCRIPTS = '\p{Han}\p{Hiragana}\p{Katakana}\x{30FC}\x{FF70}\p{Thai}\p{Lao}\p{Khmer}\p{Myanmar}';
+
 function wp_mem_commands_unspaced_title( string $text ): bool {
-	return ! str_contains( $text, ' ' ) && 1 === preg_match( '/[\p{Han}\p{Hiragana}\p{Katakana}\p{Thai}\p{Lao}\p{Khmer}\p{Myanmar}]/u', $text );
+	return ! str_contains( $text, ' ' ) && 1 === preg_match( '/[' . WP_MEM_CAPTURE_UNSPACED_SCRIPTS . ']/u', $text );
 }
 
-function wp_mem_commands_bound_capture_words( string $text ): string {
-	return (string) preg_replace( '/[\p{Latin}\p{N}][\p{Latin}\p{N}\p{M}]*/u', ' $0 ', $text );
+function wp_mem_commands_contains_capture_words( string $text, string $phrase ): bool {
+	$word_pattern = '/(?:\p{N}|[^ ' . WP_MEM_CAPTURE_UNSPACED_SCRIPTS . '])++/u';
+	$bounded      = preg_replace( $word_pattern, ' $0 ', array( $text, $phrase ) );
+	return isset( $bounded[0], $bounded[1] ) && str_contains( $bounded[0], $bounded[1] );
 }
 
 /**
@@ -1785,7 +1789,7 @@ function wp_mem_commands_token_matches_list( string $token, array $haystack_toke
 			continue;
 		}
 		if ( wp_mem_commands_unspaced_title( $longer ) ) {
-			if ( str_contains( wp_mem_commands_bound_capture_words( $longer ), wp_mem_commands_bound_capture_words( $shorter ) ) ) {
+			if ( wp_mem_commands_contains_capture_words( $longer, $shorter ) ) {
 				return true;
 			}
 			continue;
@@ -1850,7 +1854,7 @@ function wp_mem_commands_score_capture_match( array $draft, array $candidate ): 
 		$cand_len  = wp_mem_commands_strlen( $cand_title_norm );
 		$contains_phrase = static function ( string $title, string $phrase, bool $shorter ): bool {
 			if ( wp_mem_commands_unspaced_title( $phrase ) ) {
-				return str_contains( wp_mem_commands_bound_capture_words( $title ), wp_mem_commands_bound_capture_words( $phrase ) );
+				return wp_mem_commands_contains_capture_words( $title, $phrase );
 			}
 			return ( ! $shorter || str_contains( $phrase, ' ' ) ) && str_contains( " $title ", " $phrase " );
 		};

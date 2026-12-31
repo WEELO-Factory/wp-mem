@@ -2079,14 +2079,19 @@ test('#33 surfaces accessible existing notes and updates one intentionally witho
         await expect(writerDialog).not.toContainText('Confidential instructor brief budget');
     });
     await test.step('#694 Match a complete word before a Japanese suffix', async () => {
-        await site.createPage('Agenda参加者向けの案内');
-        await site.createPage('Agendas参加者向けの案内');
-        await site.createPage('FAQ案内');
-        await site.createPage('FAQs案内');
+        const titles = [
+            ['Agenda', 'Agenda参加者向けの案内', 'Agendas参加者向けの案内'],
+            ['FAQ', 'FAQ案内', 'FAQs案内'],
+            ['план', 'план案内', 'генплан案内'],
+        ];
+        for (const [, target, unrelated] of titles) {
+            await site.createPage(target);
+            await site.createPage(unrelated);
+        }
         await page.locator('#wm-sidebar [data-wm-action="capture"]').click();
-        for (const [term, target] of [['Agenda', 'Agenda参加者向けの案内'], ['FAQ', 'FAQ案内']]) {
+        for (const [term, target] of titles) {
             await dialog.getByLabel('Title').fill(term);
-            await expect(dialog.locator('[data-wm-capture-match]')).toHaveText([new RegExp(target)]);
+            await expect(dialog.locator('[data-wm-capture-match] strong')).toHaveText([target]);
         }
     });
 });
