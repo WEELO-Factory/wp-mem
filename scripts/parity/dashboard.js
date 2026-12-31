@@ -13,12 +13,13 @@ function link(text, href) {
     a.rel = 'noopener noreferrer';
     return a;
 }
+const niceToHave = Object.groupBy(data.rows.filter(row => row.group === 'Nice-to-have'), row => row.list);
 const scopes = {
     All: data.rows,
     Launch: data.rows.filter(row => row.launch),
     'Must-have': data.rows.filter(row => row.group === 'Must-have'),
-    'Nice-to-have': data.rows.filter(row => row.group === 'Nice-to-have'),
     Admin: data.rows.filter(row => row.group === 'Settings & admin'),
+    ...niceToHave,
 };
 const stageColors = {
     'Verified': ['mint', '#1c9776'], 'Needs QA': ['indigo', '#6379e2'], 'Open': ['gold', '#dda337'],
@@ -88,8 +89,9 @@ function selectScope(name) {
         metric('QA checks', sum(i => i.checked), sum(i => i.total))
     );
     byId('charts').replaceChildren(chart(rows, 'wp-mem', 'stage', stageColors), chart(rows, 'WordPress ' + data.wordpress, 'core', coreColors));
-    const note = name === 'Launch' ? 'Launch includes must-haves and launch settings. ' : '';
-    byId('note').replaceChildren(note + 'Verification requires completed issues, tests, QA checks and sign-off. ',
+    const note = name === 'Launch' ? 'Launch includes must-haves and launch settings. '
+        : 'Expand a feature to see what WordPress provides. ';
+    byId('note').replaceChildren(note + 'Verification in wp-mem requires completed issues, tests, QA checks and sign-off. ',
         link('How to update', data.repo + '/blob/main/DEVELOPMENT.md#update-parity'));
     area.replaceChildren(new Option('All areas', ''));
     for (const title of new Set(rows.map(r => r.area))) area.add(new Option(title, title));
@@ -99,7 +101,7 @@ function details(row) {
     const panel = el('div', undefined, 'detail');
     panel.id = 'feature-' + row.id;
     panel.hidden = true;
-    panel.append(el('div', [row.group, row.area, row.launch ? 'Launch' : ''].filter(Boolean).join(' · '), 'context'));
+    panel.append(el('div', [row.list, row.area, row.launch ? 'Launch' : ''].filter(Boolean).join(' · '), 'context'));
     panel.append(el('p', row.reason));
     const explanation = el('p');
     explanation.append(el('strong', 'WordPress ' + data.wordpress + ' · ' + row.core + '. '), row.baseline);
@@ -149,7 +151,7 @@ function list(next) {
     const filtered = scopes[scope].filter(r => (!filters.stage || filters.stage === r.stage)
         && (!filters.core || filters.core === r.core) && (!area.value || area.value === r.area)
         && (q.startsWith('#') ? r.issues.some(i => '#' + i.number === q)
-            : [r.id, r.name, r.area, r.group].some(v => v.toLowerCase().includes(q))));
+            : [r.id, r.name, r.area, r.group, r.list].some(v => v.toLowerCase().includes(q))));
     const pages = Math.ceil(filtered.length / size);
     page = Math.max(0, Math.min(next, pages - 1));
     const start = page * size;
@@ -160,13 +162,17 @@ function list(next) {
     byId('prev').disabled = page === 0;
     byId('next').disabled = page + 1 >= pages;
 }
+const navigation = document.querySelector('.scopes');
+const niceLists = el('div', undefined, 'nice-lists');
 for (const [label, rows] of Object.entries(scopes)) {
     const button = el('button', label);
     button.dataset.scope = label;
     button.append(el('small', rows.length));
     button.onclick = () => selectScope(label);
-    document.querySelector('.scopes').append(button);
+    const parent = Object.hasOwn(niceToHave, label) ? niceLists : navigation;
+    parent.append(button);
 }
+navigation.append(niceLists);
 search.oninput = area.onchange = () => list(0);
 byId('prev').onclick = () => list(page - 1);
 byId('next').onclick = () => list(page + 1);
