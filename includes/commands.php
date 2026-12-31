@@ -1759,6 +1759,10 @@ function wp_mem_commands_unspaced_title( string $text ): bool {
 	return ! str_contains( $text, ' ' ) && 1 === preg_match( '/[\p{Han}\p{Hiragana}\p{Katakana}\p{Thai}\p{Lao}\p{Khmer}\p{Myanmar}]/u', $text );
 }
 
+function wp_mem_commands_bound_capture_words( string $text ): string {
+	return (string) preg_replace( '/[\p{Latin}\p{N}][\p{Latin}\p{N}\p{M}]*/u', ' $0 ', $text );
+}
+
 /**
  * Check whether a token matches any token in a list by exact match or close prefix (pure, CLI-safe).
  *
@@ -1771,14 +1775,20 @@ function wp_mem_commands_token_matches_list( string $token, array $haystack_toke
 		if ( $token === $cand ) {
 			return true;
 		}
-		if ( $token_len >= 4 ) {
-			$cand_len = wp_mem_commands_strlen( $cand );
-			if ( $cand_len >= 4 && abs( $cand_len - $token_len ) <= 3 ) {
-				if ( ( str_starts_with( $cand, $token ) || str_starts_with( $token, $cand ) )
-					&& ! wp_mem_commands_unspaced_title( $token ) && ! wp_mem_commands_unspaced_title( $cand ) ) {
-					return true;
-				}
-			}
+		if ( $token_len < 4 || ( ! str_starts_with( $cand, $token ) && ! str_starts_with( $token, $cand ) ) ) {
+			continue;
+		}
+		$cand_len = wp_mem_commands_strlen( $cand );
+		if ( $cand_len < 4 || abs( $cand_len - $token_len ) > 3 ) {
+			continue;
+		}
+		if ( ! wp_mem_commands_unspaced_title( $token ) && ! wp_mem_commands_unspaced_title( $cand ) ) {
+			return true;
+		}
+		$shorter = $token_len < $cand_len ? $token : $cand;
+		$longer  = $token_len < $cand_len ? $cand : $token;
+		if ( str_starts_with( wp_mem_commands_bound_capture_words( $longer ), wp_mem_commands_bound_capture_words( $shorter ) ) ) {
+			return true;
 		}
 	}
 	return false;
@@ -1836,8 +1846,7 @@ function wp_mem_commands_score_capture_match( array $draft, array $candidate ): 
 		$cand_len  = wp_mem_commands_strlen( $cand_title_norm );
 		$contains_phrase = static function ( string $title, string $phrase, bool $shorter ): bool {
 			if ( wp_mem_commands_unspaced_title( $phrase ) ) {
-				$bound_words = static fn( string $text ): string => (string) preg_replace( '/[\p{Latin}\p{N}][\p{Latin}\p{N}\p{M}]*/u', ' $0 ', $text );
-				return str_contains( $bound_words( $title ), $bound_words( $phrase ) );
+				return str_contains( wp_mem_commands_bound_capture_words( $title ), wp_mem_commands_bound_capture_words( $phrase ) );
 			}
 			return ( ! $shorter || str_contains( $phrase, ' ' ) ) && str_contains( " $title ", " $phrase " );
 		};

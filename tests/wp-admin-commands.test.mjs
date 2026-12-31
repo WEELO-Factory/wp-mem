@@ -3040,6 +3040,11 @@ test('#33 capture matching scores shorter titles and builds non-overwriting appe
                 thai: { draft: { title: 'ประชุม' }, candidate: { title: 'กำหนดประชุมประจำเดือน' } },
                 mixed: { draft: { title: '第3回AI研修' }, candidate: { title: '春の第3回AI研修のお知らせ' } },
                 mixedEdges: { draft: { title: 'AI研修3' }, candidate: { title: '春のAI研修3案内' } },
+                closeHan: { draft: { title: '年度計画 来年' }, candidate: { title: '来年 年度計画書' } },
+                completeLatin: { draft: { title: 'Agenda' }, candidate: { title: 'Agenda案内' } },
+                reverseLatin: { draft: { title: 'Agenda案内' }, candidate: { title: 'Agenda' } },
+                partialLatin: { draft: { title: 'Agenda' }, candidate: { title: 'Agendas案内' } },
+                partialNumber: { draft: { title: '2026' }, candidate: { title: '20261年度' } },
                 latinSuffix: { draft: { title: 'shop研修' }, candidate: { title: 'workshop研修' } },
                 numberPrefix: { draft: { title: '年度計画2' }, candidate: { title: '年度計画24' } },
                 latinPrefix: { draft: { title: '講習work' }, candidate: { title: '冬の講習workshops' } },
@@ -3138,6 +3143,11 @@ test('#33 capture matching scores shorter titles and builds non-overwriting appe
     assert.ok(scores.thai > 0);
     assert.ok(scores.mixed > 0);
     assert.ok(scores.mixedEdges > 0);
+    assert.ok(scores.closeHan > 0);
+    assert.ok(scores.completeLatin > 0);
+    assert.ok(scores.reverseLatin > 0);
+    assert.equal(scores.partialLatin, 0);
+    assert.equal(scores.partialNumber, 0);
     assert.equal(scores.latinSuffix, 0);
     assert.equal(scores.numberPrefix, 0);
     assert.equal(scores.latinPrefix, 0);

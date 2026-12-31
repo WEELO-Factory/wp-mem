@@ -1921,6 +1921,8 @@ test('#33 surfaces accessible existing notes and updates one intentionally witho
 }) => {
     await site.createPage('About', '<p>This is a new example page. Write about your site.</p>');
     await site.createPage('Workshop accessibility checklist', '<p>Confirm accessible seating.</p>');
+    await site.createPage('Agenda案内', '');
+    await site.createPage('Agendas案内', '');
     const planId = await site.createPage('Workshop Plan', '<p>Active planning document.</p>');
     await site.createPage('Shared instructor brief overview', '<p>Shared reference for instructors.</p>');
     await site.createPage('Confidential instructor brief budget', '<p>Admin private budget.</p>', { status: 'private' });
@@ -1935,6 +1937,12 @@ test('#33 surfaces accessible existing notes and updates one intentionally witho
     await site.open(page, `read/${planId}`);
     await page.locator('#wm-sidebar [data-wm-action="capture"]').click();
     const dialog = page.getByRole('dialog', { name: 'Quick capture' });
+
+    await test.step('#694 Match a complete word before a Japanese suffix', async () => {
+        await dialog.getByLabel('Title').fill('Agenda');
+        await expect(dialog.locator('[data-wm-capture-match]')).toHaveCount(1);
+        await expect(dialog.locator('[data-wm-capture-match]')).toContainText('Agenda案内');
+    });
 
     await test.step('#694 Ignore incidental words in starter content', async () => {
         const response = page.waitForResponse(r => decodeURIComponent(r.url()).includes('/capture/matches')

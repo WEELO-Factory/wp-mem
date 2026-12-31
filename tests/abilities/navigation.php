@@ -560,6 +560,11 @@ $private_task     = mcp_call(
 $starter_id = $nav_page( 'About', '<p>This is a new example page. Write about your site.</p>' );
 $briefing   = mcp_call( 'find-capture-matches', array( 'title' => 'Workshop briefing about accessibility', 'text' => 'Write a new page for this event.' ) );
 mcp_assert( ! in_array( $starter_id, array_column( $briefing['matches'], 'id' ), true ), '#33 (#694) omit unrelated starter content' );
+$agenda_id = $nav_page( 'Agenda案内', '' );
+$other_id  = $nav_page( 'Agendas案内', '' );
+$agenda    = mcp_call( 'find-capture-matches', array( 'title' => 'Agenda' ) );
+$match_ids = array_column( $agenda['matches'], 'id' );
+mcp_assert( in_array( $agenda_id, $match_ids, true ) && ! in_array( $other_id, $match_ids, true ), '#33 (#694) match a complete word before a Japanese suffix' );
 $match_transport = wp_get_ability( 'wp-mem/find-capture-matches' )->get_meta_item( 'annotations' );
 mcp_assert( ! $match_transport['readonly'] && $match_transport['idempotent'] && ! $match_transport['destructive'], 'Shorter title + additional details surfaces existing follow-up for admin. #33 (#381) matching uses an idempotent POST for private drafts');
 $matches_admin = mcp_call(
