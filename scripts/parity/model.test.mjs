@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { catalog, groups, issueLink, linkIssues, summary } from './model.mjs';
+import { catalog, groups, issueLink, linkIssues, niceToHave, summary } from './model.mjs';
 import { github, overview } from './report.mjs';
 
 const markdown = readFileSync(new URL('../../FEATURES.md', import.meta.url), 'utf8');
@@ -35,6 +35,39 @@ test('rejects duplicate source keys, missing core references and silently droppe
     assert.throws(() => catalog(markdown.replace(second.notion, first.notion)), /Duplicate/);
     assert.throws(() => catalog(markdown.replace(/\[Partial\]\[wp-pages\]/, '[Partial][missing]')), /Invalid catalog row/);
     assert.throws(() => catalog(markdown.split('\n').filter(l => !l.includes(first.notion)).join('\n')), /count/);
+});
+
+test('#699 each nice-to-have belongs to exactly one list according to its core rating', () => {
+    const rows = [...features.values()].filter(row => row.group === groups[1]);
+    assert.equal(rows.length, 185);
+    for (const row of rows) {
+        assert.equal(row.list, row.core === 'Yes' ? niceToHave.core : niceToHave.build);
+    }
+    const counts = ['Yes', 'Partial', 'No'].map(rating => rows.filter(row => row.core === rating).length);
+    assert.deepEqual(counts, [23, 32, 130]);
+    for (const id of ['135', '219', '282']) {
+        assert.equal(rows.find(row => row.id === id).list, niceToHave.core);
+    }
+    assert.throws(() => catalog(markdown.replace('[Yes][wp-contentblock]', '[Partial][wp-contentblock]')), /Wrong nice-to-have list/);
+});
+
+test('#699 the GitHub dashboard keeps the two lists separate within shared areas and independent of QA', () => {
+    const missing = [...features.values()].find(row => row.id === '225');
+    const rows = linkIssues(features, [{ ...closed, body: missing.notion + '\n' + checklist }], tests);
+    const report = github({ rows, repo: 'https://github.com/example/plugin', wordpress: '7.2', totals: green });
+    const sections = report.split(/^## /m);
+    for (const list of Object.values(niceToHave)) {
+        const section = sections.find(s => s.startsWith(list + '\n'));
+        const ids = [...section.matchAll(/^\| \[(\d+)\]/gm)].map(match => match[1]);
+        assert.deepEqual(ids, rows.filter(row => row.list === list).map(row => row.id));
+        assert.ok(report.includes(`[${list}](#${list.toLowerCase().replaceAll(' ', '-')}) | ${ids.length} |`));
+        assert.ok(section.includes('Document layout and reuse'));
+    }
+    assert.match(report, /^\| \[225\].*\| Verified \| \[No\]/m);
+    assert.match(report, /^\| \[135\].*\| Untracked \| \[Yes\]/m);
+    const svg = overview({ rows });
+    assert.match(svg, /Nice to have · In core/);
+    assert.match(svg, /Nice to have · To build/);
 });
 
 test('closure and green tests alone do not count as parity', () => {

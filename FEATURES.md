@@ -24,9 +24,9 @@ Start with individuals and small teams who want to move their existing work, wri
 | Catalog group | Yes | Partial | No | Total |
 | --- | ---: | ---: | ---: | ---: |
 | User-facing must-haves | 27 | 26 | 20 | 73 |
-| User-facing nice-to-haves | 20 | 35 | 130 | 185 |
+| User-facing nice-to-haves | 23 | 32 | 130 | 185 |
 | Settings and administration | 8 | 16 | 44 | 68 |
-| **All entries** | **55** | **77** | **194** | **326** |
+| **All entries** | **58** | **74** | **194** | **326** |
 
 **Yes** means a user can do the stated job in core. **Partial** means core covers a useful part of the task and the row identifies the missing part. **No** means the requested capability needs something extra. A developer API alone counts only when the feature itself is a developer tool. The ratings assess the wp-mem wording in each row.
 
@@ -38,7 +38,7 @@ Start with individuals and small teams who want to move their existing work, wri
 - **Databases.** [Page management][wp-data] includes table, grid and list layouts. [Query Loop][wp-query] can reuse content on several pages. The gap is letting people define collections, edit fields in place and link records. The [Calendar block][wp-dateblock] shows publication dates.
 - **Migration.** The editor [converts pasted Markdown][wp-paste]. [Tools → Import][wp-import] offers plugins. [Tools → Export][wp-export] writes WordPress eXtended RSS (WXR) with references to media. Importing a Notion archive or recovering a complete site requires additional tools.
 
-**Evidence.** Each rating links to relevant documentation or versioned source. For missing features the link identifies the closest core facility checked. This is a source and documentation review of the [stable release][wp-corearchive], including all 115 [bundled block manifests][wp-registry], editor registration and admin screens. It does not include live site testing. The editor [filters experimental blocks][wp-headers], and some shipped actions [require the Gutenberg plugin][wp-duplicate].
+**Evidence.** Each rating links to documentation or versioned source. For missing features the link identifies the closest core facility checked. The review covers the [stable release][wp-corearchive], including all 115 [bundled block manifests][wp-registry], editor registration and admin screens. The editor [filters experimental blocks][wp-headers], and some shipped actions [require the Gutenberg plugin][wp-duplicate].
 
 ## 1. User-facing must-haves
 
@@ -146,38 +146,84 @@ The goal is a workspace people can move into, use every day and take their data 
 
 These recommendations assume a browser-first product. They include features an author, developer or integrator uses directly. A deferral can be revisited when a real workflow depends on it.
 
-### Document layout and reuse (21)
+Of the 185 nice-to-haves, [23 already work in WordPress core](#nice-to-have---already-in-wordpress-core) and [162 need work](#nice-to-have---needs-to-be-built). Check the [parity dashboard](https://github.com/WEELO-Factory/wp-mem/blob/parity/README.md) to see which features we’ve verified in wp-mem.
+
+On 31 December 2026, we reviewed these entries against WordPress 7.2 and checked the core components on a local site running Ipsum. We tested page width and typography on two pages to confirm that changing one leaves the other alone.
+
+### Nice to have - Already in WordPress core
+
+Each task works with the bundled theme and the appropriate permissions. For page-specific layouts, [assign a custom template][wp-pagetemplate] to just that page.
+
+#### Document layout and reuse (13)
 
 | Source | Feature for wp-mem | Core | What WordPress provides or lacks | Why it can wait |
 | --- | --- | --- | --- | --- |
 | [044](https://www.notion.com/product/all-features#feature-26lyDLNF4KcSyySRoIGaNc) | Text color and block backgrounds | [Yes][wp-roster] | Many blocks expose text, background and link colors. Palette choices depend on the theme. | Basic emphasis and headings already give a document hierarchy. |
 | [061](https://www.notion.com/product/all-features#feature-7uS8sTg9LiBiRAPKBqv6kz) | Side-by-side columns | [Yes][wp-blocks] | Columns and Column arrange independently editable blocks side by side. | A single column covers routine writing. Side-by-side layouts help with dashboards. |
-| [135](https://www.notion.com/product/all-features#feature-19PU66gTW18ZE8Np6vVPpJ) | Expand a page to the available width | [Partial][wp-pagetemplate] | Supported blocks can align to full width. A whole page needs a suitable template or layout edit. | Wide layouts help with dense embedded tables. |
-| [219](https://www.notion.com/product/all-features#feature-5k3SFcpWm83RbYyWkNUQK2) | Select a typeface for a page | [Partial][wp-styles] | Set typography on supported blocks, groups or templates. There is no universal per-page font switch. | More typography choices help with presentation. |
-| [282](https://www.notion.com/product/all-features#feature-1xE6VYPFoVKQ4RpMmWr427) | Use smaller text on one page | [Partial][wp-roster] | Set a smaller font on a block or containing Group. No page-wide compact text mode. | A compact reading layout is a matter of preference. |
+| [135](https://www.notion.com/product/all-features#feature-19PU66gTW18ZE8Np6vVPpJ) | Expand a page to the available width | [Yes][wp-contentblock] | Assign a template to just this page. Set its Content block to full width and turn off the width constraint on inner blocks. | Wide layouts help with dense embedded tables. |
+| [219](https://www.notion.com/product/all-features#feature-5k3SFcpWm83RbYyWkNUQK2) | Select a typeface for a page | [Yes][wp-contentblock] | Use a template assigned only to this page. Choose a font family on its Content block. Text with its own font keeps that setting. | More typography choices help with presentation. |
+| [282](https://www.notion.com/product/all-features#feature-1xE6VYPFoVKQ4RpMmWr427) | Use smaller text on one page | [Yes][wp-contentblock] | Set a smaller font size on the Content block in a template used only by this page. Blocks with an explicit size keep it. | A compact reading layout is a matter of preference. |
 | [221](https://www.notion.com/product/all-features#feature-12JyBj33xCgc6qy4XQFZhO) | Configure an individual page’s layout | [Yes][wp-pagetemplate] | Assign a template to a page or customize its layout in the template editor. | Advanced display options matter most once teams design custom pages. |
-| [146](https://www.notion.com/product/all-features#feature-11nHdF0F4AFaXUxyDX4maf) | Pick an icon for a page or block | [Partial][wp-icon] | Icon offers an SVG picker in content. It does not assign an identifying icon to each page in navigation. | Visual cues make a large sidebar easier to scan. |
 | [217](https://www.notion.com/product/all-features#feature-6nKE0G6HfqEdCmd7WBvT3q) | Add a banner image to a page | [Yes][wp-cover] | Cover places text over a banner image. A featured image can also appear through a template. | Covers give projects visual identity. |
-| [220](https://www.notion.com/product/all-features#feature-3oiHk9odULdKKlyyU17WVE) | Personalize page icons and covers with uploaded art | [Partial][wp-cover] | Uploaded covers and featured images work. A separate custom page icon in the page tree is missing. | Custom branding can follow a basic icon and cover system. |
 | [147](https://www.notion.com/product/all-features#feature-3J2LUMGESiQO7bGYzbRoUm) | Crop, align and caption images | [Yes][wp-media] | Image has cropping, alignment and caption controls. | Authors can start with prepared images and captions in adjacent text. |
 | [116](https://www.notion.com/product/all-features#feature-3peshu6lb6v5gCF2CfjoNd) | Typeset mathematical expressions | [Yes][wp-math] | Math renders LaTeX expressions in a dedicated block. | Especially useful for academic and technical teams. |
-| [184](https://www.notion.com/product/all-features#feature-5a42asrjyy3KsvauDZT3LD) | Render Mermaid diagrams from text | [No][wp-codeblock] | Code displays Mermaid source as text. Core has no diagram renderer. | A specialist extension to formatted code snippets. |
 | [081](https://www.notion.com/product/all-features#feature-2wG7WljdDvevvCoTkku13F) | Insert custom HTML into a document | [Yes][wp-html] | Custom HTML is built in. Script, style and iframe support depends on the author’s permissions. | Interactive content needs isolation and a clear trust model. |
-| [292](https://www.notion.com/product/all-features#feature-u5nrF3ChukWi9iVS5Zhfm) | Generate an outline from page headings | [Partial][wp-toc] | Document Overview lists headings for editors. The published Table of Contents block remains experimental and excluded from normal registration. | Useful for long handbooks. Headings and direct links work for shorter documents. |
 | [294](https://www.notion.com/product/all-features#feature-656cPNMHYViAR00P873DJO) | Organize parts of a page into tabs | [Yes][wp-tabs] | Tabs, Tab List and Tab Panel group sections inside one document. | Nested pages and headings already separate related material. |
-| [229](https://www.notion.com/product/all-features#feature-4nQkUA6zWVTlhH6IQSNZtG) | Present a document as slides | [No][wp-editor] | The editor’s distraction-free mode has no slide sequence or presenter controls. | A separate presentation experience can follow the editor. |
 | [289](https://www.notion.com/product/all-features#feature-1oC6uXooPptCWhoYpuleYk) | Reuse a block across multiple documents | [Yes][wp-pattern] | Insert the same synced pattern in several posts or pages. | Teams can begin by linking to a canonical passage. |
 | [288](https://www.notion.com/product/all-features#feature-45scWH0VDJkE6hFLTSUbp0) | Keep every copy of a synced block up to date | [Yes][wp-pattern] | Editing a synced pattern updates its connected instances. Detached copies remain independent. | People must be able to trust that each reused snippet is current once shared blocks are available. |
+
+#### Embeds and web capture (1)
+
+| Source | Feature for wp-mem | Core | What WordPress provides or lacks | Why it can wait |
+| --- | --- | --- | --- | --- |
+| [112](https://www.notion.com/product/all-features#feature-6uE8Qqvx2mVnxt9st7wZ2c) | Rich embeds from a catalog of providers | [Yes][wp-embed] | The Embed block has service variations and oEmbed discovery for compatible sites. | Broad provider support can expand with demand. |
+
+#### Coordination and publishing (4)
+
+| Source | Feature for wp-mem | Core | What WordPress provides or lacks | Why it can wait |
+| --- | --- | --- | --- | --- |
+| [236](https://www.notion.com/product/all-features#feature-47IO9oYL2mldecvw9LZ46M) | Publish one page for anyone on the web | [Yes][wp-visibility] | Publish a page with public visibility to give it a web address. | Private collaboration and guest links can come first. Anonymous public access deserves its own controls. |
+| [206](https://www.notion.com/product/all-features#feature-1V36EAL2og3cwOsIH36u26) | Build a website from workspace pages | [Yes][wp-bltheme] | Pages, the Site Editor, templates and navigation support a complete public site. | Running a site adds routing, navigation and publication controls to simple page sharing. |
+| [196](https://www.notion.com/product/all-features#feature-6gttv410tCkNKocxhtVNlI) | Add top-level navigation to a public site | [Yes][wp-navigation] | Navigation supports top-level pages, custom links and submenus in a site header. | Only needed once multiple pages form a site. |
+| [297](https://www.notion.com/product/all-features#feature-7D2K2VxFGJdCrQBFyd2gMO) | Browse a gallery of installable templates | [Yes][wp-pattern] | Browse and insert layouts from the pattern library, including full-page designs where available. | People can create reusable templates before a curated catalog exists. |
+
+#### Buttons and automation (1)
+
+| Source | Feature for wp-mem | Core | What WordPress provides or lacks | Why it can wait |
+| --- | --- | --- | --- | --- |
+| [212](https://www.notion.com/product/all-features#feature-7CgJGp20d3BTL3BBnb6p5s) | Open a page, form or website from a button | [Yes][wp-button] | A Button can navigate to a page, a hosted form URL or another website. | A normal link handles straightforward navigation. |
+
+#### Developer tools and integrations (4)
+
+| Source | Feature for wp-mem | Core | What WordPress provides or lacks | Why it can wait |
+| --- | --- | --- | --- | --- |
+| [030](https://www.notion.com/product/all-features#feature-7FH06V7Ys8mqyqb397MMIK) | Read and write workspace content through an API | [Yes][wp-apiwp] | The REST API reads and writes pages, posts and other supported resources under the caller’s permissions. | Useful for extensions and integration. Open file formats cover the first migration path. |
+| [259](https://www.notion.com/product/all-features#feature-4n5cqI1pD7hqGZ2YRRJ5wV) | Official client libraries for developers | [Yes][wp-wpclient] | Core bundles a JavaScript REST client. This covers browser integration, without a multi-language SDK suite. | Publish once the underlying API is stable. |
+| [069](https://www.notion.com/product/all-features#feature-5grBwmC9M9WAxMj8uuX7iC) | Browse supported service connections | [Yes][wp-connectors] | Settings → Connectors lists registered services. Actually connecting a provider may require a plugin and credentials. | A catalog is useful after the first connectors exist. |
+| [153](https://www.notion.com/product/all-features#feature-2wgfOEurPUCT9iuui6iDzs) | Discover and install integration packages | [Yes][wp-plugins] | Plugins → Add Plugin provides directory search and installation. This covers discovery and installation only. | An installation workflow can follow a small set of documented integrations. |
+
+### Nice to have - Needs to be built
+
+WordPress covers part of 32 tasks (**Partial**) and lacks the other 130 (**No**). For example, the Icon block puts an icon in a document. We’d still need a way to assign an icon to a page in the sidebar.
+
+#### Document layout and reuse (8)
+
+| Source | Feature for wp-mem | Core | What WordPress provides or lacks | Why it can wait |
+| --- | --- | --- | --- | --- |
+| [146](https://www.notion.com/product/all-features#feature-11nHdF0F4AFaXUxyDX4maf) | Pick an icon for a page or block | [Partial][wp-icon] | Icon offers an SVG picker in content. It does not assign an identifying icon to each page in navigation. | Visual cues make a large sidebar easier to scan. |
+| [220](https://www.notion.com/product/all-features#feature-3oiHk9odULdKKlyyU17WVE) | Personalize page icons and covers with uploaded art | [Partial][wp-cover] | Uploaded covers and featured images work. A separate custom page icon in the page tree is missing. | Custom branding can follow a basic icon and cover system. |
+| [184](https://www.notion.com/product/all-features#feature-5a42asrjyy3KsvauDZT3LD) | Render Mermaid diagrams from text | [No][wp-codeblock] | Code displays Mermaid source as text. Core has no diagram renderer. | A specialist extension to formatted code snippets. |
+| [292](https://www.notion.com/product/all-features#feature-u5nrF3ChukWi9iVS5Zhfm) | Generate an outline from page headings | [Partial][wp-toc] | Document Overview lists headings for editors. The published Table of Contents block remains experimental and excluded from normal registration. | Useful for long handbooks. Headings and direct links work for shorter documents. |
+| [229](https://www.notion.com/product/all-features#feature-4nQkUA6zWVTlhH6IQSNZtG) | Present a document as slides | [No][wp-editor] | The editor’s distraction-free mode has no slide sequence or presenter controls. | A separate presentation experience can follow the editor. |
 | [296](https://www.notion.com/product/all-features#feature-1y5bzBFPGn58eMhO9GX1B2) | Insert a set of blocks with a template button | [Partial][wp-pattern] | The inserter places a saved block pattern. A button in the document cannot insert a fresh set of blocks. | Page templates cover repeatable documents before reusable fragments are added. |
 | [033](https://www.notion.com/product/all-features#feature-7vUAgZ1liH9y3CpD9i9P08) | Archive a page without deleting it | [No][wp-status] | Core offers Draft, Private and Trash. The Archives block lists older posts by date and provides no archive status. | Teams can put older pages under an archive heading until a separate archive state is useful. |
 | [169](https://www.notion.com/product/all-features#feature-3IgUgjIQpolQBDRAoqAxYb) | Lock a page or database against accidental edits | [Partial][wp-blockoptions] | Block locks prevent moving or removing blocks. They do not freeze document text or database views. | Helpful for finalized references once revisions and access controls are available. |
 
-### Embeds and web capture (11)
+#### Embeds and web capture (10)
 
 | Source | Feature for wp-mem | Core | What WordPress provides or lacks | Why it can wait |
 | --- | --- | --- | --- | --- |
 | [137](https://www.notion.com/product/all-features#feature-6LL74PbKocdS8vfF4twNee) | Turn a URL into an embedded block | [Partial][wp-embed] | Embed accepts URLs from compatible providers. An arbitrary URL can still fall back to a normal link. | A plain link keeps the resource reachable while embedded content support develops. |
-| [112](https://www.notion.com/product/all-features#feature-6uE8Qqvx2mVnxt9st7wZ2c) | Rich embeds from a catalog of providers | [Yes][wp-embed] | The Embed block has service variations and oEmbed discovery for compatible sites. | Broad provider support can expand with demand. |
 | [161](https://www.notion.com/product/all-features#feature-3Joki4X6koCrso1yTyfsvR) | Preview live content behind an external link | [Partial][wp-embed] | Supported providers return embedded content. Core cannot produce a live preview for every external link. | A descriptive link is a workable first version. |
 | [313](https://www.notion.com/product/all-features#feature-4fenP7LBGE4v1ipkaym6VM) | Show a saved website as a bookmark card | [Partial][wp-embedcard] | Supported WordPress posts can appear as cards. A generic thumbnail and title card for any website is missing. | Title and thumbnail improve scanning in resource lists. |
 | [122](https://www.notion.com/product/all-features#feature-4yJv2D6lTDoOhWuYwnt57o) | Show Figma designs inside a page | [Partial][wp-wpoembed] | No bundled Figma provider. Authors with unfiltered HTML permission can use a supplied iframe where allowed. | Design teams can link to the original file initially. |
@@ -188,7 +234,7 @@ These recommendations assume a browser-first product. They include features an a
 | [308](https://www.notion.com/product/all-features#feature-RxPhz96TynZLRZEUhUmHe) | Let readers complete an embedded Typeform | [Partial][wp-wpoembed] | An embed snippet can work with sufficient permissions. Core supplies no Typeform integration. | An external form link supports the same submission path. |
 | [314](https://www.notion.com/product/all-features#feature-6Gce9bApoSem01GLXctGfw) | Clip web content from the browser | [No][wp-dashboard] | Quick Draft works inside the dashboard. No browser clipper ships with core. | A browser extension improves research workflows beyond quick notes and links. |
 
-### Working with larger databases (24)
+#### Working with larger databases (24)
 
 | Source | Feature for wp-mem | Core | What WordPress provides or lacks | Why it can wait |
 | --- | --- | --- | --- | --- |
@@ -217,7 +263,7 @@ These recommendations assume a browser-first product. They include features an a
 | [286](https://www.notion.com/product/all-features#feature-3CGIxLV84kL2gUZn77LUH4) | Nest sub-items under parent records | [Partial][wp-pages] | Parent and child pages provide nesting. General database records lack a sub-item model. | Checklists and record links are adequate for straightforward projects. |
 | [283](https://www.notion.com/product/all-features#feature-6y4g4QezKggLVkqQ02VIeU) | Organize work into sprints | [No][wp-data] | No sprint planning, backlog or iteration controls ship. | A specialized planning workflow for teams using time-boxed iterations. |
 
-### Reporting (10)
+#### Reporting (10)
 
 | Source | Feature for wp-mem | Core | What WordPress provides or lacks | Why it can wait |
 | --- | --- | --- | --- | --- |
@@ -232,7 +278,7 @@ These recommendations assume a browser-first product. They include features an a
 | [083](https://www.notion.com/product/all-features#feature-2BeGgms0OohFP9TqSNny0Z) | Combine database views and charts into a dashboard | [Partial][wp-query] | A page can combine several live Query Loops. Chart panels and coordinated database reporting are missing. | A page with linked tables and boards already gives a project overview. |
 | [084](https://www.notion.com/product/all-features#feature-2OxZCbd6u8JM8ilPFvWGKr) | Arrange reporting widgets on a dashboard | [Partial][wp-dashboard] | Users can rearrange the built-in admin dashboard widgets. They cannot compose custom reporting widgets. | Custom reporting layouts can follow the underlying views. |
 
-### Coordination and publishing (17)
+#### Coordination and publishing (13)
 
 | Source | Feature for wp-mem | Core | What WordPress provides or lacks | Why it can wait |
 | --- | --- | --- | --- | --- |
@@ -246,15 +292,11 @@ These recommendations assume a browser-first product. They include features an a
 | [295](https://www.notion.com/product/all-features#feature-42AsCgEBk9RNdmsAaiaJz4) | Organize departments into team spaces | [No][wp-multisite] | Single-site WordPress has no separate team areas with membership, owners and navigation. | Small groups can start with one shared workspace and nested pages. |
 | [159](https://www.notion.com/product/all-features#feature-1vDzQCYclNEUuK9Ld028WO) | Browse a dedicated personal page library | [Partial][wp-list] | The Mine filter lists authored content and private pages have a visibility state. There is no private personal library. | The private sidebar area already gives personal pages a home. |
 | [324](https://www.notion.com/product/all-features#feature-5uzaFbo7Ab0Y2xSwGmMvTU) | Move between multiple workspaces | [No][wp-multisite] | My Sites is available on an optional Multisite network, outside the single-site baseline. | A switcher becomes valuable for people who belong to several installations or teams. |
-| [236](https://www.notion.com/product/all-features#feature-47IO9oYL2mldecvw9LZ46M) | Publish one page for anyone on the web | [Yes][wp-visibility] | Publish a page with public visibility to give it a web address. | Private collaboration and guest links can come first. Anonymous public access deserves its own controls. |
-| [206](https://www.notion.com/product/all-features#feature-1V36EAL2og3cwOsIH36u26) | Build a website from workspace pages | [Yes][wp-bltheme] | Pages, the Site Editor, templates and navigation support a complete public site. | Running a site adds routing, navigation and publication controls to simple page sharing. |
-| [196](https://www.notion.com/product/all-features#feature-6gttv410tCkNKocxhtVNlI) | Add top-level navigation to a public site | [Yes][wp-navigation] | Navigation supports top-level pages, custom links and submenus in a site header. | Only needed once multiple pages form a site. |
 | [107](https://www.notion.com/product/all-features#feature-4w43DdX9rDpByI7BtRxZ4X) | Copy a published page into another workspace | [No][wp-import] | Core cannot clone a public page and its assets into a different installation by URL. | A convenience when a public template ecosystem exists. |
-| [297](https://www.notion.com/product/all-features#feature-7D2K2VxFGJdCrQBFyd2gMO) | Browse a gallery of installable templates | [Yes][wp-pattern] | Browse and insert layouts from the pattern library, including full-page designs where available. | People can create reusable templates before a curated catalog exists. |
 | [298](https://www.notion.com/product/all-features#feature-yE3TZ5N9wy55yyws5G4h8) | Discover community templates, integrations and specialists | [Partial][wp-plugins] | Separate theme, plugin and pattern directories cover discovery. There is no combined marketplace for solutions and experts. | A marketplace depends on an active contributor community. |
 | [071](https://www.notion.com/product/all-features#feature-6sw1oJXN7yUyWJ4puCFHyK) | Find consultants who can help with setup | [No][wp-plugins] | The built-in directories do not include a consultant marketplace. | A directory of experts serves a mature ecosystem. |
 
-### Forms (10)
+#### Forms (10)
 
 | Source | Feature for wp-mem | Core | What WordPress provides or lacks | Why it can wait |
 | --- | --- | --- | --- | --- |
@@ -269,7 +311,7 @@ These recommendations assume a browser-first product. They include features an a
 | [128](https://www.notion.com/product/all-features#feature-7JpboNRFynH4r5A9c2Aae2) | Notify the team when someone submits a form | [No][wp-discussion] | Email settings cover comments and notes. There are no general form submissions to track. | Automates follow-up for active intake queues. |
 | [130](https://www.notion.com/product/all-features#feature-2rOsGOxQLI3Sq5ZZ63Yywx) | Place a form on a published site | [Partial][wp-embed] | The Embed block supports compatible services such as Crowdsignal. An external service must host and process the form. | Depends on both a form builder and public publishing. |
 
-### Buttons and automation (20)
+#### Buttons and automation (19)
 
 | Source | Feature for wp-mem | Core | What WordPress provides or lacks | Why it can wait |
 | --- | --- | --- | --- | --- |
@@ -286,7 +328,6 @@ These recommendations assume a browser-first product. They include features an a
 | [109](https://www.notion.com/product/all-features#feature-618PKzVTvdhXUFaWEupLjd) | Edit a filtered set of pages automatically | [No][wp-list] | Bulk Edit is a manual operation on selected items. It does not automate changes to a saved filter. | Batch changes can follow ordinary editing, which is essential from the start. |
 | [110](https://www.notion.com/product/all-features#feature-38LeKFyCHu1yHBEwIxcPBU) | Update a field from a workflow | [No][wp-custom] | An editor can change a custom field by hand. There is no workflow action to update it. | Automates a change that a person can initially make in a table. |
 | [152](https://www.notion.com/product/all-features#feature-6OF0Ri0oD99L5H8bAy7Ydx) | Insert predefined blocks from an action | [No][wp-pattern] | Authors can insert patterns manually. An automation cannot insert them without code. | Extends reusable page templates to automated content insertion. |
-| [212](https://www.notion.com/product/all-features#feature-7CgJGp20d3BTL3BBnb6p5s) | Open a page, form or website from a button | [Yes][wp-button] | A Button can navigate to a page, a hosted form URL or another website. | A normal link handles straightforward navigation. |
 | [273](https://www.notion.com/product/all-features#feature-6f3fXFhOoPzDhbnFAMUp4H) | Ask for confirmation before an action runs | [No][wp-button] | Some built-in operations ask for confirmation. Authors cannot add confirmation steps to their own workflows. | Include this before offering consequential automated actions. |
 | [265](https://www.notion.com/product/all-features#feature-1zLSCMICJ3kP5KgL8TSjxa) | Send mail through a connected account | [No][wp-naturalemail] | WordPress sends system email. No automation action sends through a user-connected mailbox. | A workflow action distinct from receiving collaboration alerts. |
 | [266](https://www.notion.com/product/all-features#feature-9na069p68FlDo7vmtXh95) | Send a custom alert from a workflow | [No][wp-notes] | Note alerts are built in. There is no custom workflow notification composer. | Useful for routing work beyond ordinary replies and mentions. |
@@ -294,23 +335,19 @@ These recommendations assume a browser-first product. They include features an a
 | [315](https://www.notion.com/product/all-features#feature-2y2IMcpQktawiJ044RsIcn) | Call a webhook from a workflow | [No][wp-pluginhooks] | Core does not expose a configurable HTTP request step for workflows. | Enables outbound requests to other systems after actions exist. |
 | [243](https://www.notion.com/product/all-features#feature-1qsJc2UbYyF8smaFZiFEts) | Create pages from templates on a schedule | [No][wp-wpcron] | A post can be published once at a future time. Core cannot recur a template into new pages. | A convenience for recurring agendas and checklists. |
 
-### Developer tools and integrations (11)
+#### Developer tools and integrations (7)
 
 | Source | Feature for wp-mem | Core | What WordPress provides or lacks | Why it can wait |
 | --- | --- | --- | --- | --- |
-| [030](https://www.notion.com/product/all-features#feature-7FH06V7Ys8mqyqb397MMIK) | Read and write workspace content through an API | [Yes][wp-apiwp] | The REST API reads and writes pages, posts and other supported resources under the caller’s permissions. | Useful for extensions and integration. Open file formats cover the first migration path. |
 | [032](https://www.notion.com/product/all-features#feature-6dzvFFm833cSMtJbe5rcWt) | Subscribe to workspace events through webhooks | [No][wp-api] | The REST API does not include webhook subscription management or event delivery. | Event delivery helps integrations stay current without polling. |
-| [259](https://www.notion.com/product/all-features#feature-4n5cqI1pD7hqGZ2YRRJ5wV) | Official client libraries for developers | [Yes][wp-wpclient] | Core bundles a JavaScript REST client. This covers browser integration, without a multi-language SDK suite. | Publish once the underlying API is stable. |
 | [205](https://www.notion.com/product/all-features#feature-1Nlvpu9AqJxKAhomTq2kb8) | Manage the workspace from a command line | [No][wp-cli] | WP-CLI is a separately installed tool. | A faster path for power users and scripted tasks. |
 | [318](https://www.notion.com/product/all-features#feature-2fVfrNP6L6wy3qa5A1eao0) | Run custom background workers | [No][wp-wpcron] | WP-Cron invokes registered PHP callbacks. Users cannot define or run background workers from the dashboard. | Useful for long-running extensions and synchronization jobs. |
 | [235](https://www.notion.com/product/all-features#feature-5b2SKYeeheoVkvpBSs4MF1) | Distribute integrations to other workspaces | [Partial][wp-plugindirectory] | WordPress plugins can be distributed across sites. There is no equivalent hosted public integration registration flow. | Requires a stable interface and an authorization model. |
-| [069](https://www.notion.com/product/all-features#feature-5grBwmC9M9WAxMj8uuX7iC) | Browse supported service connections | [Yes][wp-connectors] | Settings → Connectors lists registered services. Actually connecting a provider may require a plugin and credentials. | A catalog is useful after the first connectors exist. |
-| [153](https://www.notion.com/product/all-features#feature-2wgfOEurPUCT9iuui6iDzs) | Discover and install integration packages | [Yes][wp-plugins] | Plugins → Add Plugin provides directory search and installation. This covers discovery and installation only. | An installation workflow can follow a small set of documented integrations. |
 | [094](https://www.notion.com/product/all-features#feature-5Gjitbx08Xyau2XOwf59wd) | Synchronize records from external tools | [No][wp-api] | The REST API exposes content but provides no live synchronization with project trackers or CRMs. | Live synchronization needs conflict handling beyond a one-time import. |
 | [115](https://www.notion.com/product/all-features#feature-6Yng97bYrfZAyXenaM7mii) | Search across third-party services | [No][wp-search] | Core search is local. It does not search documents across external accounts. | Searching the local workspace is the first priority. |
 | [176](https://www.notion.com/product/all-features#feature-1oZctg6DJFPng4cFEW8twU) | Give external AI clients access through MCP | [No][wp-mcp] | The Abilities API ships in core. Exposing it as an MCP server requires a separate adapter. | An optional route for connecting AI tools to pages, subject to the same permissions as the editor. |
 
-### Import from other tools (9)
+#### Import from other tools (9)
 
 | Source | Feature for wp-mem | Core | What WordPress provides or lacks | Why it can wait |
 | --- | --- | --- | --- | --- |
@@ -324,7 +361,7 @@ These recommendations assume a browser-first product. They include features an a
 | [191](https://www.notion.com/product/all-features#feature-CMnJIbQ2jjNsRmtMpurGU) | Bring in Monday.com boards | [No][wp-import] | No Monday.com board importer. | A dedicated converter can preserve source-specific board details later. |
 | [304](https://www.notion.com/product/all-features#feature-Rg9yjHvVOIzMnuwg7Zubm) | Migrate Trello boards and cards | [No][wp-import] | No Trello board or card importer. | A useful shortcut for teams changing task managers. |
 
-### Apps, offline work and calendars (18)
+#### Apps, offline work and calendars (18)
 
 | Source | Feature for wp-mem | Core | What WordPress provides or lacks | Why it can wait |
 | --- | --- | --- | --- | --- |
@@ -347,7 +384,7 @@ These recommendations assume a browser-first product. They include features an a
 | [257](https://www.notion.com/product/all-features#feature-1WUYCnEo46IpT1TRSJRPZn) | Find and book meeting times | [No][wp-dateblock] | No meeting availability comparison or reservation system. | A separate scheduling capability beyond a list of deadlines. |
 | [311](https://www.notion.com/product/all-features#feature-2xUijW46l7CfZ7KbvnmT1Z) | Join a video call from an event | [No][wp-button] | A normal URL can point to a call. No meeting-aware join control exists. | Provider-specific convenience for meeting attendees. |
 
-### AI assistance (14)
+#### AI assistance (14)
 
 | Source | Feature for wp-mem | Core | What WordPress provides or lacks | Why it can wait |
 | --- | --- | --- | --- | --- |
@@ -366,7 +403,7 @@ These recommendations assume a browser-first product. They include features an a
 | [024](https://www.notion.com/product/all-features#feature-704wvxQNSL4IzzQmqaTPZK) | Define database fields maintained by AI | [No][wp-ai] | Custom fields have no built-in AI computation or refresh policy. | A field definition can specify how AI should maintain its value over time. |
 | [149](https://www.notion.com/product/all-features#feature-68wUFIalujuQcR93AtFMY4) | Use an agent to triage the inbox | [No][wp-ai] | No agent or cross-document inbox is provided. | A convenience after people can manage notifications directly. |
 
-### Agents and reusable skills (12)
+#### Agents and reusable skills (12)
 
 | Source | Feature for wp-mem | Core | What WordPress provides or lacks | Why it can wait |
 | --- | --- | --- | --- | --- |
@@ -383,7 +420,7 @@ These recommendations assume a browser-first product. They include features an a
 | [279](https://www.notion.com/product/all-features#feature-30BASYv3deKqwIPCVS9u4R) | Browse ready-made skill templates | [No][wp-abilities] | No library of agent skill templates is bundled. | A catalog can follow reusable skills. |
 | [203](https://www.notion.com/product/all-features#feature-4S7uIHg5cS9FskGl6vH2pQ) | Run agents from a dedicated mobile app | [No][wp-app] | No standalone native agent app is part of WordPress core. | Depends on AI workflows and a native mobile experience. |
 
-### Meeting assistance (8)
+#### Meeting assistance (8)
 
 | Source | Feature for wp-mem | Core | What WordPress provides or lacks | Why it can wait |
 | --- | --- | --- | --- | --- |
@@ -520,6 +557,7 @@ The **Launch** marker identifies the 15 controls the first release needs. The re
 [wp-comments]: https://wordpress.org/documentation/article/comments-in-wordpress/
 [wp-connectorcode]: https://github.com/WordPress/WordPress/blob/7.2/wp-includes/connectors.php#L216-L326
 [wp-connectors]: https://make.wordpress.org/core/2026/03/18/introducing-the-connectors-api-in-wordpress-7-0/
+[wp-contentblock]: https://wordpress.org/documentation/article/post-content-block/
 [wp-corearchive]: https://wordpress.org/download/releases/
 [wp-cover]: https://wordpress.org/documentation/article/cover-block/
 [wp-crumb]: https://wordpress.org/documentation/article/breadcrumbs-block/
