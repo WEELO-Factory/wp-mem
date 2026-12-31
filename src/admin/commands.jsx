@@ -33,6 +33,7 @@ import {
     canRequestCaptureAccess,
     buildSearchRecovery,
     canSaveCapture,
+    captureMatchMeta,
     captureMatchQuery,
     captureSubmitLabel,
     commandPaletteResultLabel,
@@ -442,13 +443,6 @@ function CaptureMatches({ app, draft, matches, selectTarget, clearTarget }) {
                             {items.map((item) => {
                                 const selected = targetId === item.id;
                                 const stale = selected && item.baseVersion && item.baseVersion !== draft.baseVersion;
-                                const meta = [
-                                    item.context,
-                                    item.type === 'record' ? 'Record' : item.status,
-                                    !item.canEdit ? 'Read-only' : '',
-                                ]
-                                    .filter(Boolean)
-                                    .join(' · ');
                                 return (
                                     <Flex
                                         key={item.id}
@@ -463,7 +457,7 @@ function CaptureMatches({ app, draft, matches, selectTarget, clearTarget }) {
                                                 <strong>{item.title}</strong>
                                             </div>
                                             <div>
-                                                <small>{meta}</small>
+                                                <small>{captureMatchMeta(item)}</small>
                                             </div>
                                             {item.snippet && <div>{item.snippet}</div>}
                                         </FlexItem>
@@ -922,7 +916,7 @@ function CaptureDestination({
 }
 
 function Search() {
-    const { app, close, open, collections, tree, workspaceEmpty } = useWorkspace();
+    const { app, close, open, collections, databaseLinks, tree, workspaceEmpty } = useWorkspace();
     const [state, dispatch] = useReducer(reduceWorkspaceSearch, undefined, createWorkspaceSearchState);
     const [filtersOpen, setFiltersOpen] = useState(false);
     const list = useRef(/** @type {HTMLDivElement | null} */ (null));
@@ -1003,11 +997,12 @@ function Search() {
     const localCanBrowseWiki = Array.isArray(tree.data?.wikiHomes)
         ? wikiHomes.length > 0
         : Boolean(app.config.hasAccessibleWiki);
+    const searchDirectory = databaseLinks ?? (collections.pending ? collections.data : undefined);
     const recovery = showEmpty
         ? buildSearchRecovery({
               query: params.q,
               filters: params,
-              accessibleDatabases: collections.data?.databases || [],
+              accessibleDatabases: searchDirectory?.databases,
               wikiHomes,
               canCreate: Boolean(app.config.canCreate),
               canBrowseDatabases: modules.length === 0 || modules.includes('databases'),
@@ -1405,8 +1400,8 @@ function FollowUpList({ followUps, pagination, busy, error, onPageChange, app })
 }
 
 export function Inbox() {
-    const { app, inbox, open, tree, collections } = useWorkspace();
-    const database = collections.pending ? null : databaseAction(collections.data);
+    const { app, inbox, open, tree, collections, databaseLinks } = useWorkspace();
+    const database = collections.pending ? null : databaseAction(databaseLinks);
     const [showFollowUps, setShowFollowUps] = useState(false);
     const [paging, setPaging] = useState(false);
     const [pageError, setPageError] = useState('');

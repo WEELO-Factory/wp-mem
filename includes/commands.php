@@ -583,7 +583,7 @@ function wp_mem_commands_is_empty_draft( string $status, string $content ): bool
 }
 
 /**
- * Return sharing and audience metadata for a readable page or post search result.
+ * Return sharing and audience metadata for a readable search or Quick capture result.
  *
  * Reuses the same visibility and active grant/link checks as Recent and Document,
  * omitting fields when optional modules are unavailable rather than guessing.
@@ -3010,7 +3010,6 @@ function wp_mem_commands_rest_capture_matches( WP_REST_Request $request ): WP_RE
 
 		$db_title    = '';
 		$context     = '';
-		$section     = 'shared';
 		$fields      = array();
 		$fields_text = '';
 
@@ -3021,7 +3020,6 @@ function wp_mem_commands_rest_capture_matches( WP_REST_Request $request ): WP_RE
 			}
 			$db_title = $db_cache[ $db_id ];
 			$context  = $db_title;
-			$section  = 'database';
 			$raw_f    = get_post_meta( $post->ID, '_wp_mem_fields', true );
 			$fields   = wp_mem_commands_sanitize_fields( $raw_f, $post, $db_id );
 
@@ -3038,18 +3036,10 @@ function wp_mem_commands_rest_capture_matches( WP_REST_Request $request ): WP_RE
 				}
 			}
 			$fields_text = implode( ' · ', $field_parts );
-		} else {
-			$section = function_exists( 'wp_mem_tree_classify_section' )
-				? wp_mem_tree_classify_section( $post, $user_id )
-				: ( 'draft' === $post->post_status && (int) $post->post_author === $user_id ? 'personal' : 'shared' );
-			if ( 'page' === $post->post_type && $post->post_parent > 0 ) {
-				$parent_post = $page_cache[ $post->post_parent ] ?? get_post( $post->post_parent );
-				if ( $parent_post instanceof WP_Post && 'page' === $parent_post->post_type && wp_mem_permissions_can_read_document( $parent_post, null, WP_Mem_Document_Read_Policy::Document ) ) {
-					$context = wp_mem_commands_safe_title( $parent_post );
-				}
-			}
-			if ( '' === $context ) {
-				$context = 'personal' === $section ? __( 'Personal', 'wp-mem' ) : __( 'Shared', 'wp-mem' );
+		} elseif ( 'page' === $post->post_type && $post->post_parent > 0 ) {
+			$parent_post = $page_cache[ $post->post_parent ] ?? get_post( $post->post_parent );
+			if ( $parent_post instanceof WP_Post && 'page' === $parent_post->post_type && wp_mem_permissions_can_read_document( $parent_post, null, WP_Mem_Document_Read_Policy::Document ) ) {
+				$context = wp_mem_commands_safe_title( $parent_post );
 			}
 		}
 
@@ -3075,13 +3065,12 @@ function wp_mem_commands_rest_capture_matches( WP_REST_Request $request ): WP_RE
 		$can_edit  = wp_mem_commands_can_update_capture_target( $post );
 		$snippet   = wp_mem_commands_make_snippet( '' !== $plain_body ? $plain_body : $fields_text, $snippet_q );
 
-		$matches[] = array(
+		$match = array(
 			'id'           => (int) $post->ID,
 			'type'         => $type,
 			'title'        => $item_title,
 			'snippet'      => $snippet,
 			'status'       => (string) $post->post_status,
-			'section'      => $section,
 			'context'      => $context,
 			'databaseId'   => $db_id,
 			'databaseName' => $db_title,
@@ -3098,6 +3087,10 @@ function wp_mem_commands_rest_capture_matches( WP_REST_Request $request ): WP_RE
 			'_score'       => $score,
 			'_ts'          => $dates['ts'],
 		);
+		if ( ! $is_record ) {
+			$match['isEmptyDraft'] = wp_mem_commands_is_empty_draft( $post->post_status, $raw_body );
+		}
+		$matches[] = $match;
 	}
 
 	usort(
@@ -3117,6 +3110,16 @@ function wp_mem_commands_rest_capture_matches( WP_REST_Request $request ): WP_RE
 	$trimmed = array_slice( $matches, 0, $limit );
 	foreach ( $trimmed as &$item ) {
 		unset( $item['_score'], $item['_ts'] );
+		if ( 'record' === $item['type'] ) {
+			$item['section'] = 'database';
+			continue;
+		}
+
+		$post            = $page_cache[ $item['id'] ];
+		$item           += wp_mem_commands_result_sharing_meta( $post );
+		$item['section'] = function_exists( 'wp_mem_tree_classify_section' )
+			? wp_mem_tree_classify_section( $post, $user_id, $item['hasShares'] ?? null )
+			: ( 'draft' === $post->post_status && (int) $post->post_author === $user_id ? 'personal' : 'shared' );
 	}
 	unset( $item );
 

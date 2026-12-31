@@ -176,6 +176,7 @@ const searchPayload = {
 };
 let searchHandler = null;
 let treeHandler = null;
+let directoryHandler = null;
 let pinHandler = null;
 let wikiHomesState = [];
 let pinsState = [];
@@ -235,6 +236,7 @@ const fetch = async ({ path, method = 'GET', data, signal }) => {
             editUrl: 'https://demo.invalid/wp-admin/post-new.php?post_type=page&wp_mem_embed=1',
             canEdit: true,
         };
+    if (route === '/databases' && directoryHandler) return directoryHandler();
     if (route === '/databases')
         return {
             databases: [{ id: 17, title: 'Projects', recordCount: 3, schema: [], views: [] }],
@@ -789,6 +791,62 @@ try {
     assert(database.querySelector('button.is-primary').disabled);
     database.querySelector('button.is-tertiary').click();
     await settle();
+
+    const directoryRead = Promise.withResolvers();
+    directoryHandler = () => directoryRead.promise;
+    await app.go('databases');
+    await settle();
+    assert.doesNotMatch(q('#wm-content').textContent, /Projects/, '#688 Hide the old count while refreshing');
+    directoryRead.reject(new Error('Directory unavailable'));
+    await settle();
+    assert.match(q('#wm-content').textContent, /Directory unavailable/);
+    assert.doesNotMatch(q('#wm-content').textContent, /Projects/, '#688 A failed request must not restore stale rows');
+    assert.match(q('#wm-sidebar').textContent, /Projects/, '#688 A failed refresh keeps database navigation');
+    await app.go('home');
+    await settle();
+    assert.equal(homeTitle(17), 'Projects', '#688 Home keeps the last successful destination');
+    searchHandler = () => ({ results: [], authors: [] });
+    q('[data-wm-action="search"]').click();
+    await settle();
+    assert.match(
+        document.querySelector('.components-modal__frame').textContent,
+        /Try broader terms/,
+        '#688 Search still sees a reachable database instead of reporting an empty workspace'
+    );
+    searchHandler = null;
+    await app.go('databases');
+    await settle();
+
+    const retryRead = Promise.withResolvers();
+    directoryHandler = () => retryRead.promise;
+    q('#wm-content .components-notice button').click();
+    await settle();
+    assert.match(q('#wm-sidebar').textContent, /Projects/, '#688 Retry keeps database navigation');
+    assert.doesNotMatch(q('#wm-content').textContent, /Projects|Directory unavailable/);
+    retryRead.resolve({ databases: [], canCreate: false });
+    await settle();
+    assert.doesNotMatch(q('#wm-sidebar').textContent, /Projects/, '#688 An empty list replaces old destinations');
+
+    directoryHandler = null;
+    await app.go('home');
+    await app.go('databases');
+    await settle();
+    assert.match(q('#wm-sidebar').textContent, /Projects/);
+    directoryHandler = () => Promise.reject({ message: 'Access denied', data: { status: 403 } });
+    await app.go('home');
+    await app.go('databases');
+    await settle();
+    assert.match(q('#wm-content').textContent, /Access denied/);
+    assert.doesNotMatch(q('#wm-sidebar').textContent, /Projects/, '#688 Denied access clears navigation');
+    directoryHandler = () => Promise.reject(new Error('Offline'));
+    q('#wm-content .components-notice button').click();
+    await settle();
+    assert.match(q('#wm-content').textContent, /Offline/);
+    assert.doesNotMatch(q('#wm-sidebar').textContent, /Projects/, '#688 Retry cannot revive revoked links');
+    directoryHandler = null;
+    q('#wm-content .components-notice button').click();
+    await settle();
+    assert.match(q('#wm-content').textContent, /Projects3/, '#688 Retry displays the current directory count');
 
     await app.go('database', 17);
     const optionsMenu = '#wm-content button[aria-label="Database options"]';

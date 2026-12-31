@@ -739,7 +739,7 @@ test('#42 creates a standalone database from the sidebar and opens it at its own
     await expect(page.locator('#wm-content')).toContainText('Quarterly technical milestones');
 });
 
-test('#42 navigates from the Databases directory and sidebar saved-view menu to standalone database pages', async ({ page, site }) => {
+test('#42 navigates from the Databases directory and sidebar saved-view menu to standalone database pages (#688)', async ({ page, site }) => {
     const specsDb = await createDatabase(site, {
         title: 'Product Specs',
         description: 'Architecture proposals',
@@ -751,20 +751,50 @@ test('#42 navigates from the Databases directory and sidebar saved-view menu to 
         title: 'Bug Triage',
         description: 'Incoming defects',
     });
-    await createRecord(site, triageDb.id, { title: 'Safari toolbar alignment', fields: { status: 'Review' } });
-
     await site.open(page, 'databases');
     await expect(page.getByRole('heading', { name: 'Databases', level: 1 })).toBeVisible();
     await expect(page.locator('#wm-content')).toContainText('Product Specs');
     await expect(page.locator('#wm-content')).toContainText('Architecture proposals');
-    await expect(page.locator('#wm-content')).toContainText('Bug Triage');
+    const triage = page.locator('#wm-content').getByRole('menuitem', { name: /Bug Triage/ });
+    await expect(triage.getByText('0', { exact: true })).toBeVisible();
 
     await page.locator('#wm-content').getByRole('menuitem', { name: /Product Specs/ }).click();
     await expect(page).toHaveURL(new RegExp(`#/database/${specsDb.id}$`));
     await expect(page.getByRole('heading', { name: 'Product Specs', level: 1 })).toBeVisible();
     await expect(page.locator('#wm-content')).toContainText('Sync engine spec');
 
-    await page.locator('#wm-sidebar').getByRole('button', { name: 'Views for Bug Triage' }).click();
+    await test.step('Reopening Databases from Search counts records added in another session', async () => {
+        await createRecord(site, triageDb.id, { title: 'Safari toolbar alignment', fields: { status: 'Review' } });
+        await page.locator('#wm-sidebar [data-wm-action="search"]').click();
+        const search = page.getByRole('dialog', { name: 'Search workspace' });
+        await search.getByRole('menuitem', { name: 'Databases', exact: true }).click();
+        await expect(triage.getByText('1', { exact: true })).toBeVisible();
+        await triage.click();
+        const rows = page.locator('.dataviews-view-table tbody tr.dataviews-view-table__row');
+        await expect(rows).toHaveCount(1);
+        await expect(rows).toContainText('Safari toolbar alignment');
+    });
+
+    const sidebar = page.locator('#wm-sidebar');
+    await test.step('A failed directory refresh keeps navigation available while counts wait for Retry', async () => {
+        await page.route(
+            (url) => (url.searchParams.get('rest_route') || url.pathname).endsWith('/wp-mem/v1/databases'),
+            (route) =>
+                route.fulfill({
+                    status: 503,
+                    json: { code: 'unavailable', message: 'Directory unavailable', data: { status: 503 } },
+                }),
+            { times: 1 }
+        );
+        await sidebar.getByText('All databases', { exact: true }).click();
+        await expect(page.locator('#wm-content')).toContainText('Directory unavailable');
+        await expect(triage).toHaveCount(0);
+        await expect(sidebar.getByRole('button', { name: 'Views for Bug Triage' })).toBeVisible();
+        await page.locator('#wm-content').getByRole('button', { name: 'Retry' }).click();
+        await expect(triage.getByText('1', { exact: true })).toBeVisible();
+    });
+
+    await sidebar.getByRole('button', { name: 'Views for Bug Triage' }).click();
     await page.getByRole('menuitem', { name: 'Board', exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`#/database/${triageDb.id}/view_board$`));
     await expect(page.getByRole('heading', { name: 'Bug Triage', level: 1 })).toBeVisible();

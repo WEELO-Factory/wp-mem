@@ -402,7 +402,7 @@ export function RecordProperties({ page }) {
 
 export function Directory() {
     const { app, collections, open } = useWorkspace();
-    if (!collections.data) return <Loading resource={collections} />;
+    if (collections.pending || !collections.data) return <Loading resource={collections} />;
     const { databases, canCreate } = collections.data;
     return (
         <Flex

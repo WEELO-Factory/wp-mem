@@ -6,7 +6,7 @@
 
 import { isFormInputTarget } from './dom-guards.mjs';
 import { HELP_GUIDANCE, buildSharedHelpTopics, platformMods } from './shared.mjs';
-import { sharingLabel, titleOf } from './tree.mjs';
+import { emptyDraftLabel, sharingLabel, titleOf } from './tree.mjs';
 import { visibleWikiShortcuts } from './wiki.mjs';
 
 export { isFormInputTarget, platformMods };
@@ -44,6 +44,13 @@ export function captureMatchQuery(draft) {
         kind: draft.kind === 'task' ? 'task' : 'note',
         databaseId: draft.kind === 'task' ? Number(draft.databaseId) || 0 : 0,
     };
+}
+
+export function captureMatchMeta(item) {
+    const status = item.type === 'record' ? 'Record' : emptyDraftLabel(item) || item.status;
+    return [item.context, status, searchResultSharingLabel(item), !item.canEdit && 'Read-only']
+        .filter(Boolean)
+        .join(' · ');
 }
 
 export function captureSubmitLabel(draft) {
@@ -823,7 +830,7 @@ export function buildSearchRecovery({
     canCreate = false,
     canBrowseDatabases = true,
     canBrowseWiki = true,
-    workspaceEmpty = false,
+    workspaceEmpty,
     serverRecovery = null,
     existingActionIds = [],
 } = {}) {
@@ -844,7 +851,7 @@ export function buildSearchRecovery({
     // The workspace can also gain its first readable document while Search is open.
     const empty = hasServerRecovery
         ? serverRecovery.reason === 'workspace_empty'
-        : Boolean(workspaceEmpty) || (pages.length === 0 && databases.length === 0);
+        : workspaceEmpty ?? (pages.length === 0 && databases.length === 0);
 
     const seen = new Set();
     if (existingActionIds && typeof existingActionIds[Symbol.iterator] === 'function') {

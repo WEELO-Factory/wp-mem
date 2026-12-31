@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { createWorkspace } from '../src/admin/boot.mjs';
 import {
     classifySidebarSection,
+    databaseNavigation,
     disclosureKeyAction,
     emptyDraftLabel,
     wikiRootOption,
@@ -844,6 +845,22 @@ test('#29 temporary tree failures keep navigation available, revoked access clea
     assert.equal(treeAccessDenied({ data: { status: 503 } }), false);
     assert.equal(treeAccessDenied({ data: { status: 403 } }), true);
     assert.equal(treeAccessDenied({ status: 401 }), true);
+});
+
+test('#42 only reuse database destinations for transient refreshes within the same workspace revision (#688)', () => {
+    const data = { databases: [{ id: 17, title: 'Projects' }] };
+    const saved = { revision: 3, data };
+    const failed = { error: { data: { status: 503 } } };
+    assert.equal(databaseNavigation(failed, null, 3), undefined);
+    assert.equal(databaseNavigation(failed, saved, 3), data);
+    assert.equal(databaseNavigation({ pending: true }, saved, 3), data);
+    assert.equal(databaseNavigation({ error: new TypeError('Offline') }, saved, 3), data);
+    assert.equal(databaseNavigation({ error: { status: 401 } }, saved, 3), undefined);
+    assert.equal(databaseNavigation({ error: { data: { status: 403 } } }, saved, 3), undefined);
+    assert.equal(databaseNavigation(failed, saved, 4), undefined);
+    assert.equal(databaseNavigation({ pending: true, data }, saved, 4), undefined);
+    const empty = { databases: [] };
+    assert.equal(databaseNavigation({ data: empty }, saved, 3), empty);
 });
 
 test('#29 sidebar writes survive both completion orders of an ordinary pages-changed read (#496)', () => {
