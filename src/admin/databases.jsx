@@ -283,6 +283,7 @@ function EditProperty({ db, field, record, people, onClose }) {
 }
 
 function Cell({ db, field, record, people, editable }) {
+    const popoverProps = { placement: 'bottom-start', flip: true, resize: false, shift: true };
     if (field.type === 'relation') {
         const items = record.resolvedRelations?.[field.id] || [];
         const canInlineEdit = Boolean(editable && record.canEdit);
@@ -290,6 +291,7 @@ function Cell({ db, field, record, people, editable }) {
             if (!canInlineEdit) return '—';
             return (
                 <Dropdown
+                    popoverProps={popoverProps}
                     renderToggle={({ isOpen, onToggle }) => (
                         <Button
                             className="wm-cell-edit"
@@ -310,6 +312,7 @@ function Cell({ db, field, record, people, editable }) {
                 <RelationLinks items={items} />
                 {canInlineEdit && (
                     <Dropdown
+                        popoverProps={popoverProps}
                         renderToggle={({ isOpen, onToggle }) => (
                             <Button
                                 className="wm-cell-edit"
@@ -330,6 +333,7 @@ function Cell({ db, field, record, people, editable }) {
     if (!editable || !record.canEdit) return label;
     return (
         <Dropdown
+            popoverProps={popoverProps}
             renderToggle={({ isOpen, onToggle }) => (
                 <Button
                     className="wm-cell-edit"
@@ -389,12 +393,12 @@ export function RecordProperties({ page }) {
             </CardHeader>
             <CardBody>
                 {db.fields.map((field) => (
-                    <Flex key={field.id} wrap gap={2} align="center">
-                        <span>{field.name}</span>
+                    <Flex key={field.id} className="wm-record-prop-row" wrap gap={2} align="center" justify="space-between">
+                        <span className="wm-record-prop-label">{field.name}</span>
                         <Cell {...{ db, record, people, field }} editable />
                     </Flex>
                 ))}
-                <p>
+                <p className="wm-record-meta">
                     Created by {record.creator?.name} · Last edited by {record.lastEditor?.name}
                 </p>
             </CardBody>
@@ -942,9 +946,9 @@ function RecordsPane({
             expanded={false}
             justify="flex-start"
             align="stretch"
-            gap={4}
+            gap={3}
         >
-            <Flex wrap>
+            <Flex className="wm-db-header" wrap align="center">
                 {embedded ? (
                     <Button variant="link" onClick={() => app.go('database', db.id)}>
                         {db.title}
@@ -961,8 +965,8 @@ function RecordsPane({
                     <DropdownMenu icon={moreVertical} label="Database options" controls={controls} />
                 </Flex>
             </Flex>
-            {db.description && !embedded && <p>{db.description}</p>}
-            <Flex justify="flex-start" align="flex-end" wrap>
+            {db.description && !embedded && <p className="wm-db-description">{db.description}</p>}
+            <Flex className="wm-db-controls" justify="flex-start" align="flex-end" wrap gap={3}>
                 <SelectControl
                     {...sizes}
                     label="Saved view"
@@ -1200,8 +1204,12 @@ function CustomLayout({
                 onClick={() => edit('record', { preset: { [field.id]: value } })}
             />
         );
-    const link = (record) => (
-        <Button variant="link" onClick={() => (openRecord ? openRecord(record) : app.go('read', record.id))}>
+    const link = (record, className = 'wm-wrap-link') => (
+        <Button
+            className={className}
+            variant="link"
+            onClick={() => (openRecord ? openRecord(record) : app.go('read', record.id))}
+        >
             {record.title}
         </Button>
     );
@@ -1226,53 +1234,55 @@ function CustomLayout({
                     const info = pagination.lanes?.find((item) => item.key === lane.key);
                     return (
                         <section key={lane.key} {...zone(lane.key)} aria-label={lane.label}>
-                            <Flex>
+                            <Flex className="wm-board-lane-header" align="center" justify="space-between" gap={2}>
                                 <h2>
                                     {lane.label} ({info?.total ?? lane.records.length})
                                 </h2>
                                 {!lane.isUnassigned && add(lane.key)}
                             </Flex>
-                            <Flex direction="column" expanded={false} justify="flex-start" gap={3} align="stretch">
+                            <Flex direction="column" expanded={false} justify="flex-start" gap={2} align="stretch">
                                 {lane.records.map((record) => (
-                                    <Card key={record.id} {...draggable(record)}>
+                                    <Card key={record.id} className="wm-board-card" {...draggable(record)}>
                                         <CardBody>
-                                            {link(record)}
-                                            {fields
-                                                .filter((f) => f.id !== field.id)
-                                                .map((f) => {
-                                                    if (f.type === 'relation') {
-                                                        const items = record.resolvedRelations?.[f.id] || [];
+                                            <Flex direction="column" expanded={false} justify="flex-start" gap={2} align="stretch">
+                                                {link(record, 'wm-wrap-link wm-board-card-title')}
+                                                {fields
+                                                    .filter((f) => f.id !== field.id)
+                                                    .map((f) => {
+                                                        if (f.type === 'relation') {
+                                                            const items = record.resolvedRelations?.[f.id] || [];
+                                                            return (
+                                                                items.length > 0 && (
+                                                                    <p key={f.id} className="wm-board-card-prop">
+                                                                        <span>{f.name}</span> · <RelationLinks items={items} />
+                                                                    </p>
+                                                                )
+                                                            );
+                                                        }
+                                                        const label = valueLabel(record, f, people);
                                                         return (
-                                                            items.length > 0 && (
-                                                                <p key={f.id}>
-                                                                    {f.name} · <RelationLinks items={items} />
+                                                            label && (
+                                                                <p key={f.id} className="wm-board-card-prop">
+                                                                    <span>{f.name}</span> · {label}
                                                                 </p>
                                                             )
                                                         );
-                                                    }
-                                                    const label = valueLabel(record, f, people);
-                                                    return (
-                                                        label && (
-                                                            <p key={f.id}>
-                                                                {f.name} · {label}
-                                                            </p>
-                                                        )
-                                                    );
-                                                })}
-                                            {record.canEdit && (
-                                                <SelectControl
-                                                    {...sizes}
-                                                    label={'Move ' + record.title}
-                                                    hideLabelFromVision
-                                                    options={
-                                                        !field.required || lane.isUnassigned
-                                                            ? [emptyOption, ...choices(field.options)]
-                                                            : choices(field.options)
-                                                    }
-                                                    value={lane.key}
-                                                    onChange={(value) => move(record, value)}
-                                                />
-                                            )}
+                                                    })}
+                                                {record.canEdit && (
+                                                    <SelectControl
+                                                        {...sizes}
+                                                        label={'Move ' + record.title}
+                                                        hideLabelFromVision
+                                                        options={
+                                                            !field.required || lane.isUnassigned
+                                                                ? [emptyOption, ...choices(field.options)]
+                                                                : choices(field.options)
+                                                        }
+                                                        value={lane.key}
+                                                        onChange={(value) => move(record, value)}
+                                                    />
+                                                )}
+                                            </Flex>
                                         </CardBody>
                                     </Card>
                                 ))}
@@ -1293,6 +1303,8 @@ function CustomLayout({
     const year = month.getFullYear(),
         index = month.getMonth();
     const matrix = buildCalendarMonth(records, field.id, year, index);
+    const now = new Date();
+    const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     const jump = (next) => {
         setMonth(next);
         if (!embedded) {
@@ -1305,8 +1317,8 @@ function CustomLayout({
     };
     return (
         <>
-            <Flex wrap>
-                <Flex justify="flex-start">
+            <Flex className="wm-calendar-bar" wrap align="flex-end" justify="space-between" gap={3}>
+                <Flex className="wm-calendar-nav" expanded={false} justify="flex-start" align="center" gap={1}>
                     <Button
                         icon={chevronLeft}
                         label="Previous month"
@@ -1337,8 +1349,13 @@ function CustomLayout({
                     </strong>
                 ))}
                 {matrix.days.map((day) => (
-                    <div key={day.iso} {...zone(day.iso)}>
-                        <Flex>
+                    <div
+                        key={day.iso}
+                        data-out-of-month={day.inMonth ? undefined : 'true'}
+                        data-today={day.iso === todayIso ? 'true' : undefined}
+                        {...zone(day.iso)}
+                    >
+                        <Flex className="wm-calendar-day-head" align="center" justify="space-between" gap={1}>
                             <time dateTime={day.iso}>
                                 {day.inMonth
                                     ? day.day
@@ -1350,10 +1367,10 @@ function CustomLayout({
                             {add(day.iso)}
                         </Flex>
                         {day.records.map((record) => (
-                            <div key={record.id} {...draggable(record)}>
-                                {link(record)}
+                            <div key={record.id} className="wm-calendar-event" {...draggable(record)}>
+                                {link(record, 'wm-wrap-link wm-calendar-event-title')}
                                 {record.canEdit && (
-                                    <Button size="small" onClick={() => edit('record', { record })}>
+                                    <Button size="small" variant="tertiary" onClick={() => edit('record', { record })}>
                                         Edit
                                     </Button>
                                 )}
@@ -1364,7 +1381,15 @@ function CustomLayout({
             </div>
             <PanelBody title={'Undated records (' + (pagination.lanes?.[0]?.total ?? matrix.undated.length) + ')'}>
                 {matrix.undated.map((record) => (
-                    <Flex key={record.id} wrap gap={2} align="center" {...draggable(record)}>
+                    <Flex
+                        key={record.id}
+                        className="wm-member-row wm-calendar-undated-row"
+                        wrap
+                        gap={2}
+                        align="center"
+                        justify="space-between"
+                        {...draggable(record)}
+                    >
                         {link(record)}
                         <Cell {...{ db, record, field, people }} editable />
                     </Flex>

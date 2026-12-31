@@ -24,7 +24,15 @@ A macOS LaunchAgent runs the [Blue Finch pilot](../../docs/continuous-dogfooding
 
 The original trial and follow-up week use the first four people and real time. The optional third run adds eight Editors. Mina manages Jo, Kai, Bea and Omar. Noor manages Leo, Sam, Tess, Inez and Remy. Both managers report to Alex. Sam stays a read-only instructor. The observer has no site account.
 
-One company hour takes six real minutes. A company day takes 144 minutes. The [schedule](company.ts) covers 90 company days in nine real days. Two people take duty per company day, including weekends. Rotating pairs give each person 15 opportunities to visit. A shift stays open for six real minutes. A slow visit, unavailable profile, exhausted budget or downtime can cost a shift. Pausing leaves both clocks running. Restarting never replays missed work.
+One company hour takes six real minutes. A company day takes 144 minutes. The campaign covers 90 company days in nine real days. Pausing leaves both clocks running. Restarting never replays missed work.
+
+The [scheduler](scheduler.ts) spends the shared budget across the real day. On weekdays anyone working from 09:00 to 17:00 in their local company time can return. The [rotation](company.ts) also gives two people a one-hour opportunity each company day, including weekends. Only a visit in its original rotation window can deliver the associated fictional customer message. The times under `status.today` show those opportunities. The ledger records which visits actually ran.
+
+Before spending a turn, the service uses an eligible signed-in profile to read shared Tasks and Email. This check uses GET requests, cannot sign in again and makes no model call. After an idle check the scheduler normally waits six real minutes to check again. An eligible rotation with enough budget can prompt an earlier check. If the check fails, only a current rotation window can start automatically.
+
+The [choice](dispatch.ts) uses only the type of work waiting for each person. A direct handoff, a blocker for a manager, a new assignment, unanswered mail and unfinished work all carry weight. Time since the last visit also counts. Every fourth turn gives the longest-waiting eligible teammate priority if they have waited six company days.
+
+An automatic visit requires at least one company hour since the previous start and a new local date for the selected person. A return outside the rotation uses the current workshop and the employee’s role, without creating an extra customer message. The employee starts at Home in their own profile and must discover and respond to work independently. Only the visit supplies evidence for the journal. Manual requests keep their own goals and remain subject to the budget, profile holds and cutoff.
 
 The directory, goals and visit notes give each person a role and some history. They choose their own actions and discover colleagues’ work in wp-mem. For example, a venue might move a class upstairs during a lift outage. Omar can negotiate a change, ask Inez to check access or leave a decision for Mina. Later shifts have to find what happened. WordPress keeps real timestamps. Team members write the company date and time zone on commitments.
 
@@ -96,6 +104,10 @@ The [SQLite ledger](budget.ts) enforces a combined **US$5 per Vienna calendar da
 The first 24-hour trial has a second limit of **US$5 for the entire run**. At midnight the pilot's remaining funds carry over without replenishment. For the period total, use `budget.pilot.spent` and `budget.pilot.held` from `report`. The top-level budget values are for the current Vienna day.
 
 The follow-up week has a **US$35 total cap**. The optional company run has a **US$45 total cap** and the same **US$5 per real Vienna calendar day** limit. Earlier usage on the start date still counts toward the daily ceiling. Neither the accelerated clock nor a restart replenishes funds. The current report counts new issues, findings, visits and costs for the latest period. The journal spans all periods.
+
+Company scheduling counts estimates and open reservations against the fraction of the Vienna day elapsed, including partial pilot days and clock changes. Routine work can start up to $0.15 ahead of that pace. A verified delegation still waiting for its recipient can go up to $0.60 ahead. These allowances only affect timing. Each model call still needs its full reservation. New automatic visits wait while a review is pending or less than $0.60 remains today. They stop when less than $1.40 remains in the campaign or the final 15 real minutes begin, leaving room for review. Actual charges and provider delays can vary.
+
+Astra still reviews every recorded visit, including interruptions. It receives the complete latest evidence and the open and closed issue index. Earlier context has a 10,000-byte limit. Direct handoffs get first choice, then recent visits. Older step descriptions can be shortened while retaining their original positions. Full evidence stays in the private ledger.
 
 ## Team journal
 

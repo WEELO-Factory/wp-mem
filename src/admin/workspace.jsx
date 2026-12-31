@@ -53,7 +53,15 @@ import {
     titleOf,
     treeAccessDenied,
 } from './tree.mjs';
-import { COMPACT_BREAKPOINT, compactActionLabel, drawerState, preferenceKey, shouldCloseCompactOptions } from './responsive.mjs';
+import {
+    COMPACT_BREAKPOINT,
+    SIDEBAR_DRAWER_MEDIA_QUERY,
+    compactActionLabel,
+    computeSafeAreaTrim,
+    drawerState,
+    preferenceKey,
+    shouldCloseCompactOptions,
+} from './responsive.mjs';
 import { Workspace, useWorkspace, useResource, Loading, post } from './ui.jsx';
 import { Commands, Inbox, CoreCommands } from './commands.jsx';
 import { Document } from './document.jsx';
@@ -684,7 +692,7 @@ function Home() {
 }
 
 function Toolbar() {
-    const { app, header, compact, toggle, route, drawer, tree, setPin, treeBusy, dialog } = useWorkspace();
+    const { app, header, compact, drawerMode, toggle, route, drawer, tree, setPin, treeBusy, dialog } = useWorkspace();
     const { title, ancestors, actions, page, database } = header;
     const closeOptionsRef = useRef(null);
     const pinsReady = Array.isArray(tree.data?.pins);
@@ -729,7 +737,7 @@ function Toolbar() {
                 icon={drawerLeft}
                 label="Toggle sidebar"
                 id="wm-toggle"
-                aria-expanded={compact ? drawer.open : !drawer.collapsed}
+                aria-expanded={drawerMode ? drawer.open : !drawer.collapsed}
                 onClick={() => toggle('toggle')}
             />
             <Flex
@@ -856,7 +864,9 @@ function Shell({ app, ready }) {
     const [appearance, setAppearance] = useState(() => app.root.ownerDocument.documentElement.dataset.wpMemAppearance);
     const [appearanceBusy, setAppearanceBusy] = useState(false);
     const [mq] = useState(() => matchMedia('(max-width: ' + COMPACT_BREAKPOINT + 'px)'));
+    const [drawerMq] = useState(() => matchMedia(SIDEBAR_DRAWER_MEDIA_QUERY));
     const [compact, setCompact] = useState(mq.matches);
+    const [drawerMode, setDrawerMode] = useState(drawerMq.matches);
     const [drawer, setDrawer] = useState(() => {
         let collapsed = false;
         try {
@@ -864,7 +874,7 @@ function Shell({ app, ready }) {
         } catch {}
         return { collapsed, open: false };
     });
-    const toggle = (event) => setDrawer((previous) => drawerState({ ...previous, event, compact: mq.matches }));
+    const toggle = (event) => setDrawer((previous) => drawerState({ ...previous, event, compact: drawerMq.matches }));
     const current = header.page?.id || (['read', 'edit'].includes(route.view) ? route.id : 0);
     const tree = useSidebarTree(app, revision, route);
     const collections = useResource('/databases', revision + route.directoryRevision);
@@ -971,10 +981,46 @@ function Shell({ app, ready }) {
         const changed = app.on('pages-changed', () => refresh((n) => n + 1));
         const resize = () => {
             setCompact(mq.matches);
+            setDrawerMode(drawerMq.matches);
             toggle('resize');
         };
         mq.addEventListener('change', resize);
+        if (drawerMq !== mq) drawerMq.addEventListener('change', resize);
         document.body.classList.add('wp-mem-ready');
+        const doc = app.root.ownerDocument;
+        const win = doc.defaultView;
+        const rootEl = doc.documentElement;
+        const probe = doc.createElement('div');
+        probe.setAttribute('aria-hidden', 'true');
+        probe.style.cssText =
+            'position:fixed;top:0;left:0;width:100vw;height:0;visibility:hidden;pointer-events:none;' +
+            'padding-left:env(safe-area-inset-left, 0px);padding-right:env(safe-area-inset-right, 0px);box-sizing:border-box;';
+        doc.body.appendChild(probe);
+        const syncSafeAreas = () => {
+            if (!win) return;
+            const vwWidth = probe.getBoundingClientRect().width;
+            const rootRect = app.root.getBoundingClientRect();
+            const probeStyle = win.getComputedStyle(probe);
+            const rawLeft = Number.parseFloat(probeStyle.paddingLeft) || 0;
+            const rawRight = Number.parseFloat(probeStyle.paddingRight) || 0;
+            const trim = computeSafeAreaTrim({
+                vwWidth,
+                rootLeft: rootRect.left,
+                rootWidth: rootRect.width,
+                rawLeft,
+                rawRight,
+            });
+            if (trim.left > 0) rootEl.style.setProperty('--wm-safe-trim-left', trim.left + 'px');
+            else rootEl.style.removeProperty('--wm-safe-trim-left');
+            if (trim.right > 0) rootEl.style.setProperty('--wm-safe-trim-right', trim.right + 'px');
+            else rootEl.style.removeProperty('--wm-safe-trim-right');
+        };
+        syncSafeAreas();
+        const observer = typeof win?.ResizeObserver === 'function' ? new win.ResizeObserver(syncSafeAreas) : null;
+        observer?.observe(app.root);
+        win?.addEventListener('resize', syncSafeAreas);
+        win?.addEventListener('orientationchange', syncSafeAreas);
+        win?.visualViewport?.addEventListener('resize', syncSafeAreas);
         ready();
         redeem(app);
         return () => {
@@ -982,15 +1028,23 @@ function Shell({ app, ready }) {
             saved();
             changed();
             mq.removeEventListener('change', resize);
+            if (drawerMq !== mq) drawerMq.removeEventListener('change', resize);
+            observer?.disconnect();
+            win?.removeEventListener('resize', syncSafeAreas);
+            win?.removeEventListener('orientationchange', syncSafeAreas);
+            win?.visualViewport?.removeEventListener('resize', syncSafeAreas);
+            probe.remove();
+            rootEl.style.removeProperty('--wm-safe-trim-left');
+            rootEl.style.removeProperty('--wm-safe-trim-right');
         };
     }, [app]);
     useEffect(() => {
-        app.root.classList.toggle('wm-collapsed', !compact && drawer.collapsed);
-        app.root.classList.toggle('wm-drawer-open', compact && drawer.open);
+        app.root.classList.toggle('wm-collapsed', !drawerMode && drawer.collapsed);
+        app.root.classList.toggle('wm-drawer-open', drawerMode && drawer.open);
         try {
             localStorage.setItem(preferenceKey(app.config), drawer.collapsed ? '1' : '0');
         } catch {}
-    }, [compact, drawer]);
+    }, [drawerMode, drawer]);
     useEffect(() => {
         if (!current || !header.page) return;
         if (header.page.postType === 'wp_mem_record' || header.page.isRecord) return;
@@ -1053,6 +1107,7 @@ function Shell({ app, ready }) {
         inbox,
         unread,
         compact,
+        drawerMode,
         toggle,
         drawer,
         open,
@@ -1063,7 +1118,7 @@ function Shell({ app, ready }) {
     const remove = (id) => setNotices((items) => items.filter((n) => n.id !== id));
     return (
         <Workspace.Provider value={context}>
-            {compact
+            {drawerMode
                 ? drawer.open && (
                       <Modal className="wm-sidebar-modal" title="Workspace" size="small" onRequestClose={() => toggle('close')}>
                           <Navigation dismiss={() => toggle('close')} />

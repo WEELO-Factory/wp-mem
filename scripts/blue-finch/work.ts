@@ -71,6 +71,33 @@ function answered(row: Row, user: number) {
         ((f.status === 'Blocked' || f.status === 'In review') && typeof f.evidence === 'string' && !!f.evidence.trim()));
 }
 
+export const urgency = { followup:1, mail:2, assignment:3, blocker:4, handoff:5 };
+export type Priorities = Map<Person, keyof typeof urgency>;
+
+export function priorities(members: Map<number,Person>, tasks: Row[], mail: Row[]) {
+    const result: Priorities = new Map();
+    function offer(actor: Person, reason: keyof typeof urgency) {
+        const previous = result.get(actor);
+        if (!previous || urgency[reason] > urgency[previous]) result.set(actor, reason);
+    }
+    for (const actor of members.values()) {
+        if (pendingMail(actor,mail)) offer(actor,'mail');
+    }
+    for (const row of tasks) {
+        const { owner, status: state } = row.fields;
+        if (row.postStatus !== 'publish' || state === 'Done' || typeof owner !== 'number') continue;
+        const actor = members.get(owner);
+        if (!actor) continue;
+        const manager = team[actor].reportsTo;
+        if (!answered(row,owner)) {
+            const delegated = manager && members.get(row.lastEditor.id) === manager;
+            offer(actor,delegated ? 'handoff' : 'assignment');
+        } else if (state === 'Accepted') offer(actor,'followup');
+        else if (manager) offer(manager,'blocker');
+    }
+    return result;
+}
+
 export function needsReview(work: WorkEvidence, actor: Person) {
     return !work.available || (work.waiting > 0 && !work.mailChecked) ||
         work.tasks.some(t => !seen(t) || t.status === 'changed' ||

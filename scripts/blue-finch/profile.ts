@@ -90,14 +90,19 @@ export async function authenticate(page: Page, expected: Account, getPassword = 
     await page.goto(site, { waitUntil: 'domcontentloaded' });
 }
 
-export async function openProfile(person: Person) {
+export async function openProfile(person: Person, allowSignIn = true) {
     const expected = enrollment(person);
     const context = await launch(person);
     try {
         const page = context.pages()[0] ?? await context.newPage();
+        if (!allowSignIn) await page.route('**/*', route =>
+            route.request().method() === 'GET' ? route.fallback() : route.abort());
         for (const other of context.pages()) if (other !== page) await other.close();
         await page.goto(site, { waitUntil: 'domcontentloaded' });
-        if (!await page.locator('#wp-mem-root').count()) await authenticate(page, expected);
+        if (!await page.locator('#wp-mem-root').count()) {
+            if (!allowSignIn) throw new ProfileError('No signed-in session');
+            await authenticate(page, expected);
+        }
         await page.locator('#wp-mem-root').waitFor({ state: 'attached' });
         await verify(page, person, expected);
         return { context, page, expected };

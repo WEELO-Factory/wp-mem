@@ -52,11 +52,12 @@ test('#662 prevents iOS Safari input auto-zoom across Duo unfolded and landscape
         { width: 874, height: 402 },
         { width: 890, height: 626 },
     ]) {
+        const isDrawerViewport = viewport.width <= 600 || (viewport.width <= 900 && viewport.height <= 500);
         await page.setViewportSize(viewport);
         await page.goto('/wp-admin/admin.php?page=wp-mem#/home');
         await expect(page.locator('#wm-toggle')).toBeVisible();
 
-        await page.locator('#wm-toggle').click();
+        if (isDrawerViewport) await page.locator('#wm-toggle').click();
         await page.locator('#wm-sidebar [data-wm-action="search"]').click();
         const searchDialog = page.getByRole('dialog', { name: 'Search workspace' });
         await expect(searchDialog).toBeVisible();
@@ -68,7 +69,7 @@ test('#662 prevents iOS Safari input auto-zoom across Duo unfolded and landscape
         await page.keyboard.press('Escape');
         await expect(searchDialog).toBeHidden();
 
-        await page.locator('#wm-toggle').click();
+        if (isDrawerViewport) await page.locator('#wm-toggle').click();
         await page.locator('#wm-sidebar [data-wm-action="capture"]').click();
         const captureDialog = page.getByRole('dialog', { name: 'Quick capture' });
         await expect(captureDialog).toBeVisible();
@@ -273,44 +274,51 @@ test('#662 enlarges compact sidebar icon touch targets to >= 36px across mobile 
         { width: 626, height: 890 },
         { width: 890, height: 626 },
     ]) {
+        const isDrawerViewport = viewport.width <= 600 || (viewport.width <= 900 && viewport.height <= 500);
         await page.setViewportSize(viewport);
-        await page.locator('#wm-toggle').click();
-        const drawer = page.getByRole('dialog', { name: 'Workspace' });
-        await expect(drawer).toBeVisible();
+        let sidebar;
+        if (isDrawerViewport) {
+            await page.locator('#wm-toggle').click();
+            sidebar = page.getByRole('dialog', { name: 'Workspace' });
+            await expect(sidebar).toBeVisible();
+        } else {
+            sidebar = page.locator('#wp-mem-root > #wm-sidebar');
+            await expect(sidebar).toBeVisible();
+        }
 
-        const treeToggle = drawer.locator('[data-wm-action="tree-toggle"]').first();
+        const treeToggle = sidebar.locator('[data-wm-action="tree-toggle"]').first();
         await treeToggle.scrollIntoViewIfNeeded();
         const treeToggleBox = await treeToggle.boundingBox();
         expect(treeToggleBox).not.toBeNull();
         expect(treeToggleBox.width).toBeGreaterThanOrEqual(36);
         expect(treeToggleBox.height).toBeGreaterThanOrEqual(36);
 
-        const favoriteStar = drawer.getByRole('button', { name: /Remove from favorites — Engineering/ }).first();
+        const favoriteStar = sidebar.getByRole('button', { name: /Remove from favorites — Engineering/ }).first();
         await favoriteStar.scrollIntoViewIfNeeded();
         const starBox = await favoriteStar.boundingBox();
         expect(starBox).not.toBeNull();
         expect(starBox.width).toBeGreaterThanOrEqual(36);
         expect(starBox.height).toBeGreaterThanOrEqual(36);
 
-        const unpinStar = drawer.getByRole('button', { name: 'Unpin Engineering' }).first();
+        const unpinStar = sidebar.getByRole('button', { name: 'Unpin Engineering' }).first();
         await unpinStar.scrollIntoViewIfNeeded();
         const unpinBox = await unpinStar.boundingBox();
         expect(unpinBox).not.toBeNull();
         expect(unpinBox.width).toBeGreaterThanOrEqual(36);
         expect(unpinBox.height).toBeGreaterThanOrEqual(36);
 
-        const personalInfo = drawer.getByRole('button', { name: 'Who can access Personal items?' });
+        const personalInfo = sidebar.getByRole('button', { name: 'Who can access Personal items?' });
         await personalInfo.scrollIntoViewIfNeeded();
         const infoBox = await personalInfo.boundingBox();
         expect(infoBox).not.toBeNull();
         expect(infoBox.width).toBeGreaterThanOrEqual(36);
         expect(infoBox.height).toBeGreaterThanOrEqual(36);
 
-        const arrowBox = await drawer.locator('.wm-personal .components-panel__arrow').boundingBox();
+        const arrowBox = await sidebar.locator('.wm-personal .components-panel__arrow').boundingBox();
         expect(arrowBox).not.toBeNull();
         expect(infoBox.x + infoBox.width).toBeLessThan(arrowBox.x);
 
-        const viewsButton = drawer.getByRole('button', { name: 'Views for Projects' });
+        const viewsButton = sidebar.getByRole('button', { name: 'Views for Projects' });
         await viewsButton.scrollIntoViewIfNeeded();
         const viewsBox = await viewsButton.boundingBox();
         expect(viewsBox).not.toBeNull();
@@ -319,7 +327,7 @@ test('#662 enlarges compact sidebar icon touch targets to >= 36px across mobile 
 
         await personalInfo.scrollIntoViewIfNeeded();
         await personalInfo.click();
-        const personalNote = drawer.locator('.wm-personal-note');
+        const personalNote = page.locator('.wm-personal-note');
         await expect(personalNote).toBeVisible();
         const noteBox = await personalNote.boundingBox();
         expect(noteBox).not.toBeNull();
@@ -328,7 +336,9 @@ test('#662 enlarges compact sidebar icon touch targets to >= 36px across mobile 
         expect(noteBox.y).toBeGreaterThanOrEqual(0);
         expect(noteBox.y + noteBox.height).toBeLessThanOrEqual(viewport.height + 1);
         await page.keyboard.press('Escape');
-        await page.keyboard.press('Escape');
-        await expect(drawer).toBeHidden();
+        if (isDrawerViewport) {
+            await page.keyboard.press('Escape');
+            await expect(sidebar).toBeHidden();
+        }
     }
 });

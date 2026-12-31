@@ -109,7 +109,7 @@ When `canReassignOwner` is true, use the WordPress editor’s Author control or 
 
 Read `wp-mem/get-workspace-help` with `{"topic":"capture"}` and check `wp-mem/list-capture-destinations` before saving. If `canCreate` is false, this account cannot capture notes or tasks.
 
-- Before creating another follow-up, call `wp-mem/find-capture-matches` with your draft `title` and `text`. Each match reports `canEdit` and a `baseVersion` concurrency token.
+- Before creating another follow-up, call `wp-mem/find-capture-matches` with your draft `title` and `text`. Use a specific title. Incidental words in the details alone do not qualify a match when a meaningful title is present. Each match reports `canEdit` and a `baseVersion` concurrency token.
 - For matching pages and posts, check `isEmptyDraft` for a blank draft, `hasShares` for active grants or links and `visibility` for the publication audience. Treat missing sharing information as unknown. The sidebar `section` can be `shared` because of a WordPress role alone. The `context` field gives a readable parent or database title when available.
 - To intentionally update an editable existing follow-up without overwriting its title or prior content, call `wp-mem/quick-capture` with `{"kind":"note","targetId":42,"baseVersion":"...","text":"Add follow-up details"}`. Concurrent changes reject stale updates with HTTP 409 so you can refresh matches before retrying.
 - Use `wp-mem/quick-capture` with `{"kind":"note","text":"Review the handoff"}` to save a new draft page under **Personal**. People who can edit the draft can read it. To share it with another account, use **Share** on the saved page or `wp-mem/grant-page-access` with the returned page ID.

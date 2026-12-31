@@ -10,6 +10,7 @@ import { runVisit, safeText } from './visit.ts';
 import { prepareMail, address } from './mail.ts';
 import type { Person } from './models.ts';
 import type { Row } from './work.ts';
+import { readPriorities } from './work-browser.ts';
 
 test('only an owner-only file with a single HTTPS origin can select a workspace', t => {
     const dir = mkdtempSync(join(tmpdir(), 'blue-finch-origin-'));
@@ -126,7 +127,7 @@ async function offlinePage(t: TestContext) {
     return { page, expected };
 }
 
-async function workPage(t: TestContext, rows: Row[], user: number) {
+async function workPage(t: TestContext, rows: Row[], user: number, mail: Row[] = []) {
     const { page, expected } = await offlinePage(t);
     const members = new Map<number,Person>([[12,'mina'],[14,'jo'],[17,'sam']]);
     const actor = members.get(user)!;
@@ -141,7 +142,7 @@ async function workPage(t: TestContext, rows: Row[], user: number) {
         assert.equal(url.searchParams.get('replaceFilters'),'1');
         const db = url.pathname.endsWith('/7') ? tasks : email;
         const n = Number(url.searchParams.get('page'));
-        const records = db === tasks ? rows : [];
+        const records = db === tasks ? rows : mail;
         return { database:db, records:records.slice(n-1,n),
             pagination:{page:n,total:records.length,hasMore:n<records.length} };
     });
@@ -185,13 +186,33 @@ async function workPage(t: TestContext, rows: Row[], user: number) {
     const browser = await workspace(page,actor,{...expected,id:user},beforeWrite,8,members);
     const signal = AbortSignal.timeout(15000);
     const capture = async () => (await browser.capture(actor,signal)).review!;
-    return { page, browser, capture, save, post, beforeWrite, signal };
+    return { page, browser, capture, save, post, beforeWrite, signal, members };
 }
 
 function openTask(id:number, owner:number): Row {
     return { id, title:'Task '+id, dbId:7, postStatus:'publish', creator:{id:99}, lastEditor:{id:99},
         fields:{owner,status:'Open'}, revision:1 };
 }
+
+test('#700 Chromium routes shared work without opening it or sending task details to another employee', async t => {
+    const rows = [openTask(41,12),{ ...openTask(42,14), postStatus:'private' }];
+    const mail = [{...openTask(50,14), dbId:8, fields:{ from:address('mina'), to:address('jo') }}];
+    const lead = await workPage(t,rows,12,mail);
+    const scan = () => readPriorities(lead.page,lead.members,8);
+    assert.deepEqual(await scan(),new Map([['jo','mail'],['mina','assignment']]));
+    assert.equal(lead.beforeWrite.mock.callCount(),0);
+    assert.equal((await lead.capture()).evidence.tasks[0].discovery,'unseen');
+    assert.equal(await lead.save(43,{owner:14,status:'Open',outcome:'Arrange supplies',due_date:'2027-01-02'},true),200);
+    const after = await scan();
+    assert.equal(after.get('jo'),'handoff');
+    assert.doesNotMatch(JSON.stringify([...after]),/Arrange|Task |@|2027/);
+    const recipient = await workPage(t,rows,14,mail);
+    const frame = await recipient.capture();
+    assert.equal(frame.evidence.tasks.length,1);
+    assert.equal(frame.evidence.tasks[0].discovery,'unseen');
+    assert.equal(frame.evidence.waiting,1);
+    assert.equal(recipient.beforeWrite.mock.callCount(),0);
+});
 
 test('#697 Chromium verifies discovery, an owner response, a direct report handoff and independent reopening', async t => {
     const rows = [openTask(29,99),openTask(30,12)];

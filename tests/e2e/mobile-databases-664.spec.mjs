@@ -71,6 +71,7 @@ test('#664 Table view avoids horizontal overflow, un-sticks Actions on narrow sc
         await expectNoHorizontalOverflow(page, `Table ${vp.name}`);
 
         const tableInfo = await page.evaluate((targetTitle) => {
+            const dbContainer = document.querySelector('#wm-content .wm-database');
             const table = document.querySelector('.dataviews-view-table');
             const row = Array.from(table.querySelectorAll('tbody tr.dataviews-view-table__row')).find((tr) =>
                 tr.textContent?.includes(targetTitle)
@@ -80,6 +81,7 @@ test('#664 Table view avoids horizontal overflow, un-sticks Actions on narrow sc
             const actionsStyle = actionsCell ? getComputedStyle(actionsCell) : null;
             const beforeStyle = actionsCell ? getComputedStyle(actionsCell, '::before') : null;
             return {
+                dbWidth: dbContainer ? dbContainer.getBoundingClientRect().width : window.innerWidth,
                 actionsPosition: actionsStyle?.position ?? null,
                 beforeDisplay: beforeStyle?.display ?? null,
                 titleRect: titleButton?.getBoundingClientRect().toJSON() ?? null,
@@ -87,7 +89,7 @@ test('#664 Table view avoids horizontal overflow, un-sticks Actions on narrow sc
             };
         }, title);
 
-        if (vp.width <= 600) {
+        if (vp.width <= 600 || tableInfo.dbWidth <= 560) {
             expect(tableInfo.actionsPosition, `${vp.name}: actions column un-stuck`).toBe('static');
             expect(tableInfo.beforeDisplay, `${vp.name}: actions fade disabled`).toBe('none');
             expect(tableInfo.titleRect, `${vp.name}: title rect`).not.toBeNull();
