@@ -189,12 +189,15 @@ export function workReview(user: number, members: Map<number,Person>, rows: Row[
         if (t) {
             if (!old) return;
             if (f.owner !== user) return changed(row);
+            const consecutive = row.revision === old.revision + 1;
+            if (!consecutive) resetResponse(t,status.parse(f.status || 'Open'));
             before.set(row.id, row);
-            const unchanged = seen(t) && row.revision === old.revision + 1 && row.title === old.title &&
+            const unchanged = consecutive && seen(t) && row.title === old.title &&
                 isDeepStrictEqual(submitted, { title:old.title, fields:{}, revision:old.revision }) &&
                 isDeepStrictEqual(row.fields, old.fields);
-            const reconfirmed = t.needsResponse && answered(row,user) && (submitted?.fields?.status === f.status || unchanged);
-            if (t.status === 'changed' && (!reconfirmed || row.revision !== old.revision + 1)) return;
+            const explicit = submitted?.revision === row.revision - 1 && submitted.fields?.status === f.status;
+            const reconfirmed = t.needsResponse && answered(row,user) && (explicit || unchanged);
+            if ((!consecutive || t.status === 'changed') && !reconfirmed) return;
             if (!reconfirmed && f.status === old.fields.status &&
                 (f.status === 'Accepted' || f.evidence === old.fields.evidence)) return;
             const accepted = t.status === 'Accepted' && !t.needsResponse;

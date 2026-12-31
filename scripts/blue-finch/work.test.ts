@@ -121,6 +121,56 @@ test('#697 a later edit invalidates an earlier response even before the next ope
     }
 });
 
+test('#697 a later owner edit cannot carry an answer across an unseen revision', () => {
+    const view = {...home,record:31,heading:'Private task 31'};
+    for (const status of ['Accepted','Blocked','In review']) {
+        const shift = workReview(2,members,[row(31,2)],0);
+        shift.frame(view);
+        const answer = row(31,2,status,2,2);
+        answer.fields.evidence = 'Prior note';
+        shift.saved(answer);
+        assert.equal(needsReview(shift.frame(home).evidence,'jo'),false);
+        const latest = {...answer,revision:4,fields:{...answer.fields,outcome:'Revised plan',due_date:'2027-01-11'}};
+        shift.saved(latest,{fields:{due_date:latest.fields.due_date},revision:3});
+        const pending = shift.frame(home).evidence;
+        assert.equal(pending.tasks[0].response,undefined);
+        assert.equal(pending.tasks[0].needsResponse,true);
+        assert.ok(shift.validate(latest,latest));
+        assert.ok(needsReview(shift.frame(view).evidence,'jo'));
+        shift.saved({...latest,revision:5},{title:latest.title,fields:{},revision:4});
+        assert.equal(needsReview(shift.frame(view).evidence,'jo'),false);
+    }
+});
+
+test('#697 a skipped revision cannot supply a response or authorize completion on the owner’s behalf', () => {
+    const accepted = row(31,2,'Accepted',2);
+    for (const status of ['Blocked','In review','Done']) {
+        const shift = workReview(2,members,[accepted],0);
+        shift.frame({...home,record:31,heading:accepted.title});
+        const latest = row(31,2,status,2,3);
+        latest.fields.due_date = '2027-01-11';
+        latest.fields.evidence = 'Another edit';
+        const fields = status === 'Done' ? {status} : {due_date:latest.fields.due_date};
+        shift.saved(latest,{fields,revision:2});
+        const task = shift.frame(home).evidence.tasks[0];
+        assert.equal(task.status,status);
+        assert.equal(task.response,undefined);
+        assert.equal(task.completed,undefined);
+        assert.equal(task.needsResponse,true);
+    }
+});
+
+test('#697 an explicit response to the latest revision still counts after a gap', () => {
+    for (const revision of [1,2]) {
+        const shift = workReview(2,members,[row(31,2)],0);
+        shift.frame({...home,record:31,heading:'Private task 31'});
+        shift.saved(row(31,2,'Accepted',2,3),{fields:{status:'Accepted'},revision});
+        const task = shift.frame(home).evidence.tasks[0];
+        assert.equal(task.response,revision === 2 ? 'accepted' : undefined);
+        assert.equal(task.needsResponse,revision !== 2);
+    }
+});
+
 test('#697 an inline response survives an unchanged first opening but never a newer or reassigned task', () => {
     const accepted = row(31,2,'Accepted',2,2);
     for (const current of [accepted,row(31,2,'Accepted',1,3),row(31,1,'Accepted',1,3)]) {
