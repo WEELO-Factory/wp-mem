@@ -2,7 +2,7 @@ import type { Page, Request, Response } from 'playwright';
 import { z } from 'zod';
 import type { Person } from './models.ts';
 import { site } from './profile.ts';
-import { pendingMail, rowSchema, workReview, type Row, type WorkFrame } from './work.ts';
+import { pendingMail, priorities, rowSchema, workReview, type Row, type WorkFrame } from './work.ts';
 
 const id = z.int().positive();
 const table = z.object({
@@ -36,6 +36,24 @@ async function inventory(page: Page, db: number, title: string) {
         if (!part.pagination.hasMore && part.pagination.total === rows.size) return [...rows.values()];
     }
     throw Error('Incomplete inventory');
+}
+
+async function sharedWork(page: Page, mailbox: number) {
+    const list = z.object({databases:z.array(z.object({ title:z.string() }).passthrough())}).parse(await read(page, ''));
+    const matches = list.databases.filter(d => d.title.trim().toLowerCase() === 'tasks');
+    const tasks = table.parse(matches[0]);
+    const schema = { owner:'person', status:'status', due_date:'date', outcome:'text', evidence:'text' };
+    if (matches.length !== 1 || tasks.id === mailbox ||
+        !Object.entries(schema).every(([key,type]) => tasks.fields.some(f => f.id === key && f.type === type))) {
+        throw Error('Unexpected Tasks database');
+    }
+    const [rows, mail] = await Promise.all([inventory(page, tasks.id, tasks.title), inventory(page, mailbox, 'Email')]);
+    return { db:tasks.id, rows, mail };
+}
+
+export async function readPriorities(page: Page, members: Map<number,Person>, mailbox: number) {
+    const { rows, mail } = await sharedWork(page,mailbox);
+    return priorities(members,rows,mail);
 }
 
 async function screen(page: Page) {
@@ -93,16 +111,9 @@ export function watchWork(page: Page, actor: Person, user: number, members: Map<
     }
 
     async function start() {
-        const list = z.object({databases:z.array(z.object({ title:z.string() }).passthrough())}).parse(await read(page, ''));
-        const matches = list.databases.filter(d => d.title.trim().toLowerCase() === 'tasks');
-        const tasks = table.parse(matches[0]);
-        const schema = { owner:'person', status:'status', due_date:'date', outcome:'text', evidence:'text' };
-        if (members.get(user) !== actor || matches.length !== 1 || tasks.id === mailbox ||
-            !Object.entries(schema).every(([key,type]) => tasks.fields.some(f => f.id === key && f.type === type))) {
-            throw Error('Unexpected Tasks database');
-        }
-        db = tasks.id;
-        const [rows, mail] = await Promise.all([inventory(page, db, tasks.title), inventory(page, mailbox, 'Email')]);
+        if (members.get(user) !== actor) throw Error('Unexpected task owner');
+        const { db:tasks, rows, mail } = await sharedWork(page,mailbox);
+        db = tasks;
         return workReview(user, members, rows, pendingMail(actor, mail));
     }
 

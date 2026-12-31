@@ -102,6 +102,7 @@ export async function runVisit(
     // Keep an actor's earlier decisions in view even after a few clicks. Typed
     // text stays in that person's current session and out of the evidence log.
     const history: { action: string; result: string }[] = [];
+    let correctedKey = false;
     let note: string | undefined;
     let work: WorkEvidence | undefined;
     let goal = identity.goal;
@@ -151,7 +152,14 @@ export async function runVisit(
                 break;
             }
             if (kind === 'click' && (x < 0 || y < 0 || x >= width || y >= height)) throw Error('Click outside viewport');
-            if (kind === 'press' && !['Enter', 'Escape', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(text)) throw Error('Invalid key');
+            if (kind === 'press' && !['Enter', 'Escape', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(text)) {
+                if (!companyClock || correctedKey) throw Error('Invalid key');
+                correctedKey = true;
+                const message = 'Unsupported key. No key sent. Choose an allowed action.';
+                evidence.push(message);
+                history.push({action:message, result:''});
+                continue;
+            }
             if (kind === 'scroll' && !['up', 'down'].includes(text)) throw Error('Invalid direction');
             const mailAddress = companyClock && brief.actor !== 'sam' && isAddress(text);
             if (kind === 'type' && (!text || text.length > 2000 || (!mailAddress && !safeText(text.replaceAll('\n', ' '))))) throw Error('Unsafe input');
