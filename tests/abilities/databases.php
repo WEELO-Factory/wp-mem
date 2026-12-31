@@ -289,12 +289,17 @@ $private_rec_id = (int) mcp_call(
 	array(
 		'databaseId' => $alpha_id,
 		'title'      => 'Confidential Alpha Row',
+		'fields'     => array( 'notes' => 'Ready for review' ),
 	)
 )['record']['id'];
 mcp_assert( 'private' === get_post_status( $private_rec_id ), 'Private record context and reads are hidden from subscribers. Creation must persist private status by default.');
+$bodyless_context = mcp_call( 'get-record-context', array( 'recordId' => $private_rec_id ) );
+mcp_assert( '' === get_post_field( 'post_content', $private_rec_id ) && 'Ready for review' === $bodyless_context['record']['fields']['notes'], '#690 #693 Read record properties even when the optional body is empty.' );
 wp_set_current_user( 3 );
 mcp_denied( 'get-record', array( 'databaseId' => $alpha_id, 'recordId' => $private_rec_id ), 403 );
 mcp_denied( 'get-record-context', array( 'recordId' => $private_rec_id ), 403 );
+$private_search = mcp_call( 'query-view', array( 'databaseId' => $alpha_id, 'search' => 'Confidential Alpha Row' ) );
+mcp_assert( array() === $private_search['records'], '#691 A readable database still hides private records from a subscriber searching by title.' );
 mcp_feature( 40 );
 
 wp_set_current_user( 1 );

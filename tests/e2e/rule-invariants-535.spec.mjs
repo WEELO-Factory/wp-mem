@@ -1,4 +1,4 @@
-import { test, expect, openAccountDialog } from './fixtures.mjs';
+import { test, expect, emitWorkspaceEvent, openAccountDialog } from './fixtures.mjs';
 
 function paragraphBlock(text) {
     return `<!-- wp:paragraph --><p>${text}</p><!-- /wp:paragraph -->`;
@@ -53,27 +53,6 @@ test('#535 useEvent retries with the handler from the latest render', async ({ p
     await site.open(page, `read/${id}`);
     await expect(page.locator('#wm-content')).toContainText('First body.');
     await site.post(`/wp/v2/pages/${id}`, { content: paragraphBlock('Second body.') });
-    const emitted = await page.evaluate(() => {
-        const root = document.getElementById('wp-mem-root');
-        const fiberKey = Object.keys(root || {}).find(
-            (key) => key.startsWith('__reactContainer') || key.startsWith('__reactFiber'),
-        );
-        const seen = new Set();
-        const stack = fiberKey ? [root[fiberKey]] : [];
-        while (stack.length) {
-            const node = stack.pop();
-            if (!node || seen.has(node)) continue;
-            seen.add(node);
-            const app = node.memoizedProps?.value?.app;
-            if (app && typeof app.emit === 'function') {
-                app.emit('document-changed');
-                return true;
-            }
-            if (node.child) stack.push(node.child);
-            if (node.sibling) stack.push(node.sibling);
-        }
-        return false;
-    });
-    expect(emitted).toBe(true);
+    await emitWorkspaceEvent(page, 'document-changed');
     await expect(page.locator('#wm-content')).toContainText('Second body.');
 });

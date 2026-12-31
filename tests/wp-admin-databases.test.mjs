@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createWorkspace, parseRoute } from '../src/admin/boot.mjs';
+import { updateRequestData } from '../src/admin/ui.mjs';
 import {
     canMoveBoardCard,
     createRecordSaver,
@@ -20,6 +21,21 @@ import { casesFor } from './support/unit.mjs';
 
 const check = casesFor('admin/databases');
 const databasesPhp = fileURLToPath(new URL('../includes/databases.php', import.meta.url));
+
+test('#40 ignored record saves preserve pending requests, errors and refreshes (#690)', () => {
+    const request = { path: '/records/7/context', refresh: 2, serial: 1 };
+    const pending = {};
+    const failed = { ...request, error: new Error('Try again') };
+    const loaded = { ...request, refresh: 1, data: { isRecord: true, record: { id: 7, revision: 3 } } };
+    for (const previous of [pending, failed, loaded]) {
+        assert.equal(updateRequestData(previous, request, (data) => data), previous);
+    }
+
+    const saved = { id: 7, revision: 4 };
+    const updated = updateRequestData(loaded, request, (data) => ({ ...data, record: saved }));
+    assert.deepEqual(updated, { ...request, data: { isRecord: true, record: saved } });
+    assert.equal(loaded.data.record.revision, 3);
+});
 
 function mockWorkspaceEnv(initialUrl = 'https://example.test/#/home') {
     const entries = [{ url: new URL(initialUrl), state: null }];

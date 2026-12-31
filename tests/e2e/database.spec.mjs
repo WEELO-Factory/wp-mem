@@ -1,5 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { test, expect, saveEditor } from './fixtures.mjs';
+import { test, expect, emitWorkspaceEvent, saveEditor } from './fixtures.mjs';
+
+function isRecordContext(url) {
+    return /\/wp-mem\/v1\/records\/\d+\/context$/.test(url.searchParams.get('rest_route') || url.pathname);
+}
 
 async function createDatabase(site, payload) {
     const res = await site.post('/wp-mem/v1/databases', payload);
@@ -60,7 +64,13 @@ test('#40 creates a database record through the UI, opens it as a page, and edit
     await dialog.getByLabel('Title', { exact: true }).fill('Finalize pricing page');
     await dialog.getByLabel('Status', { exact: true }).selectOption('In progress');
     await dialog.getByLabel('Notes', { exact: true }).fill('Tier comparison matrix');
+    const creation = page.waitForResponse((response) =>
+        response.request().method() === 'POST' &&
+        decodeURIComponent(response.url()).includes(`/wp-mem/v1/databases/${db.id}/records`)
+    );
     await dialog.getByRole('button', { name: 'Create', exact: true }).click();
+    const { record } = await (await creation).json();
+    const recordId = record.id;
     await expect(dialog).toBeHidden();
 
     const row = page.locator('.dataviews-view-table__row', { hasText: 'Finalize pricing page' });
@@ -70,9 +80,37 @@ test('#40 creates a database record through the UI, opens it as a page, and edit
 
     await expect(page.locator('#wm-tree'), 'Database records stay out of the standalone Pages sidebar tree.').not.toContainText('Finalize pricing page');
 
-    await row.getByRole('button', { name: 'Finalize pricing page', exact: true }).click();
-    await expect(page).toHaveURL(/#\/read\/\d+$/);
-    const recordId = Number(page.url().match(/#\/read\/(\d+)$/)[1]);
+    const emptyBody = page.getByText('This page has no content yet.', { exact: true });
+    const loading = page.getByRole('status').filter({ hasText: 'Loading record properties' });
+    await test.step('#690 Give immediate feedback while properties load and recover from a failed request', async () => {
+        const gate = createRequestBarrier();
+        const emitSave = () => emitWorkspaceEvent(page, 'record-saved', { dbId: db.id, record });
+        await page.route(
+            isRecordContext,
+            async (route) => {
+                await gate.hold(route.request());
+                await route.fulfill({ status: 503, json: { message: 'Properties temporarily unavailable.' } });
+            },
+            { times: 1 }
+        );
+        try {
+            await row.getByRole('button', { name: 'Finalize pricing page', exact: true }).click();
+            await expect(page).toHaveURL(new RegExp(`#/read/${recordId}$`));
+            await expect(page.getByRole('heading', { name: 'Finalize pricing page', level: 1 })).toBeVisible();
+            await expect(emptyBody).toHaveCount(0);
+            await expect(loading).toBeVisible();
+            await emitSave();
+            await expect(loading, 'A save must preserve the loading announcement').toBeVisible();
+        } finally {
+            gate.release();
+        }
+        const error = page.getByRole('article').getByText('Properties temporarily unavailable.');
+        await expect(error).toBeVisible();
+        await emitSave();
+        await expect(error).toBeVisible();
+        await expect(emptyBody).toHaveCount(0);
+        await page.getByRole('button', { name: 'Retry', exact: true }).click();
+    });
 
     await expect(page.getByRole('heading', { name: 'Finalize pricing page', level: 1 })).toBeVisible();
     await expect(page.locator('#wm-content').getByRole('button', { name: 'Product Launch', exact: true })).toBeVisible();
@@ -80,6 +118,8 @@ test('#40 creates a database record through the UI, opens it as a page, and edit
     await expect(page.getByRole('button', { name: 'Edit Notes for Finalize pricing page' })).toHaveText(
         'Tier comparison matrix'
     );
+    await expect(loading).toHaveCount(0);
+    await expect(emptyBody, '#693 A record with properties needs no page body.').toHaveCount(0);
 
     const canvas = await site.editor(page, recordId);
     const bodyParagraph = canvas.getByRole('document', { name: /Add default block/i });
@@ -124,6 +164,8 @@ test('#40 creates a database record through the UI, opens it as a page, and edit
     expect(legacyDocument.isRecord).toBe(true);
     await site.open(page, `read/${legacyId}`);
     await expect(page.getByRole('heading', { name: 'Legacy Desk Row', level: 1 })).toBeVisible();
+    await expect(page.locator('.wm-record-properties')).toContainText('Product Launch');
+    await expect(page.locator('.wm-doc-body')).toContainText('Legacy body.');
     await expect(page.locator('.wm-notifications')).not.toContainText('You do not have permission to open this page.');
     await expect(page.locator('#wm-tree')).not.toContainText('Legacy Desk Row');
 });
@@ -133,7 +175,6 @@ test('#40 edits record properties from its page view and reflects updates back i
     await createRecord(site, db.id, {
         title: 'Draft press release',
         fields: { status: 'In progress', notes: 'Embargo Tuesday' },
-        content: '<!-- wp:paragraph --><p>Press announcement copy.</p><!-- /wp:paragraph -->',
     });
     const checklist = await createRecord(site, db.id, {
         title: 'Launch checklist',
@@ -170,6 +211,21 @@ test('#40 edits record properties from its page view and reflects updates back i
 
     await page.reload();
     await expect(page.locator('.dataviews-view-table__row', { hasText: 'Launch checklist' })).toContainText('Review');
+    await pressRow.getByRole('button', { name: 'Draft press release', exact: true }).click();
+    await expect(page.locator('.wm-record-properties')).toContainText('Embargo Tuesday');
+    await expect(page.getByText('This page has no content yet.'), '#693 Properties are record content.').toHaveCount(0);
+
+    await test.step('Keep unavailable properties distinct from a genuinely empty page', async () => {
+        await page.route(isRecordContext, (route) => route.fulfill({ json: { isRecord: false } }), { times: 1 });
+        await page.reload();
+        await expect(page.getByText('Record properties are unavailable.')).toBeVisible();
+        await expect(page.locator('#wm-content')).not.toContainText('Embargo Tuesday');
+        await expect(page.getByText('This page has no content yet.')).toHaveCount(0);
+        const emptyPage = await site.createPage('Untitled outline', '');
+        await site.open(page, `read/${emptyPage}`);
+        await expect(page.getByText('This page has no content yet.')).toBeVisible();
+        await expect(page.getByText('Record properties are unavailable.')).toHaveCount(0);
+    });
 });
 
 
@@ -1644,6 +1700,7 @@ test('#46 displays records in a compact DataViews list with configured summary f
 });
 
 test('#46 searches within the compact list and updates a record through list item actions', async ({ page, site }) => {
+    await site.createPage('Release plan', '<p>Overview</p>');
     const db = await createDatabase(site, { title: 'Release Notes' });
     await createRecord(site, db.id, { title: 'Alpha checklist', fields: { status: 'To do' } });
     await createRecord(site, db.id, { title: 'Beta rollout', fields: { status: 'In progress' } });
@@ -1656,6 +1713,18 @@ test('#46 searches within the compact list and updates a record through list ite
     await expect(list).toContainText('Alpha checklist');
     await expect(list).toContainText('Beta rollout');
     await expect(list).toContainText('Gamma retro');
+
+    await test.step('#691 Workspace Search points to the database search box without listing records', async () => {
+        await page.locator('#wm-sidebar [data-wm-action="search"]').click();
+        const modal = page.getByRole('dialog', { name: 'Search workspace' });
+        const scope = /To find records, use the search box in a database\./;
+        await expect(modal.getByText(scope)).toBeVisible();
+        await expect(modal.getByRole('searchbox')).toHaveAccessibleDescription(scope);
+        await expect(modal).toContainText('Release plan');
+        await expect(modal).not.toContainText('Beta rollout');
+        await page.keyboard.press('Escape');
+        await expect(modal).toBeHidden();
+    });
 
     const searchInput = page.locator('#wm-content').getByRole('searchbox', { name: /Search/i });
     await searchInput.fill('Beta');

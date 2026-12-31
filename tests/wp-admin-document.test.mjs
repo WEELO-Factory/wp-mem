@@ -11,6 +11,20 @@ import * as wikiInventoryModule from '../src/admin/wiki-inventory.mjs';
 
 const check = casesFor('admin/document');
 
+test('#40 reader distinguishes record properties from the optional body (#690, #693)', () => {
+    const { readerContent } = documentModule;
+    for (const record of [{ postType: 'wp_mem_record' }, { postType: 'page', isRecord: true }]) {
+        assert.deepEqual(readerContent({ ...record, html: '' }), { isRecord: true, emptyMessage: '' });
+    }
+    for (const postType of ['page', 'post']) {
+        assert.deepEqual(readerContent({ postType, html: '' }), {
+            isRecord: false,
+            emptyMessage: `This ${postType} has no content yet.`,
+        });
+        assert.equal(readerContent({ postType, html: '<p>Notes</p>' }).emptyMessage, '');
+    }
+});
+
 check(
     82,
     'documentRoute',

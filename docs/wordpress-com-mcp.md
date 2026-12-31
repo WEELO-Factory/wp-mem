@@ -83,6 +83,8 @@ Call `wp-mem/list-databases` when opening the directory to get a current `record
 
 Call `wp-mem/search-workspace` with `{}` for the same initial results as opening Search. Filter with `q`, `type`, `author`, `from` and `to`. Reversed dates return a 400 error. The response includes `results`, `total` and `hasMore`. Use `limit` and `offset` to page beyond the first 25 matches.
 
+Workspace Search covers pages, posts and comments. To find records, choose a readable database with `wp-mem/list-databases` and call `wp-mem/query-view` with its `databaseId` and a `search` phrase. The results respect the selected view and the caller’s access.
+
 If nothing matches, use `recovery.suggestions` to broaden the search, browse accessible material or create a page when allowed. Only follow `browse-wiki` (`wp-mem/get-wiki-index`) or `browse-wiki-home:<id>` (`wp-mem/get-document`) when suggested; `recovery.wikiHomes` lists the exact readable handbook destinations for this viewer and stays empty when no authored or populated wiki is accessible. For direct links, use the current response’s `recovery.suggestedPages` for up to three readable documents. A cached page list can predate an access change.
 
 ## Workspace help
@@ -161,6 +163,8 @@ Feature links point to the original roadmap. The MCP issues record the gaps in w
 On an empty Home or Inbox, start with `recents` from `wp-mem/get-tree` and `wp-mem/search-workspace`. Recommend browsing only when `wp-mem/list-databases` returns a readable database. For an empty list, offer creation when `canCreate` is true or suggest asking a site administrator for access. Use `isEmptyDraft` to identify blank drafts before choosing a wiki root.
 
 When `wp-mem/get-inbox` returns an empty `items` list, read `recents` from `wp-mem/get-tree`. The tree’s `pages`, `sections` and `recents`, and the `recents` returned by `wp-mem/record-page-visit`, use the same `isEmptyDraft` check as search. It considers only content visible to the caller.
+
+**Database records ([#690](https://github.com/WEELO-Factory/wp-mem/issues/690), [#691](https://github.com/WEELO-Factory/wp-mem/issues/691), [#693](https://github.com/WEELO-Factory/wp-mem/issues/693)).** [Search inside the database](#find-shared-work) with `wp-mem/query-view`. Pass a result’s ID as `recordId` to `wp-mem/get-record-context` and read `record.fields` when `isRecord` is true. The page body is optional. If the context request fails or properties are unavailable, report that limitation instead of describing the record as empty.
 
 To record a database visit, pass the record ID as `pageId` to `wp-mem/record-page-visit`. Check `recents` and `lastPageId` in `wp-mem/get-tree`. Unpinning a record leaves its visit in Recent. Losing access to either the record or its database removes the visit on the next read.
 

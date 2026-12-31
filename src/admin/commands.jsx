@@ -54,6 +54,7 @@ import {
     searchStatusMessage,
     shortcut,
     taskGuidance,
+    workspaceSearchTypes,
 } from './commands.mjs';
 import { usePageAccess } from './sharing.jsx';
 
@@ -1031,8 +1032,18 @@ function Search() {
                         event.preventDefault();
                     }}
                 >
-                    <SearchControl ref={searchRef} {...sizes} label="Search" value={q} onChange={search} />
+                    <SearchControl
+                        ref={searchRef}
+                        {...sizes}
+                        label="Search"
+                        aria-describedby="wm-search-scope"
+                        value={q}
+                        onChange={search}
+                    />
                 </div>
+                <span id="wm-search-scope">
+                    Search covers pages, posts and comments. To find records, use the search box in a database.
+                </span>
                 <PanelBody title="Filters" opened={filtersOpen} onToggle={setFiltersOpen}>
                     <Flex wrap>
                         <SelectControl
@@ -1040,7 +1051,7 @@ function Search() {
                             label="Content"
                             value={params.type}
                             onChange={change('type')}
-                            options={['all', 'page', 'post', 'comment', 'record'].map((value) => ({
+                            options={workspaceSearchTypes.map((value) => ({
                                 value,
                                 label: value[0].toUpperCase() + value.slice(1),
                             }))}
