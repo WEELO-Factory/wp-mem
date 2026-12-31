@@ -101,6 +101,8 @@ test('#706 stylesheet and workspace wire start-edge slide-in drawer, centered mo
 
     assert.match(frameCss, /@keyframes\s+wm-sidebar-drawer-in\s*\{[\s\S]*?translateX\(-100%\)/);
     assert.match(frameCss, /@keyframes\s+wm-sidebar-drawer-in-rtl\s*\{[\s\S]*?translateX\(100%\)/);
+    assert.match(frameCss, /\.components-modal__screen-overlay\.is-animating-out\s+\.wm-sidebar-modal\.components-modal__frame\s*\{[^}]*animation-name:\s*components-modal__disappear-animation,\s*wm-sidebar-drawer-out;/);
+    assert.match(frameCss, /\[dir="rtl"\]\s+\.components-modal__screen-overlay\.is-animating-out\s+\.wm-sidebar-modal\.components-modal__frame\s*\{[^}]*animation-name:\s*components-modal__disappear-animation,\s*wm-sidebar-drawer-out-rtl;/);
     assert.match(frameCss, /\.components-modal__screen-overlay:has\(>\s*\.wm-sidebar-modal\)\s*\{[^}]*justify-content:\s*flex-start;/);
     assert.match(frameCss, /\.wm-sidebar-modal\.components-modal__frame\s*\{[^}]*height:\s*100%;[^}]*animation-name:\s*wm-sidebar-drawer-in;/s);
     assert.match(frameCss, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.wm-sidebar-modal\.components-modal__frame[\s\S]*?animation:\s*none;/);

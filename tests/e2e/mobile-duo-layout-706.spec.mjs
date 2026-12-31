@@ -109,8 +109,18 @@ test('#706 slides closed-screen sidebar drawer from inline-start edge in LTR and
         expect(ltr.animationName, `${vp.name} LTR: slides horizontally from start edge`).toBe('wm-sidebar-drawer-in');
         expect(ltr.borderTopLeftRadius, `${vp.name} LTR: flush drawer corner`).toBe('0px');
 
+        await page.evaluate(() => {
+            window.__wmDrawerExitNames = [];
+            document.querySelector('.wm-sidebar-modal')?.addEventListener('animationend', (event) => {
+                window.__wmDrawerExitNames.push(event.animationName);
+            });
+        });
+
         await page.mouse.click(vp.width - 16, Math.round(vp.height / 2));
         await expect(drawer).toBeHidden();
+        const exitNames = await page.evaluate(() => window.__wmDrawerExitNames);
+        expect(exitNames, `${vp.name} LTR: fires core exit animationend`).toContain('components-modal__disappear-animation');
+        expect(exitNames, `${vp.name} LTR: slides out horizontally`).toContain('wm-sidebar-drawer-out');
     }
 
     await page.setViewportSize({ width: 382, height: 678 });

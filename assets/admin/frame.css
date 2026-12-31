@@ -158,13 +158,13 @@ html, body.wp-mem-workspace { overscroll-behavior: none; }
     animation-timing-function: var(--wpds-motion-easing-expressive, cubic-bezier(0.25, 0, 0, 1));
 }
 .components-modal__screen-overlay.is-animating-out .wm-sidebar-modal.components-modal__frame {
-    animation-name: wm-sidebar-drawer-out;
+    animation-name: components-modal__disappear-animation, wm-sidebar-drawer-out;
 }
 [dir="rtl"] .wm-sidebar-modal.components-modal__frame {
     animation-name: wm-sidebar-drawer-in-rtl;
 }
 [dir="rtl"] .components-modal__screen-overlay.is-animating-out .wm-sidebar-modal.components-modal__frame {
-    animation-name: wm-sidebar-drawer-out-rtl;
+    animation-name: components-modal__disappear-animation, wm-sidebar-drawer-out-rtl;
 }
 @media (prefers-reduced-motion: reduce) {
     .wm-sidebar-modal.components-modal__frame,
