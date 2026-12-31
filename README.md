@@ -21,7 +21,7 @@ You'll need WordPress 6.9 or later, PHP 8.1 or later and permission to install p
 
 Your public static homepage and anything you explicitly made public in wp-mem stay public. Schedules you set in wp-mem survive reactivation.
 
-1. Download `wp-mem.zip` from the [latest release](https://github.com/WEELO-Factory/wp-mem/releases/latest).
+1. Check the [release log](CHANGELOG.md) for upgrade notes and download `wp-mem.zip` from the [latest release](https://github.com/WEELO-Factory/wp-mem/releases/latest).
 2. In WordPress, go to **Plugins → Add New Plugin → Upload Plugin**. Upload the ZIP and activate wp-mem.
 3. Visit your homepage while signed in. Create a page or [set up a database](docs/databases.md) to track tasks.
 
