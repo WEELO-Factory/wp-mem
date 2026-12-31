@@ -48,6 +48,16 @@ The [setup script](setup.mjs) installs the checked-out plugin on a temporary Wor
 
 Use the [fixtures](fixtures.mjs) to create prerequisites through the real REST API. Perform the action being tested in the browser and verify the outcome a person would see. Use a second account for access checks. Avoid fixed sleeps and shared data between cases. A saved change should survive reopening the page.
 
+## Compare WordPress core with the workspace
+
+Issues #723–745 cover the [23 workflows already in core](../../FEATURES.md#nice-to-have---already-in-wordpress-core). Run both variants of one scenario with `npm --prefix tests/e2e test -- --grep "#724 "` or all pairs with `npm --prefix tests/e2e test -- 'core-.*\.spec\.mjs'`.
+
+[Each pair](core-workflows.mjs) starts with two copies of the same WordPress 7.2 database, captured before plugin activation. Both copies use Ipsum and the SQLite drop-in. The second activates only wp-mem. For pages, the pair compares the standalone block editor and site template with the embedded editor and workspace reader. Site administration stays in wp-admin. The public-site tests also use signed-out browser contexts.
+
+The [service fixtures](wordpress/core-services.php) replay provider responses and directory metadata. The installer uses the pinned Two Factor archive in a separate plugin directory for each test. External HTTP stays blocked in WordPress. No live connections or credentials are required.
+
+The tests describe current behavior, including differences such as missing MathML in the workspace reader. Check the linked issues for the comparison with Notion. Passing these tests alone doesn't establish parity.
+
 ## Launch settings
 
 [Launch issues](../launch.json) map GitHub issue numbers to the settings marked **Launch** in the catalog.

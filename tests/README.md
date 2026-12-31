@@ -33,6 +33,7 @@ The [database integration checks](../docs/databases.md#build-and-verify) run the
 | 59–69 | Permissions, live editing, discussions and alerts | [collaboration.test.mjs](collaboration.test.mjs) |
 | 70–76 | Import, export and recovery | [portability.test.mjs](portability.test.mjs) |
 | 78–87 | Dashboard, native switch, sidebar, documents and workspace tools | One file per issue named `wp-admin-<area>.test.mjs` |
+| 723–745 | WordPress core workflows | [core-workflows.test.mjs](core-workflows.test.mjs) uses the [disposable WordPress install](e2e/README.md#compare-wordpress-core-with-the-workspace) to check rendering, persistence and access. |
 
 See the [workspace plan](../docs/wp-admin.md) for the plugin boundaries and the manual verification checklist.
 
