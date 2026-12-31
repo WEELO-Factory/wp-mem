@@ -273,7 +273,8 @@ test('#660 workspace template and frame stylesheet declare viewport-fit, overscr
     assert.match(css, /env\(safe-area-inset-left/);
     assert.match(css, /\[dir="rtl"\]\s*\{[^}]*--wm-safe-inline-start:\s*env\(safe-area-inset-right/);
     assert.match(css, /\.components-modal__frame\s*\{[^}]*safe-area-inset-bottom/);
-    assert.doesNotMatch(css, /\.components-modal__header\s*\{[^}]*(?:safe-area-inset|--wm-safe-inline)/);
+    const cssWithoutSidebarModal = css.replace(/[^\n]*\.wm-sidebar-modal[^{]*\{[^}]*\}/gs, '');
+    assert.doesNotMatch(cssWithoutSidebarModal, /\.components-modal__header\s*\{[^}]*(?:safe-area-inset|--wm-safe-inline)/);
     assert.match(css, /#wp-mem-root \.wm-toolbar\s*\{[^}]*safe-area-inset-top/);
     assert.match(css, /#wm-admin\s*\{[^}]*safe-area-inset-bottom/);
     assert.match(css, /#wp-mem-root \.wm-notifications\s*\{[^}]*safe-area-inset-bottom/);

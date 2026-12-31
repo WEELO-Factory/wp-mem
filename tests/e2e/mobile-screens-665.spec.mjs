@@ -17,7 +17,12 @@ const MODAL_VIEWPORTS = [
 
 async function setCompactViewport(page, vp) {
     await page.setViewportSize({ width: vp.width, height: vp.height });
-    await expect(page.locator('#wm-sidebar')).toBeHidden();
+    const isDrawerViewport = vp.width <= 600 || (vp.width <= 900 && vp.height <= 500);
+    if (isDrawerViewport) {
+        await expect(page.locator('#wm-sidebar')).toBeHidden();
+    } else {
+        await expect(page.locator('#wp-mem-root > #wm-sidebar')).toBeVisible();
+    }
 }
 
 async function openDrawerIfCompact(page) {

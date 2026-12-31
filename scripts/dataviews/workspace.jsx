@@ -35,6 +35,7 @@ function PreviewCell({ item }) {
     const { callbacks } = useContext(RenderContext);
     return (
         <Button
+            className="wm-gallery-preview"
             variant="link"
             aria-label={`Open ${item.title}`}
             onClick={() => callbacks.open(item.record)}
@@ -212,10 +213,12 @@ export function Records({
     return (
         <RenderContext.Provider value={renderContext}>
             <DataViews {...props}>
-                <Flex wrap>
+                <Flex className="wm-db-custom-actions" justify="flex-start" align="center" wrap gap={2}>
                     <DataViews.Search />
-                    <DataViews.FiltersToggle />
-                    <DataViews.ViewConfig />
+                    <Flex expanded={false} align="center" gap={1}>
+                        <DataViews.FiltersToggle />
+                        <DataViews.ViewConfig />
+                    </Flex>
                     {controls}
                 </Flex>
                 <DataViews.FiltersToggled />
