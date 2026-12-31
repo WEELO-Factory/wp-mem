@@ -203,33 +203,50 @@ test('#660 preserves safe-area viewport layout and overscroll ergonomics across 
         expect(layout.toolbarBottom).toBeGreaterThan(layout.toolbarTop);
         expect(layout.toolbarWidth).toBeLessThanOrEqual(viewport.width);
 
-        const navButton = page.locator('#wp-mem-root .wm-toolbar button').first();
-        await navButton.click();
-        const drawer = page.locator('.wm-sidebar-modal');
-        await expect(drawer).toBeVisible();
-        await drawer.evaluate((el) => Promise.all(el.getAnimations().map((animation) => animation.finished)));
+        const isDrawerViewport = viewport.width <= 600 || (viewport.width <= 900 && viewport.height <= 500);
+        if (isDrawerViewport) {
+            const navButton = page.locator('#wp-mem-root .wm-toolbar button').first();
+            await navButton.click();
+            const drawer = page.locator('.wm-sidebar-modal');
+            await expect(drawer).toBeVisible();
+            await drawer.evaluate((el) => Promise.all(el.getAnimations().map((animation) => animation.finished)));
 
-        const drawerMetrics = await page.evaluate(() => {
-            const frame = document.querySelector('.wm-sidebar-modal');
-            const destinations = document.querySelector('.wm-sidebar-modal .wm-destinations');
-            const admin = document.querySelector('.wm-sidebar-modal #wm-admin');
-            const frameRect = frame ? frame.getBoundingClientRect() : null;
-            const adminRect = admin ? admin.getBoundingClientRect() : null;
-            return {
-                destinationsOverscrollY: destinations ? getComputedStyle(destinations).overscrollBehaviorY : '',
-                frameTop: frameRect ? frameRect.top : -1,
-                frameBottom: frameRect ? frameRect.bottom : -1,
-                adminBottom: adminRect ? adminRect.bottom : -1,
-                innerHeight: window.innerHeight,
-            };
-        });
+            const drawerMetrics = await page.evaluate(() => {
+                const frame = document.querySelector('.wm-sidebar-modal');
+                const destinations = document.querySelector('.wm-sidebar-modal .wm-destinations');
+                const admin = document.querySelector('.wm-sidebar-modal #wm-admin');
+                const frameRect = frame ? frame.getBoundingClientRect() : null;
+                const adminRect = admin ? admin.getBoundingClientRect() : null;
+                return {
+                    destinationsOverscrollY: destinations ? getComputedStyle(destinations).overscrollBehaviorY : '',
+                    frameTop: frameRect ? frameRect.top : -1,
+                    frameBottom: frameRect ? frameRect.bottom : -1,
+                    adminBottom: adminRect ? adminRect.bottom : -1,
+                    innerHeight: window.innerHeight,
+                };
+            });
 
-        expect(drawerMetrics.destinationsOverscrollY).toBe('contain');
-        expect(drawerMetrics.frameTop).toBeGreaterThanOrEqual(0);
-        expect(drawerMetrics.frameBottom).toBeLessThanOrEqual(drawerMetrics.innerHeight + 1);
-        expect(drawerMetrics.adminBottom).toBeLessThanOrEqual(drawerMetrics.innerHeight + 1);
+            expect(drawerMetrics.destinationsOverscrollY).toBe('contain');
+            expect(drawerMetrics.frameTop).toBeGreaterThanOrEqual(0);
+            expect(drawerMetrics.frameBottom).toBeLessThanOrEqual(drawerMetrics.innerHeight + 1);
+            expect(drawerMetrics.adminBottom).toBeLessThanOrEqual(drawerMetrics.innerHeight + 1);
 
-        await page.keyboard.press('Escape');
-        await expect(drawer).toBeHidden();
+            await page.keyboard.press('Escape');
+            await expect(drawer).toBeHidden();
+        } else {
+            await expect(page.locator('#wp-mem-root > #wm-sidebar')).toBeVisible();
+            const railMetrics = await page.evaluate(() => {
+                const destinations = document.querySelector('#wp-mem-root > #wm-sidebar .wm-destinations');
+                const admin = document.querySelector('#wp-mem-root > #wm-sidebar #wm-admin');
+                const adminRect = admin ? admin.getBoundingClientRect() : null;
+                return {
+                    destinationsOverscrollY: destinations ? getComputedStyle(destinations).overscrollBehaviorY : '',
+                    adminBottom: adminRect ? adminRect.bottom : -1,
+                    innerHeight: window.innerHeight,
+                };
+            });
+            expect(railMetrics.destinationsOverscrollY).toBe('contain');
+            expect(railMetrics.adminBottom).toBeLessThanOrEqual(railMetrics.innerHeight + 1);
+        }
     }
 });
