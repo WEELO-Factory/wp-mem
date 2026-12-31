@@ -1829,8 +1829,8 @@ function wp_mem_commands_score_capture_match( array $draft, array $candidate ): 
 	} elseif ( ! empty( $draft_title_tokens ) && ! empty( $cand_title_tokens ) ) {
 		$draft_len = wp_mem_commands_strlen( $draft_title_norm );
 		$cand_len  = wp_mem_commands_strlen( $cand_title_norm );
-		if ( ( $draft_len >= 3 && false !== strpos( $cand_title_norm, $draft_title_norm ) )
-			|| ( $cand_len >= 3 && false !== strpos( $draft_title_norm, $cand_title_norm ) ) ) {
+		if ( ( $draft_len >= 3 && str_contains( " $cand_title_norm ", " $draft_title_norm " ) )
+			|| ( $cand_len >= 3 && count( $cand_title_tokens ) >= 2 && str_contains( " $draft_title_norm ", " $cand_title_norm " ) ) ) {
 			$score       += 65;
 			$title_phrase = true;
 		}
@@ -1863,8 +1863,9 @@ function wp_mem_commands_score_capture_match( array $draft, array $candidate ): 
 	$qualified = $exact_title
 		|| $title_phrase
 		|| $title_to_title >= 2
-		|| ( 1 === $title_to_title && ( count( $draft_title_tokens ) <= 2 || ( $title_to_body + $body_to_title + $body_to_body ) >= 1 ) )
-		|| ( 0 === $title_to_title && ( $body_to_title >= 2 || ( $body_to_title >= 1 && ( $title_to_body + $body_to_body ) >= 1 ) || ( $title_to_body + $body_to_body ) >= 3 ) );
+		|| ( 1 === $title_to_title && ( 1 === count( $draft_title_tokens ) || $title_to_body + $body_to_title >= 1 ) )
+		|| $title_to_body >= 2
+		|| ( empty( $draft_title_tokens ) && ( $body_to_title >= 2 || ( $body_to_title >= 1 && $body_to_body >= 1 ) || $body_to_body >= 3 ) );
 
 	if ( ! $qualified || $score <= 0 ) {
 		return 0;

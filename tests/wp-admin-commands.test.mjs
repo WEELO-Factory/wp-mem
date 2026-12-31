@@ -2994,7 +2994,7 @@ test('#33 capture draft helpers distinguish intentional updates from new capture
     assert.equal(canSaveCapture({ ...base, targetId: 19, targetCanEdit: true }, { canCreate: false, databases: [] }), false);
 });
 
-test('#33 capture matching scores shorter titles and builds non-overwriting append blocks (#381)', () => {
+test('#33 capture matching scores shorter titles and builds non-overwriting append blocks (#381, #694)', () => {
     const file = fileURLToPath(new URL('../includes/commands.php', import.meta.url));
     const runPhp = (code, payload) =>
         JSON.parse(
@@ -3029,6 +3029,22 @@ test('#33 capture matching scores shorter titles and builds non-overwriting appe
         `,
         {
             cases: {
+                starter: {
+                    draft: { title: 'Workshop briefing about accessibility', text: 'Write a new page for this event.' },
+                    candidate: { title: 'About', body: 'This is a new example page. Write about your site.' },
+                },
+                incidental: {
+                    draft: { title: 'Workshop briefing' },
+                    candidate: { title: 'Workshop schedule' },
+                },
+                substring: {
+                    draft: { title: 'Spring workshop' },
+                    candidate: { title: 'Shop' },
+                },
+                topic: {
+                    draft: { title: 'Workshop' },
+                    candidate: { title: 'Workshop schedule' },
+                },
                 shorterTitle: {
                     draft: {
                         kind: 'note',
@@ -3102,6 +3118,10 @@ test('#33 capture matching scores shorter titles and builds non-overwriting appe
     );
 
     assert.ok(scores.shorterTitle > 50, 'Shorter title + extra details must score strongly');
+    assert.equal(scores.starter, 0);
+    assert.equal(scores.incidental, 0);
+    assert.equal(scores.substring, 0);
+    assert.ok(scores.topic > 0);
     assert.ok(scores.reorderedTokens > 30, 'Reordered overlapping tokens must score strongly');
     assert.equal(scores.stopWordsOnly, 0, 'Stopwords alone must not trigger matches');
     assert.equal(scores.unrelated, 0, 'Unrelated pages must score 0');

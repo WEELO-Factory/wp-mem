@@ -557,6 +557,9 @@ $private_task     = mcp_call(
 );
 
 // #381 Draft contents belong in the Abilities request body, never in the URL.
+$starter_id = $nav_page( 'About', '<p>This is a new example page. Write about your site.</p>' );
+$briefing   = mcp_call( 'find-capture-matches', array( 'title' => 'Workshop briefing about accessibility', 'text' => 'Write a new page for this event.' ) );
+mcp_assert( ! in_array( $starter_id, array_column( $briefing['matches'], 'id' ), true ), '#33 (#694) omit unrelated starter content' );
 $match_transport = wp_get_ability( 'wp-mem/find-capture-matches' )->get_meta_item( 'annotations' );
 mcp_assert( ! $match_transport['readonly'] && $match_transport['idempotent'] && ! $match_transport['destructive'], 'Shorter title + additional details surfaces existing follow-up for admin. #33 (#381) matching uses an idempotent POST for private drafts');
 $matches_admin = mcp_call(
