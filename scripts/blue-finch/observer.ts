@@ -19,6 +19,7 @@ const instructions = [
     'Evaluate the latest visit directly and as part of handoffs. Report each distinct actionable bug or improvement supported by this visit.',
     'Use a visible failure, a demonstrable obstacle or repeated detour. Exclude unsupported opinions, model or driver errors, outages and intended role restrictions.',
     'Company dates advance ten times faster than WordPress dates. Exclude simulation clock mismatches and synthetic business problems. Never quote mailbox messages or addresses.',
+    'Work evidence distinguishes an observed opening from an assisted one, saved responses, handoffs and completed tasks. A missed discovery, a shortcut or an unavailable review alone is not a product finding. Keep task references, titles and content private.',
     'An empty findings list is normal. Mark possible exposure, data loss or sensitive details private.',
     'For each finding cite the latest visit and any corroboration by visit id and one-based evidence step.',
     'Provide concrete reproduction steps and an outcome. Use short single-line plain text with no secrets, names, email, links, markdown, mentions or pasted private content.',
@@ -47,7 +48,7 @@ export function report(f: Finding, latest: Visit, prior: Visit[]) {
         !f.steps.length || f.steps.length > 25 || f.title.length > 150 ||
         fields.some(s => s.length > 600) ||
         [...fields, latest.goal].some(s => !s.trim() || !safeText(s) ||
-            /[\\\x60\[\]#]|\b(?:bfw|guest)\.invalid\b/i.test(s))) return null;
+            /[\\\x60\[\]#]|\b(?:bfw|guest)\.invalid\b|\bBF-[0-9a-f]{10}\b/i.test(s))) return null;
 
     const references = [];
     if (!f.evidence.some(ref => ref.visit === latest.id)) return null;

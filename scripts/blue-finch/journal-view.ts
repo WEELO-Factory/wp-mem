@@ -24,6 +24,25 @@ function result(v: JournalVisit) {
 }
 const review = (v: JournalVisit) => !v.steps.length ? 'No evidence to review' :
     v.reviewed ? 'Reviewed · no finding' : 'Awaiting review';
+function assignmentLog({ work }: JournalVisit) {
+    if (!work) return [];
+    if (!work.available && !work.tasks.length) return ['Work review unavailable'];
+    const discovery = { unseen:'unseen', missed:'shortcut tried, opening unconfirmed',
+        found:'opened independently', assisted:'opened after shortcut' };
+    const response = (t: typeof work.tasks[number]) => {
+        if (t.privateResponse) return 'private note only · ' + t.privateResponse;
+        if (!t.needsResponse) return t.response;
+        if (t.status !== 'changed' && t.status !== 'Done') return 'awaiting response';
+    };
+    return [
+        ...(!work.available ? ['Work review interrupted'] : []),
+        work.tasks.length + ' assigned at start · ' + work.waiting + ' unanswered threads at start' +
+            (work.mailChecked ? ' · Email opened' : ''),
+        ...work.tasks.map(t => [t.ref, discovery[t.discovery], response(t), t.completed ? 'completion verified' :
+            t.status === 'Done' ? 'completion unverified' : 'status ' + t.status].filter(Boolean).join(' · ')),
+        ...work.delegated.map(d => d.from + ' delegated to ' + team[d.to].name + ' · ' + d.task),
+    ];
+}
 const stats = (data: Journal) => [
     data.visits.length + ' visits',
     data.visits.reduce((n, v) => n + v.steps.length, 0) + ' recorded steps',
@@ -49,6 +68,7 @@ function markdown(data: Journal) {
             v.local + ' ' + v.zone + ' · ' + v.scheduled + ' · ' + v.steps.length + ' steps · ' + v.write,
             ...(v.companyLocal ? ['Company time · ' + v.companyLocal + ' ' + v.zone + (v.incoming ? ' · ' + v.incoming : '')] : []),
             '**Goal** — ' + md(v.goal), '**Outcome** — ' + md(result(v)));
+        lines.push(...assignmentLog(v).map(md));
         if (v.opened.length) lines.push('**Revisited** — ' + v.opened.map(x => md(x.title)).join(' · '));
         for (const f of v.findings) {
             const link = f.url ? '[#' + f.number + '](' + f.url + ') ' : '';
@@ -74,13 +94,15 @@ function card(v: JournalVisit) {
     const tags = [v.scheduled === 'Scheduled' ? 'scheduled' : 'manual', v.state, v.opened.length ? 'return' : '',
         v.findings.some(f => f.number) ? 'issue' : 'noissue', v.findings.some(f => f.disposition === 'private') ? 'local' : '',
         v.steps.length && !v.reviewed ? 'waiting' : ''];
+    if (v.work?.tasks.length || v.work?.delegated.length) tags.push('assignments');
+    if (v.work?.tasks.some(t => ['missed','assisted'].includes(t.discovery))) tags.push('assistance');
     const safeId = esc(v.id);
     return `<article id="${safeId}" data-actor="${esc(v.actor)}" data-day="${v.vienna.slice(0, 10)}" data-tags="${tags.join(' ')}">
     <div class="by"><b>${esc(v.person)}</b><span>${esc(v.role)}</span><strong>${esc(v.state)}</strong></div>
     <small>${v.vienna} Vienna · ${v.local} ${v.zone} · ${v.scheduled}</small>${v.companyLocal ?
         '<small>Company time · ' + v.companyLocal + ' ' + v.zone + (v.incoming ? ' · ' + v.incoming : '') + '</small>' : ''}
     <p class="goal">${esc(v.goal)}</p>
-    <p>${esc(result(v))}</p>
+    <p>${esc(result(v))}</p>${assignmentLog(v).map(line => '\n    <small>' + esc(line) + '</small>').join('')}
     <small>${v.write}${v.checked ? ' · Checked ' + v.checked : ''}</small>
     ${v.opened.length ? '<p class="links">Opened earlier work · ' + v.opened.map(x =>
         '<a href="#' + esc(x.source) + '">' + esc(x.title) + '</a>').join(' · ') + '</p>' : ''}
@@ -151,6 +173,7 @@ function html(data: Journal) {
     <select aria-label="Date in Vienna" id="day"><option value="">All dates</option>${dates.map(d=>'<option>'+d+'</option>').join('')}</select>
     <select aria-label="Visit type" id="kind"><option value="">All activity</option>${Object.entries({
         issue: 'GitHub issues', noissue: 'No GitHub issue', return: 'Revisited work', local: 'Private flags',
+        assignments: 'Assignments and handoffs', assistance: 'Task shortcuts',
         waiting: 'Pending review', scheduled: 'Scheduled', manual: 'Manual follow-ups',
         completed: 'Completed', deferred: 'Deferred', blocked: 'Blocked', interrupted: 'Interrupted',
         uncertain: 'Check write', login: 'Check login', checked: 'Checked',

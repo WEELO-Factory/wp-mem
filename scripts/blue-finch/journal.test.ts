@@ -12,6 +12,7 @@ import { runtime } from './runtime.ts';
 import { type Visit } from './visit.ts';
 import { type Tracker } from './github.ts';
 import { branch, journalData } from './journal.ts';
+import { documents } from './journal-view.ts';
 import { publisher, writeJournal } from './journal-git.ts';
 
 async function fixture() {
@@ -61,6 +62,79 @@ test('the journal preserves step numbers and issue provenance without passing pr
     const old = journalData(db);
     assert.equal(old.visits[0].findings[0].observed, 'Location missing');
     assert.equal(old.visits[0].findings[0].citations?.[0].step, 1);
+});
+
+test('#697 task references connect two visits locally and malformed evidence stays out of the journal', async t => {
+    const { db, worker } = await fixture();
+    t.after(() => worker.close());
+    const change = db.prepare("UPDATE visits SET payload=json_set(payload,'$.work',json(?)) WHERE id=?");
+    const from = 'BF-0123456789', task = 'BF-abcdef0123';
+    const saved = { ref:from, discovery:'found', status:'Accepted', response:'accepted', needsResponse:false, linked:['jo'] };
+    const work = { available:true, waiting:1, mailChecked:true, tasks:[saved], delegated:[{from,task,to:'jo'}] };
+    change.run(JSON.stringify(work),'mina-1');
+    change.run(JSON.stringify({ ...work, tasks:[{ ...saved, ref:task, discovery:'assisted', linked:[] }], delegated:[] }),'follow-up');
+    change.run(JSON.stringify({ ...work, tasks:[{ ...saved, ref:'private text' }] }),'sam-visit-2');
+    const data = journalData(db);
+    assert.equal(data.visits[0].write,'Task save verified by readback');
+    assert.equal(data.visits[2].work,undefined);
+    const docs = documents(data);
+    for (const text of Object.values(docs)) {
+        assert.doesNotMatch(text,/private text/);
+        assert.equal(text.split(task).length,3);
+    }
+    assert.match(docs['README.md'],/delegated to Jo/);
+    assert.match(docs['README.md'],/opened after shortcut/);
+    assert.match(docs['Journal.html'],/Assignments and handoffs/);
+});
+
+test('#697 the journal separates a past save from the response needed on the current revision', async t => {
+    const { db, worker } = await fixture();
+    t.after(() => worker.close());
+    const task = { ref:'BF-0123456789', discovery:'found', status:'Accepted', needsResponse:true, linked:[] };
+    const work = { available:true, waiting:0, mailChecked:false, tasks:[task], delegated:[], writeChecks:{attempted:1,readBack:1} };
+    const change = db.prepare("UPDATE visits SET payload=json_set(payload,'$.work',json(?)) WHERE id=?");
+    change.run(JSON.stringify(work),'follow-up');
+    change.run(JSON.stringify({...work,tasks:[{...task,privateResponse:'blocked'}],writeChecks:{attempted:0,readBack:0}}),'sam-visit-2');
+    const data = journalData(db);
+    assert.equal(data.visits[1].write,'Task save verified by readback');
+    const docs = documents(data);
+    for (const text of [docs['README.md'],docs['Journal.html']]) {
+        assert.match(text,/opened independently · awaiting response · status Accepted/);
+        assert.match(text,/opened independently · private note only · blocked/);
+    }
+});
+
+test('#697 a verified task never hides a separate unconfirmed write in the journal', async t => {
+    const { db, worker } = await fixture();
+    t.after(() => worker.close());
+    const saved = { ref:'BF-0123456789', discovery:'found', status:'Accepted', response:'accepted', needsResponse:false, linked:[] };
+    const work = { available:true, waiting:0, mailChecked:false, tasks:[saved], delegated:[] };
+    db.exec("UPDATE shifts SET attempted=1 WHERE id='follow-up'");
+    const change = db.prepare("UPDATE visits SET payload=json_set(payload,'$.work',json(?)) WHERE id='follow-up'");
+    change.run(JSON.stringify(work));
+    const legacy = journalData(db).visits[1].write;
+    assert.match(legacy,/Task save verified by readback/);
+    assert.match(legacy,/unverified|unconfirmed/);
+    change.run(JSON.stringify({ ...work, writeChecks:{attempted:2,readBack:1} }));
+    const data = journalData(db);
+    for (const text of Object.values(documents(data))) {
+        assert.match(text,/Task save verified by readback/);
+        assert.match(text,/Write attempted, confirmation not captured/);
+    }
+    change.run(JSON.stringify({ ...work, writeChecks:{attempted:1,readBack:1} }));
+    assert.equal(journalData(db).visits[1].write,'Task save verified by readback');
+    const mixed = { ...work, writeChecks:{attempted:1,readBack:1}, otherWrites:{attempted:2,httpOk:2} };
+    change.run(JSON.stringify(mixed));
+    const accepted = journalData(db).visits[1].write;
+    assert.match(accepted,/Task save verified by readback/);
+    assert.match(accepted,/Server accepted 2 other writes/);
+    assert.doesNotMatch(accepted,/unverified|unconfirmed|not captured|lack readback/);
+    for (const missed of [{otherWrites:{attempted:3,httpOk:2}}, {writeChecks:{attempted:2,readBack:1}}]) {
+        change.run(JSON.stringify({...mixed,...missed}));
+        assert.match(journalData(db).visits[1].write,/Write attempted, confirmation not captured/);
+    }
+    change.run(JSON.stringify({...mixed,tasks:[],writeChecks:{attempted:0,readBack:0}}));
+    assert.equal(journalData(db).visits[1].write,'Server accepted 2 other writes');
 });
 
 test('the local journal commits once, updates after review, refuses unrelated branches and renders offline', async t => {
