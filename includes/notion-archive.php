@@ -64,12 +64,14 @@ function wp_mem_notion_source( array $item, array $metadata, array $identities, 
 	return $info;
 }
 
-function wp_mem_notion_select( array &$pages, array &$databases, array &$records, array &$assets, array $options, array &$warnings, string $status ): array|WP_Error {
+function wp_mem_notion_select( array &$pages, array &$databases, array &$records, array &$assets, array $links, array $options, array &$warnings, string $status ): array|WP_Error {
 	$inventory = $options['inventory'] ?? array();
 	$metadata = $options['metadata'] ?? array();
 	$roots = array();
 	$coverage = array();
 	$allowed = array();
+	$selected_ids = array();
+	$selected_targets = array();
 	$all = array_merge( $pages, $databases, $records );
 	$identities = array_count_values( array_filter( array_column( $all, 'notionId' ) ) );
 	foreach ( $all as $item ) {
@@ -83,6 +85,12 @@ function wp_mem_notion_select( array &$pages, array &$databases, array &$records
 			$available = $available && ( ! isset( $options['roots'] ) || in_array( $path, $options['roots'], true ) );
 		}
 		$allowed[ $path ] = $available && ( null === $parent || ! empty( $allowed[ $parent ] ) );
+		if ( $allowed[ $path ] ) {
+			$selected_targets += $links[ $path ] ?? array();
+			if ( null !== $id && 1 === ( $identities[ $id ] ?? 0 ) ) {
+				$selected_ids[ $id ] = true;
+			}
+		}
 		if ( isset( $inventory[ $id ] ) ) {
 			$coverage[ $id ] = 'inaccessible' === $state ? 'inaccessible' : ( $allowed[ $path ] ? 'present' : 'excluded' );
 		}
@@ -96,21 +104,18 @@ function wp_mem_notion_select( array &$pages, array &$databases, array &$records
 	foreach ( array_diff_key( $metadata, $identities ) as $id => $unused ) {
 		wp_mem_transfer_push_warning( $warnings, 'metadata_missing', __( 'No matching source for supplied metadata.', 'wp-mem' ), array( 'path' => sanitize_text_field( (string) $id ) ) );
 	}
+	$partial = in_array( false, $allowed, true ) || array() === ( $options['roots'] ?? null );
 	foreach ( $assets as $i => $asset ) {
 		$owner = $asset['ownerPagePath'] ?? $asset['ownerRecordPath'] ?? null;
-		if ( ( null !== $owner && empty( $allowed[ $owner ] ) ) || ( null === $owner && ( isset( $options['roots'] ) || $inventory ) ) ) {
+		$include = null !== $owner ? ! empty( $allowed[ $owner ] ) : ! $partial || isset( $selected_targets[ $asset['path'] ] );
+		if ( ! $include ) {
 			unset( $assets[ $i ] );
 		}
 	}
 	$assets = array_values( $assets );
-	$selected_ids = array();
 	foreach ( $pages as $i => $item ) {
 		if ( ! $allowed[ $item['path'] ] ) {
 			unset( $pages[ $i ] );
-			continue;
-		}
-		if ( $item['notionId'] ) {
-			$selected_ids[ $item['notionId'] ] = $identities[ $item['notionId'] ];
 		}
 	}
 	foreach ( $records as $i => $item ) {

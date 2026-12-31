@@ -60,10 +60,12 @@ wp_set_current_user( 1 );
 
 $sample = json_decode( file_get_contents( __DIR__ . '/../support/notion-export.json' ), true, 32, JSON_THROW_ON_ERROR );
 $csv_path = $sample[4]['path'];
-$sample[1]['content'] .= "\n\n- Check @Plan\n- Keep [custom label](Alpha%2033333333333333333333333333333333.md)";
-$sample[5]['content'] .= "\n\nCheck @Plan and December 1, 2026.";
+$sample[1]['content'] .= "\n\n- Check @Plan\n- Keep [custom label](Alpha%2033333333333333333333333333333333.md)\n- Open @Work and @Item";
+$sample[5]['content'] .= "\n\nCheck @Plan and December 1, 2026. Open @Work.";
 $annotations = array(
 	array( 'text' => '@Plan', 'page' => str_repeat( '3', 32 ) ),
+	array( 'text' => '@Work', 'page' => str_repeat( '4', 32 ) ),
+	array( 'text' => '@Item', 'page' => str_repeat( '5', 32 ) ),
 	array( 'text' => 'December 1, 2026', 'date' => '2026-12-01' ),
 );
 $settings = array(
@@ -92,6 +94,7 @@ $private = mcp_call( 'preview-import', array( 'status' => 'private', 'notionOpti
 mcp_assert( array( 'private' ) === array_values( array_unique( $private['report']['audience'] ) ), '#718 preview reflects a publisher requesting private status' );
 $dry = mcp_call( 'preview-import', $args );
 mcp_assert( 3 === $dry['totals']['pages'] && 1 === $dry['totals']['records'] && 'draft' === $dry['report']['audience']['databases'], '#701 #702 #718 preview' );
+mcp_assert( ! array_intersect( array( 'missing_mention', 'excluded_mention' ), array_column( $dry['warnings'], 'code' ) ), '#716 selected record and database are confirmed mention targets' );
 $done = mcp_call( 'import-content', $args );
 mcp_assert( $dry['warnings'] === $done['warnings'] && $dry['totals'] === $done['totals'], '#701 Same warning counts and paths.' );
 mcp_assert( $dry['warningCount'] === $done['warningCount'] && $dry['warningCount'] === array_sum( array_column( $dry['warnings'], 'count' ) ), '#701 total counts include grouped occurrences' );
@@ -150,9 +153,14 @@ wp_update_post( wp_slash( array( 'ID' => $sample_ids['Hub'], 'post_content' => $
 mcp_assert( 2 === $citations()['count'], '#713 remove the citation while keeping structural navigation' );
 wp_update_post( array( 'ID' => $sample_ids['Alpha'], 'post_title' => 'Updated plan' ) );
 $mentions = static fn( int $id ) => mcp_call( 'get-document', array( 'pageId' => $id ) )['html'];
+$row_link = '#/read/' . $sample_row;
+$db_link = '#/database/' . $sample_db;
+$zulu_html = $mentions( $sample_ids['Zulu'] );
+mcp_assert( str_contains( $zulu_html, $row_link ) && str_contains( $zulu_html, $db_link ), '#716 resolve the row and database to workspace links' );
 mcp_assert( str_contains( $mentions( $sample_ids['Zulu'] ), 'Updated plan' ) && str_contains( $mentions( $sample_ids['Zulu'] ), 'custom label' ), '#716 native list mention follows renames while links keep their labels' );
 $record_html = wp_mem_mentions_render_resolved_html( mcp_call( 'get-record', array( 'databaseId' => $sample_db, 'recordId' => $sample_row ) )['record']['content'] );
 mcp_assert( str_contains( $record_html, 'Updated plan' ) && str_contains( $record_html, '2026-12-01' ), '#716 native record mentions and date' );
+mcp_assert( str_contains( $record_html, $db_link ), '#716 record body links to the selected database' );
 $grant_read = static function ( int $id ): void {
 	wp_mem_sharing_save_grants(
 		$id,
@@ -175,7 +183,23 @@ $grant_read( $sample_ids['Zulu'] );
 wp_set_current_user( 3 );
 $masked = $mentions( $sample_ids['Zulu'] );
 mcp_assert( ! str_contains( $masked, 'Updated plan' ) && str_contains( $masked, 'Restricted page' ), '#716 mask inaccessible mention' );
+mcp_assert( ! str_contains( $masked, 'Task' ) && ! str_contains( $masked, 'Jobs' ) && ! str_contains( $masked, $row_link ) && ! str_contains( $masked, $db_link ), '#716 no titles or links to inaccessible records or databases' );
 wp_set_current_user( 1 );
+$grant_read( $sample_db );
+wp_set_current_user( 3 );
+$db_only = $mentions( $sample_ids['Zulu'] );
+mcp_assert( str_contains( $db_only, $db_link ) && ! str_contains( $db_only, $row_link ) && ! str_contains( $db_only, 'Task' ), '#716 a database grant alone cannot disclose a draft row' );
+wp_set_current_user( 1 );
+$grant_read( $sample_row );
+wp_set_current_user( 3 );
+mcp_assert( str_contains( $mentions( $sample_ids['Zulu'] ), $row_link ), '#716 show a record mention with both grants' );
+wp_set_current_user( 1 );
+wp_mem_sharing_save_grants( $sample_db, array() );
+wp_set_current_user( 3 );
+$revoked = $mentions( $sample_ids['Zulu'] );
+mcp_assert( ! str_contains( $revoked, $row_link ) && ! str_contains( $revoked, 'Task' ) && ! str_contains( $revoked, $db_link ), '#716 revoking the parent hides the record mention' );
+wp_set_current_user( 1 );
+wp_mem_sharing_save_grants( $sample_row, array() );
 wp_mem_sharing_save_grants( $sample_ids['Zulu'], array() );
 $grant_read( $sample_ids['Alpha'] );
 wp_set_current_user( 3 );
@@ -206,6 +230,25 @@ mcp_denied( 'preview-import', $args, 403 );
 mcp_denied( 'import-content', $args, 403 );
 mcp_denied( 'get-backlinks', array( 'pageId' => $sample_ids['Alpha'] ), 403 );
 wp_set_current_user( 1 );
+
+$media_args = array(
+	'filename' => 'review.zip',
+	'contentBase64' => $build_zip_b64(
+		array(
+			array( 'path' => 'Notes.md', 'content' => '# Notes' . "\n\n![Shared](shared.png)" ),
+			array( 'path' => 'Other.md', 'content' => '# Other' . "\n\n![Shared](shared.png)" ),
+			array( 'path' => 'shared.png', 'content' => $tiny_png ),
+			array( 'path' => 'orphan.png', 'content' => $tiny_png ),
+		)
+	),
+	'notionOptions' => wp_json_encode( array( 'roots' => array( 'Notes.md', 'Other.md' ) ) ),
+);
+$planned = mcp_call( 'preview-import', $media_args );
+$created = mcp_call( 'import-content', $media_args );
+mcp_assert( 2 === $planned['totals']['attachments'] && $planned['totals'] === $created['totals'] && ! $created['warnings'], '#720 keeping all roots includes shared and unreferenced attachments' );
+foreach ( $created['assets'] as $file ) {
+	mcp_assert( 0 === (int) get_post( $file['id'] )->post_parent, '#558 ambiguous or unowned attachments stay unassigned' );
+}
 
 $folder     = 'Project Hub 1234567890abcdef1234567890abcdef';
 $child_path = $folder . '/Design Spec aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.md';
@@ -361,6 +404,11 @@ mcp_assert( ! is_wp_error( $limited_user_id ) && $limited_user_id > 0, 'User wit
 $limited_user = new WP_User( $limited_user_id );
 $limited_user->add_cap( 'edit_pages' );
 wp_set_current_user( $limited_user_id );
+
+$limited = mcp_call( 'preview-import', $media_args );
+$skipped = mcp_call( 'import-content', $media_args );
+mcp_assert( ! $limited['canUploadFiles'] && ! $limited['assets'] && 0 === $limited['totals']['attachments'] && $limited['totals'] === $skipped['totals'], '#701 preview counts only permitted files' );
+mcp_assert( $limited['warnings'] === $skipped['warnings'] && array( 'upload_permission_denied', 'upload_permission_denied' ) === array_column( $limited['warnings'], 'code' ), '#701 one permission warning per skipped attachment' );
 
 $limited_zip = mcp_call(
 	'import-content',

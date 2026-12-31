@@ -77,14 +77,14 @@ function wp_mem_notion_container( array $lines, int &$i, ?callable $rewrite, arr
 final class WP_Mem_Notion_Links {
 	private array $mentions = array();
 
-	public function __construct( private mixed $rewrite, array $mentions, array $pages ) {
+	public function __construct( private mixed $rewrite, array $mentions, array $destinations ) {
 		foreach ( $mentions as $mention ) {
 			$label = $mention['text'];
 			if ( isset( $mention['date'] ) ) {
 				$id = esc_attr( $mention['date'] );
 				$html = '<time class="wp-mem-mention--date" data-wp-mem-mention-kind="date" data-wp-mem-mention-id="' . $id . '" datetime="' . $id . '">' . esc_html( $label ) . '</time>';
-			} elseif ( isset( $pages[ $mention['page'] ] ) ) {
-				$html = '<span class="wp-mem-mention--page" data-wp-mem-mention-kind="page" data-wp-mem-mention-id="' . (int) $pages[ $mention['page'] ] . '">' . esc_html( $label ) . '</span>';
+			} elseif ( isset( $destinations[ $mention['page'] ] ) ) {
+				$html = '<span class="wp-mem-mention--page" data-wp-mem-mention-kind="page" data-wp-mem-mention-id="' . (int) $destinations[ $mention['page'] ] . '">' . esc_html( $label ) . '</span>';
 			} else {
 				continue;
 			}
@@ -143,8 +143,8 @@ function wp_mem_notion_children( array &$pages, array &$databases, array $record
 	unset( $collection );
 }
 
-function wp_mem_notion_convert( array $item, callable $rewrite, array $pages ): string {
+function wp_mem_notion_convert( array $item, callable $rewrite, array $destinations ): string {
 	$context = $item['source'];
-	$links = new WP_Mem_Notion_Links( $rewrite, $context['mentions'] ?? array(), $pages );
+	$links = new WP_Mem_Notion_Links( $rewrite, $context['mentions'] ?? array(), $destinations );
 	return wp_mem_transfer_markdown_to_blocks( $item['bodyMarkdown'], $links, $context )['blocks'];
 }

@@ -598,7 +598,7 @@ if ( ! function_exists( 'wp_mem_feature_26_get_visible_backlinks' ) ) {
 			$source = get_post( $source_id );
 			$record = $source instanceof WP_Post && 'wp_mem_record' === $source->post_type;
 			if ( $record ) {
-				if ( ! wp_mem_permissions_can_read_document( $source, $user_id, WP_Mem_Document_Read_Policy::BacklinkSource ) ) {
+				if ( ! wp_mem_permissions_can_read_document( $source, $user_id, WP_Mem_Document_Read_Policy::Reference ) ) {
 					continue;
 				}
 			} elseif ( ! wp_mem_feature_26_user_can_view_page( $source, $user_id ) ) {

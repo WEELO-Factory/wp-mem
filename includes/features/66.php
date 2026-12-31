@@ -661,6 +661,19 @@ if ( ! function_exists( 'wp_mem_mentions_parse_attributes' ) ) {
 	}
 }
 
+function wp_mem_mentions_page_url( WP_Post $post ): string {
+	if ( 'wp_mem_db' === $post->post_type ) {
+		return wp_mem_databases_can_read( $post ) ? wp_mem_entry_workspace_url() . '#/database/' . $post->ID : '';
+	}
+	if ( ! wp_mem_permissions_can_read_document( $post, null, WP_Mem_Document_Read_Policy::Reference ) ) {
+		return '';
+	}
+	if ( 0 !== wp_mem_permissions_record_db_id( $post ) ) {
+		return wp_mem_entry_workspace_url() . '#/read/' . $post->ID;
+	}
+	return (string) get_permalink( $post );
+}
+
 if ( ! function_exists( 'wp_mem_mentions_render_resolved_html' ) ) {
 	/**
 	 * Resolve inline mention tokens in rendered block HTML for the current viewer.
@@ -720,13 +733,13 @@ if ( ! function_exists( 'wp_mem_mentions_render_resolved_html' ) ) {
 				if ( 'page' === $kind ) {
 					$page_id = absint( $id );
 					$post    = $page_id > 0 ? get_post( $page_id ) : null;
-					$allowed = ( $post instanceof WP_Post ) && wp_mem_permissions_can_read_document( $post, get_current_user_id(), WP_Mem_Document_Read_Policy::Document );
+					$url     = $post instanceof WP_Post ? wp_mem_mentions_page_url( $post ) : '';
 
-					if ( $allowed ) {
+					if ( '' !== $url ) {
 						return sprintf(
 							'<a class="wp-mem-mention wp-mem-mention--page" data-wp-mem-mention-kind="page" data-wp-mem-mention-id="%s" href="%s">%s</a>',
 							esc_attr( (string) $post->ID ),
-							esc_url( (string) get_permalink( $post ) ),
+							esc_url( $url ),
 							esc_html( get_the_title( $post ) )
 						);
 					}

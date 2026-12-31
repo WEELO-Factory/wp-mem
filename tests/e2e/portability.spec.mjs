@@ -126,6 +126,29 @@ test('#70 warns about direct file URLs in WordPress.com import previews only whe
     await expect(warning).toBeVisible();
     await expect(dialog.getByRole('button', { name: 'Import', exact: true })).toBeEnabled();
     expect(await site.api('GET', '/wp/v2/media?search=one.png')).toHaveLength(0);
+
+    await test.step('#701 Preview and import skip the same files without upload permission', async () => {
+        await site.post('/wp/v2/users', {
+            username: 'pagewriter', email: 'pagewriter@example.test',
+            roles: ['page_writer'], password: process.env.WP_MEM_E2E_PASSWORD,
+        });
+        const writer = await site.login('pagewriter');
+        await site.open(writer);
+        const limited = await openImportDialog(writer);
+        const buffer = buildZip([
+            { path: 'Notes.md', content: '# Notes\n\n![Figure](figure.png)' },
+            { path: 'figure.png', content: TINY_PNG },
+        ]);
+        await chooseFile(writer, limited, { name: 'media.zip', mimeType: 'application/zip', buffer });
+        await expect(limited).toContainText('1 pages · 0 databases · 0 attachments');
+        await expect(limited).toContainText('Skipped attachment figure.png');
+        await expect(limited.getByText(/anyone with the file URL/i)).toHaveCount(0);
+        await limited.getByRole('button', { name: 'Import', exact: true }).click();
+        const done = writer.getByRole('dialog', { name: 'Import complete' });
+        await expect(done).toContainText('1 pages · 0 databases · 0 attachments');
+        await expect(done).toContainText('Skipped attachment figure.png');
+        await expect(done).not.toContainText('missing_target');
+    });
 });
 
 test('#70 imports a Notion ZIP archive with nested folders, database, attachment, and rewritten links', async ({
@@ -235,6 +258,7 @@ test('#70 imports a Notion ZIP archive with nested folders, database, attachment
         await site.open(page);
         const dialog = await openImportDialog(page);
         const sample = JSON.parse(readFileSync(new URL('../support/notion-export.json', import.meta.url), 'utf8'));
+        sample[1].content += '\n\nOpen @Work and @Item.';
         const archive = buildZip([...sample, {path: 'Exclude.md', content: '# Exclude'}]);
         await chooseFile(page, dialog, { name: 'sample.zip', mimeType: 'application/zip', buffer: archive });
         await expect(dialog.getByText('4 pages · 1 databases · 0 attachments · 1 records')).toBeVisible();
@@ -250,7 +274,11 @@ test('#70 imports a Notion ZIP archive with nested folders, database, attachment
         const options = JSON.parse(await json.inputValue());
         options.metadata = {
             ['1'.repeat(32)]: { icon: '📚', editedAt: '2025-03-08', toggles: ['Review', 'Actions'] },
-            ['2'.repeat(32)]: { mentions: [{text: 'December 1, 2026', date: '2026-12-01'}] },
+            ['2'.repeat(32)]: { mentions: [
+                {text: 'December 1, 2026', date: '2026-12-01'},
+                {text: '@Work', page: '4'.repeat(32)},
+                {text: '@Item', page: '5'.repeat(32)},
+            ] },
         };
         await json.fill(JSON.stringify(options));
         const submit = dialog.getByRole('button', {name:'Import', exact:true});
@@ -289,6 +317,9 @@ test('#70 imports a Notion ZIP archive with nested folders, database, attachment
         await backlinks.last().click();
         await expect(article.locator('h1')).toHaveText('Zulu');
         await expect(body.locator('time')).toHaveText('2026-12-01');
+        await expect(body.getByRole('link', {name:'Jobs'})).toHaveAttribute('href', new RegExp('/database/' + result.databases[0].id + '$'));
+        await body.getByRole('link', {name:'Task'}).click();
+        await expect(article.locator('h1')).toHaveText('Task');
         const hub = result.pages.find(p => p.title === 'Hub');
         const canvas = await site.editor(page, hub.id);
         await expect(canvas.locator('.block-editor-warning')).toHaveCount(0);
@@ -350,6 +381,12 @@ test('#70 skips unsafe archive entries, protects root-level assets, preserves ba
     await expect(dialog).toContainText('../escape.md');
     await expect(dialog).toContainText('runner.sh');
     await expect(dialog).toContainText('missing-guide.md');
+    const root = dialog.getByLabel('Include Safe Notes 11111111111111111111111111111111.md');
+    await root.uncheck();
+    await root.check();
+    await dialog.getByRole('button', { name: 'Update preview' }).click();
+    await expect(dialog.getByRole('button', { name: 'Import', exact: true })).toBeEnabled();
+    await expect(dialog.getByText('1 pages · 0 databases · 2 attachments')).toBeVisible();
 
     const [importResp] = await Promise.all([
         page.waitForResponse((r) => decodeURIComponent(r.url()).includes('/transfer/import')),

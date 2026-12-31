@@ -847,7 +847,7 @@ function wp_mem_permissions_filter_media_collection( mixed $response, array $han
 enum WP_Mem_Document_Read_Policy: string {
 	case Document     = 'document';
 	case DatabaseView = 'database_view';
-	case BacklinkSource = 'backlink_source';
+	case Reference    = 'reference';
 }
 
 function wp_mem_permissions_document_grant_level( int $post_id, int $user_id ): string {
@@ -901,7 +901,7 @@ function wp_mem_permissions_can_read_document( WP_Post|int|null $post, ?int $use
 	}
 
 	$author = (int) $post->post_author === $user_id;
-	if ( $author && WP_Mem_Document_Read_Policy::BacklinkSource !== $policy ) {
+	if ( $author && WP_Mem_Document_Read_Policy::Reference !== $policy ) {
 		return true;
 	}
 

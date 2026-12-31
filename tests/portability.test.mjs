@@ -841,6 +841,7 @@ test('#70 WordPress importer enforces preview/import warning consistency, path a
 
             // User without upload_files imports pages/db and reports upload_permission_denied.
             $GLOBALS['wp_mem_test_caps'] = ['read', 'edit_pages', 'edit_post'];
+            $no_upload_preview = wp_mem_transfer_rest_preview($req);
             $no_upload = wp_mem_transfer_rest_import($req);
 
             // User without edit_pages cannot import at all.
@@ -855,6 +856,8 @@ test('#70 WordPress importer enforces preview/import warning consistency, path a
                 'trashErr' => is_wp_error($trash_res) ? [$trash_res->get_error_code(), $trash_res->get_error_data()['status'] ?? null] : null,
                 'lockedErr' => is_wp_error($locked_res) ? [$locked_res->get_error_code(), $locked_res->get_error_data()['status'] ?? null] : null,
                 'noUploadAssets' => count($no_upload['assets']),
+                'noUploadPreview' => $no_upload_preview,
+                'noUploadResult' => $no_upload,
                 'noUploadCodes' => array_column($no_upload['warnings'], 'code'),
                 'canSubscriberImport' => $can_subscriber_import,
             ]);
@@ -891,6 +894,13 @@ test('#70 WordPress importer enforces preview/import warning consistency, path a
     assert.deepStrictEqual(out.lockedErr, ['wp_mem_invalid_parent', 403]);
     assert.equal(out.noUploadAssets, 0);
     assert.ok(out.noUploadCodes.includes('upload_permission_denied'));
+    assert.equal(out.noUploadPreview.canUploadFiles, false);
+    assert.deepEqual(out.noUploadPreview.assets, []);
+    assert.deepEqual(out.noUploadPreview.totals, out.noUploadResult.totals);
+    assert.deepEqual(out.noUploadPreview.warnings, out.noUploadResult.warnings);
+    assert.deepEqual(out.noUploadPreview.warnings.filter(w => w.code === 'upload_permission_denied').map(w => w.path), ['Safe/pic.png']);
+    assert.ok(!out.noUploadCodes.includes('public_media_url'));
+    assert.ok(!out.noUploadPreview.warnings.some(w => w.target === 'Safe/pic.png'));
     assert.equal(out.canSubscriberImport, false);
 
     const sizeOut = runTransferPhp(
@@ -2890,6 +2900,62 @@ function inspectNotion(entries, options = {}) {
         }
     `, { entries, options });
 }
+
+test('#70 Notion selection retains shared and unowned attachments without importing excluded branches (#701, #720)', () => {
+    const first = 'First ' + '1'.repeat(32) + '.md';
+    const entries = [
+        { path: first, content: '# First\n\n![Shared](shared.png)' },
+        { path: 'Other.md', content: '# Other\n\n![Shared](shared.png)\n\n![Other](other.png)' },
+        ...['shared.png', 'other.png', 'unlinked.png'].map(path => ({ path, base64: UNIT_PNG_B64 })),
+    ];
+    const all = ['other.png', 'shared.png', 'unlinked.png'];
+    for (const [options, expected] of [
+        [{ roots: [first, 'Other.md'] }, all],
+        [{ inventory: { ['1'.repeat(32)]: 'expected' } }, all],
+        [{ roots: [first] }, ['shared.png']],
+        [{ inventory: { ['1'.repeat(32)]: 'excluded' } }, ['other.png', 'shared.png']],
+        [{ roots: [] }, []],
+    ]) {
+        const [preview, result, before] = inspectNotion(entries, options);
+        assert.equal(before, 0);
+        assert.deepEqual(preview.assets.map(a => a.path).sort(), expected);
+        assert.deepEqual(result.assets.map(a => a.path).sort(), expected);
+        assert.deepEqual(preview.totals, result.totals);
+        assert.ok(!result.warnings.some(w => w.code === 'missing_target'));
+    }
+    const sample = structuredClone(notionSample);
+    sample[5].content += '\n\n![Shared](../../shared.png)';
+    const [preview, result, , posts] = inspectNotion([...sample, ...entries.slice(1)], { roots: [sample[0].path] });
+    assert.deepEqual(preview.assets.map(a => a.path), ['shared.png']);
+    assert.deepEqual(preview.warnings, result.warnings);
+    assert.ok(posts.find(p => p.post_title === 'Task').post_content.includes(result.assets[0].url));
+});
+
+test('#70 confirmed mentions in pages and record bodies resolve only unique selected references (#716)', () => {
+    const sample = structuredClone(notionSample);
+    const mentions = [{ text: '@Work', page: '4'.repeat(32) }, { text: '@Item', page: '5'.repeat(32) }];
+    const metadata = { ['2'.repeat(32)]: { mentions }, ['5'.repeat(32)]: { mentions } };
+    for (const index of [1, 5]) sample[index].content += '\n\nSee @Work and @Item.';
+    const [preview, result, , posts] = inspectNotion(sample, { metadata });
+    assert.ok(!preview.warnings.some(w => w.code.endsWith('_mention')));
+    assert.deepEqual(preview.warnings, result.warnings);
+    const post = title => posts.find(p => p.post_title === title);
+    for (const source of ['Zulu', 'Task']) {
+        for (const destination of ['Jobs', 'Task']) {
+            assert.ok(post(source).post_content.includes('data-wp-mem-mention-id="' + post(destination).ID + '"'));
+        }
+    }
+    const excluded = inspectNotion(sample, { metadata, inventory: { ['4'.repeat(32)]: 'excluded' } });
+    assert.equal(excluded[0].warnings.find(w => w.code === 'excluded_mention').count, 2);
+    assert.deepEqual(excluded[0].warnings, excluded[1].warnings);
+    const copy = excluded[3].find(p => p.post_title === 'Zulu').post_content;
+    assert.match(copy, /See @Work and @Item/);
+    assert.doesNotMatch(copy, /data-wp-mem-mention-id/);
+    const duplicate = [...sample, {path: 'Duplicate ' + '5'.repeat(32) + '.md', content: '# Duplicate'}];
+    const ambiguous = inspectNotion(duplicate, { metadata });
+    assert.ok(ambiguous[0].warnings.some(w => w.code === 'missing_mention'));
+    assert.match(ambiguous[3].find(p => p.post_title === 'Zulu').post_content, /and @Item/);
+});
 
 test('#70 Notion wrappers, row properties, source order and grouped conversion warnings (#701–704, #707–713)', () => {
     const [preview, result, before, posts, meta] = inspectNotion(notionSample);

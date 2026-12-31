@@ -4449,7 +4449,7 @@ function wp_mem_transfer_inspect_zip( string $tmp_path, bool $include_contents =
 
 	// Pass 5: Build complete known-target index (including database `_all.csv` aliases & record pages)
 	// and validate links identically for preview and import.
-	$report = wp_mem_notion_select( $pages, $databases, $record_pages, $assets, $options, $warnings, $status );
+	$report = wp_mem_notion_select( $pages, $databases, $record_pages, $assets, $page_links_by_path + $record_links_by_path, $options, $warnings, $status );
 	if ( is_wp_error( $report ) ) {
 		return $report;
 	}
@@ -4505,7 +4505,22 @@ function wp_mem_transfer_inspect_zip( string $tmp_path, bool $include_contents =
 	}
 
 	// Shared by preview and import, in both the workspace and the Abilities API.
-	if ( $assets && function_exists( 'wp_mem_media_uses_wpcom_uploads' ) && wp_mem_media_uses_wpcom_uploads() && current_user_can( 'upload_files' ) ) {
+	$skipped_asset_path = array();
+	if ( $assets && ! current_user_can( 'upload_files' ) ) {
+		foreach ( $assets as $asset ) {
+			$skipped_asset_path[ $asset['path'] ] = true;
+			$warnings[] = array(
+				'code'    => 'upload_permission_denied',
+				'path'    => $asset['path'],
+				'message' => sprintf(
+					/* translators: %s: asset path */
+					__( 'Skipped attachment %s (upload_files capability required).', 'wp-mem' ),
+					$asset['path']
+				),
+			);
+		}
+		$assets = array();
+	} elseif ( $assets && function_exists( 'wp_mem_media_uses_wpcom_uploads' ) && wp_mem_media_uses_wpcom_uploads() ) {
 		$warnings[] = array(
 			'code'    => 'public_media_url',
 			'message' => wp_mem_media_upload_warning(),
@@ -4608,6 +4623,7 @@ function wp_mem_transfer_inspect_zip( string $tmp_path, bool $include_contents =
 		'databases'   => $databases,
 		'recordPages' => $record_pages,
 		'assets'      => $assets,
+		'skippedAssetPaths' => $skipped_asset_path,
 		'warnings'    => $warnings,
 	);
 }
@@ -4903,7 +4919,7 @@ function wp_mem_transfer_rest_import( WP_REST_Request $request ): WP_REST_Respon
 		$path_to_record_id  = array();
 		$path_to_db_id      = array();
 		$path_to_asset      = array();
-		$skipped_asset_path = array();
+		$skipped_asset_path = $inspected['skippedAssetPaths'];
 		$created_pages      = array();
 		$created_dbs        = array();
 		$created_assets     = array();
@@ -5014,22 +5030,7 @@ function wp_mem_transfer_rest_import( WP_REST_Request $request ): WP_REST_Respon
 		}
 
 		// Pass 2: Sideload permitted assets and attach them to their owning page or record.
-		$can_upload = current_user_can( 'upload_files' );
 		foreach ( $inspected['assets'] as $asset ) {
-			if ( ! $can_upload ) {
-				$skipped_asset_path[ $asset['path'] ] = true;
-				$warnings[]                           = array(
-					'code'    => 'upload_permission_denied',
-					'path'    => $asset['path'],
-					'message' => sprintf(
-						/* translators: %s: asset path */
-						__( 'Skipped attachment %s (upload_files capability required).', 'wp-mem' ),
-						$asset['path']
-					),
-				);
-				continue;
-			}
-
 			$owner_id = 0;
 			if ( null !== $asset['ownerPagePath'] && isset( $path_to_page_id[ $asset['ownerPagePath'] ] ) ) {
 				$owner_id = $path_to_page_id[ $asset['ownerPagePath'] ];
@@ -5179,12 +5180,13 @@ function wp_mem_transfer_rest_import( WP_REST_Request $request ): WP_REST_Respon
 			};
 		};
 
+		$mention_targets = $page_by_nid + $record_by_nid + $db_by_nid;
 		foreach ( $inspected['pages'] as $page ) {
 			if ( ! isset( $path_to_page_id[ $page['path'] ] ) ) {
 				continue;
 			}
 			$page_id   = $path_to_page_id[ $page['path'] ];
-			$converted = wp_mem_notion_convert( $page, $make_rewriter( $page['path'] ), $page_by_nid );
+			$converted = wp_mem_notion_convert( $page, $make_rewriter( $page['path'] ), $mention_targets );
 			wp_update_post(
 				wp_slash(
 					array(
@@ -5202,7 +5204,7 @@ function wp_mem_transfer_rest_import( WP_REST_Request $request ): WP_REST_Respon
 			}
 			$record_id = $path_to_record_id[ $rp['path'] ];
 			wp_mem_notion_store_source( $record_id, $rp );
-			$converted = wp_mem_notion_convert( $rp, $make_rewriter( $rp['path'] ), $page_by_nid );
+			$converted = wp_mem_notion_convert( $rp, $make_rewriter( $rp['path'] ), $mention_targets );
 			if ( '' !== $converted ) {
 				wp_update_post(
 					wp_slash(
