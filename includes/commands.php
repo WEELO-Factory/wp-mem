@@ -1764,7 +1764,7 @@ function wp_mem_commands_bound_capture_words( string $text ): string {
 }
 
 /**
- * Check whether a token matches any token in a list by exact match or close prefix (pure, CLI-safe).
+ * Match whole words in unspaced text and allow close prefixes in space-delimited words.
  *
  * @param string   $token           Query token.
  * @param string[] $haystack_tokens Candidate tokens.
@@ -1775,19 +1775,23 @@ function wp_mem_commands_token_matches_list( string $token, array $haystack_toke
 		if ( $token === $cand ) {
 			return true;
 		}
-		if ( $token_len < 4 || ( ! str_starts_with( $cand, $token ) && ! str_starts_with( $token, $cand ) ) ) {
+		if ( str_contains( $cand, $token ) ) {
+			$longer  = $cand;
+			$shorter = $token;
+		} elseif ( str_contains( $token, $cand ) ) {
+			$longer  = $token;
+			$shorter = $cand;
+		} else {
+			continue;
+		}
+		if ( wp_mem_commands_unspaced_title( $longer ) ) {
+			if ( str_contains( wp_mem_commands_bound_capture_words( $longer ), wp_mem_commands_bound_capture_words( $shorter ) ) ) {
+				return true;
+			}
 			continue;
 		}
 		$cand_len = wp_mem_commands_strlen( $cand );
-		if ( $cand_len < 4 || abs( $cand_len - $token_len ) > 3 ) {
-			continue;
-		}
-		if ( ! wp_mem_commands_unspaced_title( $token ) && ! wp_mem_commands_unspaced_title( $cand ) ) {
-			return true;
-		}
-		$shorter = $token_len < $cand_len ? $token : $cand;
-		$longer  = $token_len < $cand_len ? $cand : $token;
-		if ( str_starts_with( wp_mem_commands_bound_capture_words( $longer ), wp_mem_commands_bound_capture_words( $shorter ) ) ) {
+		if ( min( $token_len, $cand_len ) >= 4 && abs( $cand_len - $token_len ) <= 3 && str_starts_with( $longer, $shorter ) ) {
 			return true;
 		}
 	}

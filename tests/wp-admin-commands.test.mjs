@@ -3043,6 +3043,14 @@ test('#33 capture matching scores shorter titles and builds non-overwriting appe
                 closeHan: { draft: { title: '年度計画 来年' }, candidate: { title: '来年 年度計画書' } },
                 completeLatin: { draft: { title: 'Agenda' }, candidate: { title: 'Agenda案内' } },
                 reverseLatin: { draft: { title: 'Agenda案内' }, candidate: { title: 'Agenda' } },
+                longSuffix: { draft: { title: 'Agenda' }, candidate: { title: 'Agenda参加者向けの案内' } },
+                shortLatin: { draft: { title: 'FAQ' }, candidate: { title: 'FAQ案内' } },
+                shortNumber: { draft: { title: '202' }, candidate: { title: '202会議室の予約' } },
+                reverseNumber: { draft: { title: '第202会議室の予約' }, candidate: { title: '202' } },
+                embeddedWord: { draft: { title: 'FAQ' }, candidate: { title: '参加者FAQ案内' } },
+                embeddedFragment: { draft: { title: 'FAQ' }, candidate: { title: '参加者MyFAQ案内' } },
+                shortFragment: { draft: { title: '202' }, candidate: { title: '2026会議室の予約' } },
+                mixedTokens: { draft: { title: 'FAQ Agenda' }, candidate: { title: 'Agenda参加者向けの案内 FAQ案内' } },
                 partialLatin: { draft: { title: 'Agenda' }, candidate: { title: 'Agendas案内' } },
                 partialNumber: { draft: { title: '2026' }, candidate: { title: '20261年度' } },
                 latinSuffix: { draft: { title: 'shop研修' }, candidate: { title: 'workshop研修' } },
@@ -3146,6 +3154,14 @@ test('#33 capture matching scores shorter titles and builds non-overwriting appe
     assert.ok(scores.closeHan > 0);
     assert.ok(scores.completeLatin > 0);
     assert.ok(scores.reverseLatin > 0);
+    assert.ok(scores.longSuffix > 0);
+    assert.ok(scores.shortLatin > 0);
+    assert.ok(scores.shortNumber > 0);
+    assert.ok(scores.reverseNumber > 0);
+    assert.ok(scores.embeddedWord > 0);
+    assert.equal(scores.embeddedFragment, 0);
+    assert.equal(scores.shortFragment, 0);
+    assert.ok(scores.mixedTokens > 0);
     assert.equal(scores.partialLatin, 0);
     assert.equal(scores.partialNumber, 0);
     assert.equal(scores.latinSuffix, 0);
