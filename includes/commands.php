@@ -1829,8 +1829,14 @@ function wp_mem_commands_score_capture_match( array $draft, array $candidate ): 
 	} elseif ( ! empty( $draft_title_tokens ) && ! empty( $cand_title_tokens ) ) {
 		$draft_len = wp_mem_commands_strlen( $draft_title_norm );
 		$cand_len  = wp_mem_commands_strlen( $cand_title_norm );
-		if ( ( $draft_len >= 3 && str_contains( " $cand_title_norm ", " $draft_title_norm " ) )
-			|| ( $cand_len >= 3 && count( $cand_title_tokens ) >= 2 && str_contains( " $draft_title_norm ", " $cand_title_norm " ) ) ) {
+		$contains_phrase = static function ( string $title, string $phrase, bool $shorter ): bool {
+			if ( preg_match( '/^[\p{Han}\p{Hiragana}\p{Katakana}\p{Thai}\p{Lao}\p{Khmer}\p{Myanmar}]+$/u', $phrase ) ) {
+				return str_contains( $title, $phrase );
+			}
+			return ( ! $shorter || str_contains( $phrase, ' ' ) ) && str_contains( " $title ", " $phrase " );
+		};
+		if ( ( $draft_len >= 3 && $contains_phrase( $cand_title_norm, $draft_title_norm, false ) )
+			|| ( $cand_len >= 3 && $contains_phrase( $draft_title_norm, $cand_title_norm, true ) ) ) {
 			$score       += 65;
 			$title_phrase = true;
 		}
@@ -1864,7 +1870,7 @@ function wp_mem_commands_score_capture_match( array $draft, array $candidate ): 
 		|| $title_phrase
 		|| $title_to_title >= 2
 		|| ( 1 === $title_to_title && ( 1 === count( $draft_title_tokens ) || $title_to_body + $body_to_title >= 1 ) )
-		|| $title_to_body >= 2
+		|| ( $title_to_body >= 2 && $body_to_title >= 1 )
 		|| ( empty( $draft_title_tokens ) && ( $body_to_title >= 2 || ( $body_to_title >= 1 && $body_to_body >= 1 ) || $body_to_body >= 3 ) );
 
 	if ( ! $qualified || $score <= 0 ) {

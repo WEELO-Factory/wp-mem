@@ -3033,6 +3033,10 @@ test('#33 capture matching scores shorter titles and builds non-overwriting appe
                     draft: { title: 'Workshop briefing about accessibility', text: 'Write a new page for this event.' },
                     candidate: { title: 'About', body: 'This is a new example page. Write about your site.' },
                 },
+                generic: { draft: { title: 'New page' }, candidate: { title: 'About', body: 'Write a new page here.' } },
+                phrase: { draft: { title: 'Prepare the workshop tomorrow' }, candidate: { title: 'The workshop' } },
+                unspaced: { draft: { title: '研讨会' }, candidate: { title: '春季研讨会计划' } },
+                reverse: { draft: { title: '春のワークショップ計画' }, candidate: { title: 'ワークショップ' } },
                 incidental: {
                     draft: { title: 'Workshop briefing' },
                     candidate: { title: 'Workshop schedule' },
@@ -3119,6 +3123,10 @@ test('#33 capture matching scores shorter titles and builds non-overwriting appe
 
     assert.ok(scores.shorterTitle > 50, 'Shorter title + extra details must score strongly');
     assert.equal(scores.starter, 0);
+    assert.equal(scores.generic, 0);
+    assert.ok(scores.phrase > 0);
+    assert.ok(scores.unspaced > 0);
+    assert.ok(scores.reverse > 0);
     assert.equal(scores.incidental, 0);
     assert.equal(scores.substring, 0);
     assert.ok(scores.topic > 0);
