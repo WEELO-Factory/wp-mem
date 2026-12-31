@@ -1,4 +1,8 @@
 export const groups = ['Must-have', 'Nice-to-have', 'Settings & admin'];
+export const niceToHave = {
+    core: 'Nice to have - Already in WordPress core',
+    build: 'Nice to have - Needs to be built',
+};
 export const stages = ['Verified', 'Needs QA', 'Open', 'Gap', 'Untracked'];
 
 // The Notion URL fragment is the durable key. Catalog numbers are for display only.
@@ -8,7 +12,7 @@ export function catalog(markdown) {
     const references = new Map(Array.from(markdown.matchAll(/^\[([^\]]+)\]: (https:\/\/\S+)$/gm), m => [m[1], m[2]]));
     const features = new Map();
     const ids = new Set();
-    let group, area, expected, seen;
+    let group, list, area, expected, seen;
     function finishArea() {
         if (area && expected !== seen) throw new Error('Check feature count for ' + area);
     }
@@ -18,9 +22,16 @@ export function catalog(markdown) {
             finishArea();
             area = null;
             group = groups[Number(heading[1]) - 1];
+            list = group;
             continue;
         }
-        const section = line.match(/^### (.+) \((\d+)\)$/);
+        if (group === groups[1] && line.startsWith('### ')) {
+            finishArea();
+            area = null;
+            list = line.slice(4);
+            continue;
+        }
+        const section = line.match(group === groups[1] ? /^#### (.+) \((\d+)\)$/ : /^### (.+) \((\d+)\)$/);
         if (section) {
             finishArea();
             area = section[1];
@@ -38,11 +49,14 @@ export function catalog(markdown) {
         if (!id || !link || !docs || !group || !area || cells.length !== 5 || !cells[1]) {
             throw new Error('Invalid catalog row: ' + line);
         }
+        if (group === groups[1] && list !== (core[1] === 'Yes' ? niceToHave.core : niceToHave.build)) {
+            throw new Error('Wrong nice-to-have list for ' + id);
+        }
         if (ids.has(id) || features.has(link[1])) throw new Error('Duplicate Notion feature ' + id);
         seen++;
         ids.add(id);
         features.set(link[1], {
-            id, name: cells[1], group, area, notion: link[0], core: core[1], docs,
+            id, name: cells[1], group, list, area, notion: link[0], core: core[1], docs,
             baseline: cells[3], reason: cells[4].replace(/^\*\*Launch\*\* · /, ''),
             launch: group === groups[0] || cells[4].startsWith('**Launch**'),
         });

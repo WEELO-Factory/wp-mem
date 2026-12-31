@@ -2,8 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { run } from 'node:test';
-import { catalog, issueLink, linkIssues, summary } from './model.mjs';
-import { github, overview } from './report.mjs';
+import { catalog, linkIssues, summary } from './model.mjs';
+import { github, interactive, overview } from './report.mjs';
 
 const read = file => readFileSync(file, 'utf8');
 const repository = process.env.GITHUB_REPOSITORY || 'WEELO-Factory/wp-mem';
@@ -42,12 +42,8 @@ const report = {
     totals, rows,
 };
 // Only publish catalog text and the small set of issue fields used by the dashboard.
-const interactive = { ...report, rows: rows.map(row => row.issues.length ? row : { ...row, create: issueLink(repo, row) }) };
-const html = read('scripts/parity/dashboard.html')
-    .replace('</script>', () => read('scripts/parity/dashboard.js') + '</script>')
-    .replace('/* REPORT */null', () => JSON.stringify(interactive).replaceAll('<', '\\u003c'));
 mkdirSync(output, { recursive: true });
-writeFileSync(join(output, 'index.html'), html);
+writeFileSync(join(output, 'index.html'), interactive(report));
 writeFileSync(join(output, 'overview.svg'), overview(report));
 writeFileSync(join(output, 'README.md'), github(report));
 const stats = summary(rows);

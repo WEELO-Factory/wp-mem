@@ -88,7 +88,7 @@ The [CI workflow](.github/workflows/e2e.yml) runs these tests and the Blue Finch
 
 The [dashboard](https://github.com/WEELO-Factory/wp-mem/blob/parity/README.md) links each feature in the [catalog](FEATURES.md) to its issues and test results. The **WP core** column describes what WordPress could already do. **Status** tells you whether someone has verified the feature in wp-mem or found a gap.
 
-You can also [download a searchable copy](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html) to use offline.
+The nice-to-haves are split into [Already in WordPress core](FEATURES.md#nice-to-have---already-in-wordpress-core) and [Needs to be built](FEATURES.md#nice-to-have---needs-to-be-built). If core covers only part of a task, keep it in the second list and describe the missing part. You can also [download a searchable copy](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html) to use offline.
 
 ## Update parity
 
