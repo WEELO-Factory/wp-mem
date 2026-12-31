@@ -7,7 +7,8 @@ import { github } from './github.ts';
 import { checkModel, observer, people, team, type Model, type Person } from './models.ts';
 import { runtime } from './runtime.ts';
 import { assetBuild, workspace } from './browser.ts';
-import { enrollment, openProfile } from './profile.ts';
+import { enrollment, openProfile, verify } from './profile.ts';
+import { readPriorities } from './work-browser.ts';
 import { original } from './calendar.ts';
 import { companyDays } from './company.ts';
 import { inspectPilot, pilotWindow } from './budget.ts';
@@ -29,6 +30,21 @@ function approvedPublicRepo() {
 const tracker = github(undefined, approvedPublicRepo());
 
 const rosterIds = () => new Map(people.map(person => [enrollment(person).id, person]));
+
+async function checkWork(person: Person) {
+    const { context, page, expected } = await openProfile(person,false);
+    const timer = setTimeout(() => { void context.close().catch(() => {}); },30000);
+    try {
+        await workspace(page,person,expected,() => { throw Error('Read-only work check'); });
+        const mailbox = await prepareMail(page,person,expected);
+        const result = await readPriorities(page,rosterIds(),mailbox);
+        await verify(page,person,expected);
+        return result;
+    } finally {
+        clearTimeout(timer);
+        await context.close();
+    }
+}
 
 const connect: Open = async (person, beforeWrite, company) => {
     const { context, page, expected } = await openProfile(person);
@@ -130,7 +146,7 @@ async function main() {
     mkdirSync(home, { mode: 0o700, recursive: true });
     const db = new DatabaseSync(file);
     const worker = runtime(db, tracker, undefined, () => control.enabled());
-    const control: ReturnType<typeof scheduler> = scheduler(db, worker, connect);
+    const control: ReturnType<typeof scheduler> = scheduler(db, worker, connect, Date.now, checkWork);
     const publish = publisher(db, home, () => currentRoster(db).map(person => enrollment(person).login));
     const exportStatus = () => db.prepare('SELECT exported, failed FROM journal_export WHERE id=1').get();
     try {

@@ -22,18 +22,30 @@ const instructions = [
     'Work evidence distinguishes an observed opening from an assisted one, saved responses, handoffs and completed tasks. A missed discovery, a shortcut or an unavailable review alone is not a product finding. Keep task references, titles and content private.',
     'An empty findings list is normal. Mark possible exposure, data loss or sensitive details private.',
     'For each finding cite the latest visit and any corroboration by visit id and one-based evidence step.',
+    'Earlier step descriptions may be abbreviated. Use them only for corroboration. Issue entries give number, state and title.',
     'Provide concrete reproduction steps and an outcome. Use short single-line plain text with no secrets, names, email, links, markdown, mentions or pasted private content.',
     'Use a stable short lowercase hyphenated symptom key describing the feature and failure, independent of people, titles, dates or builds.',
     'If an existing open or closed issue covers the same symptom set duplicateOf to its number, otherwise zero. Related features alone are not duplicates.',
 ].join(' ');
 
 export async function observe(latest: Visit, prior: Visit[], tickets: Ticket[], ask: Ask) {
-    const issues = tickets.map(({ number, title, state }) => ({
-        number, title: safeText(title) ? title.slice(0, 180) : '[redacted]', state,
-    }));
-    const context = [...prior];
+    const issues = tickets.map(({ number, title, state }) =>
+        number + ' ' + state + ' ' + (safeText(title) ? title.slice(0,180) : '[redacted]'));
+    const related = (v: Visit) => v.work?.delegated.some(d => d.to === latest.actor) ||
+        latest.work?.delegated.some(d => d.to === v.actor) || false;
+    const ranked = prior.toReversed().sort((a,b) => Number(related(b)) - Number(related(a)));
+    const selected = new Map<string,Visit>();
+    let remaining = 9998;
     // Keep room for the current visit even after several full-length sessions.
-    while (context.length && Buffer.byteLength(JSON.stringify(context)) > 36000) context.shift();
+    for (const visit of ranked) {
+        const brief = { ...visit, evidence:visit.evidence.map(line => line.length > 100 ? line.slice(0,99) + '…' : line) };
+        const bytes = Buffer.byteLength(JSON.stringify(brief)) + 1;
+        if (bytes <= remaining) {
+            selected.set(visit.id,brief);
+            remaining -= bytes;
+        }
+    }
+    const context = prior.flatMap(v => selected.get(v.id) ?? []);
     const result = await ask({ model: observer, schema: review, instructions, input: { latest, prior: context, issues } });
     return review.parse(result).findings;
 }
