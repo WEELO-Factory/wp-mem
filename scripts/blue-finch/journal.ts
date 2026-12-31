@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { people, team, type Person } from './models.ts';
 import { companyTime } from './company.ts';
 import { safeText, type Visit } from './visit.ts';
+import { workEvidence, type WorkEvidence } from './work.ts';
 
 export const repo = 'https://github.com/WEELO-Factory/wp-mem';
 export const branch = 'blue-finch/journal';
@@ -21,6 +22,28 @@ type Entry = {
     checked: number | null; resolved: string | null; reviewedAt: number | null; details: string | null;
 };
 type Period = { id: number; started: number; ends: number };
+
+function writeSummary(work: WorkEvidence | undefined, attempted: number, saved: boolean) {
+    const checks = work?.writeChecks;
+    const other = work?.otherWrites;
+    const verified = checks?.readBack || work?.tasks.some(t => t.response || t.completed) || work?.delegated.length;
+    const unconfirmed = 'Write attempted, confirmation not captured';
+    const task = 'Task save verified by readback';
+    if (other?.attempted) {
+        const parts = [];
+        if (verified) parts.push(task);
+        else if (saved) parts.push('Save confirmed on screen');
+        if (other.httpOk) parts.push('Server accepted ' + other.httpOk + ' other write' + (other.httpOk === 1 ? '' : 's'));
+        if (other.attempted > other.httpOk || (checks && checks.attempted > checks.readBack)) parts.push(unconfirmed);
+        return parts.join(' · ');
+    }
+    if (!verified) return saved ? 'Save confirmed on screen' : attempted ? unconfirmed : 'No content write attempted';
+    if (!checks) return attempted ? task + ' · Any other writes remain unverified' : task;
+    if (checks.attempted > checks.readBack) {
+        return task + ' · ' + (saved ? 'Additional writes lack readback' : unconfirmed);
+    }
+    return task;
+}
 
 // Use the validated account map only for removing identifiers. Never copy a
 // credential, an exception message, a raw capture or an unapproved finding.
@@ -53,6 +76,7 @@ export function journalData(db: DatabaseSync, logins: string[] = []) {
     const visits = rows.map(row => {
         const person = team[row.actor];
         const visit: Visit | null = row.payload ? JSON.parse(row.payload) : null;
+        const work = workEvidence.safeParse(visit?.work).data;
         const period = periods.find(p => row.started >= p.started && row.started < p.ends);
         const details: (Detail | null)[] = JSON.parse(row.details ?? '[]');
         const findings = (observations.all(row.id) as Observation[]).map((o, index) => {
@@ -100,6 +124,7 @@ export function journalData(db: DatabaseSync, logins: string[] = []) {
         const role = row.actor === 'mina' && period?.id !== 3 ? 'workshop operations' : person.job;
         return {
             id: row.id, pilot: period?.id ?? null, actor: row.actor, person: person.name, role, model: person.model,
+            ...(work ? { work } : {}),
             ...(period?.id === 3 ? { companyLocal: clock(companyTime(period.started, row.started), person.zone) } : {}),
             ...(receipt ? { incoming: receipt.record ? 'Simulated mail delivered' : 'Delivery unconfirmed' } : {}),
             scheduled: row.id.startsWith(row.actor + '-') ? 'Scheduled' : 'Manual follow-up',
@@ -107,8 +132,7 @@ export function journalData(db: DatabaseSync, logins: string[] = []) {
             local: clock(row.started, person.zone), zone: person.zone, build: visit?.build ?? null,
             goal: redact(visit?.goal ?? row.goal ?? 'Goal unavailable'), state: row.state, outcome: visit?.outcome ?? null,
             note: row.note ? redact(row.note) : null, reviewed: !!row.reviewed, reviewedAt: iso(row.reviewedAt),
-            resolution: row.resolved, checked: iso(row.checked), write: saved ? 'Save confirmed on screen' :
-                row.attempted ? 'Write attempted, confirmation not captured' : 'No content write attempted',
+            resolution: row.resolved, checked: iso(row.checked), write: writeSummary(work, row.attempted, saved),
             opened: Array.from(opened, ([title, source]) => ({ title: redact(title), source })),
             findings, steps,
         };

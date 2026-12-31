@@ -245,7 +245,7 @@ test('#526 goals and findings keep their separate length limits through Backlog 
 });
 
 test('#526 privacy checks inspect the entire goal beyond the finding length limit', async () => {
-    for (const suffix of ['jo at bfw.invalid', 'venue at guest.invalid', '[link]', '#123']) {
+    for (const suffix of ['jo at bfw.invalid', 'venue at guest.invalid', '[link]', '#123', 'BF-012345abcd']) {
         const { tracker, calls } = fake();
         const worker = runtime(':memory:', tracker, async () => ({ findings: [finding] }));
         await worker.finish({ ...visit, goal: 'Check '.repeat(140) + suffix });
@@ -263,9 +263,10 @@ test('unsafe outputs, sensitive findings and unsupported references stay local',
         { ...finding, expected: '<!-- hidden -->' }, { ...finding, steps: ['token=example'] },
         { ...finding, observed: 'Read the row from venue at guest.invalid' },
         { ...finding, title: 'Address shown as jo at bfw.invalid' },
+        { ...finding, observed: 'Unable to open BF-012345abcd' },
     ] }));
     await worker.finish(visit);
-    assert.equal(worker.status().attention.length, 8);
+    assert.equal(worker.status().attention.length, 9);
     await assert.rejects(worker.finish({ ...visit, evidence: ['contact test@example.org'] }));
     assert.deepEqual(calls, []);
     worker.close();

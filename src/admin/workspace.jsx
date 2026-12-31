@@ -39,9 +39,10 @@ import {
     upload,
     wordpress,
 } from '@wordpress/icons';
-import { accountIdentity, creationActions, frameState, isWorkspaceEmpty, itemIconName } from './frame.mjs';
+import { accountIdentity, creationActions, frameState, isWorkspaceEmpty, itemIconName, nextWorkspaceRoute } from './frame.mjs';
 import { databaseAccessGuidance, sharedPageGuidance, shouldRouteSidebarToggle } from './commands.mjs';
 import {
+    databaseNavigation,
     disclosureKeyAction,
     favoriteRows,
     pageRowParts,
@@ -353,7 +354,7 @@ function WikiShortcut({ item, dismiss }) {
  * @param {{ dismiss?: any }} [props]
  */
 function Navigation({ dismiss } = {}) {
-    const { app, route, tree, collections, unread, open, current, toggleBranch, setPin, treeBusy } = useWorkspace();
+    const { app, route, tree, collections, databaseLinks, unread, open, current, toggleBranch, setPin, treeBusy } = useWorkspace();
     const admin = adminCapabilities(app.config);
     const { active, showNew } = frameState({
         active: route.view,
@@ -551,8 +552,8 @@ function Navigation({ dismiss } = {}) {
                 <PanelBody title="Databases">
                     <Flex direction="column" expanded={false} justify="flex-start" align="stretch" gap={0}>
                         {row('databases', 'All databases', itemIcon('wp_mem_db'))}
-                        {!collections.data && <Loading resource={collections} />}
-                        {collections.data?.databases.map((db) => (
+                        {!databaseLinks && <Loading resource={collections} />}
+                        {databaseLinks?.databases.map((db) => (
                             <Flex key={db.id} gap={0}>
                                 <SidebarItem
                                     item={db}
@@ -592,7 +593,7 @@ function Navigation({ dismiss } = {}) {
 }
 
 function Home() {
-    const { app, tree, collections, open, workspaceEmpty, displayName } = useWorkspace();
+    const { app, tree, databaseLinks, open, workspaceEmpty, displayName } = useWorkspace();
     const hour = new Date().getHours();
     const greeting =
         hour >= 5 && hour < 12 ? 'Good morning' : hour >= 12 && hour < 18 ? 'Good afternoon' : 'Good evening';
@@ -602,7 +603,7 @@ function Home() {
         ['Favorites', tree.data?.pinItems],
         ['Pages', tree.data?.pages?.filter((item) => item.postType !== 'post'), { emptyDraft: true }],
         ['Posts', tree.data?.pages?.filter((item) => item.postType === 'post'), { emptyDraft: true }],
-        ['Databases', collections.data?.databases],
+        ['Databases', databaseLinks?.databases],
     ];
     return (
         <Flex
@@ -828,8 +829,20 @@ function useSidebarTree(app, revision, route) {
     };
 }
 
+function useDatabaseNavigation(directory, revision) {
+    const [saved, setSaved] = useState(null);
+    const data = databaseNavigation(directory, saved, revision);
+    useEffect(() => {
+        setSaved(data?.databases?.length ? { revision, data } : null);
+    }, [data, revision]);
+    return data;
+}
+
 function Shell({ app, ready }) {
-    const [route, setRoute] = useState(/** @type {{ view: string, id: number, generation?: number, [key: string]: unknown }} */ ({ view: 'home', id: 0 }));
+    const [route, setRoute] = useState(
+        /** @type {{ view: string, id: number, generation: number, directoryRevision: number, [key: string]: unknown }} */
+        ({ view: 'home', id: 0, generation: 0, directoryRevision: 0 })
+    );
     const [header, setHeader] = useState(/** @type {Record<string, any>} */ ({}));
     const [dialog, open] = useState(null);
     const [displayName, setDisplayName] = useState(app.config.userName);
@@ -853,7 +866,8 @@ function Shell({ app, ready }) {
     const toggle = (event) => setDrawer((previous) => drawerState({ ...previous, event, compact: mq.matches }));
     const current = header.page?.id || (['read', 'edit'].includes(route.view) ? route.id : 0);
     const tree = useSidebarTree(app, revision, route);
-    const collections = useResource('/databases', revision);
+    const collections = useResource('/databases', revision + route.directoryRevision);
+    const databaseLinks = useDatabaseNavigation(collections, revision);
     const inbox = useResource(route.view === 'inbox' ? '/inbox' : '/inbox?summary=1', revision);
     const unread = inbox.data?.unread || 0;
     const View = destinations[route.view] || Home;
@@ -926,7 +940,7 @@ function Shell({ app, ready }) {
             app.register(name, (next) => {
                 // A grant may have been revoked since the previous visit in this tab.
                 if (name === 'inbox') tree.retry();
-                setRoute((previous) => ({ ...next, generation: (previous.generation || 0) + 1 }));
+                setRoute((previous) => nextWorkspaceRoute(previous, next));
                 setHeader({
                     title: {
                         home: 'Home',
@@ -1032,6 +1046,7 @@ function Shell({ app, ready }) {
         appearanceBusy,
         selectAppearance,
         collections,
+        databaseLinks,
         displayName,
         workspaceEmpty: isWorkspaceEmpty(tree.data, collections.data),
         inbox,

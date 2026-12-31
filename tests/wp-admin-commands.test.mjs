@@ -17,6 +17,7 @@ import {
     buildSearchRecovery,
     buildSearchRequestPath,
     canSaveCapture,
+    captureMatchMeta,
     captureMatchQuery,
     captureSubmitLabel,
     commandPaletteResultLabel,
@@ -1593,6 +1594,31 @@ test('#418 allowed server suggestions map only to available workspace actions (#
     assert.equal(mapSearchRecoverySuggestion(null, {}), null);
 });
 
+test('#35 local recovery distinguishes a refreshing directory from an empty workspace (#688)', () => {
+    const local = {
+        query: 'missing',
+        workspaceEmpty: false,
+        wikiHomes: [{ id: 8, kind: 'legacy', title: 'Team Wiki' }],
+    };
+    const pending = buildSearchRecovery(local);
+    assert.equal(pending.reason, 'query_no_match');
+    assert.equal(pending.actions.some(({ id }) => id === 'wiki'), true);
+    assert.equal(pending.actions.some(({ id }) => id === 'databases'), false);
+
+    const accessibleDatabases = [{ id: 12, title: 'Previous title' }];
+    const refreshing = buildSearchRecovery({ ...local, accessibleDatabases });
+    assert.equal(refreshing.actions.some(({ id }) => id === 'databases'), true);
+    assert.doesNotMatch(JSON.stringify(refreshing), /Previous title/);
+
+    const empty = buildSearchRecovery({
+        ...local,
+        accessibleDatabases,
+        serverRecovery: { reason: 'workspace_empty', suggestions: [] },
+    });
+    assert.equal(empty.reason, 'workspace_empty');
+    assert.deepEqual(empty.actions, []);
+});
+
 test('#35 empty-search recovery avoids duplicate actions and falls back when unavailable (#418)', () => {
     const serverSuggestions = [
         { id: 'clear-query', label: 'Show all accessible items', ability: 'wp-mem/search-workspace' },
@@ -2932,6 +2958,22 @@ test('#33 tasks need a current, editable database while notes can be saved witho
     assert.equal(canSaveCapture(task, { canCreate: true, databases: [{ id: 18 }] }), false);
     assert.equal(canSaveCapture({ ...task, kind: 'note' }, { canCreate: true, databases: [] }), true);
     assert.equal(canSaveCapture({ ...task, kind: 'note' }, { canCreate: false, databases: [] }), false);
+});
+
+test('#33 capture matches distinguish sharing from sidebar sections and editing rights (#684)', () => {
+    const draft = { type: 'page', section: 'shared', status: 'draft', canEdit: true };
+    assert.equal(captureMatchMeta({ ...draft, hasShares: false }), 'draft · Not shared');
+    assert.equal(captureMatchMeta({ ...draft, context: 'Handbook', hasShares: true, canEdit: false }), 'Handbook · draft · Shared · Read-only');
+    assert.equal(captureMatchMeta(draft), 'draft');
+    assert.equal(captureMatchMeta({ ...draft, status: 'private', visibility: 'internal', hasShares: false }), 'private · Internal');
+    assert.equal(captureMatchMeta({ ...draft, status: 'publish', hasShares: true }), 'publish');
+});
+
+test('#33 capture shows the empty draft marker independently of snippets and sharing (#685)', () => {
+    const post = { type: 'post', status: 'draft', canEdit: true, hasShares: true, snippet: '' };
+    assert.equal(captureMatchMeta({ ...post, isEmptyDraft: true }), 'Empty draft · Shared');
+    assert.equal(captureMatchMeta({ ...post, isEmptyDraft: false }), 'draft · Shared');
+    assert.equal(captureMatchMeta({ ...post, type: 'record', context: 'Tasks', isEmptyDraft: true }), 'Tasks · Record');
 });
 
 test('#33 capture draft helpers distinguish intentional updates from new captures (#381)', () => {

@@ -1,9 +1,21 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { accountIdentity, creationActions, databaseAction, frameState, isWorkspaceEmpty, itemIconName } from '../src/admin/frame.mjs';
+import { accountIdentity, creationActions, databaseAction, frameState, isWorkspaceEmpty, itemIconName, nextWorkspaceRoute } from '../src/admin/frame.mjs';
 import { casesFor } from './support/unit.mjs';
 
 const check = casesFor('admin/frame');
+
+test('#42 refresh database counts on directory visits without refetching on every route (#688)', () => {
+    const directory = { view: 'databases', id: 0 };
+    const first = nextWorkspaceRoute({}, directory);
+    assert.equal(first.directoryRevision, 0, 'Initial deep links already load the directory with the sidebar');
+    const table = nextWorkspaceRoute(first, { view: 'database', id: 42 });
+    assert.equal(table.directoryRevision, first.directoryRevision);
+    const back = nextWorkspaceRoute(table, directory);
+    assert.equal(back.directoryRevision, 1);
+    assert.equal(back.generation, 3);
+    assert.equal(nextWorkspaceRoute(back, directory).directoryRevision, 2);
+});
 
 test('#29 sidebar items use the wp-admin menu icons for built-in types and core icons for database items', () => {
     assert.equal(itemIconName('page'), 'admin-page');

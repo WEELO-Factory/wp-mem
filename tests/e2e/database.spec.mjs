@@ -308,6 +308,81 @@ test('#41 defines custom typed properties, saves typed values, and tracks creato
     await expect(editorPage.getByRole('button', { name: 'Edit Status for Q2 Cloud Spend' })).toHaveText('Review');
 });
 
+test('#50 a teammate can find their own open assignment through a filtered view and acknowledge it (#697)', async ({ site }) => {
+    const db = await createDatabase(site, {
+        title: 'Tasks',
+        visibility: 'workspace',
+        fields: [
+            { id: 'owner', name: 'Owner', type: 'person' },
+            { id: 'status', name: 'Status', type: 'status', options: ['Open', 'Accepted', 'Blocked', 'In review', 'Done'] },
+            { id: 'due_date', name: 'Due by', type: 'date' },
+            { id: 'outcome', name: 'Outcome', type: 'text' },
+            { id: 'evidence', name: 'Evidence', type: 'text' },
+        ],
+    });
+    const editor = await site.login('editor');
+    await site.open(editor);
+    const owner = await editor.evaluate(() => window.wpMemConfig.userId);
+    const view = await createView(site, db.id, {
+        name: 'My open tasks', visibility: 'shared', layout: 'table',
+        filters: [{ field: 'owner', op: 'is_me' }, { field: 'status', op: 'neq', value: 'Done' }],
+    });
+    const task = await createRecord(site, db.id, {
+        title: 'Check the room', visibility: 'workspace',
+        fields: { owner, status: 'Open', due_date: '2027-01-08', outcome: 'Confirm workstation count' },
+    });
+    await createRecord(site, db.id, { title: 'Unassigned work', visibility: 'workspace', fields: { status: 'Open' } });
+    await site.open(editor, `database/${db.id}/${view.id}`);
+    const assigned = editor.getByRole('button', { name: 'Check the room', exact: true });
+    await expect(assigned).toBeVisible();
+    await expect(editor.getByRole('button', { name: 'Unassigned work', exact: true })).toHaveCount(0);
+    await assigned.click();
+    await expect(editor).toHaveURL(new RegExp(`#/read/${task.id}$`));
+    await expect(editor.locator('main article h1')).toHaveText(task.title);
+    const properties = editor.locator('main article .wm-record-properties');
+    await expect(properties).toContainText('Confirm workstation count');
+    await properties.getByRole('button', { name: 'Edit Status for Check the room' }).click();
+    const popover = editor.locator('.wm-property');
+    await popover.getByLabel('Status', { exact: true }).selectOption('Accepted');
+    await popover.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(popover).toBeHidden();
+    const { record } = await site.api('GET', `/wp-mem/v1/databases/${db.id}/records/${task.id}`);
+    expect(record.lastEditor.id).toBe(owner);
+    expect(record.revision).toBeGreaterThan(task.revision);
+    expect(record.fields.status).toBe('Accepted');
+    const { record: revised } = await site.api('PATCH', `/wp-mem/v1/databases/${db.id}/records/${task.id}`, {
+        revision: record.revision,
+        fields: { due_date: '2027-01-09' },
+    });
+    expect(revised.lastEditor.id).not.toBe(owner);
+    await editor.reload();
+    await properties.getByRole('button', { name: 'Edit properties', exact: true }).click();
+    const dialog = editor.getByRole('dialog', { name: 'Edit properties' });
+    await expect(dialog.getByLabel('Status', { exact: true })).toHaveValue('Accepted');
+    const confirmation = editor.waitForRequest((request) => {
+        const url = new URL(request.url());
+        const route = url.searchParams.get('rest_route') || url.pathname;
+        return request.method() !== 'GET' && route.endsWith(`/databases/${db.id}/records/${task.id}`);
+    });
+    await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(dialog).toBeHidden();
+    const save = await confirmation;
+    expect(save.method()).toBe('POST');
+    expect(save.headers()['x-http-method-override']).toBe('PATCH');
+    expect(save.postDataJSON()).toEqual({ title: revised.title, fields: {}, revision: revised.revision });
+    const { record: confirmed } = await site.api('GET', `/wp-mem/v1/databases/${db.id}/records/${task.id}`);
+    expect(confirmed.lastEditor.id).toBe(owner);
+    expect(confirmed.revision).toBe(revised.revision + 1);
+    expect(confirmed.title).toBe(revised.title);
+    expect(confirmed.fields).toEqual(revised.fields);
+    expect(confirmed.fields.status).toBe('Accepted');
+    expect(confirmed.fields.due_date).toBe('2027-01-09');
+    const reader = await site.login('reader');
+    await site.open(reader, `read/${task.id}`);
+    await expect(reader.locator('.wm-record-properties')).toContainText('Accepted');
+    await expect(reader.getByRole('button', { name: 'Edit properties' })).toHaveCount(0);
+});
+
 test('#41 enforces allowed typed options and protects against stale edits without data loss', async ({ page, site }) => {
     const db = await createDatabase(site, { title: 'Compliance Queue' });
     const record = await createRecord(site, db.id, {
@@ -720,7 +795,7 @@ test('#42 creates a standalone database from the sidebar and opens it at its own
     await expect(page.locator('#wm-content')).toContainText('Quarterly technical milestones');
 });
 
-test('#42 navigates from the Databases directory and sidebar saved-view menu to standalone database pages', async ({ page, site }) => {
+test('#42 navigates from the Databases directory and sidebar saved-view menu to standalone database pages (#688)', async ({ page, site }) => {
     const specsDb = await createDatabase(site, {
         title: 'Product Specs',
         description: 'Architecture proposals',
@@ -732,20 +807,50 @@ test('#42 navigates from the Databases directory and sidebar saved-view menu to 
         title: 'Bug Triage',
         description: 'Incoming defects',
     });
-    await createRecord(site, triageDb.id, { title: 'Safari toolbar alignment', fields: { status: 'Review' } });
-
     await site.open(page, 'databases');
     await expect(page.getByRole('heading', { name: 'Databases', level: 1 })).toBeVisible();
     await expect(page.locator('#wm-content')).toContainText('Product Specs');
     await expect(page.locator('#wm-content')).toContainText('Architecture proposals');
-    await expect(page.locator('#wm-content')).toContainText('Bug Triage');
+    const triage = page.locator('#wm-content').getByRole('menuitem', { name: /Bug Triage/ });
+    await expect(triage.getByText('0', { exact: true })).toBeVisible();
 
     await page.locator('#wm-content').getByRole('menuitem', { name: /Product Specs/ }).click();
     await expect(page).toHaveURL(new RegExp(`#/database/${specsDb.id}$`));
     await expect(page.getByRole('heading', { name: 'Product Specs', level: 1 })).toBeVisible();
     await expect(page.locator('#wm-content')).toContainText('Sync engine spec');
 
-    await page.locator('#wm-sidebar').getByRole('button', { name: 'Views for Bug Triage' }).click();
+    await test.step('Reopening Databases from Search counts records added in another session', async () => {
+        await createRecord(site, triageDb.id, { title: 'Safari toolbar alignment', fields: { status: 'Review' } });
+        await page.locator('#wm-sidebar [data-wm-action="search"]').click();
+        const search = page.getByRole('dialog', { name: 'Search workspace' });
+        await search.getByRole('menuitem', { name: 'Databases', exact: true }).click();
+        await expect(triage.getByText('1', { exact: true })).toBeVisible();
+        await triage.click();
+        const rows = page.locator('.dataviews-view-table tbody tr.dataviews-view-table__row');
+        await expect(rows).toHaveCount(1);
+        await expect(rows).toContainText('Safari toolbar alignment');
+    });
+
+    const sidebar = page.locator('#wm-sidebar');
+    await test.step('A failed directory refresh keeps navigation available while counts wait for Retry', async () => {
+        await page.route(
+            (url) => (url.searchParams.get('rest_route') || url.pathname).endsWith('/wp-mem/v1/databases'),
+            (route) =>
+                route.fulfill({
+                    status: 503,
+                    json: { code: 'unavailable', message: 'Directory unavailable', data: { status: 503 } },
+                }),
+            { times: 1 }
+        );
+        await sidebar.getByText('All databases', { exact: true }).click();
+        await expect(page.locator('#wm-content')).toContainText('Directory unavailable');
+        await expect(triage).toHaveCount(0);
+        await expect(sidebar.getByRole('button', { name: 'Views for Bug Triage' })).toBeVisible();
+        await page.locator('#wm-content').getByRole('button', { name: 'Retry' }).click();
+        await expect(triage.getByText('1', { exact: true })).toBeVisible();
+    });
+
+    await sidebar.getByRole('button', { name: 'Views for Bug Triage' }).click();
     await page.getByRole('menuitem', { name: 'Board', exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`#/database/${triageDb.id}/view_board$`));
     await expect(page.getByRole('heading', { name: 'Bug Triage', level: 1 })).toBeVisible();
