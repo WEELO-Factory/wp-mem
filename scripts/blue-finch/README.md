@@ -40,7 +40,9 @@ Owners save **Accepted**, explain a blocker in Evidence with **Blocked**, or cha
 
 The runner checks each Tasks save by reading the revision and editor again. When another edit supersedes a save, the runner continues checking the remaining tasks. The journal distinguishes verified task saves, other writes the server accepted and attempts without confirmation.
 
-The runner rechecks an open assignment when the owner returns to it. If it missed an intervening revision, editing a deadline or title cannot confirm the revised assignment. The journal still counts earlier verified saves and shows **awaiting response** until the owner answers the latest version.
+The runner rechecks an assignment when the owner returns to it. If it missed an intervening revision on an open task, editing a deadline or title cannot confirm the revised assignment. The journal still counts earlier verified saves and shows **awaiting response** until the owner answers the latest version.
+
+Once the runner verifies completion, a later save preserves it while the shared task has the same owner, **Done** status and unchanged Evidence. Reopening the task requires a fresh response.
 
 Sam gives a private response in the closing note. This leaves shared status unchanged. A shift that claims success while a review or required handoff is missing is logged as deferred. Once the employee completes all assignments and checks any waiting Email, the scheduled scenario becomes available again.
 

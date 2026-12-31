@@ -40,6 +40,72 @@ test('#697 a visible title or a stale route cannot prove discovery. Response and
     assert.ok(needsReview(reopened,'jo'));
 });
 
+function completedAssignment() {
+    const assigned = row(31,2);
+    const shift = workReview(2,members,[assigned],0);
+    shift.frame({...home,record:31,heading:assigned.title});
+    shift.saved(row(31,2,'Accepted',2,2));
+    const done = row(31,2,'Done',2,3);
+    done.fields.evidence = 'Room booked';
+    shift.saved(done);
+    assert.ok(shift.frame(home).evidence.tasks[0].completed);
+    return {shift,done};
+}
+
+test('#697 a missed revision keeps a verified completion and advances the stored revision', () => {
+    const {shift,done} = completedAssignment();
+    const latest = {...done,revision:5,fields:{...done.fields,due_date:'2027-01-11'}};
+    shift.saved(latest,{title:latest.title,fields:{},revision:4});
+    shift.changed(row(31,2,'Open',1,4));
+    const evidence = shift.frame(home).evidence;
+    assert.equal(evidence.tasks[0].completed,true);
+    assert.equal(evidence.tasks[0].response,'accepted');
+    assert.equal(evidence.tasks[0].needsResponse,false);
+    assert.equal(needsReview(evidence,'jo'),false);
+    shift.saved(row(31,2,'Open',2,6));
+    assert.equal(shift.frame(home).evidence.tasks[0].completed,undefined);
+});
+
+test('#697 a superseding edit can preserve a verified result but cannot create one', () => {
+    const {shift,done} = completedAssignment();
+    shift.changed({...done,revision:5,lastEditor:{id:1}});
+    assert.equal(shift.frame(home).evidence.tasks[0].completed,true);
+    const unverified = workReview(2,members,[row(31,2)],0);
+    unverified.frame({...home,record:31,heading:done.title});
+    unverified.saved(done);
+    unverified.saved({...done,revision:5},{title:done.title,fields:{},revision:4});
+    const evidence = unverified.frame(home).evidence;
+    assert.equal(evidence.tasks[0].completed,undefined);
+    assert.ok(needsReview(evidence,'jo'));
+});
+
+test('#697 returning to a completed task checks whether a teammate has reopened it', () => {
+    const {shift,done} = completedAssignment();
+    const view = {...home,record:31,heading:done.title};
+    const updated = {...done,revision:5,lastEditor:{id:1}};
+    assert.equal(shift.pending(31),done);
+    assert.ok(shift.validate(done,updated));
+    assert.equal(shift.frame(view).evidence.tasks[0].completed,true);
+    shift.frame(home);
+    assert.ok(shift.validate(updated,row(31,2,'Open',1,6)));
+    const reopened = shift.frame(view).evidence;
+    assert.equal(reopened.tasks[0].completed,undefined);
+    assert.equal(reopened.tasks[0].status,'Open');
+    assert.ok(needsReview(reopened,'jo'));
+});
+
+test('#697 a later save cannot keep completion after reopening, reassignment, lost visibility or changed evidence', () => {
+    for (const change of [{fields:{status:'Open'}},{fields:{owner:1}},{postStatus:'private'},
+        {fields:{evidence:''}},{fields:{evidence:'Another result'}}]) {
+        const {shift,done} = completedAssignment();
+        const latest = {...done,...change,revision:5,fields:{...done.fields,...change.fields}};
+        shift.saved(latest,{title:done.title,fields:{},revision:4});
+        const evidence = shift.frame(home).evidence;
+        assert.equal(evidence.tasks[0].completed,undefined);
+        assert.ok(needsReview(evidence,'jo'));
+    }
+});
+
 test('#697 owners can confirm a status left by a different editor without changing its value', () => {
     for (const [status,response] of [['Accepted','accepted'],['Blocked','blocked'],['In review','challenged']]) {
         const assigned = row(31,2,status);

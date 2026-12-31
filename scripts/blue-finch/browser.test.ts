@@ -305,6 +305,24 @@ test('#697 Chromium rechecks an assignment after a teammate revises it and the o
     assert.equal((await jo.capture()).evidence.tasks[0].response,'accepted');
 });
 
+test('#697 Chromium keeps the scheduled goal after resaving a verified Done task across a missed edit', async t => {
+    const {task,jo,open} = await acceptedTaskInTable(t);
+    await open();
+    await jo.save(31,{status:'Done',evidence:'Room booked'});
+    assert.equal((await jo.capture()).evidence.tasks[0].completed,true);
+    task.lastEditor = {id:12};
+    task.fields.due_date = '2027-01-15';
+    task.revision++;
+    await jo.post('databases/7/records/31',{title:task.title,fields:{},revision:task.revision},'PATCH');
+    const brief = {id:'resaved',actor:'jo' as const,goal:'Prepare a new class',journal:[],build:'test'};
+    const outcome = await runVisit(brief,jo.browser,async visit => {
+        assert.equal(visit.work?.tasks[0].completed,true);
+        assert.equal(visit.goal,brief.goal);
+        assert.deepEqual(visit.work?.writeChecks,{attempted:3,readBack:3});
+    },async () => ({kind:'completed',x:0,y:0,text:'Ready'}),Date.now);
+    assert.equal(outcome,'completed');
+});
+
 test('#697 Chromium records an unconfirmed write after a verified save even when interrupted before the next capture', async t => {
     const jo = await workPage(t,[openTask(31,14)],14);
     await jo.capture();

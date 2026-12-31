@@ -92,7 +92,10 @@ export function workReview(user: number, members: Map<number,Person>, rows: Row[
     const delegated: WorkEvidence['delegated'] = [];
     let mailChecked = false;
     let reading = 0;
-    const assigned = (row: Row) => row.postStatus === 'publish' && row.fields.owner === user && row.fields.status !== 'Done';
+    const owned = (row: Row) => row.postStatus === 'publish' && row.fields.owner === user;
+    const assigned = (row: Row) => owned(row) && row.fields.status !== 'Done';
+    const sameCompletion = (task: Assignment, old: Row, current: Row) =>
+        task.completed && owned(current) && current.fields.status === 'Done' && current.fields.evidence === old.fields.evidence;
     for (const row of rows) {
         if (!assigned(row)) continue;
         mine.set(row.id, { ref: reference(row), discovery: 'unseen', status: status.parse(row.fields.status || 'Open'),
@@ -146,20 +149,22 @@ export function workReview(user: number, members: Map<number,Person>, rows: Row[
     function pending(key: number) {
         const task = mine.get(key);
         const row = before.get(key);
-        if (task && (reading !== key || task.status === 'changed') && row && assigned(row)) return row;
+        if (task && (reading !== key || task.status === 'changed') && row && (assigned(row) || task.completed)) return row;
     }
 
     function validate(row: Row, current: Row) {
         const task = mine.get(row.id);
         if (!task || pending(row.id) !== row) return false;
-        if (current.dbId !== row.dbId || current.id !== row.id || current.revision < row.revision || !assigned(current)) {
+        const complete = sameCompletion(task,row,current);
+        if (current.dbId !== row.dbId || current.id !== row.id || current.revision < row.revision ||
+            (!complete && !assigned(current))) {
             before.delete(row.id);
             resetResponse(task,'changed');
             return false;
         }
         if (current.revision > row.revision || task.status === 'changed') {
             before.set(row.id, current);
-            resetResponse(task,status.parse(current.fields.status || 'Open'));
+            if (!complete) resetResponse(task,status.parse(current.fields.status || 'Open'));
         }
         return true;
     }
@@ -174,24 +179,26 @@ export function workReview(user: number, members: Map<number,Person>, rows: Row[
         const old = before.get(row.id);
         if (!old || old.dbId !== row.dbId || old.revision >= row.revision) return;
         const task = mine.get(row.id);
-        if (task && !assigned(row)) before.delete(row.id);
-        else before.set(row.id, row);
-        if (task) resetResponse(task,'changed');
-        else refreshLinks();
+        before.set(row.id, row);
+        if (!task) return refreshLinks();
+        if (sameCompletion(task,old,row)) return;
+        if (!assigned(row)) before.delete(row.id);
+        resetResponse(task,'changed');
     }
 
     function saved(row: Row, submitted?: { title?: string; fields?: Row['fields']; revision?: number }) {
         const old = before.get(row.id);
-        if (row.postStatus !== 'publish' || row.lastEditor.id !== user ||
+        if (row.lastEditor.id !== user ||
             (old ? row.dbId !== old.dbId || row.revision <= old.revision : row.creator.id !== user)) return;
         const t = mine.get(row.id);
         const f = row.fields;
+        if (row.postStatus !== 'publish' || (t && f.owner !== user)) return changed(row);
         if (t) {
             if (!old) return;
-            if (f.owner !== user) return changed(row);
+            before.set(row.id, row);
+            if (sameCompletion(t,old,row)) return;
             const consecutive = row.revision === old.revision + 1;
             if (!consecutive) resetResponse(t,status.parse(f.status || 'Open'));
-            before.set(row.id, row);
             const unchanged = consecutive && seen(t) && row.title === old.title &&
                 isDeepStrictEqual(submitted, { title:old.title, fields:{}, revision:old.revision }) &&
                 isDeepStrictEqual(row.fields, old.fields);
