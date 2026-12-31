@@ -8,6 +8,8 @@ You can ask the agent to read the project page and, when you are done, to update
 
 You own the data. Your pages, databases and discussions live on your WordPress site, which you can move to another host. You can also export individual pages as Markdown or HTML, and databases or saved views as CSV.
 
+[Try wp-mem in WordPress Playground](https://playground.wordpress.net/?plugin=https://github.com/WEELO-Factory/wp-mem/releases/latest/download/wp-mem.zip). You don't need a site of your own.
+
 ## Get started
 
 > [!WARNING]
