@@ -33,11 +33,6 @@ export function isSidebarDrawerViewport(width, height) {
     return numericWidth <= SIDEBAR_DRAWER_LANDSCAPE_MAX_WIDTH && numericHeight <= SIDEBAR_DRAWER_LANDSCAPE_MAX_HEIGHT;
 }
 
-/**
- * When a browser already shrinks the fixed viewport (`position: fixed; inset: 0`)
- * away from a side system rail while still reporting that rail in `env(safe-area-inset-*)`,
- * compute the already-accounted-for trim so inline safe-area padding is not subtracted twice.
- */
 export function computeSafeAreaTrim({ vwWidth = 0, rootLeft = 0, rootWidth = 0, rawLeft = 0, rawRight = 0 } = {}) {
     const vw = Number(vwWidth);
     const left = Math.max(0, Number(rootLeft) || 0);
