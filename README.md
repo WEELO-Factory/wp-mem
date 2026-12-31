@@ -1,6 +1,6 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.23](https://github.com/WEELO-Factory/wp-mem/tree/33062ef84a4671be3e924c21ae5143bac3471471) · 2026-12-31 16:40 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.23](https://github.com/WEELO-Factory/wp-mem/tree/33062ef84a4671be3e924c21ae5143bac3471471) · 2026-12-31 16:42 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
 **83 of 326 verified** · 112 features tracked · 97 issues completed · 335/426 QA checks confirmed
 
