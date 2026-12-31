@@ -1717,7 +1717,7 @@ function wp_mem_commands_lowercase( string $text ): string {
  */
 function wp_mem_commands_normalize_match_text( string $text ): string {
 	$lower = wp_mem_commands_lowercase( (string) $text );
-	$clean = preg_replace( '/[^\p{L}\p{N}]+/u', ' ', $lower );
+	$clean = preg_replace( '/[^\p{L}\p{M}\p{N}]+/u', ' ', $lower );
 	return trim( (string) preg_replace( '/\s+/u', ' ', (string) $clean ) );
 }
 
@@ -1830,7 +1830,7 @@ function wp_mem_commands_score_capture_match( array $draft, array $candidate ): 
 		$draft_len = wp_mem_commands_strlen( $draft_title_norm );
 		$cand_len  = wp_mem_commands_strlen( $cand_title_norm );
 		$contains_phrase = static function ( string $title, string $phrase, bool $shorter ): bool {
-			if ( preg_match( '/^[\p{Han}\p{Hiragana}\p{Katakana}\p{Thai}\p{Lao}\p{Khmer}\p{Myanmar}]+$/u', $phrase ) ) {
+			if ( ! str_contains( $phrase, ' ' ) && preg_match( '/[\p{Han}\p{Hiragana}\p{Katakana}\p{Thai}\p{Lao}\p{Khmer}\p{Myanmar}]/u', $phrase ) ) {
 				return str_contains( $title, $phrase );
 			}
 			return ( ! $shorter || str_contains( $phrase, ' ' ) ) && str_contains( " $title ", " $phrase " );

@@ -3036,6 +3036,9 @@ test('#33 capture matching scores shorter titles and builds non-overwriting appe
                 generic: { draft: { title: 'New page' }, candidate: { title: 'About', body: 'Write a new page here.' } },
                 phrase: { draft: { title: 'Prepare the workshop tomorrow' }, candidate: { title: 'The workshop' } },
                 unspaced: { draft: { title: '研讨会' }, candidate: { title: '春季研讨会计划' } },
+                prolongedKana: { draft: { title: 'ワークショップ' }, candidate: { title: '春のワークショップ計画' } },
+                thai: { draft: { title: 'ประชุม' }, candidate: { title: 'กำหนดประชุมประจำเดือน' } },
+                mixed: { draft: { title: '第3回AI研修' }, candidate: { title: '春の第3回AI研修のお知らせ' } },
                 reverse: { draft: { title: '春のワークショップ計画' }, candidate: { title: 'ワークショップ' } },
                 incidental: {
                     draft: { title: 'Workshop briefing' },
@@ -3127,6 +3130,9 @@ test('#33 capture matching scores shorter titles and builds non-overwriting appe
     assert.ok(scores.phrase > 0);
     assert.ok(scores.unspaced > 0);
     assert.ok(scores.reverse > 0);
+    assert.ok(scores.prolongedKana > 0);
+    assert.ok(scores.thai > 0);
+    assert.ok(scores.mixed > 0);
     assert.equal(scores.incidental, 0);
     assert.equal(scores.substring, 0);
     assert.ok(scores.topic > 0);
