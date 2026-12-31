@@ -28,6 +28,28 @@ One company hour takes six real minutes. A company day takes 144 minutes. The [s
 
 The directory, goals and visit notes give each person a role and some history. They choose their own actions and discover colleagues’ work in wp-mem. For example, a venue might move a class upstairs during a lift outage. Omar can negotiate a change, ask Inez to check access or leave a decision for Mina. Later shifts have to find what happened. WordPress keeps real timestamps. Team members write the company date and time zone on commitments.
 
+### Assignments and handoffs
+
+Provide one shared internal **Tasks** database. Use the record title for the assignment. Create **Owner** (`owner`, person), **Status** (`status`, status with Open, Accepted, Blocked, In review and Done), **Due date** (`due_date`, date), **Outcome** (`outcome`, text) and **Evidence** (`evidence`, text). Give the first assignments to the general manager and the two managers. They decide what to delegate and to whom.
+
+At the start of each company shift the runner reads Tasks and Email as the signed-in employee, independently of saved filters. Open assignments survive shift changes and missed visits. The employee gets counts, their own notes and a request to check outstanding work before the next scenario. The runner withholds task details and links so the employee can find them through wp-mem. An incomplete inventory, a changed schema or more than 1,000 rows per table leaves the review unverified.
+
+After five actions, or an earlier attempt to finish, the runner can open a missed task in the reader. It checks ownership and revision again, avoids active edits and counts the shortcut against the existing action limit. Only a matching reader view with visible properties counts as opened. A shortcut and a natural discovery are recorded separately. Opening Email shows that the employee visited the table. The unanswered count matches the thread title and correspondent and gives no assurance that anyone read a particular message.
+
+Owners save **Accepted**, explain a blocker in Evidence with **Blocked**, or challenge the request with **In review** and an explanation. When someone changes a task before the owner opens it, the runner checks that it is still open and assigned to that owner. To confirm an existing response, the owner reviews the latest version, opens **Edit properties** and saves without changes. Editing just the deadline or title does not count.
+
+The runner checks each Tasks save by reading the revision and editor again. When another edit supersedes a save, the runner continues checking the remaining tasks. The journal distinguishes verified task saves, other writes the server accepted and attempts without confirmation.
+
+The runner rechecks an assignment when the owner returns to it. If it missed an intervening revision on an open task, editing a deadline or title cannot confirm the revised assignment. The journal still counts earlier verified saves and shows **awaiting response** until the owner answers the latest version.
+
+Once the runner verifies completion, a later save preserves it while the shared task has the same owner, **Done** status and unchanged Evidence. Reopening the task requires a fresh response.
+
+Sam gives a private response in the closing note. This leaves shared status unchanged. A shift that claims success while a review or required handoff is missing is logged as deferred. Once the employee completes all assignments and checks any waiting Email, the scheduled scenario becomes available again.
+
+Alex must pass work to both managers. Each manager chooses one or more direct reports. For each handoff the manager saves a shared **Open** task with an owner, deadline and a concrete outcome beginning with the parent's `BF-` reference and a space. The recipient has to open and respond to that task independently. Completion requires an accepted task, a verified **Done** save with evidence and the required delegation links. The runner verifies these actions. People still need to judge the result.
+
+In the local journal, choose **Assignments and handoffs** or **Task shortcuts**. Search a child task’s reference to follow it from delegation to the recipient’s next visits. The observer keeps references out of public reports. A shortcut alone does not establish a product problem.
+
 ### Simulated email
 
 Provide one shared, internal **Email** table. Use the record title for the thread and create four required text fields named **Subject**, **From address**, **To address** and **Body** with IDs `subject`, `from`, `to` and `body`. Everyone on the team can read this table. It has no mail transport or per-recipient privacy.
@@ -46,7 +68,7 @@ Use `~/bin/blue-finch` in the logged-in macOS user session.
 | `doctor` | Check the current roster, dedicated model keys, repository access, filing mode and the organization's Backlog option. Before the company run, this checks the original four accounts. Reads provider metadata only. |
 | `doctor company` | Run the same checks for all twelve accounts before starting the company run. This explicit roster check needs no ledger. |
 | `probe` | While paused, reopen each current profile, sign in if necessary and verify its identity, role and viewport. Discard screenshots locally. |
-| `probe company` | Check all twelve identities and their access to the same Email database without creating messages or using paid models. |
+| `probe company` | Check all twelve identities against Tasks and the shared Email database. Show assignment counts without opening tasks, saving responses or using paid models. |
 | `pilot` | Start a single 24-hour trial after preflight. The cutoff and cost baseline survive restarts. A nearby in-shift visit may start early and counts as its original slot. |
 | `week` | After the first trial stops, start the single authorized 168-hour follow-up. Keep the same people, workspace, evidence and issue index. |
 | `company` | After the follow-up week and separate approval, check the twelve profiles and mailbox, then start the one-time nine-day run. |
@@ -98,6 +120,8 @@ Store the workspace’s HTTPS origin in `~/Library/Application Support/Blue Finc
 During a visit the actor sees the current screen, a short history of actions and results, and the number of actions remaining. The history includes the actor's recent typing and is discarded when the visit ends. Separately, the observer receives filtered on-screen text and gesture descriptions. The reader can announce and end the enrolled editor's own viewing session. Editing presence and changes to sharing permissions remain blocked.
 
 The [browser driver](browser.ts) allows workspace reading, personal navigation settings, Quick capture, internal database work and draft or private document creation through the supported workspace endpoints. Quick capture checks for matches as an editor types. The driver treats that lookup as a read and checks the account again before saving. For new databases and records, it accepts [`private` or `workspace` visibility](../../docs/databases.md#who-can-read-a-new-database-or-record) and preserves the workspace default for older clients that omit it.
+
+WordPress can send a record update as a POST with a PATCH override. The driver accepts that form only for versioned updates to records in the verified Tasks database. The usual identity and field checks still apply.
 
 The visiting instructor can read shared entries but cannot write. The pilot blocks public publishing, administration, deletion, invitations and outside navigation. Actors use Quick capture and database records for writing because native editor frames and unsupported write paths can stop a visit. These restrictions are part of the pilot and must be excluded from product findings. Use only synthetic workshop information. Text and screenshot filters cannot identify all private content.
 

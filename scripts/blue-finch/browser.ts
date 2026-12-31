@@ -4,6 +4,7 @@ import { site, verify, type Account } from './profile.ts';
 import { safeText, type Browser } from './visit.ts';
 import type { Person } from './models.ts';
 import { validLetter, isAddress } from './mail.ts';
+import { watchWork } from './work-browser.ts';
 
 type Access = 'read' | 'personal' | 'write' | 'block';
 
@@ -69,14 +70,20 @@ export function access(url: URL, method: string, data: unknown, actor: Person, u
     return 'block';
 }
 
-function policy(request: Request, actor: Person, userId: number, mailbox?: number): Access {
-    if (request.isNavigationRequest() || request.headers()['x-http-method-override']) return 'block';
+function policy(request: Request, actor: Person, userId: number, mailbox?: number, work?: ReturnType<typeof watchWork>): Access {
+    if (request.isNavigationRequest()) return 'block';
+    let method = request.method();
+    const override = request.headers()['x-http-method-override'];
     let body: unknown;
-    if (request.method() !== 'GET') {
+    if (method !== 'GET') {
         if (!request.headers()['content-type']?.startsWith('application/json')) return 'block';
         try { body = JSON.parse(request.postData() ?? ''); } catch { return 'block'; }
     }
-    return access(new URL(request.url()), request.method(), body, actor, userId, mailbox);
+    if (override !== undefined) {
+        if (method !== 'POST' || override !== 'PATCH' || !work?.canUpdate(request,body)) return 'block';
+        method = override;
+    }
+    return access(new URL(request.url()), method, body, actor, userId, mailbox);
 }
 
 const sensitive = /@|https?:\/\/|www\.|(?:nonce|token|password|secret|cookie)\s*[:=]|bearer\s|[\w-]{40,}/i;
@@ -90,16 +97,18 @@ function clean(value: string) {
 
 // Install only after the trusted sign-in helper has returned. All inputs are
 // browser gestures. Network restrictions remain in force through context.close().
-export async function workspace(page: Page, person: Person, expected: Account, beforeWrite: () => void, mailbox?: number): Promise<Browser> {
+export async function workspace(page: Page, person: Person, expected: Account, beforeWrite: () => void,
+    mailbox?: number, members?: Map<number,Person>): Promise<Browser> {
     await verify(page, person, expected);
     const context = page.context();
     let blocked = false;
     context.on('page', popup => { blocked = true; void popup.close().catch(() => {}); });
     page.on('dialog', dialog => { blocked = true; void dialog.dismiss().catch(() => {}); });
     await context.routeWebSocket('**/*', socket => socket.close());
+    const work = mailbox && members ? watchWork(page, person, expected.id, members, mailbox) : undefined;
     await context.route('**/*', async route => {
         const request = route.request();
-        const decision = policy(request, person, expected.id, mailbox);
+        const decision = policy(request, person, expected.id, mailbox, work);
         if (decision === 'block' || blocked) {
             if (request.isNavigationRequest() || request.method() !== 'GET') blocked = true;
             return route.abort();
@@ -108,6 +117,7 @@ export async function workspace(page: Page, person: Person, expected: Account, b
             try {
                 await verify(page, person, expected);
                 beforeWrite();
+                work?.attempt(request);
             } catch {
                 blocked = true;
                 return route.abort();
@@ -125,6 +135,8 @@ export async function workspace(page: Page, person: Person, expected: Account, b
             await check(actor, signal);
             const root = page.locator('#wp-mem-root');
             await root.waitFor({ state: 'visible' });
+            const review = await work?.inspect();
+            await check(actor, signal);
             const focus = page.locator('[role="dialog"]:visible, [role="alert"]:visible, main:visible').last();
             const observation = clean(await (await focus.count() ? focus : root).innerText());
             const fields = page.locator('input:visible, textarea:visible');
@@ -140,10 +152,17 @@ export async function workspace(page: Page, person: Person, expected: Account, b
             await check(actor, signal);
             const size = page.viewportSize();
             if (!size) throw Error('Unknown viewport');
-            return { png, ...size, observation };
+            return { png, ...size, observation, review };
         },
         async perform(actor, action, signal) {
             await check(actor, signal);
+            if (action.kind === 'assist') {
+                if (!work) throw Error('Browser policy stop');
+                const assisted = await work.assist();
+                if (assisted) await delay(450, undefined, { signal });
+                await check(actor, signal);
+                return assisted ? 'Discovery missed. Used the internal task shortcut.' : 'Task shortcut unavailable.';
+            }
             const { kind, text, x, y } = action;
             let evidence: string;
             switch (kind) {
