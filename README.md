@@ -1,20 +1,20 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.22](https://github.com/WEELO-Factory/wp-mem/tree/41eff44704c78fc51a285d81de978782997eb05f) · 2026-12-31 01:21 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.22](https://github.com/WEELO-Factory/wp-mem/tree/41eff44704c78fc51a285d81de978782997eb05f) · 2026-12-31 01:24 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
-**86 of 326 verified** · 89 features tracked · 97 issues completed · 279/295 QA checks confirmed
+**83 of 326 verified** · 89 features tracked · 97 issues completed · 279/325 QA checks confirmed
 
 ![Parity status by scope, with exact counts in the following table](overview.svg)
 
 | Scope | Features | Verified | Needs QA | Open | Gap | Untracked |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| All features | 326 | **86** | 1 | 0 | 2 | 237 |
-| Launch | 88 | **86** | 0 | 0 | 2 | 0 |
-| Must-have | 73 | **71** | 0 | 0 | 2 | 0 |
+| All features | 326 | **83** | 1 | 0 | 5 | 237 |
+| Launch | 88 | **83** | 0 | 0 | 5 | 0 |
+| Must-have | 73 | **68** | 0 | 0 | 5 | 0 |
 | Nice-to-have | 185 | **0** | 1 | 0 | 0 | 184 |
 | Settings & admin | 68 | **15** | 0 | 0 | 0 | 53 |
 
-Launch combines must-haves and launch settings. It overlaps the other groups. **86/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/WEELO-Factory/wp-mem/blob/main/FEATURES.md)
+Launch combines must-haves and launch settings. It overlaps the other groups. **83/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/WEELO-Factory/wp-mem/blob/main/FEATURES.md)
 
 **Test run** · 1151 passed · 0 failed · 1 skipped. Of those, 756 passing tests link directly to catalog issues. [See the tests](https://github.com/WEELO-Factory/wp-mem/tree/41eff44704c78fc51a285d81de978782997eb05f/tests)
 
@@ -24,7 +24,10 @@ A completed issue needs a passing test, completed QA checklist and `parity:verif
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
-| [326](https://www.notion.com/product/all-features#feature-1VETkqm7VIj88P7oVcc0fp) | Bring in a ZIP archive | Gap | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 12/12 | 5/21 | [#70](https://github.com/WEELO-Factory/wp-mem/issues/70), [#412](https://github.com/WEELO-Factory/wp-mem/issues/412), [#701](https://github.com/WEELO-Factory/wp-mem/issues/701), [#702](https://github.com/WEELO-Factory/wp-mem/issues/702), [#703](https://github.com/WEELO-Factory/wp-mem/issues/703), [#704](https://github.com/WEELO-Factory/wp-mem/issues/704), [#705](https://github.com/WEELO-Factory/wp-mem/issues/705) |
+| [038](https://www.notion.com/product/all-features#feature-5MAZyEiZkmGpvccXfEyF5Z) | Backlinks to pages that cite the current page | Gap | [No](https://wordpress.org/documentation/article/trackbacks-and-pingbacks/) | 6/6 | 3/12 | [#26](https://github.com/WEELO-Factory/wp-mem/issues/26), [#713](https://github.com/WEELO-Factory/wp-mem/issues/713), [#714](https://github.com/WEELO-Factory/wp-mem/issues/714), [#715](https://github.com/WEELO-Factory/wp-mem/issues/715) |
+| [312](https://www.notion.com/product/all-features#feature-11A6t8jv7Eaiu9szzij3WX) | Save view layouts, sorting and grouping | Gap | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 10/10 | 3/6 | [#49](https://github.com/WEELO-Factory/wp-mem/issues/49), [#707](https://github.com/WEELO-Factory/wp-mem/issues/707) |
+| [326](https://www.notion.com/product/all-features#feature-1VETkqm7VIj88P7oVcc0fp) | Bring in a ZIP archive | Gap | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 12/12 | 5/45 | [#70](https://github.com/WEELO-Factory/wp-mem/issues/70), [#412](https://github.com/WEELO-Factory/wp-mem/issues/412), [#701](https://github.com/WEELO-Factory/wp-mem/issues/701), [#702](https://github.com/WEELO-Factory/wp-mem/issues/702), [#703](https://github.com/WEELO-Factory/wp-mem/issues/703), [#704](https://github.com/WEELO-Factory/wp-mem/issues/704), [#705](https://github.com/WEELO-Factory/wp-mem/issues/705), [#707](https://github.com/WEELO-Factory/wp-mem/issues/707), [#708](https://github.com/WEELO-Factory/wp-mem/issues/708), [#709](https://github.com/WEELO-Factory/wp-mem/issues/709), [#710](https://github.com/WEELO-Factory/wp-mem/issues/710), [#711](https://github.com/WEELO-Factory/wp-mem/issues/711), [#712](https://github.com/WEELO-Factory/wp-mem/issues/712), [#713](https://github.com/WEELO-Factory/wp-mem/issues/713), [#716](https://github.com/WEELO-Factory/wp-mem/issues/716) |
+| [174](https://www.notion.com/product/all-features#feature-4euiq7xQtLHRDEJzd0il6y) | Read Markdown and plain-text files | Gap | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/js/dist/blocks.js#L8140-L8168) | 4/4 | 2/8 | [#71](https://github.com/WEELO-Factory/wp-mem/issues/71), [#710](https://github.com/WEELO-Factory/wp-mem/issues/710), [#711](https://github.com/WEELO-Factory/wp-mem/issues/711) |
 | [077](https://www.notion.com/product/all-features#feature-5bHzqhze97H9pbTXnt5HuJ) | Turn CSV files into databases | Gap | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 5/5 | 3/10 | [#72](https://github.com/WEELO-Factory/wp-mem/issues/72), [#704](https://github.com/WEELO-Factory/wp-mem/issues/704), [#705](https://github.com/WEELO-Factory/wp-mem/issues/705) |
 
 ## Launch queue
@@ -58,7 +61,7 @@ Every launch feature has an issue.
 </details>
 
 <details>
-<summary><strong>Pages, navigation and search</strong> · 20/20 verified · 20 tracked</summary>
+<summary><strong>Pages, navigation and search</strong> · 19/20 verified · 20 tracked</summary>
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
@@ -68,7 +71,7 @@ Every launch feature has an issue.
 | [106](https://www.notion.com/product/all-features#feature-3MAjJw3t37ihx3FFkPHgul) | Make a copy of a page | Verified | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/build/scripts/core-actions/index.php#L22-L75) | 8/8 | 2/2 | [#23](https://github.com/WEELO-Factory/wp-mem/issues/23) |
 | [222](https://www.notion.com/product/all-features#feature-2DaGth31ra9BWJ5D8i1qkh) | Links between pages | Verified | [Yes](https://wordpress.org/documentation/article/link-editing/) | 24/24 | 3/3 | [#24](https://github.com/WEELO-Factory/wp-mem/issues/24) |
 | [162](https://www.notion.com/product/all-features#feature-2im1E7m6TtMXhTbC0CHxeq) | Standalone page references in a document | Verified | [Yes](https://developer.wordpress.org/block-editor/reference-guides/core-blocks/) | 6/6 | 3/3 | [#25](https://github.com/WEELO-Factory/wp-mem/issues/25) |
-| [038](https://www.notion.com/product/all-features#feature-5MAZyEiZkmGpvccXfEyF5Z) | Backlinks to pages that cite the current page | Verified | [No](https://wordpress.org/documentation/article/trackbacks-and-pingbacks/) | 6/6 | 3/3 | [#26](https://github.com/WEELO-Factory/wp-mem/issues/26) |
+| [038](https://www.notion.com/product/all-features#feature-5MAZyEiZkmGpvccXfEyF5Z) | Backlinks to pages that cite the current page | Gap | [No](https://wordpress.org/documentation/article/trackbacks-and-pingbacks/) | 6/6 | 3/12 | [#26](https://github.com/WEELO-Factory/wp-mem/issues/26), [#713](https://github.com/WEELO-Factory/wp-mem/issues/713), [#714](https://github.com/WEELO-Factory/wp-mem/issues/714), [#715](https://github.com/WEELO-Factory/wp-mem/issues/715) |
 | [074](https://www.notion.com/product/all-features#feature-1AUy4KjtMCJfwBfYgW0RPv) | Copy a link to a specific block | Verified | [Partial](https://wordpress.org/documentation/article/page-jumps/) | 8/8 | 3/3 | [#27](https://github.com/WEELO-Factory/wp-mem/issues/27) |
 | [047](https://www.notion.com/product/all-features#feature-2AESpSFm2z8vdwSX6SMJrX) | Show the path to parent pages | Verified | [Yes](https://wordpress.org/documentation/article/breadcrumbs-block/) | 4/4 | 3/3 | [#28](https://github.com/WEELO-Factory/wp-mem/issues/28) |
 | [274](https://www.notion.com/product/all-features#feature-7M74DoGkNYfa8BuK7jdj2t) | A sidebar for browsing pages | Verified | [Partial](https://wordpress.org/documentation/article/site-editor-pages/) | 16/16 | 3/3 | [#29](https://github.com/WEELO-Factory/wp-mem/issues/29) |
@@ -86,7 +89,7 @@ Every launch feature has an issue.
 </details>
 
 <details>
-<summary><strong>Databases and project tracking</strong> · 19/19 verified · 19 tracked</summary>
+<summary><strong>Databases and project tracking</strong> · 18/19 verified · 19 tracked</summary>
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
@@ -99,7 +102,7 @@ Every launch feature has an issue.
 | [164](https://www.notion.com/product/all-features#feature-4e3oX9QoMsf4lrgxFlRrll) | Compact list of records | Verified | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 3/3 | 2/2 | [#46](https://github.com/WEELO-Factory/wp-mem/issues/46) |
 | [045](https://www.notion.com/product/all-features#feature-017hIBOxTFwqatcDOYMcc3) | Kanban board grouped by status | Verified | [No](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 6/6 | 3/3 | [#47](https://github.com/WEELO-Factory/wp-mem/issues/47) |
 | [056](https://www.notion.com/product/all-features#feature-183OdrCvuL5bqbd1km9B6d) | Plot dated records on a calendar | Verified | [No](https://wordpress.org/documentation/article/calendar-block/) | 5/5 | 3/3 | [#48](https://github.com/WEELO-Factory/wp-mem/issues/48) |
-| [312](https://www.notion.com/product/all-features#feature-11A6t8jv7Eaiu9szzij3WX) | Save view layouts, sorting and grouping | Verified | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 10/10 | 3/3 | [#49](https://github.com/WEELO-Factory/wp-mem/issues/49) |
+| [312](https://www.notion.com/product/all-features#feature-11A6t8jv7Eaiu9szzij3WX) | Save view layouts, sorting and grouping | Gap | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 10/10 | 3/6 | [#49](https://github.com/WEELO-Factory/wp-mem/issues/49), [#707](https://github.com/WEELO-Factory/wp-mem/issues/707) |
 | [097](https://www.notion.com/product/all-features#feature-4XNLlNjfcwtQPS9pRMlJjq) | Filter operators for database fields | Verified | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 13/13 | 2/2 | [#50](https://github.com/WEELO-Factory/wp-mem/issues/50) |
 | [239](https://www.notion.com/product/all-features#feature-1xCb9CoS8zllTaDl2hLXco) | Apply common filters in one click | Verified | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/view-config.php#L213-L344) | 9/9 | 2/2 | [#51](https://github.com/WEELO-Factory/wp-mem/issues/51) |
 | [234](https://www.notion.com/product/all-features#feature-mLLimXQJ57cNz4oH66Ttt) | Choose the fields shown in each view | Verified | [Partial](https://developer.wordpress.org/block-editor/reference-guides/view-config-reference/) | 4/4 | 2/2 | [#52](https://github.com/WEELO-Factory/wp-mem/issues/52) |
@@ -132,12 +135,12 @@ Every launch feature has an issue.
 </details>
 
 <details>
-<summary><strong>Portability and recovery</strong> · 5/7 verified · 7 tracked</summary>
+<summary><strong>Portability and recovery</strong> · 4/7 verified · 7 tracked</summary>
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
-| [326](https://www.notion.com/product/all-features#feature-1VETkqm7VIj88P7oVcc0fp) | Bring in a ZIP archive | Gap | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 12/12 | 5/21 | [#70](https://github.com/WEELO-Factory/wp-mem/issues/70), [#412](https://github.com/WEELO-Factory/wp-mem/issues/412), [#701](https://github.com/WEELO-Factory/wp-mem/issues/701), [#702](https://github.com/WEELO-Factory/wp-mem/issues/702), [#703](https://github.com/WEELO-Factory/wp-mem/issues/703), [#704](https://github.com/WEELO-Factory/wp-mem/issues/704), [#705](https://github.com/WEELO-Factory/wp-mem/issues/705) |
-| [174](https://www.notion.com/product/all-features#feature-4euiq7xQtLHRDEJzd0il6y) | Read Markdown and plain-text files | Verified | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/js/dist/blocks.js#L8140-L8168) | 4/4 | 2/2 | [#71](https://github.com/WEELO-Factory/wp-mem/issues/71) |
+| [326](https://www.notion.com/product/all-features#feature-1VETkqm7VIj88P7oVcc0fp) | Bring in a ZIP archive | Gap | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 12/12 | 5/45 | [#70](https://github.com/WEELO-Factory/wp-mem/issues/70), [#412](https://github.com/WEELO-Factory/wp-mem/issues/412), [#701](https://github.com/WEELO-Factory/wp-mem/issues/701), [#702](https://github.com/WEELO-Factory/wp-mem/issues/702), [#703](https://github.com/WEELO-Factory/wp-mem/issues/703), [#704](https://github.com/WEELO-Factory/wp-mem/issues/704), [#705](https://github.com/WEELO-Factory/wp-mem/issues/705), [#707](https://github.com/WEELO-Factory/wp-mem/issues/707), [#708](https://github.com/WEELO-Factory/wp-mem/issues/708), [#709](https://github.com/WEELO-Factory/wp-mem/issues/709), [#710](https://github.com/WEELO-Factory/wp-mem/issues/710), [#711](https://github.com/WEELO-Factory/wp-mem/issues/711), [#712](https://github.com/WEELO-Factory/wp-mem/issues/712), [#713](https://github.com/WEELO-Factory/wp-mem/issues/713), [#716](https://github.com/WEELO-Factory/wp-mem/issues/716) |
+| [174](https://www.notion.com/product/all-features#feature-4euiq7xQtLHRDEJzd0il6y) | Read Markdown and plain-text files | Gap | [Partial](https://github.com/WordPress/WordPress/blob/7.2/wp-includes/js/dist/blocks.js#L8140-L8168) | 4/4 | 2/8 | [#71](https://github.com/WEELO-Factory/wp-mem/issues/71), [#710](https://github.com/WEELO-Factory/wp-mem/issues/710), [#711](https://github.com/WEELO-Factory/wp-mem/issues/711) |
 | [077](https://www.notion.com/product/all-features#feature-5bHzqhze97H9pbTXnt5HuJ) | Turn CSV files into databases | Gap | [No](https://wordpress.org/documentation/article/tools-import-screen/) | 5/5 | 3/10 | [#72](https://github.com/WEELO-Factory/wp-mem/issues/72), [#704](https://github.com/WEELO-Factory/wp-mem/issues/704), [#705](https://github.com/WEELO-Factory/wp-mem/issues/705) |
 | [218](https://www.notion.com/product/all-features#feature-7LHRIeZkRmagos1tIBkFwY) | Download individual pages in usable formats | Verified | [No](https://wordpress.org/documentation/article/tools-export-screen/) | 4/4 | 2/2 | [#73](https://github.com/WEELO-Factory/wp-mem/issues/73) |
 | [090](https://www.notion.com/product/all-features#feature-fz4DbsjcMg7zdjmnbAI5d) | Download a database or view as CSV | Verified | [No](https://wordpress.org/documentation/article/tools-export-screen/) | 5/5 | 3/3 | [#74](https://github.com/WEELO-Factory/wp-mem/issues/74) |
