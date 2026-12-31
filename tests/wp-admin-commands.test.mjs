@@ -3039,6 +3039,10 @@ test('#33 capture matching scores shorter titles and builds non-overwriting appe
                 prolongedKana: { draft: { title: 'ワークショップ' }, candidate: { title: '春のワークショップ計画' } },
                 thai: { draft: { title: 'ประชุม' }, candidate: { title: 'กำหนดประชุมประจำเดือน' } },
                 mixed: { draft: { title: '第3回AI研修' }, candidate: { title: '春の第3回AI研修のお知らせ' } },
+                mixedEdges: { draft: { title: 'AI研修3' }, candidate: { title: '春のAI研修3案内' } },
+                latinSuffix: { draft: { title: 'shop研修' }, candidate: { title: 'workshop研修' } },
+                numberPrefix: { draft: { title: '年度計画2' }, candidate: { title: '年度計画24' } },
+                latinPrefix: { draft: { title: '講習work' }, candidate: { title: '冬の講習workshops' } },
                 reverse: { draft: { title: '春のワークショップ計画' }, candidate: { title: 'ワークショップ' } },
                 incidental: {
                     draft: { title: 'Workshop briefing' },
@@ -3133,6 +3137,10 @@ test('#33 capture matching scores shorter titles and builds non-overwriting appe
     assert.ok(scores.prolongedKana > 0);
     assert.ok(scores.thai > 0);
     assert.ok(scores.mixed > 0);
+    assert.ok(scores.mixedEdges > 0);
+    assert.equal(scores.latinSuffix, 0);
+    assert.equal(scores.numberPrefix, 0);
+    assert.equal(scores.latinPrefix, 0);
     assert.equal(scores.incidental, 0);
     assert.equal(scores.substring, 0);
     assert.ok(scores.topic > 0);
