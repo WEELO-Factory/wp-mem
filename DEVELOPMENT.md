@@ -84,6 +84,10 @@ npm --prefix tests/e2e test
 
 The [CI workflow](.github/workflows/e2e.yml) runs these tests and the Blue Finch checks on pull requests.
 
+## Update the release log
+
+For each release, compare the new tag with the previous one and check the published notes. Add the newest entry at the top of the [release log](CHANGELOG.md) with the version, GitHub publication date in UTC, release link and full comparison. Lead with any upgrade steps or compatibility changes. Summarize what changed for users and contributors, leaving later work on `main` for the next release.
+
 ## Notion parity
 
 The [dashboard](https://github.com/WEELO-Factory/wp-mem/blob/parity/README.md) links each feature in the [catalog](FEATURES.md) to its issues and test results. The **WP core** column describes what WordPress could already do. **Status** tells you whether someone has verified the feature in wp-mem or found a gap.
