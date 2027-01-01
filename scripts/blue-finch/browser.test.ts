@@ -326,7 +326,7 @@ test('#697 Chromium rechecks an assignment after a teammate revises it and the o
     assert.equal((await jo.capture()).evidence.tasks[0].response,'accepted');
 });
 
-test('#697 Chromium keeps the scheduled goal after resaving a verified Done task across a missed edit', async t => {
+test('#697 #756 Chromium restores the scheduled goal without crediting it for a previously completed task', async t => {
     const {task,jo,open} = await acceptedTaskInTable(t);
     await open();
     await jo.save(31,{status:'Done',evidence:'Room booked'});
@@ -339,9 +339,11 @@ test('#697 Chromium keeps the scheduled goal after resaving a verified Done task
     const outcome = await runVisit(brief,jo.browser,async visit => {
         assert.equal(visit.work?.tasks[0].completed,true);
         assert.equal(visit.goal,brief.goal);
+        assert.equal(visit.objective,'prepare');
+        assert.equal(visit.requestedOutcome,'completed');
         assert.deepEqual(visit.work?.writeChecks,{attempted:3,readBack:3});
     },async () => ({kind:'completed',x:0,y:0,text:'Ready'}),Date.now);
-    assert.equal(outcome,'completed');
+    assert.equal(outcome,'deferred');
 });
 
 test('#697 Chromium records an unconfirmed write after a verified save even when interrupted before the next capture', async t => {
@@ -666,4 +668,24 @@ test('#756 hidden duplicate choices, out-of-scope dialogs, invalid dates and sta
     await page.evaluate(() => { location.hash = '/database/7'; });
     await driver.perform('jo',{kind:'activate',x:save.id,y:0,text:''},signal);
     assert.equal(await page.getByText('Wrong').count(),0);
+});
+
+test('#756 a control with a covered center lets the actor try a different control without a retry', async t => {
+    const {page,expected} = await offlinePage(t);
+    await page.locator('main').evaluate(el => {
+        el.innerHTML = '<button style="height:100px" onclick="this.textContent=\'Wrong\'">First</button>' +
+            '<div style="position:fixed;left:0;top:44px;width:75px;height:28px"></div>' +
+            '<button onclick="this.textContent=\'Worked\'">Another</button>';
+    });
+    const driver = await workspace(page,'jo',expected,() => assert.fail('Unexpected write'));
+    const signal = AbortSignal.timeout(10000);
+    const click = async (label:string) => {
+        const {controls} = await driver.capture('jo',signal);
+        const item = controls!.find(c => c.label === label)!;
+        return driver.perform('jo',{kind:'activate',x:item.id,y:0,text:''},signal);
+    };
+    assert.match(await click('First'),/^Control unavailable/);
+    await click('Another');
+    assert.equal(await page.getByText('Wrong').count(),0);
+    assert.equal(await page.getByText('Worked').count(),1);
 });

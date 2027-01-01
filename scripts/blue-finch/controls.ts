@@ -99,6 +99,9 @@ export function visibleControls(page: Page, safe: (text:string) => boolean) {
             if (kind === 'select') await target.selectOption({label:text},options);
             else await target.fill(text,options);
             return (kind === 'select' ? 'Selected an option in ' : 'Filled ') + control.label.slice(0,90);
+        } catch {
+            if (page.isClosed()) throw Error('Browser policy stop');
+            return 'Control unavailable. Check the current screen before continuing. Never repeat a save.';
         } finally {
             await handle.dispose();
             await fresh.dispose();

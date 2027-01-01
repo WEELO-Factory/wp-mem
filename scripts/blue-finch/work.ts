@@ -23,6 +23,7 @@ const assignment = z.strictObject({
     response: response.optional(),
     privateResponse: response.optional(),
     completed: z.literal(true).optional(),
+    evidenceUpdated: z.literal(true).optional(),
 });
 export const workEvidence = z.strictObject({
     available: z.boolean(), mailChecked: z.boolean(), waiting: z.int().nonnegative(),
@@ -68,6 +69,7 @@ function resetResponse(task: Assignment, nextStatus: Assignment['status']) {
     delete task.response;
     delete task.privateResponse;
     delete task.completed;
+    delete task.evidenceUpdated;
 }
 
 function answered(row: Row, user: number) {
@@ -268,6 +270,12 @@ export function workReview(user: number, members: Map<number,Person>, rows: Row[
             const explicit = submitted?.revision === row.revision - 1 && submitted.fields?.status === f.status;
             const reconfirmed = t.needsResponse && answered(row,user) && (explicit || unchanged);
             if ((!consecutive || t.status === 'changed') && !reconfirmed) return;
+            if (f.status !== 'Accepted' || f.evidence !== old.fields.evidence) {
+                delete t.evidenceUpdated;
+                if (consecutive && seen(t) && t.status === 'Accepted' && !t.needsResponse && f.status === 'Accepted' &&
+                    answered(old,user) && typeof f.evidence === 'string' && f.evidence.trim() &&
+                    submitted?.revision === old.revision && submitted.fields?.evidence === f.evidence) t.evidenceUpdated = true;
+            }
             if (!reconfirmed && f.status === old.fields.status &&
                 (f.status === 'Accepted' || f.evidence === old.fields.evidence)) return;
             const accepted = t.status === 'Accepted' && !t.needsResponse;
