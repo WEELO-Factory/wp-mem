@@ -614,6 +614,9 @@ function Home() {
         ['Posts', tree.data?.pages?.filter((item) => item.postType === 'post'), { emptyDraft: true }],
         ['Databases', databaseLinks?.databases],
     ];
+    const [searchShort, searchSuffix] = searchLabels.workspace.startsWith('Search ')
+        ? ['Search', searchLabels.workspace.slice('Search'.length)]
+        : [searchLabels.workspace, ''];
     return (
         <Flex
             direction="column"
@@ -621,13 +624,13 @@ function Home() {
             justify="flex-start"
             gap={6}
             align="stretch"
-            className="wm-screen"
+            className="wm-screen wm-home-screen"
         >
             <h1>
                 {greeting}
                 {name ? ', ' + name : ''}
             </h1>
-            <Flex justify="flex-start" wrap>
+            <Flex className="wm-home-actions" justify="flex-start" wrap>
                 {app.config.canCreate && (
                     <Button variant="primary" icon={itemIcon('page')} onClick={() => app.go('new')}>
                         New page
@@ -642,8 +645,17 @@ function Home() {
                         New post
                     </Button>
                 )}
-                <Button variant="secondary" icon={adminIcon('search')} onClick={() => open('search')}>
-                    {searchLabels.workspace}
+                <Button
+                    className="has-text wm-home-search-action"
+                    variant="secondary"
+                    icon={adminIcon('search')}
+                    aria-label={searchLabels.workspace}
+                    onClick={() => open('search')}
+                >
+                    <span>
+                        {searchShort}
+                        {searchSuffix && <span className="wm-home-action-suffix">{searchSuffix}</span>}
+                    </span>
                 </Button>
             </Flex>
             <HomeAssignments databases={databaseLinks?.databases} />
