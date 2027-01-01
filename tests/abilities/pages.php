@@ -111,7 +111,13 @@ foreach ( array( 'create-document', 'update-document' ) as $operation ) {
 	$schema = wp_get_ability( 'wp-mem/' . $operation )->get_input_schema();
 	mcp_assert( array( 'private', 'internal', 'public' ) === ( $schema['properties']['visibility']['enum'] ?? null ), '#20 A site-wide audience never grants editing, bypasses guests, or exposes public REST. Discover all three document audiences.');
 }
-$team_page = mcp_call( 'create-document', array( 'title' => 'BranchRoster20', 'visibility' => 'internal' ) );
+$reader_schema = wp_get_ability( 'wp-mem/get-document' )->get_output_schema()['properties'];
+mcp_assert( isset( $reader_schema['readerLayout'], $reader_schema['readerBlocks'] ), '#728 discover the page layout and supported reader blocks' );
+$team_page = mcp_call( 'create-document', array(
+	'title'      => 'BranchRoster20',
+	'visibility' => 'internal',
+	'content'    => '<!-- wp:math --><div class="wp-block-math"><math><mfrac><mi>a</mi><mi>b</mi></mfrac></math></div><!-- /wp:math -->',
+) );
 $team_id   = $team_page['id'];
 $team_ref  = array( 'pageId' => $team_id );
 mcp_assert( 'draft' === $team_page['status'] && 'internal' === $team_page['visibility'] && ! $team_page['isPublic'], 'Selecting Internal must leave the draft unpublished.' );
@@ -129,6 +135,10 @@ mcp_denied( 'create-document', array( 'visibility' => 'internal', 'initialAccess
 wp_set_current_user( 3 );
 $member_page = mcp_call( 'get-document', $team_ref );
 mcp_assert( ! $member_page['canEdit'] && 'internal' === $member_page['visibility'], 'Subscriber must receive only read access.' );
+mcp_assert( ! isset( $member_page['rawContent'] ) && false === $member_page['readerLayout']['titleAfter'], '#728 readers see the default order without editor source' );
+$formula = $member_page['readerBlocks'][0] ?? array();
+mcp_assert( 'core/math' === ( $formula['type'] ?? '' ) && str_contains( $formula['mathML'], '<mfrac><mi>a</mi><mi>b</mi></mfrac>' ), '#731 a reader can retrieve the fraction' );
+mcp_assert( str_contains( $member_page['html'], 'data-wp-mem-reader="' . $formula['slotId'] . '"' ) && ! str_contains( $member_page['html'], '<math' ), '#731 match the formula to a sanitized slot' );
 mcp_assert( in_array( $team_id, array_column( mcp_call( 'get-tree' )['pages'], 'id' ), true ), 'Subscriber must see the page in navigation.' );
 $team_search = mcp_call( 'search-workspace', array( 'q' => 'BranchRoster20' ) );
 mcp_assert( array( $team_id ) === array_column( $team_search['results'], 'pageId' ), 'Internal page must be searchable by site members.' );

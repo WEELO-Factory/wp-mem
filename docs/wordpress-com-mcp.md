@@ -200,6 +200,10 @@ Hosted verification is separate. On an authorized disposable site, compare the l
 
 Feature links point to the original roadmap. The MCP issues record the gaps in wp-mem 0.0.5. Each suite link opens the assertions for that area. The [cross-feature tests](../tests/abilities/workflows.php) also follow command mappings, role changes, live embeds and exports.
 
+**Reading WordPress blocks.** Discover `wp-mem/get-document` and pass `{"pageId":42}`. Use `readerLayout` to check the page’s width, title order and inherited font presets. Match each `readerBlocks` entry to `data-wp-mem-reader` in the same response’s `html` using `slotId`. Slots change between reads. The entries describe image crops, presentation MathML, ordered tab labels and the active index, confirmed YouTube or Vimeo players, and WordPress social icons. Columns, Cover content and captions remain in the HTML.
+
+To check an edit, reopen the page with `get-document` after saving the blocks or assigning a template in WordPress. Editors can also inspect the saved source with `get-document-blocks`. A successful workspace read alone cannot establish that a visitor can open a link. Follow the published link while signed out to verify public access.
+
 **My open assignments ([#749](https://github.com/WEELO-Factory/wp-mem/issues/749)).** Call `wp-mem/list-databases` and look for a person field with ID `owner` and a status field with ID `status` and a `Done` option. Display names can change. For each relevant database, call `wp-mem/query-view` with its ID in place of `42`. Home uses a table and replaces the saved filters so a calendar or a filtered view cannot hide assignments.
 
 ```json

@@ -70,6 +70,7 @@ JS
 	?>
 	<?php wp_site_icon(); ?>
 	<?php wp_print_styles( $styles ); ?>
+	<?php wp_print_font_faces(); ?>
 </head>
 <body <?php body_class( 'wp-mem-workspace wp-core-ui' ); ?>>
 	<?php wp_mem_entry_render_page(); ?>

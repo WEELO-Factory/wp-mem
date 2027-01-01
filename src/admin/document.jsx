@@ -4,6 +4,7 @@ import { caution, check, chevronDown, chevronUp, closeSmall, copy, external, inf
 import { useWorkspace, useResource, useEvent, Loading, FormDialog, post } from './ui.jsx';
 import { compactActionLabel } from './responsive.mjs';
 import { sharingLabel } from './tree.mjs';
+import { mountReaderBlocks } from './reader.mjs';
 import {
     documentRoute,
     readerContent,
@@ -526,6 +527,7 @@ function Reader({ page }) {
             }
         }
         const { fragment } = sanitizeHtmlToFragment(page.html, document);
+        mountReaderBlocks(fragment, page.readerBlocks);
         for (const task of fragment.querySelectorAll('[data-wp-mem-checklist]')) {
             const checklist = /** @type {HTMLElement} */ (task);
             if (!page.canEdit || Number(checklist.dataset.postId) !== Number(page.id)) {
@@ -616,10 +618,15 @@ function Reader({ page }) {
             pendingRestoreRef.current = null;
         };
     }, []);
+    const layout = page.readerLayout ?? {};
+    const heading = <h1>{page.sourceIcon && <span aria-hidden="true">{page.sourceIcon} </span>}{page.title || '(Untitled)'}</h1>;
+    const bodyClasses = ['wm-doc-body', 'wp-mem-reading-content'];
+    if (layout.fontFamily) bodyClasses.push(`has-${layout.fontFamily}-font-family`);
+    if (layout.fontSize) bodyClasses.push(`has-${layout.fontSize}-font-size`);
     return (
-        <article className="wm-screen" ref={article}>
+        <article className={layout.fullWidth ? 'wm-screen wm-reader-full' : 'wm-screen'} ref={article}>
             {find && <Find target={body} inputRef={findInput} contentVersion={embeds} close={closeFind} />}
-            <h1>{page.sourceIcon && <span aria-hidden="true">{page.sourceIcon} </span>}{page.title || '(Untitled)'}</h1>
+            {!layout.titleAfter && heading}
             <p>
                 {[
                     page.postType === 'post' && 'Post',
@@ -644,7 +651,7 @@ function Reader({ page }) {
             <WikiStatusBar key={page.id} page={page} />
             {isRecord && <RecordProperties key={page.id} page={page} />}
             <div
-                className="wm-doc-body wp-mem-reading-content"
+                className={bodyClasses.join(' ')}
                 ref={body}
                 onClick={(event) => {
                     const href = /** @type {HTMLElement} */ (event.target).closest('a')?.getAttribute('href');
@@ -661,6 +668,7 @@ function Reader({ page }) {
                 }}
             />
             {emptyMessage && <p>{emptyMessage}</p>}
+            {layout.titleAfter && heading}
             <CalloutIcons items={calloutIcons} />
             {codeBlocks.map((item) =>
                 createPortal(<CodeBlockBar wrapper={item.wrapper} code={item.code} />, item.bar, item.key)

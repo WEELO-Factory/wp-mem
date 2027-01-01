@@ -156,7 +156,7 @@ function wp_enqueue_style( $name, string $url = '', array $deps = array() ): voi
 	$GLOBALS['style_deps'][ $name ] = $deps;
 }
 function wp_style_is( $name, $state ) {
-	$registered = '7.2' === $GLOBALS['wp_test_version'] ? array( 'wp-block-code', 'wp-block-table' ) : array( 'wp-block-library-theme' );
+	$registered = '7.2' === $GLOBALS['wp_test_version'] ? array( 'wp-block-code', 'wp-block-table', 'wp-block-columns', 'wp-block-cover', 'wp-block-image', 'wp-block-social-links' ) : array( 'wp-block-library-theme' );
 	return 'registered' === $state && in_array( $name, $registered, true );
 }
 function wp_add_inline_style(): void {}
@@ -178,7 +178,7 @@ foreach ( array( '6.9', '7.2' ) as $version ) {
 	$deps = $GLOBALS['scripts']['wp-mem-workspace'];
 	$styles = $GLOBALS['style_deps']['wp-mem-frame'];
 	expect( in_array( 'dashicons', $styles, true ), 'The frontend workspace needs the admin icon font' );
-	foreach ( array( 'wp-block-code', 'wp-block-table' ) as $handle ) {
+	foreach ( array( 'wp-block-code', 'wp-block-table', 'wp-block-columns', 'wp-block-cover', 'wp-block-image', 'wp-block-social-links' ) as $handle ) {
 		expect( ( '7.2' === $version ) === in_array( $handle, $styles, true ), 'Use separate block styles only when registered' );
 	}
 	expect( ( '6.9' === $version ) === in_array( 'wp-block-library-theme', $styles, true ), 'The workspace must load as an ordinary bundled script, including on 6.9. Use the bundled fallback when separate block styles are absent' );

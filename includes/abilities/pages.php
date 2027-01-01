@@ -1700,6 +1700,30 @@ function wp_mem_mcp_pages_document_output_schema(): array {
 		'canNativeEdit'     => array( 'type' => 'boolean', 'description' => 'Whether the current user has native WordPress edit capability.' ),
 		'canDelete'         => array( 'type' => 'boolean', 'description' => 'Whether the current user can delete this document.' ),
 		'html'              => wp_mem_mcp_string( 'Sanitized rendered HTML visible to the current user.' ),
+		'readerLayout'      => wp_mem_mcp_object(
+			array(
+				'fullWidth'  => array( 'type' => 'boolean' ),
+				'titleAfter' => array( 'type' => 'boolean' ),
+				'fontFamily' => wp_mem_mcp_string( 'Inherited font family preset slug.' ),
+				'fontSize'   => wp_mem_mcp_string( 'Inherited font size preset slug.' ),
+			)
+		),
+		'readerBlocks'      => wp_mem_mcp_list(
+			wp_mem_mcp_object(
+				array(
+					'slotId' => wp_mem_mcp_string( 'Matches data-wp-mem-reader in the sanitized HTML.' ),
+					'type'   => wp_mem_mcp_string( 'Core block name.', array( 'core/tabs', 'core/math', 'core/image', 'core/embed', 'core/social-link' ) ),
+					'labels' => wp_mem_mcp_list( wp_mem_mcp_string( 'Tab label in panel order.' ) ),
+					'active' => array( 'type' => 'integer', 'minimum' => 0 ),
+					'mathML' => wp_mem_mcp_string( 'Presentation MathML.' ),
+					'ratio'  => wp_mem_mcp_string( 'Image aspect ratio.' ),
+					'scale'  => wp_mem_mcp_string( 'Image fit.', array( 'cover', 'contain' ) ),
+					'player' => wp_mem_mcp_string( 'Confirmed YouTube or Vimeo player.' ),
+					'paths'  => wp_mem_mcp_list( wp_mem_mcp_string( 'WordPress social icon path.' ) ),
+				),
+				array( 'slotId', 'type' )
+			)
+		),
 		'pdfPreviews'       => wp_mem_mcp_list(
 			wp_mem_mcp_object(
 				array(
@@ -1795,7 +1819,7 @@ wp_mem_mcp_register(
 	'get-document',
 	array( 20, 21, 28 ),
 	'Get a workspace document',
-	'Read an authorized wp-mem document (page, post, or database record) with sanitized HTML, ordered permission-filtered parent breadcrumbs, direct subpages, visibility and edit capabilities, and raw block source for authorized editors only.',
+	'Read an authorized wp-mem document with sanitized HTML, reader layout and block details, permission-filtered breadcrumbs, direct subpages, visibility and edit capabilities. Only authorized editors receive raw block source.',
 	'read',
 	array(
 		'pageId' => wp_mem_mcp_id( 'ID of the page, post, or database record to read.' ),

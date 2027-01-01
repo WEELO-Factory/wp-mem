@@ -445,6 +445,7 @@ html, body.wp-mem-workspace { overscroll-behavior: none; }
     margin-inline: auto;
 }
 #wm-content .wm-screen { max-width: 896px; }
+#wm-content .wm-screen.wm-reader-full { max-width: none; }
 #wm-content .wm-database {
     padding: clamp(12px, 3%, 24px);
     container-type: inline-size;
@@ -571,6 +572,20 @@ html, body.wp-mem-workspace { overscroll-behavior: none; }
     border-radius: 2px;
 }
 #wm-content .wm-doc-body { overflow-wrap: anywhere; }
+#wm-content .wm-doc-body p.wp-block-paragraph { font-size: inherit; }
+#wm-content .wm-doc-body .wp-block-columns { gap: var(--wp--style--block-gap, 2em); }
+#wm-content .wm-doc-body :is(.wp-block-tab-list, .wp-block-social-links) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5em;
+}
+#wm-content .wm-doc-body .wp-block-embed__wrapper iframe {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 9;
+    border: 0;
+}
 #wm-content .wm-doc-body .wp-block-table {
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
@@ -594,7 +609,7 @@ html, body.wp-mem-workspace { overscroll-behavior: none; }
     overflow-wrap: break-word;
     word-break: normal;
 }
-#wm-content .wm-doc-body :is(img, video) { max-width: 100%; height: auto; }
+#wm-content .wm-doc-body :is(img, video):not(.wp-block-cover__image-background, .wp-block-cover__video-background) { max-width: 100%; height: auto; }
 #wm-content .wm-doc-body audio { max-width: 100%; }
 #wm-content .wm-doc-body .wp-block-file__embed { display: block; width: 100%; border: 0; margin-block-end: var(--wpds-dimension-gap-sm, 8px); }
 #wm-content .wm-doc-body pre, .wm-import-preview, .wm-revisions { overflow: auto; }
@@ -623,7 +638,7 @@ html, body.wp-mem-workspace { overscroll-behavior: none; }
     white-space: pre;
     overflow-wrap: normal;
 }
-#wm-content .wm-doc-body ul { list-style: disc; padding-inline-start: 1.5em; }
+#wm-content .wm-doc-body ul:not(.wp-block-social-links) { list-style: disc; padding-inline-start: 1.5em; }
 #wm-content .wm-board {
     display: flex;
     gap: var(--wpds-dimension-gap-lg, 16px);

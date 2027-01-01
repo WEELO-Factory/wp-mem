@@ -1,8 +1,8 @@
 import { copyFileSync, mkdirSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, basename } from 'node:path';
-import { compare, difference, expect, insert, paragraph, change, save } from './core-workflows.mjs';
+import { compare, expect, insert, paragraph, change, save } from './core-workflows.mjs';
 
-compare('#736 provider and generic embeds preserve their sources and allow replacement', async ({ edit, read, page, site, server, active }) => {
+compare('#736 provider and generic embeds preserve their sources and allow replacement', async ({ edit, read, page, site, server }) => {
     writeFileSync(join(server.state, 'oembed'), '');
     const youtube = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ';
     const vimeo = 'https://vimeo.com/76979871';
@@ -40,23 +40,29 @@ compare('#736 provider and generic embeds preserve their sources and allow repla
         const body = await read(id);
         await expect(body).toContainText('Before');
         await expect(body).toContainText('After');
-        await expect(body.locator('iframe')).toHaveCount(active ? 0 : 2);
-        if (active) difference('The workspace removes both player iframes.');
+        const embeds = body.locator('.wp-block-embed iframe');
+        await expect(embeds).toHaveCount(2);
+        await expect(embeds.first()).toHaveAttribute('src', /youtube\.com\/embed\/aqz-KE-bpKQ/);
+        await expect(embeds.last()).toHaveAttribute('src', /player\.vimeo\.com\/video\/76979871/);
+        for (const player of await embeds.all()) await expect(player.contentFrame().locator('p')).toHaveText('Player');
         for (const width of [1440, 390]) {
             await visitor.setViewportSize({ width, height: 900 });
-            for (const player of await players.all()) {
+            await page.setViewportSize({ width, height: 900 });
+            for (const player of [...await players.all(), ...await embeds.all()]) {
                 await expect(player).toBeVisible();
                 const rect = await player.boundingBox();
                 expect(rect.x).toBeGreaterThanOrEqual(0);
                 expect(rect.x + rect.width).toBeLessThanOrEqual(width);
             }
         }
+        await page.setViewportSize({ width: 1440, height: 900 });
     };
     await verify();
     const update = await edit(id);
     await change(update.frame, [2], { url: invalid });
     await save(update.frame);
     const fallback = await read(id);
+    await expect(fallback.locator('iframe')).toHaveCount(1);
     await expect(fallback).toContainText(invalid);
     await expect(fallback).toContainText('Before');
     await expect(fallback).toContainText('After');

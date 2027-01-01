@@ -1,4 +1,4 @@
-import { compare, difference, expect, paragraph, insert, change, save, blocks, published } from './core-workflows.mjs';
+import { compare, expect, paragraph, insert, change, save, blocks, published } from './core-workflows.mjs';
 
 async function image(page, name, fill) {
     const base64 = await page.evaluate(color => {
@@ -26,14 +26,14 @@ async function visibleImage(img, url) {
     await expect.poll(() => img.evaluate(node => node.naturalWidth)).toBeGreaterThan(0);
 }
 
-compare('#729 replace a cover without losing its heading or the next paragraph', async ({ edit, read, page, site, active }) => {
+compare('#729 replace a cover without losing its heading or the next paragraph', async ({ edit, read, page, site }) => {
     const id = await site.createPage('Banner');
     const first = await image(page, 'ocean', 'navy');
     const next = await image(page, 'forest', 'green');
     const { frame } = await edit(id);
     await insert(frame, [['cover', { ...first, dimRatio: 50 }, [['heading', { content: 'Workshop' }]]], paragraph('After')]);
     await save(frame);
-    async function check(root, url, workspace = false) {
+    async function check(root, url) {
         const cover = root.locator('.wp-block-cover');
         await visibleImage(cover.locator('img'), url);
         await expect(cover.locator('h2')).toHaveText('Workshop');
@@ -43,12 +43,8 @@ compare('#729 replace a cover without losing its heading or the next paragraph',
         const imageBox = await cover.locator('img').boundingBox();
         await expect(cover.locator('.wp-block-cover__background')).toHaveCount(1);
         expect(title.y).toBeGreaterThanOrEqual(rect.y);
-        if (workspace && title.y >= imageBox.y + imageBox.height) {
-            difference('Workspace renders the heading below the image.');
-        } else {
-            await expect(cover.locator('.wp-block-cover__background')).toBeVisible();
-            expect(title.y + title.height).toBeLessThanOrEqual(imageBox.y + imageBox.height + 1);
-        }
+        await expect(cover.locator('.wp-block-cover__background')).toBeVisible();
+        expect(title.y + title.height).toBeLessThanOrEqual(imageBox.y + imageBox.height + 1);
     }
     const { canvas } = await edit(id);
     for (const width of [1440, 390]) {
@@ -59,47 +55,42 @@ compare('#729 replace a cover without losing its heading or the next paragraph',
     const body = await read(id);
     for (const width of [390, 1440]) {
         await page.setViewportSize({ width, height: 900 });
-        await check(body, first.url, active);
+        await check(body, first.url);
     }
     const update = await edit(id);
     await change(update.frame, [0], next);
     await save(update.frame);
     await check(await published(site, id), next.url);
-    await check(await read(id), next.url, active);
+    await check(await read(id), next.url);
 });
 
-compare('#730 square crop and alignment survive a caption-only edit', async ({ edit, read, site, page, active }) => {
+compare('#730 square crop and alignment survive a caption-only edit', async ({ edit, read, site, page }) => {
     const id = await site.createPage('Image');
     const media = await image(page, 'landscape', 'teal');
     const { frame } = await edit(id);
     await insert(frame, [['image', { ...media, aspectRatio: '1', scale: 'cover', align: 'center', caption: 'Start' }]]);
     await save(frame);
-    async function check(root, caption, workspace = false) {
+    async function check(root, caption) {
         const figure = root.locator('figure.wp-block-image');
         await expect(figure.locator('figcaption')).toHaveText(caption);
         const img = figure.locator('img');
         await visibleImage(img, media.url);
         await expect(figure).toHaveClass(/aligncenter/);
         const { width, height } = await img.boundingBox();
-        if (workspace && width !== height) {
-            expect(width / height).toBeCloseTo(2);
-            difference('The workspace displays the original 2:1 image instead of the square crop.');
-        } else {
-            expect(width).toBeCloseTo(height);
-            await expect(img).toHaveCSS('object-fit', 'cover');
-        }
+        expect(width).toBeCloseTo(height);
+        await expect(img).toHaveCSS('object-fit', 'cover');
     }
     await check((await edit(id)).canvas, 'Start');
-    await check(await read(id), 'Start', active);
+    await check(await read(id), 'Start');
     const update = await edit(id);
     await change(update.frame, [0], { caption: 'Finish' });
     await save(update.frame);
     await check((await edit(id)).canvas, 'Finish');
     await check(await published(site, id), 'Finish');
-    await check(await read(id), 'Finish', active);
+    await check(await read(id), 'Finish');
 });
 
-compare('#731 a fraction and exponent survive a Math block edit', async ({ edit, site, read, active }) => {
+compare('#731 a fraction and exponent survive a Math block edit', async ({ edit, site, read }) => {
     const id = await site.createPage('Formula');
     for (const power of [2, 3]) {
         const { frame, canvas } = await edit(id);
@@ -120,12 +111,8 @@ compare('#731 a fraction and exponent survive a Math block edit', async ({ edit,
         await expect(publicBody.locator('math msup')).toHaveText('x' + power);
         const body = await read(id);
         await expect(body.locator('p')).toHaveText(['Before', 'After']);
-        if (active && !(await body.locator('math').count())) {
-            difference('Workspace reader strips MathML.');
-            await expect(body).not.toContainText('\\frac');
-        } else {
-            await expect(body.locator('math msup')).toHaveText('x' + power);
-        }
+        await expect(body.locator('math mfrac')).toHaveText('ab');
+        await expect(body.locator('math msup')).toHaveText('x' + power);
     }
 });
 
@@ -166,7 +153,7 @@ compare('#732 custom HTML respects the saving user and keeps adjacent text', asy
     if (active) await check(await read(post, writer));
 });
 
-compare('#733 tab labels follow their panels through reorder and edit', async ({ site, edit, read, active }) => {
+compare('#733 tab labels follow their panels through reorder and edit', async ({ site, edit, read }) => {
     const id = await site.createPage('Tabs');
     const { frame } = await edit(id);
     const panels = [['Tools', 'Paper'], ['Time', 'Friday']].map(([label, text]) => ['tab-panel', { label }, [paragraph(text)]]);
@@ -184,23 +171,15 @@ compare('#733 tab labels follow their panels through reorder and edit', async ({
     const reopened = await edit(id);
     await expect(reopened.canvas.locator('.wp-block-tab-list button')).toHaveText(['Time', 'Tools']);
     for (const day of ['Friday', 'Monday']) {
-        const body = await published(site, id);
-        const tabs = body.getByRole('tab');
-        await expect(tabs).toHaveText(['Time', 'Tools']);
-        await tabs.last().click();
-        await expect(body.locator('[role="tabpanel"]:not([hidden])')).toHaveText('Paper');
-        await tabs.last().press('ArrowLeft');
-        await expect(tabs.first()).toBeFocused();
-        await tabs.first().press('Enter');
-        await expect(body.locator('[role="tabpanel"]:not([hidden])')).toHaveText(day);
-        const workspace = await read(id);
-        if (active && !(await workspace.getByRole('tab').count())) {
-            difference('Workspace reader shows both panels as static text.');
-            await expect(workspace.locator('p')).toHaveText([day, 'Paper']);
-            await expect(workspace).toContainText('Time');
-            await expect(workspace).toContainText('Tools');
-        } else {
-            await expect(workspace.getByRole('tab')).toHaveText(['Time', 'Tools']);
+        for (const body of [await published(site, id), await read(id)]) {
+            const tabs = body.getByRole('tab');
+            await expect(tabs).toHaveText(['Time', 'Tools']);
+            await tabs.last().click();
+            await expect(body.locator('[role="tabpanel"]:not([hidden])')).toHaveText('Paper');
+            await tabs.last().press('ArrowLeft');
+            await expect(tabs.first()).toBeFocused();
+            await tabs.first().press('Enter');
+            await expect(body.locator('[role="tabpanel"]:not([hidden])')).toHaveText(day);
         }
         if (day === 'Friday') {
             const update = await edit(id);

@@ -25,39 +25,62 @@ test('#723 theme palette classes stay on their original paragraph', () => {
 });
 
 test('#724 reader retains the column wrappers and list in source order', () => {
+    assert.ok(result().styles.includes('wp-block-columns'));
     assert.match(result().columns, /wp-block-columns.*wp-block-column.*<li>Left<\/li>.*wp-block-column.*Right/);
 });
 
 test('#725 the full-width Content block has no constrained layout', () => {
+    assert.equal(result().readerLayout.fullWidth, true);
+    assert.equal(result().otherLayout.fullWidth, false);
     assert.match(result().wide, /alignfull/);
     assert.doesNotMatch(result().wide, /is-layout-constrained/);
     assert.match(result().wide, /Report/);
 });
 
 test('#726 a typeface preset decorates the Content wrapper', () => {
+    assert.equal(result().readerLayout.fontFamily, 'besley');
+    assert.equal(result().otherLayout.fontFamily, 'inter');
     assert.match(result().face, /has-besley-font-family.*Report/s);
 });
 
 test('#727 small typography decorates the Content wrapper', () => {
+    assert.equal(result().readerLayout.fontSize, 'small');
+    assert.equal(result().otherLayout.fontSize, 'medium');
     assert.match(result().small, /has-small-font-size.*Report/s);
 });
 
 test('#728 a template slug belongs to one page and reset leaves the body intact', () => {
+    assert.equal(result().readerLayout.titleAfter, true);
+    assert.equal(result().resetLayout.titleAfter, false);
+    assert.deepEqual(result().resetLayout, result().otherLayout);
     assert.deepEqual(result().assigned, ['single-report', '']);
     assert.equal(result().reset[0], '');
     assert.match(result().reset[1], /<p>Report<\/p>/);
 });
 
 test('#729 the reader preserves the banner source, heading and following paragraph', () => {
+    assert.ok(result().styles.includes('wp-block-cover'));
     assert.match(result().cover, /wp-block-cover.*cover\.png.*<h2>Title<\/h2><\/div><p>Next<\/p>/);
 });
 
-test('#730 reader filtering keeps image alignment and caption but drops crop styles', () => {
+function readerBlock(type) {
+    const { html, readerBlocks } = result().reader;
+    const block = readerBlocks.find(entry => entry.type === type);
+    assert.ok(block && html.includes('data-wp-mem-reader="' + block.slotId + '"'));
+    return block;
+}
+
+test('#730 reader applies a validated block crop without accepting raw styles', () => {
+    const { ratio, scale } = readerBlock('core/image');
+    assert.deepEqual([ratio, scale], ['1', 'cover']);
+    assert.equal(result().badCrop, null);
     assert.match(result().crop, /aligncenter.*photo\.png.*<figcaption>Legend<\/figcaption>/);
     assert.doesNotMatch(result().crop, /aspect-ratio|object-fit/);
 });
 
-test('#731 current reader filtering removes MathML between intact paragraphs', () => {
+test('#731 only a Math block supplies presentation MathML, without arbitrary attributes', () => {
+    assert.equal(readerBlock('core/math').mathML, '<math><mfrac><mi>a</mi><mi>b</mi></mfrac></math>');
+    assert.deepEqual(result().hiddenBlocks, []);
     assert.equal(result().math, '<p>Left</p><p>Right</p>');
 });
 
@@ -65,7 +88,8 @@ test('#732 reader permits a native HTML disclosure', () => {
     assert.equal(result().details, '<details><summary>More</summary>Optional</details>');
 });
 
-test('#733 reader filtering retains panel text without an interactive tab button', () => {
+test('#733 use panel labels and the saved tab index without accepting raw buttons', () => {
+    assert.deepEqual(result().tabList, { labels: ['Time', 'Paper & pens'], active: 1 });
     assert.match(result().tabs, /Time.*Friday/);
     assert.doesNotMatch(result().tabs, /<button/);
 });
@@ -81,7 +105,10 @@ test('#735 editing the source changes the linked copy only', () => {
     assert.doesNotMatch(result().detached, /Books/);
 });
 
-test('#736 reader filtering removes player frames and preserves fallback links', () => {
+test('#736 a player must match the saved provider and ID, and raw frames stay blocked', () => {
+    const [valid, ...invalid] = result().players;
+    assert.deepEqual(valid, { player: 'https://player.vimeo.com/video/76979871' });
+    for (const player of invalid) assert.equal(player, null);
     assert.doesNotMatch(result().embed, /iframe/);
     assert.match(result().embed, /href="https:\/\/vimeo.com\/76979871">Source/);
 });
@@ -91,8 +118,11 @@ test('#737 explicit publication permits public viewing until withdrawal', () => 
     assert.equal(result().withdrawn, false);
 });
 
-test('#738 the static front page resolves at the public site root', () => {
+test('#738 public links retain fragments while staff, locked and draft targets stay restricted', () => {
     assert.equal(result().home, true);
+    assert.match(result().links[0], /href="[^"]+page_id=\d+#date">See dates<\/a>/);
+    for (const link of result().links.slice(1)) assert.doesNotMatch(link, /href|data-id/);
+    assert.equal(result().guestLookup, null);
 });
 
 test('#739 anonymous page navigation omits private pages', () => {
@@ -101,6 +131,8 @@ test('#739 anonymous page navigation omits private pages', () => {
 });
 
 test('#740 Ipsum registers a multi-block page pattern with a portrait', () => {
+    assert.ok(readerBlock('core/social-link').paths[0].startsWith('M'));
+    assert.doesNotMatch(result().reader.html, /<svg/);
     assert.match(result().pattern, /wp:columns[\s\S]*wp:image[\s\S]*wp:heading/);
 });
 
