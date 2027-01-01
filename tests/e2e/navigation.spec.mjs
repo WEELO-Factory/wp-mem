@@ -716,6 +716,7 @@ test('#30 moves Personal pages to Shared on live share links, honors independent
     const adminPersonal = sidebarPanel(page, 'Personal');
     const info = adminPersonal.getByRole('button', { name: 'Who can access Personal items?' });
     const tooltip = page.getByRole('tooltip').filter({ hasText: personalNote });
+    await expect(sidebarPanel(page, 'Create').getByRole('button', { name: 'New database' })).toBeVisible();
     await expect(adminPersonal.getByText(personalNote)).toBeHidden();
     await info.hover();
     await expect(tooltip).toBeVisible();
