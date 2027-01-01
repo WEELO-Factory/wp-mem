@@ -1,17 +1,17 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.24](https://github.com/WEELO-Factory/wp-mem/tree/4b173545f398f6147fe984a4ba8c18afcb347d78) · 2027-01-01 10:53 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.24](https://github.com/WEELO-Factory/wp-mem/tree/4b173545f398f6147fe984a4ba8c18afcb347d78) · 2027-01-01 10:55 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
-**83 of 326 verified** · 112 features tracked · 115 issues completed · 335/426 QA checks confirmed
+**84 of 326 verified** · 112 features tracked · 116 issues completed · 336/426 QA checks confirmed
 
 ![Parity status by scope, with exact counts in the following table](overview.svg)
 
 | Scope | Features | Verified | Needs QA | Open | Gap | Untracked |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| All features | 326 | **83** | 1 | 11 | 17 | 214 |
+| All features | 326 | **84** | 1 | 10 | 17 | 214 |
 | Launch | 88 | **83** | 0 | 0 | 5 | 0 |
 | Must-have | 73 | **68** | 0 | 0 | 5 | 0 |
-| [Nice to have - Already in WordPress core](#nice-to-have---already-in-wordpress-core) | 23 | **0** | 0 | 11 | 12 | 0 |
+| [Nice to have - Already in WordPress core](#nice-to-have---already-in-wordpress-core) | 23 | **1** | 0 | 10 | 12 | 0 |
 | [Nice to have - Needs to be built](#nice-to-have---needs-to-be-built) | 162 | **0** | 1 | 0 | 0 | 161 |
 | Settings & admin | 68 | **15** | 0 | 0 | 0 | 53 |
 
@@ -167,11 +167,11 @@ Every launch feature has an issue.
 ## Nice to have - Already in WordPress core
 
 <details>
-<summary><strong>Document layout and reuse</strong> · 0/13 verified · 13 tracked</summary>
+<summary><strong>Document layout and reuse</strong> · 1/13 verified · 13 tracked</summary>
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
-| [044](https://www.notion.com/product/all-features#feature-26lyDLNF4KcSyySRoIGaNc) | Text color and block backgrounds<br>Many blocks expose text, background and link colors. Palette choices depend on the theme. | Open | [Yes](https://make.wordpress.org/core/2026/12/07/roster-of-design-tools-per-block-wordpress-7-2/) | 1/1 | 3/4 | [#723](https://github.com/WEELO-Factory/wp-mem/issues/723) |
+| [044](https://www.notion.com/product/all-features#feature-26lyDLNF4KcSyySRoIGaNc) | Text color and block backgrounds<br>Many blocks expose text, background and link colors. Palette choices depend on the theme. | Verified | [Yes](https://make.wordpress.org/core/2026/12/07/roster-of-design-tools-per-block-wordpress-7-2/) | 1/1 | 4/4 | [#723](https://github.com/WEELO-Factory/wp-mem/issues/723) |
 | [061](https://www.notion.com/product/all-features#feature-7uS8sTg9LiBiRAPKBqv6kz) | Side-by-side columns<br>Columns and Column arrange independently editable blocks side by side. | Gap | [Yes](https://developer.wordpress.org/block-editor/reference-guides/core-blocks/) | 1/1 | 2/4 | [#724](https://github.com/WEELO-Factory/wp-mem/issues/724) |
 | [135](https://www.notion.com/product/all-features#feature-19PU66gTW18ZE8Np6vVPpJ) | Expand a page to the available width<br>Assign a template to just this page. Set its Content block to full width and turn off the width constraint on inner blocks. | Gap | [Yes](https://wordpress.org/documentation/article/post-content-block/) | 1/1 | 3/4 | [#725](https://github.com/WEELO-Factory/wp-mem/issues/725) |
 | [219](https://www.notion.com/product/all-features#feature-5k3SFcpWm83RbYyWkNUQK2) | Select a typeface for a page<br>Use a template assigned only to this page. Choose a font family on its Content block. Text with its own font keeps that setting. | Gap | [Yes](https://wordpress.org/documentation/article/post-content-block/) | 1/1 | 2/4 | [#726](https://github.com/WEELO-Factory/wp-mem/issues/726) |
