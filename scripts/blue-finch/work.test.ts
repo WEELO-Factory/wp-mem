@@ -575,3 +575,96 @@ test('#756 a revised assignment needs a response before the manager can resume d
     assert.equal(outcome,'blocked');
     assert.deepEqual(prompts,['delegate','respond']);
 });
+
+test('#756 a verified reply or unrelated note cannot satisfy the assignment objective', async () => {
+    for (const [actor,status,objective] of [['mina','Open','respond'],['mina','Accepted','delegate'],['jo','Accepted','deliver']] as const) {
+        const owner = actor === 'mina' ? 1 : 2;
+        for (const replies of [0,1]) {
+            const source = row(44,owner,status,owner);
+            const review = workReview(owner,members,[source],objective === 'deliver' ? 0 : replies).frame({...home,record:44,heading:source.title});
+            const prompts: unknown[] = [];
+            const outcome = await runVisit({actor,id:'unrelated',build:'test',goal:'Workshop',journal:[]},{
+                async capture() {
+                    return {png:Buffer.alloc(1),height:840,width:1180,observation:'Workspace',review};
+                },
+                async perform() {
+                    review.evidence.replies = replies;
+                    review.evidence.otherWrites = {attempted:1,httpOk:1};
+                    return 'Clicked Save';
+                },
+            },async v => assert.equal(v.objective,objective),async ({input}) => {
+                prompts.push(input);
+                return {kind:prompts.length === 1 ? 'click':'completed',x:0,y:0,text:'Finished'};
+            },Date.now);
+            assert.equal(outcome,'deferred');
+            assert.doesNotMatch(JSON.stringify(prompts),/Finish now/);
+        }
+    }
+});
+
+test('#756 delivery progress needs an owner save of new Evidence on the opened accepted task', async () => {
+    for (const kind of ['confirmed','empty','unsubmitted','stale'] as const) {
+        const accepted = row(44,2,'Accepted',2);
+        const shift = workReview(2,members,[accepted],0);
+        const saved = row(44,2,'Accepted',2,2);
+        saved.fields.evidence = kind === 'empty' ? ' ' : 'Drafted a checklist';
+        let sent = false;
+        const outcome = await runVisit({actor:'jo',id:'partial',build:'test',goal:'Workshop',journal:[]},{
+            async capture() {
+                const review = shift.frame({...home,record:44,heading:accepted.title});
+                return {png:Buffer.alloc(1),height:840,width:1180,observation:'Workspace',review};
+            },
+            async perform() {
+                sent = true;
+                shift.saved(saved,{revision:1,fields:kind === 'unsubmitted' ? {} : {evidence:saved.fields.evidence}});
+                if (kind === 'stale') shift.changed(row(44,1,'Open',1,3));
+                return 'Clicked Save';
+            },
+        },async v => {
+            assert.equal(v.work?.tasks[0].completed,undefined);
+            assert.equal(v.work?.tasks[0].response,undefined);
+            assert.doesNotMatch(JSON.stringify(v.work),/checklist/);
+        },async () => ({kind:sent?'completed':'click',x:0,y:0,text:'Finished'}),Date.now);
+        assert.equal(outcome,kind === 'confirmed' ? 'progressed' : 'deferred');
+    }
+});
+
+test('#756 a slow save can finish after three unchanged waits without resubmitting', async () => {
+    const shift = workReview(1,members,[first],0);
+    let waits = 0, writes = 0;
+    const outcome = await runVisit({actor:'mina',id:'slow',build:'test',goal:'Workshop',journal:[]},{
+        async capture() {
+            const review = shift.frame({...home,record:44,heading:first.title});
+            review.evidence.writeChecks = {attempted:writes,readBack:waits===3 ? 1 : 0};
+            return {png:Buffer.alloc(1),height:840,width:1180,observation:'Workspace',review};
+        },
+        async perform(_,action) {
+            if (action.kind === 'click') writes++;
+            if (action.kind === 'wait' && ++waits === 3) shift.saved(row(44,1,'Accepted',1,2));
+            return 'Waiting for display';
+        },
+    },async () => {},async () => ({kind:!writes?'click':waits<3?'wait':'completed',x:0,y:0,text:''}),Date.now);
+    assert.equal(writes,1);
+    assert.equal(waits,3);
+    assert.equal(outcome,'progressed');
+});
+
+test('#756 an early blocked response gets the missed assignment shortcut once', async () => {
+    const shift = workReview(1,members,[first],0);
+    let shortcuts = 0;
+    const outcome = await runVisit({actor:'mina',id:'lost',build:'test',goal:'Workshop',journal:[]},{
+        async capture() {
+            const screen = shortcuts ? {...home,record:44,heading:first.title} : home;
+            return {png:Buffer.alloc(1),height:840,width:1180,observation:'Workspace',review:shift.frame(screen)};
+        },
+        async perform(_,action) {
+            assert.equal(action.kind,'assist');
+            assert.ok(shift.missed(first,first));
+            shortcuts++;
+            return 'Discovery missed. Used the internal task shortcut.';
+        },
+    },async v => assert.equal(v.work?.tasks[0].discovery,'assisted'),
+    async () => ({kind:'blocked',x:0,y:0,text:'Need help'}),Date.now);
+    assert.equal(shortcuts,1);
+    assert.equal(outcome,'blocked');
+});

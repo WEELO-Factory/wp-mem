@@ -31,6 +31,7 @@ function assignmentLog({ work, objective, requestedOutcome }: JournalVisit) {
     const discovery = { unseen:'unseen', missed:'shortcut tried, opening unconfirmed',
         found:'opened independently', assisted:'opened after shortcut' };
     const response = (t: typeof work.tasks[number]) => {
+        if (t.evidenceUpdated) return 'updated Evidence verified';
         if (t.privateResponse) return 'private note only · ' + t.privateResponse;
         if (!t.needsResponse) return t.response;
         if (t.status !== 'changed' && t.status !== 'Done') return 'awaiting response';
