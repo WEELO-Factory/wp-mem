@@ -89,8 +89,6 @@ export function watchWork(page: Page, actor: Person, user: number, members: Map<
     let pending = new Set<string>();
     let replies = 0;
     const attempts = new Map<Request,'task'|'other'>();
-    // Keep outstanding network requests separate from cumulative receipt gaps.
-    // A response arriving during inspection still needs its own readback.
     const saving = () => attempts.size > 0 || writes.length > 0;
     page.on('requestfinished', request => attempts.delete(request));
     page.on('requestfailed', request => attempts.delete(request));
