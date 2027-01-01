@@ -1,8 +1,8 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.25](https://github.com/WEELO-Factory/wp-mem/tree/980e31a50b132b9868c6cafdfaa8ef4bcd606640) · 2027-01-01 23:28 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.25](https://github.com/WEELO-Factory/wp-mem/tree/980e31a50b132b9868c6cafdfaa8ef4bcd606640) · 2027-01-01 23:30 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
-**89 of 326 verified** · 112 features tracked · 135 issues completed · 366/426 QA checks confirmed
+**89 of 326 verified** · 112 features tracked · 137 issues completed · 370/426 QA checks confirmed
 
 ![Parity status by scope, with exact counts in the following table](overview.svg)
 
@@ -42,8 +42,8 @@ A completed issue needs a passing test, completed QA checklist and `parity:verif
 | [116](https://www.notion.com/product/all-features#feature-3peshu6lb6v5gCF2CfjoNd) | Typeset mathematical expressions<br>Math renders LaTeX expressions in a dedicated block. | Gap | [Yes](https://wordpress.org/documentation/article/math-block/) | 1/1 | 4/4 | [#731](https://github.com/WEELO-Factory/wp-mem/issues/731) |
 | [294](https://www.notion.com/product/all-features#feature-656cPNMHYViAR00P873DJO) | Organize parts of a page into tabs<br>Tabs, Tab List and Tab Panel group sections inside one document. | Gap | [Yes](https://wordpress.org/documentation/article/tabs-block/) | 1/1 | 4/4 | [#733](https://github.com/WEELO-Factory/wp-mem/issues/733) |
 | [112](https://www.notion.com/product/all-features#feature-6uE8Qqvx2mVnxt9st7wZ2c) | Rich embeds from a catalog of providers<br>The Embed block has service variations and oEmbed discovery for compatible sites. | Gap | [Yes](https://wordpress.org/documentation/article/embeds/) | 1/1 | 4/4 | [#736](https://github.com/WEELO-Factory/wp-mem/issues/736) |
-| [206](https://www.notion.com/product/all-features#feature-1V36EAL2og3cwOsIH36u26) | Build a website from workspace pages<br>Pages, the Site Editor, templates and navigation support a complete public site. | Gap | [Yes](https://wordpress.org/documentation/article/site-editor/) | 1/1 | 2/4 | [#738](https://github.com/WEELO-Factory/wp-mem/issues/738) |
-| [297](https://www.notion.com/product/all-features#feature-7D2K2VxFGJdCrQBFyd2gMO) | Browse a gallery of installable templates<br>Browse and insert layouts from the pattern library, including full-page designs where available. | Gap | [Yes](https://wordpress.org/documentation/article/block-pattern/) | 1/1 | 2/4 | [#740](https://github.com/WEELO-Factory/wp-mem/issues/740) |
+| [206](https://www.notion.com/product/all-features#feature-1V36EAL2og3cwOsIH36u26) | Build a website from workspace pages<br>Pages, the Site Editor, templates and navigation support a complete public site. | Gap | [Yes](https://wordpress.org/documentation/article/site-editor/) | 1/1 | 4/4 | [#738](https://github.com/WEELO-Factory/wp-mem/issues/738) |
+| [297](https://www.notion.com/product/all-features#feature-7D2K2VxFGJdCrQBFyd2gMO) | Browse a gallery of installable templates<br>Browse and insert layouts from the pattern library, including full-page designs where available. | Gap | [Yes](https://wordpress.org/documentation/article/block-pattern/) | 1/1 | 4/4 | [#740](https://github.com/WEELO-Factory/wp-mem/issues/740) |
 
 ## Launch queue
 
@@ -202,9 +202,9 @@ Every launch feature has an issue.
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
 | [236](https://www.notion.com/product/all-features#feature-47IO9oYL2mldecvw9LZ46M) | Publish one page for anyone on the web<br>Publish a page with public visibility to give it a web address. | Verified | [Yes](https://wordpress.org/documentation/article/page-post-settings-sidebar/) | 1/1 | 4/4 | [#737](https://github.com/WEELO-Factory/wp-mem/issues/737) |
-| [206](https://www.notion.com/product/all-features#feature-1V36EAL2og3cwOsIH36u26) | Build a website from workspace pages<br>Pages, the Site Editor, templates and navigation support a complete public site. | Gap | [Yes](https://wordpress.org/documentation/article/site-editor/) | 1/1 | 2/4 | [#738](https://github.com/WEELO-Factory/wp-mem/issues/738) |
+| [206](https://www.notion.com/product/all-features#feature-1V36EAL2og3cwOsIH36u26) | Build a website from workspace pages<br>Pages, the Site Editor, templates and navigation support a complete public site. | Gap | [Yes](https://wordpress.org/documentation/article/site-editor/) | 1/1 | 4/4 | [#738](https://github.com/WEELO-Factory/wp-mem/issues/738) |
 | [196](https://www.notion.com/product/all-features#feature-6gttv410tCkNKocxhtVNlI) | Add top-level navigation to a public site<br>Navigation supports top-level pages, custom links and submenus in a site header. | Needs QA | [Yes](https://wordpress.org/documentation/article/navigation-block/) | 1/1 | 4/4 | [#739](https://github.com/WEELO-Factory/wp-mem/issues/739) |
-| [297](https://www.notion.com/product/all-features#feature-7D2K2VxFGJdCrQBFyd2gMO) | Browse a gallery of installable templates<br>Browse and insert layouts from the pattern library, including full-page designs where available. | Gap | [Yes](https://wordpress.org/documentation/article/block-pattern/) | 1/1 | 2/4 | [#740](https://github.com/WEELO-Factory/wp-mem/issues/740) |
+| [297](https://www.notion.com/product/all-features#feature-7D2K2VxFGJdCrQBFyd2gMO) | Browse a gallery of installable templates<br>Browse and insert layouts from the pattern library, including full-page designs where available. | Gap | [Yes](https://wordpress.org/documentation/article/block-pattern/) | 1/1 | 4/4 | [#740](https://github.com/WEELO-Factory/wp-mem/issues/740) |
 
 </details>
 
