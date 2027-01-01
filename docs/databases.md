@@ -12,6 +12,10 @@ The workspace sends `visibility` explicitly to `POST /wp-mem/v1/databases` and `
 
 ## How views work
 
+On **Home**, expand **My open assignments** for a database to open your records directly. This appears for databases with an `owner` person field and a `status` field that includes **Done**. Home checks your assignments independently of saved views and excludes completed records.
+
+In a database, choose **My open items** to narrow the current view. A check mark shows the active shortcut. Select it again to clear it. For additional presets, use **More quick filters** and choose **Clear quick filter** to clear that selection. **Search records** searches within this database. Use **Search workspace** in the sidebar for pages, posts and comments.
+
 On WordPress 7.2 and later, table, list and gallery use WordPress DataViews. Change the layout or visible fields to personalize the current view. **Reset view** clears personal changes. WordPress Views stores presentation changes in your site preferences, scoped to the database, schema version, saved view and layout. Search and page position are temporary.
 
 Use **Database options → New view** to create a private view or, with edit permission, a shared one. **Edit view** changes the saved configuration for everyone who can see it. The same menu provides database settings and templates for editors.

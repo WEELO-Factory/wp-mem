@@ -32,6 +32,7 @@ import {
     inboxTarget,
     mapSearchRecoverySuggestion,
     normalizeSearchFilters,
+    searchLabels,
     workspaceSearchTypes,
     reduceWorkspaceSearch,
     SEARCH_DEBOUNCE_MS,
@@ -1453,6 +1454,12 @@ test('#36 searchDateRangeError, activeSearchFilters, and PHP inclusive date boun
     assert.equal(phpDates.onEnd, true);
     assert.equal(phpDates.beforeStart, false);
     assert.equal(phpDates.afterEnd, false);
+});
+
+test('#753 search controls identify workspace content and database records separately', () => {
+    assert.equal(searchLabels.workspace, 'Search workspace');
+    assert.equal(searchLabels.records, 'Search records');
+    assert.ok(!workspaceSearchTypes.includes('record'));
 });
 
 test('#35 workspace filters offer only searchable content and preserve older record requests (#691)', () => {

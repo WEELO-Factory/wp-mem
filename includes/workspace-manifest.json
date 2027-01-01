@@ -98,7 +98,7 @@
         "steps": [
           {
             "items": [
-              "Open a page or post from the sidebar, Favorites, Recent, or Search."
+              "Open a page or post from the sidebar, Favorites, Recent, or Search workspace."
             ]
           },
           {
@@ -213,10 +213,10 @@
         "steps": [
           {
             "items": [
-              "Press {mod}K to open the command palette, or choose Search in the sidebar for filters.",
+              "Press {mod}K to open the command palette, or choose Search workspace in the sidebar for filters.",
               "Type a title or phrase to search pages, posts and comments you can read.",
               "Narrow matches by content type, person, or date range, then press ↑ / ↓ and Enter to open.",
-              "To find records, use the search box in a database."
+              "To find records, use Search records in a database."
             ]
           }
         ]
@@ -402,7 +402,7 @@
               {
                 "when": "hasAccessibleWiki",
                 "items": [
-                  "Open a readable handbook from the sidebar below Search, or pin your preferred wiki home to Favorites for quick access.",
+                  "Open a readable handbook from the sidebar below Search workspace, or pin your preferred wiki home to Favorites for quick access.",
                   "A wiki home shows the page content and its readable subpages. Each entry shows its path and verification status (Unreviewed, Verified, or Needs review)."
                 ]
               },

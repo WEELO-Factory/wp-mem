@@ -65,6 +65,7 @@ export function Records({
     callbacks,
     scope,
     search,
+    searchLabel,
     clearFiltersToken = 0,
 }) {
     const custom = ['board', 'calendar'].includes(layout);
@@ -206,7 +207,7 @@ export function Records({
     if (!custom) {
         return (
             <RenderContext.Provider value={renderContext}>
-                <DataViews {...props} header={controls} />
+                <DataViews {...props} header={controls} searchLabel={searchLabel} />
             </RenderContext.Provider>
         );
     }
@@ -214,7 +215,7 @@ export function Records({
         <RenderContext.Provider value={renderContext}>
             <DataViews {...props}>
                 <Flex className="wm-db-custom-actions" justify="flex-start" align="center" wrap gap={2}>
-                    <DataViews.Search />
+                    <DataViews.Search label={searchLabel} />
                     <Flex expanded={false} align="center" gap={1}>
                         <DataViews.FiltersToggle />
                         <DataViews.ViewConfig />

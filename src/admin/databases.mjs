@@ -40,6 +40,19 @@ export const FIELD_TYPES = ['text', 'number', 'date', 'boolean', 'person', 'stat
 
 const SAFE_VIEW_ID = routeRegex('savedView');
 
+export function assignmentDatabases(databases) {
+    return (databases ?? []).filter(({ fields }) =>
+        fields?.some((field) => field.id === 'owner' && field.type === 'person') &&
+        fields.some((field) => field.id === 'status' && field.type === 'status' && field.options?.includes('Done'))
+    );
+}
+
+export function quickFilterChoices(presets) {
+    const mine = presets.find((preset) => preset.id === 'preset_my_open');
+    const choices = mine ? [mine, ...presets.filter((preset) => preset !== mine)] : presets;
+    return { shortcuts: choices.slice(0, 3), more: choices.slice(3) };
+}
+
 /**
  * Normalize an embedded database block layout attribute (#43, #471).
  *

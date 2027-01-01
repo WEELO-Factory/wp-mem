@@ -14,6 +14,7 @@ export { isFormInputTarget, platformMods };
 const EDITABLE_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
 const EDITABLE_ROLES = new Set(['textbox', 'combobox', 'searchbox', 'spinbutton']);
 export const workspaceSearchTypes = ['all', 'page', 'post', 'comment'];
+export const searchLabels = { workspace: 'Search workspace', records: 'Search records' };
 const VALID_SEARCH_TYPES = new Set([...workspaceSearchTypes, 'record']);
 
 export const sharedPageGuidance = HELP_GUIDANCE.sharedPage;

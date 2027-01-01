@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createWorkspace, parseRoute } from '../src/admin/boot.mjs';
 import { updateRequestData } from '../src/admin/ui.mjs';
 import {
+    assignmentDatabases,
     canMoveBoardCard,
     createRecordSaver,
     groupRecordsForBoard,
@@ -14,6 +15,7 @@ import {
     normalizeEmbedLayout,
     normalizeEmbedPerPage,
     parseEmbedDataset,
+    quickFilterChoices,
     resolveRecordReturnRoute,
     shouldSubmitTextCell,
 } from '../src/admin/databases.mjs';
@@ -21,6 +23,33 @@ import { casesFor } from './support/unit.mjs';
 
 const check = casesFor('admin/databases');
 const databasesPhp = fileURLToPath(new URL('../includes/databases.php', import.meta.url));
+
+test('#749 Home offers assignments for readable databases with a person owner and a Done status', () => {
+    const owner = { id: 'owner', type: 'person' };
+    const status = { id: 'status', type: 'status', options: ['Open', 'Done'] };
+    const projects = { id: 8, title: 'Projects', fields: [owner, status], presets: [] };
+    const tasks = { ...projects, id: 13, title: 'Tasks' };
+    const databases = [
+        { ...tasks, fields: [status] },
+        { ...tasks, fields: [{ ...owner, type: 'text' }, status] },
+        { ...tasks, fields: [owner, { ...status, options: ['New', 'Closed'] }] },
+        { ...tasks, fields: [owner, { ...status, type: 'tags' }] },
+        projects,
+        tasks,
+    ];
+    assert.deepEqual(assignmentDatabases(undefined), []);
+    assert.deepEqual(assignmentDatabases(databases), [projects, tasks]);
+});
+
+test('#755 quick filters surface the personal preset and keep every other visible choice reachable once', () => {
+    const presets = ['a', 'b', 'c', 'd', 'preset_my_open'].map((id) => ({ id, name: id }));
+    const { shortcuts, more } = quickFilterChoices(presets);
+    assert.deepEqual(shortcuts.map((p) => p.id), ['preset_my_open', 'a', 'b']);
+    assert.deepEqual(more.map((p) => p.id), ['c', 'd']);
+    assert.equal(presets[0].id, 'a');
+    assert.deepEqual(quickFilterChoices([presets[0]]), { shortcuts: [presets[0]], more: [] });
+    assert.deepEqual(quickFilterChoices([]), { shortcuts: [], more: [] });
+});
 
 test('#40 ignored record saves preserve pending requests, errors and refreshes (#690)', () => {
     const request = { path: '/records/7/context', refresh: 2, serial: 1 };

@@ -2632,7 +2632,8 @@ mcp_assert( wp_mem_version() === $editor_help['pluginVersion'], '#39 help report
 $editor_topic_ids = array_column( $editor_help['topics'], 'id' );
 mcp_assert( $editor_topic_ids === array( 'editing', 'search', 'capture', 'sharing', 'wiki', 'imports', 'shortcuts' ), '#39 editor sees all 7 buildHelpTopics sections including wiki' );
 $search_help = array_column( $editor_help['topics'], null, 'id' )['search'];
-mcp_assert( str_contains( implode( ' ', $search_help['steps'] ), 'search box in a database' ), '#691 Help explains where to search for records.' );
+mcp_assert( str_contains( implode( ' ', $search_help['steps'] ), 'Search records in a database' ), '#691 Help names the scoped record search control.' );
+mcp_assert( str_contains( implode( ' ', $search_help['steps'] ), 'Search workspace in the sidebar' ), '#753 Help distinguishes workspace search before activation.' );
 mcp_assert( ! array_diff( array( 'wp-mem/list-databases', 'wp-mem/query-view' ), $search_help['registeredAbilities'] ), '#691 Help exposes the scoped database lookup and query.' );
 
 $edit_search = mcp_call( 'get-workspace-help', array( 'query' => 'editing' ) );

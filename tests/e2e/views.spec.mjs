@@ -36,6 +36,150 @@ function tableHeaders(page) {
     return page.locator('.dataviews-view-table thead th');
 }
 
+function quickFilter(page, name) {
+    return page.getByRole('group', { name: 'Quick filters' }).getByRole('button', { name, exact: true });
+}
+
+test('#749 Home opens personal assignments without inheriting a restrictive saved view', async ({ page, site }) => {
+    const db = await createDb(site, 'Dispatch', { layout: 'calendar' });
+    const mine = await createRecord(site, db.id, 'Arrange delivery', { owner: 1, status: 'Review' });
+    await createRecord(site, db.id, 'Completed delivery', { owner: 1, status: 'Done' });
+    await createRecord(site, db.id, 'Other delivery', { owner: 2, status: 'To do' });
+    await site.api('PATCH', `/wp-mem/v1/databases/${db.id}/views/view_calendar`, {
+        filters: [{ field: 'status', op: 'eq', value: 'Done' }],
+    });
+    const requests = [];
+    page.on('request', (request) => {
+        const url = new URL(request.url());
+        if ((url.searchParams.get('rest_route') || url.pathname).endsWith('/databases/' + db.id)) requests.push(url);
+    });
+    await site.open(page);
+    const home = page.locator('#wm-content');
+    const toggle = home.getByRole('button', { name: 'My open assignments in Dispatch' });
+    await expect(toggle).toBeVisible();
+    expect(requests).toHaveLength(0);
+    await toggle.press('Enter');
+    const assignment = home.getByRole('button', { name: /Arrange delivery/ });
+    await expect(assignment).toBeVisible();
+    await expect(home).not.toContainText('Completed delivery');
+    await expect(home).not.toContainText('Other delivery');
+    await assignment.click();
+    await expect(page).toHaveURL(new RegExp('#/read/' + mine.id + '$'));
+    await expect(page.locator('.wm-record-properties')).toContainText('Review');
+});
+
+test('#749 Home keeps long assignments and pagination within a narrow screen', async ({ page, site }) => {
+    const db = await createDb(site, 'Workshop' + 'A'.repeat(65));
+    for (let n = 1; n <= 7; n++) {
+        await createRecord(site, db.id, 'Review ' + n + ' ' + 'materials'.repeat(12), { owner: 1, status: 'In progress' });
+    }
+    await site.open(page);
+    await page.setViewportSize({ width: 375, height: 720 });
+    const assignments = page.locator('.wm-assignments');
+    await assignments.getByRole('button', { name: /My open assignments in Workshop/ }).click();
+    const rows = assignments.getByRole('button', { name: /^Review \d/ });
+    await expect(rows).toHaveCount(6);
+    const firstPage = await rows.allTextContents();
+    expect(await assignments.evaluate((panel) => panel.scrollWidth <= panel.clientWidth)).toBe(true);
+    await assignments.getByRole('button', { name: 'Next page' }).click();
+    await expect(rows).toHaveCount(1);
+    expect(firstPage).not.toContain(await rows.textContent());
+    await assignments.getByRole('button', { name: 'Previous page' }).click();
+    await expect(rows).toHaveText(firstPage);
+});
+
+test('#749 Home checks the viewer and recovers from a failed assignment query without exposing private work', async ({ site }) => {
+    const db = await createDb(site, 'Tasks', { visibility: 'workspace' });
+    await createDb(site, 'Private projects', { visibility: 'private' });
+    await createRecord(site, db.id, 'Hidden request', { owner: 3, status: 'To do' }, { visibility: 'private' });
+    await createRecord(site, db.id, 'Other owner', { owner: 1, status: 'To do' });
+    const reader = await site.login('reader');
+    await reader.route(
+        (url) => (url.searchParams.get('rest_route') || url.pathname).endsWith('/databases/' + db.id),
+        (route) => route.fulfill({ status: 503, json: { message: 'Please retry assignments.' } }),
+        { times: 1 }
+    );
+    await site.open(reader);
+    const home = reader.locator('#wm-content');
+    const toggle = home.getByRole('button', { name: 'My open assignments in Tasks' });
+    await toggle.click();
+    await expect(home).toContainText('Please retry assignments.');
+    await home.getByRole('button', { name: 'Retry' }).click();
+    await expect(home).toContainText('No open assignments');
+    await expect(home).not.toContainText('Private projects');
+    await expect(home).not.toContainText('Hidden request');
+    await toggle.click();
+    await createRecord(site, db.id, 'Confirm schedule', { owner: 3, status: 'To do' });
+    await toggle.click();
+    await expect(home).toContainText('Confirm schedule');
+    await expect(home).not.toContainText('Hidden request');
+    await expect(home).not.toContainText('Other owner');
+});
+
+for (const layout of ['table', 'board']) {
+    test(`#753 names both search scopes before typing in a ${layout} view`, async ({ page, site }) => {
+        const db = await createDb(site, 'Bookings', { layout });
+        await createRecord(site, db.id, 'West wing');
+        await createRecord(site, db.id, 'North hall');
+        await openDatabase(page, site, db.id, db.title);
+        const workspace = page.locator('#wm-sidebar').getByRole('button', { name: 'Search workspace', exact: true });
+        const records = page.locator('.wm-database').getByRole('searchbox', { name: 'Search records', exact: true });
+        await expect(workspace).toHaveText('Search workspace');
+        await expect(records).toHaveAttribute('placeholder', 'Search records');
+        await records.fill('West wing');
+        await expect(page.locator('.wm-database')).not.toContainText('North hall');
+        await expect(page.locator('.wm-database')).toContainText('West wing');
+        await workspace.click();
+        const dialog = page.getByRole('dialog', { name: 'Search workspace' });
+        await expect(dialog).toContainText('pages, posts and comments');
+        await expect(dialog.getByRole('searchbox')).toBeFocused();
+        await page.keyboard.press('Escape');
+        await expect(dialog).toBeHidden();
+        await expect(records).toHaveValue('West wing');
+    });
+}
+
+test('#755 keyboard users can see, apply and clear My open items without opening a menu', async ({ page, site }) => {
+    const db = await createDb(site, 'Tasks');
+    await createRecord(site, db.id, 'My task', { owner: 1, status: 'Review' });
+    await createRecord(site, db.id, 'Their task', { owner: 2, status: 'To do' });
+    await openDatabase(page, site, db.id, db.title);
+    const mine = quickFilter(page, 'My open items');
+    await expect(mine).toHaveAttribute('aria-pressed', 'false');
+    await mine.press('Space');
+    await expect(mine).toHaveAttribute('aria-pressed', 'true');
+    await expect(tableBodyRows(page)).toHaveCount(1);
+    await expect(tableBodyRows(page)).toContainText('My task');
+    await expect(mine).toBeFocused();
+    await mine.press('Enter');
+    await expect(mine).toHaveAttribute('aria-pressed', 'false');
+    await expect(tableBodyRows(page)).toHaveCount(2);
+});
+
+test('#755 extra presets remain selectable and share one active choice with the shortcuts', async ({ page, site }) => {
+    const db = await createDb(site, 'Tasks');
+    await createRecord(site, db.id, 'Open work', { owner: 1, status: 'To do' });
+    await createRecord(site, db.id, 'Closed work', { owner: 2, status: 'Done' });
+    for (const status of ['Review', 'In progress', 'Done']) {
+        await site.post(`/wp-mem/v1/databases/${db.id}/presets`, {
+            name: 'Only ' + status, visibility: 'shared', filters: [{ field: 'status', op: 'eq', value: status }],
+        });
+    }
+    await openDatabase(page, site, db.id, db.title);
+    const mine = quickFilter(page, 'My open items');
+    const more = page.getByLabel('More quick filters');
+    await page.setViewportSize({ width: 375, height: 720 });
+    await mine.click();
+    await expect(tableBodyRows(page)).toHaveCount(1);
+    await more.selectOption({ label: 'Only Done' });
+    await expect(mine).toHaveAttribute('aria-pressed', 'false');
+    await expect(tableBodyRows(page)).toContainText('Closed work');
+    await mine.click();
+    await expect(more).toHaveValue('');
+    await expect(tableBodyRows(page)).toContainText('Open work');
+    expect(await page.locator('.wm-db-controls').evaluate((controls) => controls.scrollWidth <= controls.clientWidth)).toBe(true);
+});
+
 test('#49 saves a named view with layout, sorting, and grouping that persists across reloads', async ({
     page,
     site,
@@ -457,18 +601,18 @@ test('#51 applies the built-in My open items quick filter in one click per viewe
     await openDatabase(page, site, db.id, 'Action Items');
     await expect(tableBodyRows(page)).toHaveCount(3);
 
-    await page.getByLabel('Quick filter').selectOption({ label: 'My open items' });
+    await quickFilter(page, 'My open items').click();
     await expect(tableBodyRows(page)).toHaveCount(1);
     await expect(page.locator('.dataviews-view-table')).toContainText('Admin open task');
 
-    await page.getByLabel('Quick filter').selectOption({ label: 'None' });
+    await quickFilter(page, 'My open items').click();
     await expect(tableBodyRows(page)).toHaveCount(3);
 
     await test.step('The same quick filter evaluates relative to the signed-in editor.', async () => {
         const editorPage = await site.login('editor');
         await openDatabase(editorPage, site, db.id, 'Action Items');
         await expect(tableBodyRows(editorPage)).toHaveCount(3);
-        await editorPage.getByLabel('Quick filter').selectOption({ label: 'My open items' });
+        await quickFilter(editorPage, 'My open items').click();
         await expect(tableBodyRows(editorPage)).toHaveCount(1);
         await expect(editorPage.locator('.dataviews-view-table')).toContainText('Editor open task');
     });
@@ -500,7 +644,7 @@ test('#51 saves a custom quick filter preset and reuses it across reloads', asyn
     await test.step('Reload: ad-hoc filters clear, saved quick filter stays available and applies in one click.', async () => {
         await openDatabase(page, site, db.id, 'Triage Queue');
         await expect(tableBodyRows(page)).toHaveCount(3);
-        await page.getByLabel('Quick filter').selectOption({ label: 'Urgent items' });
+        await quickFilter(page, 'Urgent items').click();
         await expect(tableBodyRows(page)).toHaveCount(2);
         await expect(page.locator('.dataviews-view-table')).toContainText('Checkout timeout');
         await expect(page.locator('.dataviews-view-table')).toContainText('Payment retry');
@@ -553,7 +697,7 @@ test('#51 saves current DataViews filters as a preset, edits, deletes, and prese
         await openDatabase(page, site, db.id, 'Sprint Preset Board');
         await page.getByLabel('Saved view').selectOption(baseView.view.id);
         await expect(tableBodyRows(page)).toHaveCount(3);
-        await page.getByLabel('Quick filter').selectOption({ label: 'Active work' });
+        await quickFilter(page, 'Active work').click();
         await expect(tableBodyRows(page)).toHaveCount(2);
         await expect(page.locator('.dataviews-view-table')).toContainText('High ready');
         await expect(page.locator('.dataviews-view-table')).toContainText('High active');
@@ -577,7 +721,7 @@ test('#51 saves current DataViews filters as a preset, edits, deletes, and prese
         readerPage = await site.login('reader');
         await openDatabase(readerPage, site, db.id, 'Sprint Preset Board');
         await readerPage.getByLabel('Saved view').selectOption(baseView.view.id);
-        await readerPage.getByLabel('Quick filter').selectOption({ label: 'In progress focus' });
+        await quickFilter(readerPage, 'In progress focus').click();
         await expect(tableBodyRows(readerPage)).toHaveCount(1);
         await expect(readerPage.getByRole('button', { name: 'Edit quick filter' })).toHaveCount(0);
         await expect(readerPage.getByRole('button', { name: 'Delete quick filter' })).toHaveCount(0);
@@ -601,12 +745,10 @@ test('#51 saves current DataViews filters as a preset, edits, deletes, and prese
     await test.step('Admin reloads: sees renamed shared preset (not reader\'s private preset), deletes it, and base view restores.', async () => {
         await openDatabase(page, site, db.id, 'Sprint Preset Board');
         await page.getByLabel('Saved view').selectOption(baseView.view.id);
-        await expect(page.getByLabel('Quick filter')).toBeVisible();
-        const adminPresetNames = await page.getByLabel('Quick filter').locator('option').allTextContents();
-        expect(adminPresetNames).toContain('In progress focus');
-        expect(adminPresetNames).not.toContain('Reader Only Todo');
+        await expect(quickFilter(page, 'In progress focus')).toBeVisible();
+        await expect(quickFilter(page, 'Reader Only Todo')).toHaveCount(0);
 
-        await page.getByLabel('Quick filter').selectOption({ label: 'In progress focus' });
+        await quickFilter(page, 'In progress focus').click();
         await expect(tableBodyRows(page)).toHaveCount(1);
         await page.getByRole('button', { name: 'Delete quick filter' }).click();
         confirm = page.getByRole('dialog', { name: 'Delete quick filter?' });
@@ -619,12 +761,10 @@ test('#51 saves current DataViews filters as a preset, edits, deletes, and prese
         await expect(tableBodyRows(page)).toHaveCount(3);
         await expect(page.locator('.wm-saved-filters')).toContainText('Priority >= 5');
         await openDatabase(page, site, db.id, 'Sprint Preset Board');
-        const afterDelPresets = await page.getByLabel('Quick filter').locator('option').allTextContents();
-        expect(afterDelPresets).not.toContain('In progress focus');
+        await expect(quickFilter(page, 'In progress focus')).toHaveCount(0);
 
         await openDatabase(readerPage, site, db.id, 'Sprint Preset Board');
-        const readerPresetsAfter = await readerPage.getByLabel('Quick filter').locator('option').allTextContents();
-        expect(readerPresetsAfter).toContain('Reader Only Todo');
+        await expect(quickFilter(readerPage, 'Reader Only Todo')).toBeVisible();
     });
 });
 

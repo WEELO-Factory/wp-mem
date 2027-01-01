@@ -40,7 +40,7 @@ import {
     wordpress,
 } from '@wordpress/icons';
 import { accountIdentity, creationActions, frameState, isWorkspaceEmpty, itemIconName, nextWorkspaceRoute } from './frame.mjs';
-import { databaseAccessGuidance, sharedPageGuidance, shouldRouteSidebarToggle } from './commands.mjs';
+import { databaseAccessGuidance, searchLabels, sharedPageGuidance, shouldRouteSidebarToggle } from './commands.mjs';
 import {
     databaseNavigation,
     disclosureKeyAction,
@@ -65,7 +65,7 @@ import {
 import { Workspace, useWorkspace, useResource, Loading, post } from './ui.jsx';
 import { Commands, Inbox, CoreCommands } from './commands.jsx';
 import { Document } from './document.jsx';
-import { Database, Directory, DatabaseDialogs } from './databases.jsx';
+import { Database, Directory, DatabaseDialogs, HomeAssignments } from './databases.jsx';
 import { Sharing, SharingActions, redeem } from './sharing.jsx';
 import { SessionsDialog } from './sessions.jsx';
 import { Guests } from './guests.jsx';
@@ -486,7 +486,7 @@ function Navigation({ dismiss } = {}) {
                     {row('home', 'Home', adminIcon('admin-home'))}
                     {showNew && row('capture', 'Quick capture', pencil, () => open('capture'))}
                     {row('inbox', unread ? 'Inbox (' + unread + ')' : 'Inbox', inbox)}
-                    {row('search', 'Search', adminIcon('search'), () => open('search'))}
+                    {row('search', searchLabels.workspace, adminIcon('search'), () => open('search'))}
                     {wikiShortcuts.length === 1 && renderWikiShortcut(wikiShortcuts[0])}
                     {create.length === 1 && create[0]}
                 </Flex>
@@ -643,9 +643,10 @@ function Home() {
                     </Button>
                 )}
                 <Button variant="secondary" icon={adminIcon('search')} onClick={() => open('search')}>
-                    Search workspace
+                    {searchLabels.workspace}
                 </Button>
             </Flex>
+            <HomeAssignments databases={databaseLinks?.databases} />
             {workspaceEmpty && (
                 <Card>
                     <CardHeader>

@@ -196,7 +196,7 @@ test('#357 guest is isolated from private parent, child, sibling, search, sideba
 
     // Search does not leak private siblings, parents, or children.
     await site.open(guest, 'read/' + sharedId);
-    await guest.locator('#wm-sidebar').getByRole('button', { name: 'Search', exact: true }).click();
+    await guest.locator('#wm-sidebar').getByRole('button', { name: 'Search workspace', exact: true }).click();
     const searchDialog = guest.getByRole('dialog', { name: /search/i });
     await expect(searchDialog).toBeVisible();
     await searchDialog.getByRole('searchbox').fill('SecretSiblingBody357');
