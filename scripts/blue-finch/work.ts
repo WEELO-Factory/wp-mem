@@ -34,7 +34,7 @@ export const workEvidence = z.strictObject({
     delegated: z.array(z.strictObject({ from: ref, task: ref, to: z.enum(people) })).max(25),
 });
 export type WorkEvidence = z.infer<typeof workEvidence>;
-export type WorkFrame = { evidence: WorkEvidence; focus?: string; assist: boolean };
+export type WorkFrame = { evidence: WorkEvidence; focus?: string; assist: boolean; saving?: boolean };
 export type Screen = { record: number; heading: string; table: number; safe: boolean };
 
 function reference(row: Row) {

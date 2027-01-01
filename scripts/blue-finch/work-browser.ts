@@ -88,7 +88,12 @@ export function watchWork(page: Page, actor: Person, user: number, members: Map<
     const mailPath = '/wp-json/wp-mem/v1/databases/'+mailbox+'/records';
     let pending = new Set<string>();
     let replies = 0;
-    const attempts = new WeakMap<Request,'task'|'other'>();
+    const attempts = new Map<Request,'task'|'other'>();
+    // Keep outstanding network requests separate from cumulative receipt gaps.
+    // A response arriving during inspection still needs its own readback.
+    const saving = () => attempts.size > 0 || writes.length > 0;
+    page.on('requestfinished', request => attempts.delete(request));
+    page.on('requestfailed', request => attempts.delete(request));
     const writeChecks = { attempted:0, readBack:0 };
     const otherWrites = { attempted:0, httpOk:0 };
     let failed = false;
@@ -126,7 +131,6 @@ export function watchWork(page: Page, actor: Person, user: number, members: Map<
         const request = response.request();
         const kind = attempts.get(request);
         if (!kind || !response.ok()) return;
-        attempts.delete(request);
         if (kind === 'task') writes.push(response);
         else {
             otherWrites.httpOk++;
@@ -173,6 +177,7 @@ export function watchWork(page: Page, actor: Person, user: number, members: Map<
             const opening = review.pending(view.record);
             if (opening) review.validate(opening, await reload(opening.id));
             const frame = review.frame(view, mailbox);
+            frame.saving = saving();
             frame.evidence.replies = replies;
             frame.evidence.writeChecks = writeChecks;
             frame.evidence.otherWrites = otherWrites;
@@ -186,10 +191,10 @@ export function watchWork(page: Page, actor: Person, user: number, members: Map<
 
     async function assist() {
         const row = review?.missing();
-        if (failed || !row || !review) return false;
+        if (failed || !row || !review || saving()) return false;
         try {
             const fresh = await reload(row.id);
-            if (!(await screen(page)).safe || !review.missed(row, fresh)) return false;
+            if (!(await screen(page)).safe || saving() || !review.missed(row, fresh)) return false;
             return await page.evaluate(({ id, user, site }) => {
                 const config = (window as Window & { wpMemConfig?: { userId:number } }).wpMemConfig;
                 if (location.origin !== site || config?.userId !== user || !document.querySelector('#wp-mem-root')) return false;

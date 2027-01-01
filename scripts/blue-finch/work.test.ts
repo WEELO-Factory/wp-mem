@@ -668,3 +668,64 @@ test('#756 an early blocked response gets the missed assignment shortcut once', 
     assert.equal(shortcuts,1);
     assert.equal(outcome,'blocked');
 });
+
+test('#756 completing an already accepted task cannot answer a different assignment', async () => {
+    const waiting = row(44,2);
+    const accepted = row(45,2,'Accepted',2);
+    const shift = workReview(2,members,[waiting,accepted],0);
+    let wrote = false, helped = false;
+    const outcome = await runVisit({actor:'jo',id:'two',build:'test',goal:'Workshop',journal:[]},{
+        async capture() {
+            const screen = !wrote ? {...home,record:45,heading:accepted.title} :
+                helped ? {...home,record:44,heading:waiting.title} : home;
+            return {png:Buffer.alloc(1),height:840,width:1180,observation:'Workspace',review:shift.frame(screen)};
+        },
+        async perform(_,action) {
+            if (action.kind === 'assist') {
+                assert.ok(shift.missed(waiting,waiting));
+                helped = true;
+                return 'Used shortcut';
+            }
+            const done = row(45,2,'Done',2,2);
+            done.fields.evidence = 'Ready';
+            shift.saved(done);
+            wrote = true;
+            return 'Clicked Save';
+        },
+    },async v => {
+        assert.equal(v.work?.tasks[1].completed,true);
+        assert.equal(v.work?.tasks[0].needsResponse,true);
+    },async ({input}) => {
+        assert.equal((input as {objective:string}).objective,'respond');
+        assert.doesNotMatch(JSON.stringify(input),/Finish now/);
+        return {kind:wrote?'completed':'click',x:0,y:0,text:'Finished'};
+    },Date.now);
+    assert.ok(helped);
+    assert.equal(outcome,'deferred');
+});
+
+test('#756 a finished unconfirmed write preserves the warning without preventing recovery', async () => {
+    const shift = workReview(1,members,[first],0);
+    let calls = 0, helped = false;
+    const outcome = await runVisit({actor:'mina',id:'retry',build:'test',goal:'Workshop',journal:[]},{
+        async capture() {
+            const review = shift.frame(helped ? {...home,record:44,heading:first.title} : home);
+            review.saving = calls < 3;
+            review.evidence.writeChecks = {attempted:1,readBack:0};
+            return {png:Buffer.alloc(1),height:840,width:1180,observation:'Home',review};
+        },
+        async perform(_,action) {
+            if (action.kind === 'assist') {
+                assert.equal(calls,3);
+                assert.ok(shift.missed(first,first));
+                helped = true;
+                return 'Used shortcut';
+            }
+            assert.equal(action.kind,'wait');
+            return 'Waited';
+        },
+    },async v => assert.deepEqual(v.work?.writeChecks,{attempted:1,readBack:0}),
+    async () => ({kind:++calls<=3?'wait':'blocked',x:0,y:0,text:'Cannot save'}),Date.now);
+    assert.ok(helped);
+    assert.equal(outcome,'blocked');
+});
