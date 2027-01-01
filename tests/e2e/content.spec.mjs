@@ -1413,7 +1413,7 @@ test('#18 preserves readable high-contrast colors on multi-selected nested block
 
     const searchDialog = await openAndFocusDialog(
         page,
-        () => page.locator('#wm-sidebar').getByRole('button', { name: 'Search', exact: true }).click(),
+        () => page.locator('#wm-sidebar').getByRole('button', { name: 'Search workspace', exact: true }).click(),
         { name: 'Search workspace', focus: (dialog) => dialog.getByRole('searchbox', { name: 'Search' }) }
     );
     const dialogColors = await searchDialog.evaluate((el) => ({

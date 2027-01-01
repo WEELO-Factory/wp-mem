@@ -976,11 +976,28 @@ mcp_assert( in_array( 'preset_my_open', array_column( $presets_list['presets'], 
 $admin_open = mcp_call( 'query-view', array( 'databaseId' => $filter_db['id'], 'presetId' => 'preset_my_open' ) );
 mcp_assert( 2 === count( $admin_open['records'] ), 'My open items for admin should exclude Done and other owners.' );
 
+$assignments = array(
+	'databaseId'     => $filter_db['id'],
+	'layout'         => 'table',
+	'replaceFilters' => true,
+	'filters'        => array(
+		array( 'field' => 'owner', 'op' => 'is_me' ),
+		array( 'field' => 'status', 'op' => 'neq', 'value' => 'Done' ),
+	),
+);
+$home = mcp_call( 'query-view', $assignments + array( 'viewId' => $done_only_v['id'] ) );
+mcp_assert( array_column( $admin_open['records'], 'id' ) === array_column( $home['records'], 'id' ), '#749 Home ignores a saved filter that would hide the current assignments.' );
+
 wp_set_current_user( 2 );
 $editor_open = mcp_call( 'query-view', array( 'databaseId' => $filter_db['id'], 'presetId' => 'preset_my_open' ) );
 mcp_assert( array( $f3['id'] ) === array_column( $editor_open['records'], 'id' ), 'My open items for editor must evaluate relative to editor.' );
+$editor_home = mcp_call( 'query-view', $assignments );
+mcp_assert( array( $f3['id'] ) === array_column( $editor_home['records'], 'id' ), '#755 Home and the personal shortcut both use the current account.' );
+$other_owner = mcp_call( 'query-view', $assignments + array( 'search' => 'Beta rollout' ) );
+mcp_assert( empty( $other_owner['records'] ), '#753 Searching records keeps the assignment filters.' );
 
 wp_set_current_user( 3 );
+mcp_denied( 'query-view', array( 'databaseId' => $private_db['id'] ) + $assignments, 403 );
 $reader_presets = mcp_call( 'list-presets', array( 'databaseId' => $filter_db['id'] ) );
 mcp_assert( false === $reader_presets['canManage'], 'Subscriber must not have canManage on presets.' );
 mcp_denied(

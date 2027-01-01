@@ -54,6 +54,7 @@ import {
     searchStatusMessage,
     shortcut,
     taskGuidance,
+    searchLabels,
     workspaceSearchTypes,
 } from './commands.mjs';
 import { usePageAccess } from './sharing.jsx';
@@ -1017,7 +1018,7 @@ function Search() {
     const recoveryActions = recovery ? recovery.actions : [];
     const run = (name) => (['capture', 'help', 'notification-settings'].includes(name) ? open(name) : app.go(name));
     return (
-        <Modal title="Search workspace" focusOnMount="firstContentElement" onRequestClose={close} size="medium">
+        <Modal title={searchLabels.workspace} focusOnMount="firstContentElement" onRequestClose={close} size="medium">
             <Flex direction="column" expanded={false} justify="flex-start" gap={3} align="stretch">
                 <div
                     onKeyDown={(event) => {

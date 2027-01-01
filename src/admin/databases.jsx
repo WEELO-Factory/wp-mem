@@ -11,15 +11,18 @@ import {
     FormTokenField,
     MenuItem,
     Notice,
+    Panel,
     PanelBody,
     SearchControl,
     SelectControl,
     TextControl,
     TextareaControl,
+    __experimentalTruncate as Truncate,
 } from '@wordpress/components';
-import { chevronLeft, chevronRight, database, moreVertical, pencil, plus, trash } from '@wordpress/icons';
-import { databaseAccessGuidance } from './commands.mjs';
+import { check, chevronLeft, chevronRight, database, moreVertical, pencil, plus, trash } from '@wordpress/icons';
+import { databaseAccessGuidance, searchLabels } from './commands.mjs';
 import {
+    assignmentDatabases,
     buildCalendarMonth,
     buildQueryString,
     canModifyPreset,
@@ -38,6 +41,7 @@ import {
     OPERATOR_LABELS,
     parseEmbedDataset,
     presetVisibilityOptions,
+    quickFilterChoices,
     resolveRecordReturnRoute,
     shouldSubmitTextCell,
     updateSortRule,
@@ -544,6 +548,97 @@ export function EmbeddedDatabases({ elements, pageId = 0, canEditPage = false })
     });
 }
 
+export function HomeAssignments({ databases }) {
+    const eligible = assignmentDatabases(databases);
+    if (!eligible.length) return null;
+    return (
+        <Panel className="wm-assignments">
+            {eligible.map((db) => (
+                <PanelBody key={db.id} title={'My open assignments in ' + db.title} initialOpen={false}>
+                    <AssignmentList db={db} />
+                </PanelBody>
+            ))}
+        </Panel>
+    );
+}
+
+function AssignmentList({ db }) {
+    const { app, revision } = useWorkspace();
+    const [page, setPage] = useState(1);
+    const query = buildQueryString({
+        layout: 'table',
+        replaceFilters: true,
+        filters: [
+            { field: 'owner', op: 'is_me' },
+            { field: 'status', op: 'neq', value: 'Done' },
+        ],
+        page,
+        perPage: 6,
+    });
+    const resource = useResource(endpoint(db) + query, revision);
+    if (!resource.data || resource.pending) return <Loading resource={resource} />;
+    const { records, pagination } = resource.data;
+    if (!records.length) return <p>No open assignments.</p>;
+    return (
+        <>
+            {records.map((record) => (
+                <MenuItem
+                    key={record.id}
+                    role="button"
+                    className="wm-home-item"
+                    title={record.title}
+                    suffix={<Truncate className="wm-assignment-status">{record.fields.status}</Truncate>}
+                    onClick={() => app.go('read', record.id)}
+                >
+                    <Truncate className="wm-item-title">{record.title}</Truncate>
+                </MenuItem>
+            ))}
+            <Pager info={pagination} change={setPage} />
+        </>
+    );
+}
+
+function QuickFilters({ presets, value, onChange }) {
+    const { shortcuts, more } = quickFilterChoices(presets);
+    const extra = more.some((preset) => preset.id === value);
+    return (
+        <Flex
+            role="group"
+            aria-label="Quick filters"
+            className="wm-quick-filters"
+            expanded={false}
+            wrap
+            gap={2}
+            justify="flex-start"
+        >
+            {shortcuts.map((preset) => {
+                const active = value === preset.id;
+                return (
+                    <Button
+                        key={preset.id}
+                        variant="secondary"
+                        isPressed={active}
+                        icon={active ? check : undefined}
+                        onClick={() => onChange(active ? '' : preset.id)}
+                    >
+                        {preset.name}
+                    </Button>
+                );
+            })}
+            {more.length > 0 && (
+                <SelectControl
+                    {...sizes}
+                    label="More quick filters"
+                    hideLabelFromVision
+                    value={extra ? value : ''}
+                    onChange={onChange}
+                    options={[{ label: extra ? 'Clear quick filter' : 'More quick filters…', value: '' }, ...options(more)]}
+                />
+            )}
+        </Flex>
+    );
+}
+
 export function Database({
     embedded = false,
     id,
@@ -975,12 +1070,10 @@ function RecordsPane({
                     options={options(db.views)}
                 />
                 {db.presets?.length > 0 && (
-                    <SelectControl
-                        {...sizes}
-                        label="Quick filter"
+                    <QuickFilters
+                        presets={db.presets}
                         value={params.presetId}
                         onChange={(presetId) => changed({ presetId })}
-                        options={[emptyOption, ...options(db.presets)]}
                     />
                 )}
                 {canEditSelectedPreset && (
@@ -1034,6 +1127,7 @@ function RecordsPane({
                             callbacks,
                             scope,
                             search: params.search,
+                            searchLabel: searchLabels.records,
                             clearFiltersToken,
                         }}
                     />
@@ -1041,7 +1135,8 @@ function RecordsPane({
                     <>
                         <SearchControl
                             {...sizes}
-                            label="Search records"
+                            label={searchLabels.records}
+                            placeholder={searchLabels.records}
                             value={params.search}
                             onChange={(search) => changed({ search })}
                         />

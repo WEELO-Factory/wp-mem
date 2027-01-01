@@ -200,6 +200,26 @@ Hosted verification is separate. On an authorized disposable site, compare the l
 
 Feature links point to the original roadmap. The MCP issues record the gaps in wp-mem 0.0.5. Each suite link opens the assertions for that area. The [cross-feature tests](../tests/abilities/workflows.php) also follow command mappings, role changes, live embeds and exports.
 
+**My open assignments ([#749](https://github.com/WEELO-Factory/wp-mem/issues/749)).** Call `wp-mem/list-databases` and look for a person field with ID `owner` and a status field with ID `status` and a `Done` option. Display names can change. For each relevant database, call `wp-mem/query-view` with its ID in place of `42`. Home uses a table and replaces the saved filters so a calendar or a filtered view cannot hide assignments.
+
+```json
+{
+  "databaseId": 42,
+  "layout": "table",
+  "replaceFilters": true,
+  "filters": [
+    { "field": "owner", "op": "is_me" },
+    { "field": "status", "op": "neq", "value": "Done" }
+  ],
+  "page": 1,
+  "perPage": 6
+}
+```
+
+Follow `pagination.totalPages` and open a returned record with `wp-mem/get-record-context`. Report a failed query separately from an empty list.
+
+**Quick filters and search ([#755](https://github.com/WEELO-Factory/wp-mem/issues/755), [#753](https://github.com/WEELO-Factory/wp-mem/issues/753)).** To narrow a saved view, use `wp-mem/list-presets` with `databaseId`. Check the visible rules, then pass the chosen `presetId` to `wp-mem/query-view` alongside the database and view IDs. Omit the preset to clear it. **Search records** uses the same query with `search`. **Search workspace** uses `wp-mem/search-workspace` with `q` for pages, posts and comments.
+
 **Workspace appearance ([#452](https://github.com/WEELO-Factory/wp-mem/issues/452)).** Discover `wp-mem/get-account` and `wp-mem/update-account` in the [account settings](#launch-settings) abilities. Call `get-account` with `{}` to read `appearance`. Send `{"appearance":"dark"}` to `update-account` and check the returned value. Use `light` for a light workspace or `system` to follow the device again. The choice belongs to the signed-in user on the current site. Other account settings remain unchanged. The abilities reject requests to select another user.
 
 **Links between readable pages ([#491](https://github.com/WEELO-Factory/wp-mem/issues/491)).** Call `wp-mem/search-link-targets` with `query` to find readable Public, Internal, Private, draft and individually shared pages using the same workspace read checks as Gutenberg’s `[[` shortcut and link picker. Link text with `wp-mem/format-inline-text` (`format: "link"`, `targetPageId`) or insert standalone references with `wp-mem/insert-page-reference`, then verify automatic backlinks with `wp-mem/get-backlinks` and `relatedPages` plus rendered links with `wp-mem/get-document` without configuring a wiki. A link grants no access; restricted targets use ID-based URLs and mask generated labels and paths when viewed without permission or saved in a wider-audience source.

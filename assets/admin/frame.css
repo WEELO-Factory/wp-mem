@@ -314,6 +314,13 @@ html, body.wp-mem-workspace { overscroll-behavior: none; }
 #wm-sidebar .wm-page-name .dashicons { flex-shrink: 0; }
 /* Let the title shrink between the icon and the sharing status in core MenuItem. */
 .wm-home-item .components-menu-item__item { display: inline-flex; min-width: 0; }
+.wm-assignments .components-panel__body-toggle.components-button {
+    height: auto;
+    overflow-wrap: anywhere;
+    white-space: normal;
+}
+.wm-assignments .wm-home-item { column-gap: var(--wpds-dimension-gap-sm, 8px); }
+.wm-assignments .wm-assignment-status { max-width: 38%; flex-shrink: 0; }
 .wm-search-item .components-menu-item__item { display: inline-flex; min-width: 0; max-width: 100%; }
 .wm-search-item .components-menu-item__info-wrapper { min-width: 0; max-width: 100%; }
 /* Core MenuItem buttons have a fixed height even when the excerpt wraps. */
@@ -452,6 +459,14 @@ html, body.wp-mem-workspace { overscroll-behavior: none; }
 #wm-content .wm-db-controls > .components-base-control {
     min-width: 0;
     flex: 0 1 180px;
+}
+#wm-content .wm-quick-filters,
+#wm-content .wm-quick-filters > * { min-width: 0; max-width: 100%; }
+#wm-content .wm-quick-filters .components-button {
+    height: auto;
+    min-height: 36px;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 #wm-content .wm-database :is(.dataviews__view-actions, .dataviews-filters__container, .dataviews-footer) {
     padding-inline: 0;

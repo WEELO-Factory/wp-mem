@@ -191,11 +191,11 @@ test('#29 orders workspace navigation and keeps a single permission-aware accoun
     const nav = page.locator('#wm-sidebar');
     await expect(nav.locator('strong').first()).toHaveText('Test workspace');
     await checkSidebarHeader(page);
-    const destinations = ['Home', 'Inbox', 'Search'];
+    const destinations = ['Home', 'Inbox', 'Search workspace'];
     await expect(nav.locator('.wm-nav')).toHaveCount(1);
     await expect(nav.locator('[data-wm-action="wiki"], [data-wm-action="wiki-home"]')).toHaveCount(0);
     await expect(nav.locator('.wm-nav > button, .components-panel__body-title button')).toHaveText([
-        'Home', 'Quick capture', 'Inbox', 'Search', 'Create', 'Favorites', 'Recent', 'Personal', 'Shared', 'Databases',
+        'Home', 'Quick capture', 'Inbox', 'Search workspace', 'Create', 'Favorites', 'Recent', 'Personal', 'Shared', 'Databases',
     ]);
     await expect(sidebarPanel(page, 'Create').locator('[data-wm-action]')).toHaveText([
         'New page', 'New post', 'New database',
@@ -281,14 +281,14 @@ for (const width of [1440, 375]) {
             }
         }
 
-        await checkNavigation(page, ['Home', 'Quick capture', 'Inbox', 'Search']);
+        await checkNavigation(page, ['Home', 'Quick capture', 'Inbox', 'Search workspace']);
         const capture = page.locator('#wm-sidebar [data-wm-action="capture"]');
         await expect(capture).toHaveCount(1);
         await capture.press('Enter');
         await expect(page.getByRole('dialog', { name: 'Quick capture' })).toBeVisible();
 
         const reader = await site.login('reader');
-        await checkNavigation(reader, ['Home', 'Inbox', 'Search']);
+        await checkNavigation(reader, ['Home', 'Inbox', 'Search workspace']);
         await expect(reader.locator('#wm-sidebar [data-wm-action="capture"]')).toHaveCount(0);
         await reader.keyboard.press('Enter');
         await expect(reader.getByRole('dialog', { name: 'Search workspace' })).toBeVisible();

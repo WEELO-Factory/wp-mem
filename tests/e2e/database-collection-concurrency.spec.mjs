@@ -137,7 +137,7 @@ test('#49 concurrent view, preset, and template saves surface conflicts safely a
     await expect(presetDialog).toBeHidden();
 
     await openDatabase(page, site, db.id, 'Concurrent Config DB');
-    const presetNames = await page.getByLabel('Quick filter').locator('option').allTextContents();
+    const presetNames = await page.getByRole('group', { name: 'Quick filters' }).getByRole('button').allTextContents();
     expect(presetNames).toContain('Editor A Preset');
     expect(presetNames).toContain('Editor B Preset');
 
