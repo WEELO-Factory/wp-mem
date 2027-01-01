@@ -1135,7 +1135,16 @@ function Shell({ app, ready }) {
         sidebar: normalizeSectionOrder(app.config.sidebarSectionOrder, SIDEBAR_SECTION_DEFAULTS),
     }));
     const confirmedSectionOrderRef = useRef(sectionOrder);
-    const sectionOrderSeqRef = useRef({ home: 0, sidebar: 0 });
+    const latestSectionOrderRef = useRef(sectionOrder);
+    const sectionOrderQueueRef = useRef(
+        /** @type {{
+         *   home: { inFlight: boolean, pending: string[] | null },
+         *   sidebar: { inFlight: boolean, pending: string[] | null }
+         * }} */ ({
+            home: { inFlight: false, pending: null },
+            sidebar: { inFlight: false, pending: null },
+        })
+    );
     const [mq] = useState(() => matchMedia('(max-width: ' + COMPACT_BREAKPOINT + 'px)'));
     const [drawerMq] = useState(() => matchMedia(SIDEBAR_DRAWER_MEDIA_QUERY));
     const [compact, setCompact] = useState(mq.matches);
@@ -1215,30 +1224,51 @@ function Shell({ app, ready }) {
         }
     };
 
-    const reorderSections = async (surface, nextOrder) => {
+    const flushSectionOrder = async (surface) => {
+        const queue = sectionOrderQueueRef.current[surface];
+        if (queue.inFlight) return;
+        const defaults = surface === 'home' ? HOME_SECTION_DEFAULTS : SIDEBAR_SECTION_DEFAULTS;
+        queue.inFlight = true;
+        try {
+            while (queue.pending) {
+                const next = queue.pending;
+                queue.pending = null;
+                try {
+                    const saved = await post(app, '/section-order', { [surface]: next });
+                    const confirmed = saved?.[surface];
+                    if (!Array.isArray(confirmed)) throw new Error('Could not save section order.');
+                    const clean = normalizeSectionOrder(confirmed, defaults);
+                    confirmedSectionOrderRef.current = { ...confirmedSectionOrderRef.current, [surface]: clean };
+                    if (!queue.pending) {
+                        latestSectionOrderRef.current = { ...latestSectionOrderRef.current, [surface]: clean };
+                        setSectionOrder((prev) => ({ ...prev, [surface]: clean }));
+                    }
+                } catch (error) {
+                    if (!queue.pending) {
+                        const rollback = confirmedSectionOrderRef.current[surface];
+                        latestSectionOrderRef.current = { ...latestSectionOrderRef.current, [surface]: rollback };
+                        setSectionOrder((prev) => ({ ...prev, [surface]: rollback }));
+                        app.notice(error?.message || 'Could not save section order.', 'error');
+                    }
+                }
+            }
+        } finally {
+            queue.inFlight = false;
+            if (queue.pending) flushSectionOrder(surface);
+        }
+    };
+
+    const reorderSections = (surface, nextOrder) => {
         const defaults = surface === 'home' ? HOME_SECTION_DEFAULTS : SIDEBAR_SECTION_DEFAULTS;
         const normalized = normalizeSectionOrder(nextOrder, defaults);
-        const current = sectionOrder[surface];
+        const current = latestSectionOrderRef.current[surface];
         if (current.length === normalized.length && current.every((id, idx) => id === normalized[idx])) {
             return;
         }
-        const seq = ++sectionOrderSeqRef.current[surface];
+        latestSectionOrderRef.current = { ...latestSectionOrderRef.current, [surface]: normalized };
         setSectionOrder((prev) => ({ ...prev, [surface]: normalized }));
-        try {
-            const saved = await post(app, '/section-order', { [surface]: normalized });
-            const confirmed = saved?.[surface];
-            if (!Array.isArray(confirmed)) throw new Error('Could not save section order.');
-            const clean = normalizeSectionOrder(confirmed, defaults);
-            confirmedSectionOrderRef.current = { ...confirmedSectionOrderRef.current, [surface]: clean };
-            if (sectionOrderSeqRef.current[surface] !== seq) return;
-            setSectionOrder((prev) => ({ ...prev, [surface]: clean }));
-        } catch (error) {
-            if (sectionOrderSeqRef.current[surface] === seq) {
-                const rollback = confirmedSectionOrderRef.current[surface];
-                setSectionOrder((prev) => ({ ...prev, [surface]: rollback }));
-                app.notice(error?.message || 'Could not save section order.', 'error');
-            }
-        }
+        sectionOrderQueueRef.current[surface].pending = normalized;
+        flushSectionOrder(surface);
     };
 
     useEffect(() => {

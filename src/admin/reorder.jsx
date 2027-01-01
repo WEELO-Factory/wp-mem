@@ -403,6 +403,7 @@ export function useSectionReorder({
         if (event.key === ' ' || event.key === 'Enter') {
             event.preventDefault();
             event.stopPropagation();
+            if (event.repeat) return;
             if (keyboardGrab?.sectionId === sectionId) {
                 const { initialOrder, previewOrder } = keyboardGrab;
                 setKeyboardGrab(null);
