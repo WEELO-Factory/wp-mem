@@ -134,7 +134,7 @@ async function checkSidebarFooter(page) {
     // The solid WordPress mark should fit the other icons' 16px outlines, including in the drawer.
     const diameter = await buttons.nth(1).locator('svg').evaluate((svg) => svg.getBBox().width * svg.getScreenCTM().a);
     expect(diameter).toBeLessThanOrEqual(16);
-    // Measure the drawer and its buttons in the same frame, even while the drawer slides in.
+    // Measure in one frame. A horizontal slide can introduce rounding errors in bounding box widths.
     const [box, profile, logo, appearance, help, trash] = await buttons.evaluateAll((items) =>
         [items[0].closest('#wm-admin'), ...items].map((item) => {
             const { x, y, width, height } = item.getBoundingClientRect();
@@ -150,7 +150,8 @@ async function checkSidebarFooter(page) {
     expect(appearance.x - logo.right).toBeGreaterThan(logo.x - profile.right);
     expect(help.x - appearance.right).toBeGreaterThan(trash.x - help.right);
     for (const button of [profile, logo, appearance, help, trash]) {
-        expect([button.width, button.height]).toEqual([profile.width, profile.height]);
+        expect(button.width).toBeCloseTo(profile.width, 4);
+        expect(button.height).toBe(profile.height);
         expect(Math.abs(button.centerY - box.centerY)).toBeLessThan(2);
     }
 }
