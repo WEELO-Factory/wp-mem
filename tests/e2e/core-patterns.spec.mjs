@@ -1,4 +1,4 @@
-import { compare, difference, expect, paragraph, insert, change, save, blocks } from './core-workflows.mjs';
+import { compare, expect, paragraph, insert, change, save, blocks } from './core-workflows.mjs';
 
 const title = 'Weekly workshop preparation';
 const heading = '<!-- wp:heading --><h2 class="wp-block-heading">Agenda</h2><!-- /wp:heading -->';
@@ -80,7 +80,7 @@ compare('#735 detach one copy and update the other two through a linked pattern'
     }
 });
 
-compare('#740 page patterns insert independent designs', async ({ site, edit, read, active }) => {
+compare('#740 page patterns insert independent designs', async ({ site, edit, read }) => {
     const pages = [];
     for (const person of ['Robin', 'Alex']) {
         const id = await site.createPage(person + ' profile');
@@ -110,8 +110,9 @@ compare('#740 page patterns insert independent designs', async ({ site, edit, re
         await expect(body.locator('.wp-block-image img')).toHaveJSProperty('complete', true);
         await expect.poll(() => body.locator('.wp-block-image img').evaluate(img => img.naturalWidth)).toBeGreaterThan(0);
         const [portrait, bio] = await body.locator('.wp-block-column').evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().x));
-        if (active && portrait === bio) difference('Workspace stacks the profile design and strips its social icons.');
-        else expect(portrait).toBeLessThan(bio);
-        await expect(body.locator('.wp-block-social-links svg')).toHaveCount(active ? 0 : 3);
+        expect(portrait).toBeLessThan(bio);
+        const icons = body.locator('.wp-block-social-links a svg');
+        await expect(icons).toHaveCount(3);
+        for (const icon of await icons.all()) await expect(icon.locator('path').first()).toBeVisible();
     }
 });

@@ -781,7 +781,11 @@ function wp_mem_entry_enqueue_assets(): void {
 		return;
 	}
 	$style_deps = array( 'dashicons', 'common', 'forms', 'buttons', 'wp-components', 'wp-block-library' );
-	$core_block_styles = array( 'wp-block-table', 'wp-block-table-theme', 'wp-block-code', 'wp-block-code-theme' );
+	$core_block_styles = array(
+		'wp-block-table', 'wp-block-table-theme', 'wp-block-code', 'wp-block-code-theme',
+		'wp-block-columns', 'wp-block-column', 'wp-block-cover', 'wp-block-image', 'wp-block-social-links',
+		'wp-block-math', 'wp-block-tabs', 'wp-block-tab-list', 'wp-block-tab-panels', 'wp-block-tab-panel', 'wp-block-embed',
+	);
 	$has_separate_block_styles = false;
 	foreach ( $core_block_styles as $core_block_style ) {
 		if ( wp_style_is( $core_block_style, 'registered' ) ) {

@@ -56,7 +56,7 @@ Issues #723–745 cover the [23 workflows already in core](../../FEATURES.md#nic
 
 The [service fixtures](wordpress/core-services.php) replay provider responses and directory metadata. The installer uses the pinned Two Factor archive in a separate plugin directory for each test. External HTTP stays blocked in WordPress. No live connections or credentials are required.
 
-The tests describe current behavior, including differences such as missing MathML in the workspace reader. Check the linked issues for the comparison with Notion. Passing these tests alone doesn't establish parity.
+The tests check the saved result in WordPress and the workspace reader, including layout, MathML and interactive blocks. Check the linked issues for the comparison with Notion. Passing these tests alone doesn't establish parity.
 
 ## Launch settings
 

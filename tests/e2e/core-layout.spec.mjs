@@ -1,4 +1,4 @@
-import { compare, difference, expect, paragraph, insert, save, change } from './core-workflows.mjs';
+import { compare, expect, paragraph, insert, save, change } from './core-workflows.mjs';
 
 const colors = body => body.locator('p').evaluateAll(nodes => nodes.map(p => {
     const { color, backgroundColor } = getComputedStyle(p);
@@ -25,7 +25,7 @@ compare('#723 paragraph colors reset independently', async ({ site, edit, read }
     expect(await colors(result)).toEqual([plain, plain]);
 });
 
-compare('#724 columns preserve order and stack on phones', async ({ site, page, edit, read, active }) => {
+compare('#724 columns preserve order and stack on phones', async ({ site, page, edit, read }) => {
     const id = await site.createPage('Activity plan');
     const { frame } = await edit(id);
     await insert(frame, [['columns', { isStackedOnMobile: true }, [
@@ -49,9 +49,8 @@ compare('#724 columns preserve order and stack on phones', async ({ site, page, 
         }));
         const [left, right] = boxes;
         expect(boxes.every(b => !b.clipped && b.x >= 0 && b.right <= width)).toBe(true);
-        if (width === 390 || (active && right.x === left.x)) {
+        if (width === 390) {
             expect(right.y).toBeGreaterThanOrEqual(left.bottom);
-            if (width === 1440) difference('Desktop workspace stacks the two columns.');
         } else {
             expect(right.x).toBeGreaterThanOrEqual(left.right);
         }
@@ -73,18 +72,23 @@ async function measure(body) {
     }));
 }
 
-async function templates({ site, read, active }, attrs) {
+async function templates({ site, read, active, page }, attrs) {
     const a = await site.createPage('First', sample);
     const b = await site.createPage('Other', sample);
     const visitor = await site.visitor();
-    async function snapshot(id) {
+    async function snapshot(id, titleAfter = false) {
         await visitor.goto('/?page_id=' + id);
         const result = { public: await measure(visitor.locator('.wp-block-post-content')), workspace: null };
         if (active) {
             const body = await read(id);
-            await expect(body.page().locator('article.wm-screen > h1 ~ .wm-doc-body')).toBeVisible();
+            const order = titleAfter ? '.wm-doc-body ~ h1' : 'h1 ~ .wm-doc-body';
+            await expect(body.page().locator('article.wm-screen > ' + order)).toBeVisible();
             await expect(body.page().locator('article.wm-screen > h1')).toHaveText(id === a ? 'First' : 'Other');
             result.workspace = await measure(body);
+            for (const i of [0, 1]) {
+                expect(result.workspace[i].font).toBe(result.public[i].font);
+                expect(result.workspace[i].size).toBe(result.public[i].size);
+            }
         }
         return result;
     }
@@ -104,30 +108,31 @@ async function templates({ site, read, active }, attrs) {
             expect(saved.content.raw).toBe(original.get(id));
         }
         expect(await snapshot(b)).toEqual(before);
-        const result = await snapshot(a);
-        expect(result.workspace).toEqual(before.workspace);
+        const result = await snapshot(a, Boolean(slug));
         const order = await visitor.locator('.wp-block-post-title, .wp-block-post-content').evaluateAll(
             nodes => nodes.map(node => node.classList.contains('wp-block-post-title') ? 'title' : 'body')
         );
         expect(order).toEqual(slug ? ['body', 'title'] : ['title', 'body']);
-        return result.public;
+        return result.workspace ?? result.public;
     }
     const after = await assign(template.slug);
-    if (active) difference('The workspace uses its reader layout regardless of the assigned site template.');
-    return { before: before.public, after, reset: () => assign('') };
+    return { before: before.workspace ?? before.public, after, reader: active ? page : visitor, reset: () => assign('') };
 }
 
-compare('#725 full width affects only the assigned public template', async context => {
+compare('#725 full width affects only the assigned page', async context => {
     const { before, after } = await templates(context, { align: 'full', layout: { type: 'default' } });
     for (const i of [0, 2]) expect(after[i].width).toBeGreaterThan(before[i].width);
 });
 
 compare('#726 template typeface leaves explicit fonts intact', async context => {
-    const { before, after } = await templates(context, { fontFamily: 'besley', layout: { type: 'constrained' } });
+    const { before, after, reader } = await templates(context, { fontFamily: 'besley', layout: { type: 'constrained' } });
     expect(after[0].font).toMatch(/Besley/);
     expect(after[0].font).not.toBe(before[0].font);
     expect(after[1].font).toMatch(/Manrope/);
     expect(after[1].font).toBe(before[1].font);
+    for (const { font } of after.slice(0, 2)) {
+        expect(await reader.evaluate(async family => (await document.fonts.load('16px ' + family)).length, font)).toBeGreaterThan(0);
+    }
 });
 
 compare('#727 small template type preserves explicit size', async context => {

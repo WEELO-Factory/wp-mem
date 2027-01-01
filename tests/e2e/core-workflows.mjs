@@ -11,13 +11,6 @@ const test = base.extend({
     },
 });
 
-export function difference(description) {
-    const { annotations } = test.info();
-    if (!annotations.some(item => item.description === description)) {
-        annotations.push({ type: 'reader difference', description });
-    }
-}
-
 export function compare(name, verify) {
     for (const active of [false, true]) {
         test(name + (active ? ' with wp-mem' : ' in core'), async ({ site, page, server }) => {

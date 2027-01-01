@@ -1,4 +1,4 @@
-import { compare, difference, expect, insert, change, save } from './core-workflows.mjs';
+import { compare, expect, insert, change, save } from './core-workflows.mjs';
 
 const text = words => '<!-- wp:paragraph --><p>' + words + '</p><!-- /wp:paragraph -->';
 
@@ -25,20 +25,19 @@ compare('#737 publishing and unpublishing a page changes anonymous access', asyn
 compare('#738 a static site reflects saved changes without workspace controls', async ({ site, edit, server, active }) => {
     const next = await site.createPage('Dates', text('Tuesday'));
     const url = server.url + '/?page_id=' + next;
-    const home = await site.createPage('Home', text('<a href="' + url + '">See dates</a>'));
     const other = await site.createPage('Staff', text('Staff notes'), { status: 'private' });
+    const home = await site.createPage('Home', text('<a href="' + url + '">See dates</a>') +
+        text('<a href="' + server.url + '/?page_id=' + other + '">Staff</a>'));
     await site.post('/wp/v2/settings', { show_on_front: 'page', page_on_front: home });
     const guest = await site.visitor();
     await guest.goto('/');
     await expect(guest.locator('header.wp-block-template-part')).toBeVisible();
-    const bodyLink = guest.getByRole('link', { name: 'See dates' });
-    if (active && !(await bodyLink.count())) {
-        await expect(guest.locator('.wp-mem-restricted-link[aria-disabled=true]')).toHaveText('See dates');
-        difference('The public body link is disabled. The same published destination works in the header.');
-        await guest.locator('header').getByRole('link', { name: 'Dates' }).click();
-    } else {
-        await bodyLink.click();
+    const body = guest.locator('.wp-block-post-content');
+    if (active) {
+        await expect(body.locator('.wp-mem-restricted-link')).toHaveText('Restricted page');
+        await expect(body.getByRole('link')).toHaveCount(1);
     }
+    await body.getByRole('link', { name: 'See dates' }).click();
     await expect(guest).toHaveURL(url);
     await expect(guest.locator('.wp-block-post-content')).toHaveText('Tuesday');
     await expect(guest.locator('header').getByRole('link', { name: 'Staff' })).toHaveCount(0);

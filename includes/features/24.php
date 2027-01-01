@@ -1405,6 +1405,14 @@ if ( ! function_exists( 'wp_mem_feature_24_resolve_inline_links_html' ) ) {
 					: trim( wp_strip_all_tags( $inner_html ) );
 
 				$readable = wp_mem_feature_24_get_readable_target_page( $target_id, $user_id );
+				if ( ! $readable && $target_id > 0 && function_exists( 'wp_mem_permissions_is_public_document' )
+					&& 0 === ( $user_id ?? get_current_user_id() )
+					&& null === wp_mem_feature_24_workspace_route_parts( $href, $target_id ) ) {
+					$target = get_post( $target_id );
+					if ( $target instanceof WP_Post && wp_mem_permissions_is_public_document( $target ) && is_post_publicly_viewable( $target ) ) {
+						$readable = $target;
+					}
+				}
 				if ( $readable instanceof WP_Post ) {
 					$updated_open = $open_tag;
 

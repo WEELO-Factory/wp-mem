@@ -915,7 +915,7 @@ export function sanitizeHtmlToFragment(rawHtml, doc) {
 			if (node.nodeType === 1) {
 				const task = node.matches('input[type="checkbox"].wp-mem-checklist__checkbox') &&
 					node.closest('[data-wp-mem-checklist="true"]');
-				if (FORBIDDEN_TAGS.has(node.tagName) && !task) {
+				if (FORBIDDEN_TAGS.has(node.tagName.toUpperCase()) && !task) {
 					node.remove();
 					continue;
 				}
