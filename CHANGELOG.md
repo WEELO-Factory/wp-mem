@@ -4,6 +4,16 @@ Each entry summarizes a published version. Dates use the GitHub publication date
 
 **Before you upgrade, back up your database and uploads.** Check the [current requirements](README.md#get-started), [privacy migration](docs/wp-admin.md#before-activating-or-upgrading) and [file access rules](docs/wp-admin.md#protect-private-files) before installing.
 
+## 0.0.25 — Read WordPress layouts and find your open assignments
+
+2027-01-01 · [Release notes and ZIP](https://github.com/WEELO-Factory/wp-mem/releases/tag/0.0.25) · [Changes since 0.0.24](https://github.com/WEELO-Factory/wp-mem/compare/0.0.24...0.0.25)
+
+- The workspace reader now follows the assigned block template’s content width, title order and font settings. It preserves columns, Cover overlays, image crops and captions, and displays equations, tabs, social icons and supported YouTube and Vimeo embeds. Agents can inspect the layout and blocks through `wp-mem/get-document`.
+- Signed-out visitors can follow links between public pages. Links to private pages stay hidden.
+- Open **My open assignments** on Home to see unfinished records assigned to you, even when a saved view hides them. In a database, select **My open items** to filter the current view and select it again to clear the filter.
+- **Search records** searches the current database. **Search workspace** in the sidebar finds pages, posts and comments.
+- Blue Finch teammates now resume unfinished work across visits and verify saves before counting a handoff as complete.
+
 ## 0.0.24 — Preview Notion imports and find better Quick capture matches
 
 2027-01-01 · [Release notes and ZIP](https://github.com/WEELO-Factory/wp-mem/releases/tag/0.0.24) · [Changes since 0.0.23](https://github.com/WEELO-Factory/wp-mem/compare/0.0.23...0.0.24)
