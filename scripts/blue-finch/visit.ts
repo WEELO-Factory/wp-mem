@@ -87,34 +87,33 @@ function visitGoal(step: Objective, scenario: string, work: WorkEvidence) {
     }
 }
 
-function verifiedStep(work: WorkEvidence, step: Objective): Visit['outcome'] | undefined {
+function verifiedStep(work: WorkEvidence, step: Objective, awaiting: ReadonlySet<string>): Visit['outcome'] | undefined {
     if (!work.available) return;
     if (step === 'reply') return work.replies ? 'completed' : undefined;
     if (step === 'delegate') return work.delegated.length ? 'progressed' : undefined;
     if (step !== 'respond' && step !== 'deliver') return;
-    if (work.tasks.some(t => t.completed)) return 'completed';
-    const responses = work.tasks.filter(t => t.response && !t.needsResponse);
+    const tasks = step === 'respond' ? work.tasks.filter(t => awaiting.has(t.ref)) : work.tasks;
+    if (tasks.some(t => t.completed)) return 'completed';
+    const responses = tasks.filter(t => t.response && !t.needsResponse);
     if (responses.some(t => t.response === 'blocked')) return 'blocked';
-    if (responses.length || (step === 'deliver' && work.tasks.some(t => t.evidenceUpdated))) return 'progressed';
+    if (responses.length || (step === 'deliver' && tasks.some(t => t.evidenceUpdated))) return 'progressed';
 }
 
-function result(request: z.infer<typeof decision>, work: WorkEvidence, step: Objective): Visit['outcome'] {
-    const verified = verifiedStep(work,step);
-    if (verified) return verified;
+function unverifiedResult(request: z.infer<typeof decision>, work: WorkEvidence, step: Objective): Visit['outcome'] {
     if (request !== 'completed') return request;
     if (step === 'read' && (!work.tasks.length || work.tasks.some(t => t.privateResponse))) return 'completed';
     if (step === 'prepare' && work.otherWrites?.httpOk) return 'completed';
     return 'deferred';
 }
 
-function workBrief(frame: WorkFrame, actor: Person, step: Objective) {
+function workBrief(frame: WorkFrame, actor: Person, step: Objective, verified: boolean) {
     const { available, waiting, mailChecked, tasks, delegated } = frame.evidence;
     const active = tasks.filter(t => !t.completed);
     const opened = active.filter(t => t.discovery === 'found' || t.discovery === 'assisted');
     return {
         ...(step === 'prepare' && actor !== 'sam' ? { deliverable:'Save one useful internal draft, decision or handoff. Quick capture can save a note. You choose the content. Skip routine checks.' } : {}),
         ...(step === 'reply' ? { mail:'Use directory addresses or participant, venue or supplier at guest.invalid. Read the actual message before responding.' } : {}),
-        ...(verifiedStep(frame.evidence,step) ?
+        ...(verified ?
             { progress:'Verified a saved step. Finish now and note what remains.' } : {}),
         available, unansweredAtStart: waiting, repliesVerified:frame.evidence.replies, mailChecked, outstanding: active.length, opened: opened.length,
         changed: active.filter(t => t.status === 'changed').length,
@@ -161,6 +160,7 @@ export async function runVisit(
     let work: WorkEvidence | undefined;
     let goal = identity.goal;
     let step: Objective | undefined;
+    const awaiting = new Set<string>();
     let requestedOutcome: Visit['requestedOutcome'];
     let outcome: Visit['outcome'] = 'interrupted';
     try {
@@ -179,16 +179,17 @@ export async function runVisit(
                 if (!work.available) step = 'check';
                 else if ((step === 'delegate' || step === 'deliver') &&
                     work.tasks.some(t => t.ref === review.focus && t.needsResponse)) step = 'respond';
+                if (step === 'respond') {
+                    for (const task of work.tasks) if (task.needsResponse) awaiting.add(task.ref);
+                }
                 goal = visitGoal(step,identity.goal,work);
             }
-            const checks = work?.writeChecks;
-            const other = work?.otherWrites;
-            const pending = (checks && checks.attempted > checks.readBack) || (other && other.attempted > other.httpOk);
-            const stuck = companyClock && !pending && [...attempts.values()].some(n => n >= 2);
-            const workReview = review && step && workBrief(review, brief.actor,step);
-            const canAssist = review?.assist && !pending && step !== 'reply' && step !== 'prepare' &&
-                !work?.delegated.length && !work?.tasks.some(t => t.response || t.completed ||
-                    (step !== 'respond' && (t.discovery === 'found' || t.discovery === 'assisted')));
+            const verified = work && step && verifiedStep(work,step,awaiting);
+            const stuck = companyClock && !review?.saving && [...attempts.values()].some(n => n >= 2);
+            const workReview = review && step && workBrief(review, brief.actor,step,!!verified);
+            const canAssist = review?.assist && !review.saving && !verified && step !== 'reply' && step !== 'prepare' &&
+                (step === 'respond' ? work?.tasks.some(t => t.needsResponse && t.status !== 'changed') :
+                    !work?.tasks.some(t => t.discovery === 'found' || t.discovery === 'assisted'));
             evidence.push(line.parse(observation));
             if (turn) history[turn - 1].result = observation.slice(0, 130);
             if (turn === 25) break;
@@ -232,7 +233,7 @@ export async function runVisit(
                 note = line.safeParse(text).data;
                 if (brief.actor === 'sam' && note && work) instructorNote(work, note);
                 requestedOutcome = kind;
-                outcome = work && step ? result(kind,work,step) : kind;
+                outcome = verified ?? (work && step ? unverifiedResult(kind,work,step) : kind);
                 break;
             }
             if (kind === 'click' && (x < 0 || y < 0 || x >= width || y >= height)) throw Error('Click outside viewport');

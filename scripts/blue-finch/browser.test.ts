@@ -265,6 +265,7 @@ test('#697 Chromium keeps reviewing later saves when earlier receipts are supers
     const review = await jo.capture();
     assert.ok(review.evidence.available);
     assert.deepEqual(review.evidence.writeChecks,{attempted:3,readBack:1});
+    assert.equal(review.saving,false);
     assert.equal(review.evidence.tasks[0].response,'blocked');
     assert.equal(review.evidence.tasks[1].response,undefined);
     assert.equal(review.evidence.tasks[1].status,'changed');
@@ -354,7 +355,9 @@ test('#697 Chromium records an unconfirmed write after a verified save even when
     assert.deepEqual(evidence.writeChecks,{attempted:1,readBack:1});
     assert.equal(await jo.save(32,{status:'Accepted'}),404);
     assert.deepEqual(evidence.writeChecks,{attempted:2,readBack:1});
-    assert.deepEqual((await jo.capture()).evidence.writeChecks,{attempted:2,readBack:1});
+    const finished = await jo.capture();
+    assert.equal(finished.saving,false);
+    assert.deepEqual(finished.evidence.writeChecks,{attempted:2,readBack:1});
 });
 
 test('#697 Chromium distinguishes an explicit same-status save from an unrelated edit', async t => {
@@ -688,4 +691,34 @@ test('#756 a control with a covered center lets the actor try a different contro
     await click('Another');
     assert.equal(await page.getByText('Wrong').count(),0);
     assert.equal(await page.getByText('Worked').count(),1);
+});
+
+test('#756 Chromium distinguishes in-flight writes from rejected or failed saves', async t => {
+    const jo = await workPage(t,[openTask(31,14)],14);
+    await jo.capture();
+    for (const fail of [false,true]) {
+        const started = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        await jo.page.route('**/wp-json/wp-mem/v1/capture',async route => {
+            t.mock.method(route,'continue',async () => {
+                started.resolve();
+                await release.promise;
+                return fail ? route.abort() : route.fulfill({status:409});
+            });
+            await route.fallback();
+        },{times:1});
+        const done = fail ? jo.page.waitForEvent('requestfailed') : jo.page.waitForEvent('requestfinished');
+        const status = jo.post('capture',{kind:'note',title:'Quick note'}).catch(() => 0);
+        await started.promise;
+        try {
+            assert.equal((await jo.capture()).saving,true);
+        } finally {
+            release.resolve();
+            await done;
+        }
+        assert.equal(await status,fail ? 0 : 409);
+        const frame = await jo.capture();
+        assert.equal(frame.saving,false);
+        assert.deepEqual(frame.evidence.otherWrites,{attempted:fail ? 2 : 1,httpOk:0});
+    }
 });
