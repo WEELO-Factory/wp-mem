@@ -47,6 +47,17 @@ export function assignmentDatabases(databases) {
     );
 }
 
+export function assignmentPage(page, resource, last, revision) {
+    const { pending, data, error } = resource;
+    const rewind = !pending && page > 1 && data?.records.length === 0 &&
+        (data.pagination.total > 0 || data.pagination.page > 1);
+    const busy = Boolean(pending || rewind);
+    const retryable = Number(error?.data?.status ?? error?.status) >= 500 || error?.code === 'fetch_error';
+    const previous = last?.revision === revision ? last?.data : null;
+    const visible = busy || retryable ? previous : data ?? null;
+    return { busy, rewind, visible, pagination: visible?.pagination ?? (busy ? last?.data.pagination : null) };
+}
+
 export function quickFilterChoices(presets) {
     const mine = presets.find((preset) => preset.id === 'preset_my_open');
     const choices = mine ? [mine, ...presets.filter((preset) => preset !== mine)] : presets;
