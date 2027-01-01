@@ -1753,6 +1753,8 @@ function wp_mem_mcp_pages_document_output_schema(): array {
 		'passwordProtected' => array( 'type' => 'boolean', 'description' => 'Whether the document has a post password.' ),
 		'commentStatus'     => wp_mem_mcp_string( 'Comment status (open or closed).' ),
 		'modified'          => wp_mem_mcp_string( 'Last modified timestamp (UTC).' ),
+		'sourceIcon' => wp_mem_mcp_string( 'Confirmed source icon, if known.' ),
+		'sourceEditedAt' => wp_mem_mcp_string( 'Original source edit date, if supplied.' ),
 		'modifiedFormatted' => wp_mem_mcp_string( 'Formatted site-local modified date.' ),
 		'authorName'        => wp_mem_mcp_string( 'Author display name.' ),
 		'ownerId'           => array( 'type' => 'integer', 'minimum' => 0, 'description' => 'Credited page author, or 0 when reassignment is needed.' ),

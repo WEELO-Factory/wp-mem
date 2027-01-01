@@ -1143,6 +1143,7 @@ function wp_mem_tree_serialize_pages( array $documents, array $document_ids, int
 			'id'           => $id,
 			'postType'     => $post->post_type,
 			'title'        => wp_mem_tree_page_title( $post ),
+			'sourceIcon'   => (string) get_post_meta( $id, '_wp_mem_icon', true ),
 			'parent'       => $parent_id,
 			'status'       => (string) $post->post_status,
 			'section'      => wp_mem_tree_classify_section( $post, $user_id ),

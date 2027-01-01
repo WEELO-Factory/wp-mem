@@ -100,6 +100,7 @@ function PageRowLabel({ item, recent, emptyDraft }) {
     const { title, suffix } = pageRowParts(item, { recent, emptyDraft });
     return (
         <>
+            {item.sourceIcon && <span aria-hidden="true">{item.sourceIcon}</span>}
             <Truncate className="wm-item-title" title={title}>{title}</Truncate>
             {suffix && <span style={{ whiteSpace: 'pre', flexShrink: 0 }}>{suffix}</span>}
         </>

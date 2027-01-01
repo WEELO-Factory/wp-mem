@@ -65,6 +65,11 @@ function wp_mem_mcp_databases_field_def_schema( bool $for_input = false ): array
 		'reciprocalName'    => wp_mem_mcp_string( 'Optional label used when creating a paired reciprocal relation field on the target database.' ),
 	);
 
+	if ( ! $for_input ) {
+		$properties['format'] = wp_mem_mcp_string( 'Imported currency or date format.' );
+		$properties['groups'] = array( 'type' => 'object', 'description' => 'Original choice groups.' );
+		$properties['colors'] = array( 'type' => 'object', 'description' => 'Original choice colors.' );
+	}
 	return wp_mem_mcp_object(
 		$properties,
 		$for_input ? array( 'name', 'type' ) : array( 'id', 'name', 'type', 'options' )
@@ -139,6 +144,7 @@ function wp_mem_mcp_databases_view_schema(): array {
 	$layouts = array( 'table', 'list', 'grid', 'board', 'calendar' );
 	return wp_mem_mcp_object(
 		array(
+			'origin'          => wp_mem_mcp_string( 'Imported or generated initial view.' ),
 			'id'              => wp_mem_mcp_string( 'Saved view identifier.' ),
 			'name'            => wp_mem_mcp_string( 'Saved view label.' ),
 			'link'            => wp_mem_mcp_string( 'Direct wp-mem workspace URL for opening this saved view.' ),
@@ -275,6 +281,8 @@ function wp_mem_mcp_databases_record_schema(): array {
 			'id'                => wp_mem_mcp_id( 'Record page post ID.' ),
 			'dbId'              => wp_mem_mcp_id( 'Owning database post ID.' ),
 			'title'             => wp_mem_mcp_string( 'Record page title.' ),
+			'sourceIcon'        => wp_mem_mcp_string( 'Confirmed source icon, if available.' ),
+			'sourceEditedAt'    => wp_mem_mcp_string( 'Original edit date confirmed at import, separate from the WordPress modification time.' ),
 			'postStatus'        => wp_mem_mcp_string( 'Stored WordPress status. publish means shared with database readers, never on the public website.' ),
 			'canEdit'           => array(
 				'type'        => 'boolean',

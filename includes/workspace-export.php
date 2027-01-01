@@ -509,6 +509,10 @@ function wp_mem_workspace_export_strip_secret_array( array $data ): array {
 function wp_mem_workspace_export_csv_cell( array $field_def, mixed $value, array $resolved_relations = array(), ?callable $person_resolver = null ): string|int|float|bool|null {
 	$type = (string) ( $field_def['type'] ?? 'text' );
 
+	if ( 'number' === $type && 'EUR' === ( $field_def['format'] ?? '' ) && is_numeric( $value ) && (float) $value >= 0 && round( (float) $value, 2 ) === (float) $value ) {
+		return '€' . number_format( (float) $value, 2, '.', ',' );
+	}
+
 	if ( 'relation' === $type ) {
 		if ( empty( $resolved_relations ) ) {
 			return '';

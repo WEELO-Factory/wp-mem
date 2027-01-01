@@ -2474,7 +2474,7 @@ function wp_mem_mcp_blocks_convert_markdown_chunk( string $chunk ): array {
 
 	if ( function_exists( 'wp_mem_transfer_markdown_to_blocks' ) ) {
 		$converted = wp_mem_transfer_markdown_to_blocks( $chunk );
-		$raw       = isset( $converted['blocks'] ) ? (string) $converted['blocks'] : '';
+		$raw       = $converted['blocks'];
 		$parsed    = wp_mem_mcp_blocks_parse_top_level( $raw );
 	} else {
 		$parsed = array( wp_mem_mcp_blocks_build_paragraph( esc_html( trim( $chunk ) ) ) );

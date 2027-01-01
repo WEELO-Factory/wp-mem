@@ -4,6 +4,8 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { casesFor } from './support/unit.mjs';
 
+import notionSample from './support/notion-export.json' with { type: 'json' };
+
 const check = casesFor('portability');
 const transferPhp = fileURLToPath(new URL('../includes/transfer.php', import.meta.url));
 
@@ -37,6 +39,7 @@ function runTransferPhp(snippet, payload = {}) {
             public string $post_content = '';
             public string $post_status = 'draft';
             public int $post_parent = 0;
+            public int $menu_order = 0;
             public int $post_author = 1;
             public string $post_password = '';
             public function __construct(array $props = []) {
@@ -838,6 +841,7 @@ test('#70 WordPress importer enforces preview/import warning consistency, path a
 
             // User without upload_files imports pages/db and reports upload_permission_denied.
             $GLOBALS['wp_mem_test_caps'] = ['read', 'edit_pages', 'edit_post'];
+            $no_upload_preview = wp_mem_transfer_rest_preview($req);
             $no_upload = wp_mem_transfer_rest_import($req);
 
             // User without edit_pages cannot import at all.
@@ -852,6 +856,8 @@ test('#70 WordPress importer enforces preview/import warning consistency, path a
                 'trashErr' => is_wp_error($trash_res) ? [$trash_res->get_error_code(), $trash_res->get_error_data()['status'] ?? null] : null,
                 'lockedErr' => is_wp_error($locked_res) ? [$locked_res->get_error_code(), $locked_res->get_error_data()['status'] ?? null] : null,
                 'noUploadAssets' => count($no_upload['assets']),
+                'noUploadPreview' => $no_upload_preview,
+                'noUploadResult' => $no_upload,
                 'noUploadCodes' => array_column($no_upload['warnings'], 'code'),
                 'canSubscriberImport' => $can_subscriber_import,
             ]);
@@ -888,6 +894,13 @@ test('#70 WordPress importer enforces preview/import warning consistency, path a
     assert.deepStrictEqual(out.lockedErr, ['wp_mem_invalid_parent', 403]);
     assert.equal(out.noUploadAssets, 0);
     assert.ok(out.noUploadCodes.includes('upload_permission_denied'));
+    assert.equal(out.noUploadPreview.canUploadFiles, false);
+    assert.deepEqual(out.noUploadPreview.assets, []);
+    assert.deepEqual(out.noUploadPreview.totals, out.noUploadResult.totals);
+    assert.deepEqual(out.noUploadPreview.warnings, out.noUploadResult.warnings);
+    assert.deepEqual(out.noUploadPreview.warnings.filter(w => w.code === 'upload_permission_denied').map(w => w.path), ['Safe/pic.png']);
+    assert.ok(!out.noUploadCodes.includes('public_media_url'));
+    assert.ok(!out.noUploadPreview.warnings.some(w => w.target === 'Safe/pic.png'));
     assert.equal(out.canSubscriberImport, false);
 
     const sizeOut = runTransferPhp(
@@ -2870,4 +2883,220 @@ test('#551 transfer tel: and unsafe HTML URL policy is identical regardless of P
     assert.ok(!transferOnly.strippedHtml.includes('evil.example'), 'Strips protocol-relative and backslash URLs');
     assert.ok(!transferOnly.strippedHtml.includes('mailto:team@example.org'), 'Strips mailto: from image src');
     assert.ok(transferOnly.strippedHtml.includes('href="/docs/guide"'), 'Preserves safe root-relative link');
+});
+
+function inspectNotion(entries, options = {}) {
+    return runTransferPhp(`
+        $zip = build_test_zip($payload['entries']);
+        try {
+            $request = new WP_REST_Request(['notionOptions' => json_encode($payload['options'])],
+                ['file' => ['name' => 'example.zip', 'tmp_name' => $zip, 'error' => UPLOAD_ERR_OK]]);
+            $preview = wp_mem_transfer_rest_preview($request);
+            $before = count($GLOBALS['wp_mem_test_posts']);
+            $result = wp_mem_transfer_rest_import($request);
+            echo json_encode([$preview, $result, $before, array_values($GLOBALS['wp_mem_test_posts']), $GLOBALS['wp_mem_test_meta']]);
+        } finally {
+            unlink($zip);
+        }
+    `, { entries, options });
+}
+
+test('#70 Notion selection retains shared and unowned attachments without importing excluded branches (#701, #720)', () => {
+    const first = 'First ' + '1'.repeat(32) + '.md';
+    const entries = [
+        { path: first, content: '# First\n\n![Shared](shared.png)' },
+        { path: 'Other.md', content: '# Other\n\n![Shared](shared.png)\n\n![Other](other.png)' },
+        ...['shared.png', 'other.png', 'unlinked.png'].map(path => ({ path, base64: UNIT_PNG_B64 })),
+    ];
+    const all = ['other.png', 'shared.png', 'unlinked.png'];
+    for (const [options, expected] of [
+        [{ roots: [first, 'Other.md'] }, all],
+        [{ inventory: { ['1'.repeat(32)]: 'expected' } }, all],
+        [{ roots: [first] }, ['shared.png']],
+        [{ inventory: { ['1'.repeat(32)]: 'excluded' } }, ['other.png', 'shared.png']],
+        [{ roots: [] }, []],
+    ]) {
+        const [preview, result, before] = inspectNotion(entries, options);
+        assert.equal(before, 0);
+        assert.deepEqual(preview.assets.map(a => a.path).sort(), expected);
+        assert.deepEqual(result.assets.map(a => a.path).sort(), expected);
+        assert.deepEqual(preview.totals, result.totals);
+        assert.ok(!result.warnings.some(w => w.code === 'missing_target'));
+    }
+    const sample = structuredClone(notionSample);
+    sample[5].content += '\n\n![Shared](../../shared.png)';
+    const [preview, result, , posts] = inspectNotion([...sample, ...entries.slice(1)], { roots: [sample[0].path] });
+    assert.deepEqual(preview.assets.map(a => a.path), ['shared.png']);
+    assert.deepEqual(preview.warnings, result.warnings);
+    assert.ok(posts.find(p => p.post_title === 'Task').post_content.includes(result.assets[0].url));
+});
+
+test('#70 confirmed mentions in pages and record bodies resolve only unique selected references (#716)', () => {
+    const sample = structuredClone(notionSample);
+    const mentions = [{ text: '@Work', page: '4'.repeat(32) }, { text: '@Item', page: '5'.repeat(32) }];
+    const metadata = { ['2'.repeat(32)]: { mentions }, ['5'.repeat(32)]: { mentions } };
+    for (const index of [1, 5]) sample[index].content += '\n\nSee @Work and @Item.';
+    const [preview, result, , posts] = inspectNotion(sample, { metadata });
+    assert.ok(!preview.warnings.some(w => w.code.endsWith('_mention')));
+    assert.deepEqual(preview.warnings, result.warnings);
+    const post = title => posts.find(p => p.post_title === title);
+    for (const source of ['Zulu', 'Task']) {
+        for (const destination of ['Jobs', 'Task']) {
+            assert.ok(post(source).post_content.includes('data-wp-mem-mention-id="' + post(destination).ID + '"'));
+        }
+    }
+    const excluded = inspectNotion(sample, { metadata, inventory: { ['4'.repeat(32)]: 'excluded' } });
+    assert.equal(excluded[0].warnings.find(w => w.code === 'excluded_mention').count, 2);
+    assert.deepEqual(excluded[0].warnings, excluded[1].warnings);
+    const copy = excluded[3].find(p => p.post_title === 'Zulu').post_content;
+    assert.match(copy, /See @Work and @Item/);
+    assert.doesNotMatch(copy, /data-wp-mem-mention-id/);
+    const duplicate = [...sample, {path: 'Duplicate ' + '5'.repeat(32) + '.md', content: '# Duplicate'}];
+    const ambiguous = inspectNotion(duplicate, { metadata });
+    assert.ok(ambiguous[0].warnings.some(w => w.code === 'missing_mention'));
+    assert.match(ambiguous[3].find(p => p.post_title === 'Zulu').post_content, /and @Item/);
+});
+
+test('#70 Notion wrappers, row properties, source order and grouped conversion warnings (#701–704, #707–713)', () => {
+    const [preview, result, before, posts, meta] = inspectNotion(notionSample);
+    assert.equal(before, 0);
+    assert.equal(preview.pages.length, 3);
+    assert.equal(result.pages.length, 3);
+    assert.equal(result.databases.length, 1);
+    assert.deepEqual(preview.totals, { pages: 3, databases: 1, records: 1, attachments: 0, rejected: 0 });
+    assert.deepEqual(preview.totals, result.totals);
+    assert.deepEqual(preview.warnings, result.warnings);
+    const losses = preview.warnings.filter(w => w.code === 'unsupported_markdown');
+    assert.deepEqual(losses.map(w => [w.path, w.count]), [[notionSample[2].path, 2], [notionSample[5].path, 1]]);
+    const get = title => posts.find(p => p.post_title === title);
+    const hub = get('Hub').post_content;
+    assert.match(hub, /wp:wp-mem\/callout/);
+    assert.match(hub, /💡[\s\S]*Try <strong>this<\/strong>/);
+    assert.match(hub, /<u>Shift<\/u>/);
+    assert.match(hub, /wp:heading[\s\S]*Scope[\s\S]*wp:wp-mem\/checklist/);
+    assert.match(hub, /language-json/);
+    assert.match(hub, /#\/database\//);
+    assert.ok(get('Zulu').menu_order < get('Alpha').menu_order);
+    assert.equal(get('Jobs').post_parent, get('Hub').ID);
+    assert.match(get('Task').post_content, /wp:wp-mem\/callout/);
+    assert.doesNotMatch(get('Task').post_content, /Owner:/);
+    const fields = meta[get('Task').ID]._wp_mem_fields;
+    assert.equal(fields.csv_2, 'Sample user');
+    assert.equal(fields.csv_3, '2026-12-01');
+    assert.equal(fields.csv_4, 9500);
+    assert.equal(preview.databases[0].fields.Cost.format, 'EUR');
+    assert.equal(preview.databases[0].view.sort.field, 'csv_3');
+});
+
+test('#70 inline formats, bounded callouts, nested tasks and safe code languages (#708–711)', () => {
+    const input = [
+        '<u>First **word**</u> [link](https://example.org) ``<u>sample</u>`` <u>open',
+        '<u>outer <u>inner</u></u> <u onclick="alert(1)">Unsafe</u>',
+        '<aside onclick="bad()">\nBad\n</aside>',
+        '- Ordinary\n    - Sublist\n\n    indented code',
+        ...['json','bash','jsx','css','custom-label','','bad" onclick="bad'].map(lang =>
+            '````' + lang + '\n\n "```" > text\n\n````'),
+    ].join('\n\n');
+    const [body, exported] = runTransferPhp(`
+        $out = wp_mem_transfer_markdown_to_blocks($payload['input']);
+        $export = wp_mem_transfer_block_to_markdown(['blockName'=>'core/code','attrs'=>['className'=>'language-css'],
+            'innerHTML'=>'<pre><code>' . "\\n" . 'a &gt; b' . "\\n" . '</code></pre>']);
+        echo json_encode([$out['blocks'], $export]);
+    `, { input });
+    assert.match(body, /<u>First <strong>word<\/strong><\/u>/);
+    assert.match(body, /<code>&lt;u&gt;sample&lt;\/u&gt;<\/code>/);
+    assert.match(body, /outer .*inner/);
+    assert.match(body, /open/);
+    assert.doesNotMatch(body, /<u onclick|<aside onclick|language-bad/);
+    assert.match(body, /wp:list-item/);
+    for (const language of ['json','bash','jsx','css','custom-label']) assert.ok(body.includes('language-' + language));
+    assert.equal(exported, '```css\n\na > b\n\n```');
+});
+
+test('#70 keeps similarly named roots independent and filters unavailable descendants before creation (#718–720)', () => {
+    const duplicate = { path: 'Directory aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.md', content: '# Directory\n\nMy notes.' };
+    const source = [...notionSample, duplicate, {path: 'Directory.md', content: '# Directory\n\nStatic copy.'}];
+    const [preview, result, before, posts] = inspectNotion(source, {
+        audience: 'draft',
+        roots: [source[0].path, 'Directory.md'],
+        inventory: {
+            ['a'.repeat(32)]: 'directory', ['3'.repeat(32)]: 'deleted',
+            ['5'.repeat(32)]: 'inaccessible', ['b'.repeat(32)]: 'expected', ['1'.repeat(32)]: 'expected',
+        },
+        metadata: { ['2'.repeat(32)]: { path: 'Old.md', icon: '😶' } },
+    });
+    assert.equal(before, 0);
+    assert.deepEqual(preview.report.coverage, {
+        ['a'.repeat(32)]: 'excluded', ['3'.repeat(32)]: 'excluded',
+        ['5'.repeat(32)]: 'inaccessible', ['b'.repeat(32)]: 'absent', ['1'.repeat(32)]: 'present',
+    });
+    assert.deepEqual(preview.totals, result.totals);
+    assert.equal(result.totals.records, 0);
+    assert.equal(posts.filter(p => p.post_title === 'Directory').length, 1);
+    assert.ok(posts.every(p => p.post_status === 'draft'));
+    assert.ok(posts.every(p => !['Alpha','Task'].includes(p.post_title)));
+    assert.ok(preview.warnings.some(w => w.code === 'metadata_mismatch'));
+    const [denied, refused, , none] = inspectNotion(source, { roots: ['unknown.md'] });
+    assert.equal(denied.code, 'wp_mem_invalid_notion_options');
+    assert.equal(refused.code, denied.code);
+    assert.deepEqual(none, []);
+});
+
+test('#70 maps fields independently and keeps ambiguous or late exceptions intact (#703–705, #707)', () => {
+    const root = 'Queue 11111111111111111111111111111111';
+    const csv = root + '_all.csv';
+    const entries = [
+        { path: root + '.md', content: '# Queue\n\n[Queue](' + csv.replace(' ', '%20') + ')\n\nfilter:\nStatus' },
+        { path: root + '.csv', content: 'Name,Status,Due,Total,Code\n001,Ready,2026-01-02,€5.00,007' },
+        { path: csv, content: 'Name,Status,Due,Total,Code\n'
+            + Array.from({length: 55}, (_, i) => '00' + i + ',Ready,2026-01-02,€5.00,007\n').join('')
+            + 'Late,Ready,01/02/03,$5.00,123\n' },
+        { path: 'Empty.csv', content: 'Name,Status\n' },
+    ];
+    const [preview, result, , posts, meta] = inspectNotion(entries, {
+        databases: { 'Empty.csv': { fields: { Status: { type: 'status', options: ['A', 'B'] } } } },
+    });
+    assert.deepEqual(preview.totals, {pages:0, databases:2, records:56, attachments:0, rejected:0});
+    assert.deepEqual(result.totals, preview.totals);
+    assert.equal(preview.report.records.length, 56);
+    const queue = preview.databases.find(db => db.title === 'Queue');
+    assert.equal(queue.fields.Status.type, 'text');
+    assert.equal(queue.view.origin, 'generated');
+    const combined = structuredClone(entries);
+    combined[0].content += '\n\nsort:\nStatus: ascending';
+    const [sorted] = inspectNotion(combined);
+    const sortedQueue = sorted.databases.find(db => db.title === 'Queue');
+    assert.deepEqual(sortedQueue.view.sort, {field:'csv_2',direction:'asc'});
+    assert.deepEqual(sortedQueue.view.filters, []);
+    assert.ok(sorted.warnings.some(w => w.code === 'unresolved_view'));
+    assert.ok(queue.aliases.includes(root + '.md'));
+    assert.ok(queue.aliases.includes(root + '.csv'));
+    assert.deepEqual(preview.databases.find(db => db.title === 'Empty').fields.Status.options, ['A','B']);
+    assert.ok(preview.warnings.some(w => w.code === 'unresolved_view'));
+    assert.ok(preview.warnings.some(w => w.code === 'ambiguous_format' && w.column === 'Total'));
+    const last = meta[posts.find(p => p.post_title === 'Late').ID]._wp_mem_fields;
+    assert.equal(last.csv_3, '01/02/03');
+    assert.equal(last.csv_4, '$5.00');
+    assert.equal(meta[posts.find(p => p.post_title === '000').ID]._wp_mem_fields.csv_5, '007');
+    const [invalid, refused, , none] = inspectNotion(entries, { databases: { [csv]: { fields: { Total: 'number' } } } });
+    assert.equal(invalid.code, 'wp_mem_invalid_notion_options');
+    assert.equal(refused.code, invalid.code);
+    assert.deepEqual(none, []);
+});
+
+test('#70 leaves authored prose and conflicting CSV zero and false intact (#702 #703 #709)', () => {
+    const entries = structuredClone(notionSample);
+    entries[3].content = entries[3].content.split('sort:')[0] + 'My instructions.';
+    entries[4].content = entries[4].content.replace('"€9,500.00",Yes', '0,No');
+    const [preview, , , posts, meta] = inspectNotion(entries);
+    assert.equal(preview.pages.length, 4);
+    assert.ok(posts.some(p => p.post_content.includes('My instructions.')));
+    const row = meta[posts.find(p => p.post_title === 'Task').ID]._wp_mem_fields;
+    assert.equal(row.csv_4, 0);
+    assert.equal(row.csv_5, false);
+    assert.deepEqual(preview.warnings.filter(w => w.code === 'property_conflict').map(w => w.column), ['Cost','Done']);
+    const blocks = runTransferPhp(`echo json_encode(wp_mem_transfer_markdown_to_blocks($payload['input'])['blocks']);`,
+        {input:'A paragraph.\n\n    <aside>\n    ### literal\n    </aside>'});
+    assert.match(blocks, /wp:code[\s\S]*&lt;aside&gt;[\s\S]*### literal/);
+    assert.doesNotMatch(blocks, /wp-mem\/callout/);
 });
