@@ -1,17 +1,17 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.24](https://github.com/WEELO-Factory/wp-mem/tree/4b173545f398f6147fe984a4ba8c18afcb347d78) · 2027-01-01 11:22 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.24](https://github.com/WEELO-Factory/wp-mem/tree/4b173545f398f6147fe984a4ba8c18afcb347d78) · 2027-01-01 11:36 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
-**86 of 326 verified** · 112 features tracked · 118 issues completed · 338/426 QA checks confirmed
+**87 of 326 verified** · 112 features tracked · 119 issues completed · 339/426 QA checks confirmed
 
 ![Parity status by scope, with exact counts in the following table](overview.svg)
 
 | Scope | Features | Verified | Needs QA | Open | Gap | Untracked |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| All features | 326 | **86** | 1 | 8 | 17 | 214 |
+| All features | 326 | **87** | 1 | 7 | 17 | 214 |
 | Launch | 88 | **83** | 0 | 0 | 5 | 0 |
 | Must-have | 73 | **68** | 0 | 0 | 5 | 0 |
-| [Nice to have - Already in WordPress core](#nice-to-have---already-in-wordpress-core) | 23 | **3** | 0 | 8 | 12 | 0 |
+| [Nice to have - Already in WordPress core](#nice-to-have---already-in-wordpress-core) | 23 | **4** | 0 | 7 | 12 | 0 |
 | [Nice to have - Needs to be built](#nice-to-have---needs-to-be-built) | 162 | **0** | 1 | 0 | 0 | 161 |
 | Settings & admin | 68 | **15** | 0 | 0 | 0 | 53 |
 
@@ -197,11 +197,11 @@ Every launch feature has an issue.
 </details>
 
 <details>
-<summary><strong>Coordination and publishing</strong> · 0/4 verified · 4 tracked</summary>
+<summary><strong>Coordination and publishing</strong> · 1/4 verified · 4 tracked</summary>
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
-| [236](https://www.notion.com/product/all-features#feature-47IO9oYL2mldecvw9LZ46M) | Publish one page for anyone on the web<br>Publish a page with public visibility to give it a web address. | Open | [Yes](https://wordpress.org/documentation/article/page-post-settings-sidebar/) | 1/1 | 3/4 | [#737](https://github.com/WEELO-Factory/wp-mem/issues/737) |
+| [236](https://www.notion.com/product/all-features#feature-47IO9oYL2mldecvw9LZ46M) | Publish one page for anyone on the web<br>Publish a page with public visibility to give it a web address. | Verified | [Yes](https://wordpress.org/documentation/article/page-post-settings-sidebar/) | 1/1 | 4/4 | [#737](https://github.com/WEELO-Factory/wp-mem/issues/737) |
 | [206](https://www.notion.com/product/all-features#feature-1V36EAL2og3cwOsIH36u26) | Build a website from workspace pages<br>Pages, the Site Editor, templates and navigation support a complete public site. | Gap | [Yes](https://wordpress.org/documentation/article/site-editor/) | 1/1 | 2/4 | [#738](https://github.com/WEELO-Factory/wp-mem/issues/738) |
 | [196](https://www.notion.com/product/all-features#feature-6gttv410tCkNKocxhtVNlI) | Add top-level navigation to a public site<br>Navigation supports top-level pages, custom links and submenus in a site header. | Open | [Yes](https://wordpress.org/documentation/article/navigation-block/) | 1/1 | 3/4 | [#739](https://github.com/WEELO-Factory/wp-mem/issues/739) |
 | [297](https://www.notion.com/product/all-features#feature-7D2K2VxFGJdCrQBFyd2gMO) | Browse a gallery of installable templates<br>Browse and insert layouts from the pattern library, including full-page designs where available. | Gap | [Yes](https://wordpress.org/documentation/article/block-pattern/) | 1/1 | 2/4 | [#740](https://github.com/WEELO-Factory/wp-mem/issues/740) |
