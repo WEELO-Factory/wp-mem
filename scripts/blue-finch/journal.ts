@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { people, team, type Person } from './models.ts';
 import { companyTime } from './company.ts';
-import { safeText, type Visit } from './visit.ts';
+import { safeText, visitSchema, type Visit } from './visit.ts';
 import { workEvidence, type WorkEvidence } from './work.ts';
 
 export const repo = 'https://github.com/WEELO-Factory/wp-mem';
@@ -77,6 +77,8 @@ export function journalData(db: DatabaseSync, logins: string[] = []) {
         const person = team[row.actor];
         const visit: Visit | null = row.payload ? JSON.parse(row.payload) : null;
         const work = workEvidence.safeParse(visit?.work).data;
+        const objective = visitSchema.shape.objective.safeParse(visit?.objective).data;
+        const requestedOutcome = visitSchema.shape.requestedOutcome.safeParse(visit?.requestedOutcome).data;
         const period = periods.find(p => row.started >= p.started && row.started < p.ends);
         const details: (Detail | null)[] = JSON.parse(row.details ?? '[]');
         const findings = (observations.all(row.id) as Observation[]).map((o, index) => {
@@ -99,7 +101,7 @@ export function journalData(db: DatabaseSync, logins: string[] = []) {
         const steps = (visit?.evidence ?? []).map((s, i) => {
             if (s.startsWith('Automation stopped')) return redact(s);
             if (i % 2) {
-                if (/^(Clicked |Entered text in the focused field|Pressed |Waited |Scrolled )/.test(s)) return redact(s);
+                if (/^(Clicked |Filled |Selected an option in |Repeated action skipped|Deferral reconsidered|Control unavailable|Date unavailable|Entered text in the focused field|Pressed |Waited |Scrolled )/.test(s)) return redact(s);
                 return 'Workspace action';
             }
             const title = s.match(/Saved “([^”]+)”/)?.[1];
@@ -125,6 +127,8 @@ export function journalData(db: DatabaseSync, logins: string[] = []) {
         return {
             id: row.id, pilot: period?.id ?? null, actor: row.actor, person: person.name, role, model: person.model,
             ...(work ? { work } : {}),
+            ...(objective ? { objective } : {}),
+            ...(requestedOutcome ? { requestedOutcome } : {}),
             ...(period?.id === 3 ? { companyLocal: clock(companyTime(period.started, row.started), person.zone) } : {}),
             ...(receipt ? { incoming: receipt.record ? 'Simulated mail delivered' : 'Delivery unconfirmed' } : {}),
             scheduled: row.id.startsWith(row.actor + '-') ? 'Scheduled' : 'Manual follow-up',

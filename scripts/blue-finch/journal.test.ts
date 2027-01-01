@@ -194,3 +194,20 @@ test('the local journal commits once, updates after review, refuses unrelated br
     git(root, 'switch', '-c', 'other');
     assert.throws(() => writeJournal(db, root, []), /Wrong journal/);
 });
+
+test('#756 the local journal distinguishes the requested outcome, verified progress and a reply from a table visit', async t => {
+    const {db,worker} = await fixture();
+    t.after(() => worker.close());
+    const work = {available:true,waiting:2,mailChecked:true,replies:1,tasks:[],delegated:[]};
+    db.prepare("UPDATE visits SET payload=json_set(payload,'$.work',json(?),'$.objective','reply','$.requestedOutcome','deferred') WHERE id=?")
+        .run(JSON.stringify(work),'follow-up');
+    const data = journalData(db);
+    const docs = documents(data);
+    assert.equal(data.visits[1].objective,'reply');
+    assert.equal(data.visits[1].requestedOutcome,'deferred');
+    for (const text of [docs['README.md'],docs['Journal.html']]) {
+        assert.match(text,/Objective · reply · Actor reported deferred/);
+        assert.match(text,/1 reply verified/);
+    }
+    assert.match(docs['Journal.html'],/value="progressed"/);
+});

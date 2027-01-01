@@ -138,7 +138,7 @@ async function workPage(t: TestContext, rows: Row[], user: number, mail: Row[] =
     await page.exposeFunction('getTable', (path: string) => {
         const url = new URL(path,site);
         if (url.pathname === '/wp-mem/v1/databases') return { databases:[tasks,email] };
-        if (path.includes('/records/')) return {record:rows.find(r => path.endsWith('/'+r.id))};
+        if (path.includes('/records/')) return {record:(path.includes('/8/records/') ? mail : rows).find(r => path.endsWith('/'+r.id))};
         assert.equal(url.searchParams.get('replaceFilters'),'1');
         const db = url.pathname.endsWith('/7') ? tasks : email;
         const n = Number(url.searchParams.get('page'));
@@ -574,4 +574,96 @@ test('offline Chromium verifies before capture, performs a real gesture and stop
     });
     await assert.rejects(browser.capture('jo', new AbortController().signal), /mismatch/);
     assert.equal(captures, 2);
+});
+
+test('#756 a reply requires an independently read back message to a waiting correspondent', async t => {
+    const mail: Row[] = [{ ...openTask(50,14), dbId:8, fields:{ from:address('mina'), to:address('jo') } }];
+    const jo = await workPage(t,[],14,mail);
+    assert.equal((await jo.capture()).evidence.waiting,1);
+    await jo.page.route('**/wp-json/wp-mem/v1/databases/8/records**',async route => {
+        t.mock.method(route,'continue',async () => {
+            const {title,fields} = route.request().postDataJSON();
+            const record = { ...openTask(50+mail.length,14), dbId:8, title, fields, lastEditor:{id:14}, creator:{id:14} };
+            mail.push({ ...record,lastEditor:{id:fields.subject === 'Revised' ? 12 : 14} });
+            await route.fulfill({ json:{ ok:true,record } });
+        });
+        await route.fallback();
+    });
+    for (const [subject,to,replies] of [['Unrelated','leo',0],['Revised','mina',0],['Ready','mina',1]] as const) {
+        await jo.post('databases/8/records',{title:mail[0].title,visibility:'workspace',
+            fields:{from:address('jo'),to:address(to),subject,body:'Confirmed'}});
+        const frame = await jo.capture();
+        assert.equal(frame.evidence.replies,replies);
+        assert.doesNotMatch(JSON.stringify(frame),/Task 50|Confirmed|@/);
+    }
+});
+
+test('#756 Chromium acts on named visible controls, never stale, obscured or sensitive fields', async t => {
+    const { page, expected } = await offlinePage(t);
+    await page.locator('main').evaluate(el => {
+        el.innerHTML = '<button hidden>Invisible</button><button disabled>Disabled</button><button>fiction@example.invalid</button>' +
+            '<input type="password" aria-label="Private"><input type="email" aria-label="Address">' +
+            '<input type="date" aria-label="Due date"><label for="subject">Subject</label><textarea id="subject"></textarea>' +
+            '<select aria-label="Status"><option>Open</option><option>Accepted</option><option disabled>Done</option></select>' +
+            '<button onclick="this.textContent=\'Saved\'">Save</button><button style="position:fixed;top:2000px">Below</button>' +
+            '<button style="position:fixed;top:300px;left:100px">Covered</button><div style="position:fixed;inset:290px 0 0"></div>';
+    });
+    const driver = await workspace(page,'jo',expected,() => assert.fail('Unexpected write'));
+    const signal = AbortSignal.timeout(20000);
+    const find = async (label:string) => {
+        const {controls} = await driver.capture('jo',signal);
+        assert.ok(controls);
+        assert.doesNotMatch(JSON.stringify(controls),/Invisible|Disabled|Private|Address|example|Below|Covered|Done|edited/);
+        const control = controls.find(c => c.label === label);
+        assert.ok(control);
+        return control;
+    };
+    const use = async (label:string,text:string) => {
+        const {kind,id} = await find(label);
+        return driver.perform('jo',{kind,text,x:id,y:0},signal);
+    };
+    await use('Due date','2027-01-08');
+    await use('Subject','edited');
+    assert.equal(await page.locator('textarea').inputValue(),'edited');
+    assert.equal(await page.locator('input[type=date]').inputValue(),'2027-01-08');
+    assert.deepEqual((await find('Status')).options,['Open','Accepted']);
+    await use('Status','Done');
+    assert.equal(await page.locator('select').inputValue(),'Open');
+    await use('Status','Accepted');
+    assert.equal(await page.locator('select').inputValue(),'Accepted');
+    const old = await find('Save');
+    await page.getByText('Save',{exact:true}).evaluate(el => el.replaceWith(el.cloneNode(true)));
+    await driver.perform('jo',{kind:old.kind,x:old.id,y:0,text:''},signal);
+    assert.equal(await page.getByText('Saved',{exact:true}).count(),0);
+    await use('Save','');
+    assert.equal(await page.getByText('Saved',{exact:true}).count(),1);
+});
+
+test('#756 hidden duplicate choices, out-of-scope dialogs, invalid dates and stale routes cannot redirect a gesture', async t => {
+    const {page,expected} = await offlinePage(t);
+    await page.locator('main').evaluate(el => {
+        el.innerHTML = '<select aria-label="Owner"><option hidden>Other</option>' +
+            '<option hidden value="1">Same</option><option value="2">Same</option><option value="3">Third</option></select>' +
+            '<input aria-label="Date" type="date"><button onclick="this.textContent=\'Wrong\'">Save</button>';
+        const outside = document.createElement('div');
+        outside.innerHTML = '<div role="dialog"><button>Unrelated</button></div>';
+        document.body.append(outside);
+    });
+    const driver = await workspace(page,'jo',expected,() => assert.fail('Unexpected write'));
+    const signal = AbortSignal.timeout(15000);
+    const controls = async () => (await driver.capture('jo',signal)).controls!;
+    const first = await controls();
+    assert.doesNotMatch(JSON.stringify(first),/Unrelated|Same|Other/);
+    const choose = first.find(c => c.kind === 'select')!;
+    assert.deepEqual(choose.options,['Third']);
+    await page.locator('option').last().evaluate(el => el.setAttribute('value','4'));
+    await driver.perform('jo',{kind:'select',x:choose.id,y:0,text:'Third'},signal);
+    assert.equal(await page.locator('select').inputValue(),'Other');
+    const date = (await controls()).find(c => c.date)!;
+    await driver.perform('jo',{kind:'fill',x:date.id,y:0,text:'2027-02-29'},signal);
+    assert.equal(await page.locator('input').inputValue(),'');
+    const save = (await controls()).find(c => c.label === 'Save')!;
+    await page.evaluate(() => { location.hash = '/database/7'; });
+    await driver.perform('jo',{kind:'activate',x:save.id,y:0,text:''},signal);
+    assert.equal(await page.getByText('Wrong').count(),0);
 });

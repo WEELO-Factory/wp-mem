@@ -14,17 +14,17 @@ export function companyTime(start: number, real: number) {
 }
 
 const work: Record<Person, string> = {
-    alex: 'Pick a trade-off between revenue, accessibility and instructor workload. Ask a manager for evidence and leave a decision someone can act on.',
-    mina: 'Reconcile delivery and booking commitments. Delegate a concrete problem with an owner and deadline, or follow up on a missed one.',
-    noor: 'Review the next two programmes. Negotiate scope with operations and hand off any corrections to the teaching team.',
-    jo: 'Resolve a participant question. Work around missing guidance, chase a decision or leave the best supported reply you can.',
-    bea: 'Reconcile bookings, waitlists and refund promises. Keep a usable record when a booking moves between workshops.',
-    kai: 'Work from the venue plan and the latest headcount. Arrange materials or challenge a delivery that cannot work.',
-    omar: 'Check the room, capacity and dates with the venue. Protect the other workshop when a supplier changes the plan.',
-    leo: 'Turn decisions into participant guidance. Reuse an existing draft when practical and keep all copies internal.',
-    remy: 'Maintain the handbook. Compare old and current advice, keep a reason for changes and make the right answer findable.',
-    inez: 'Inspect the latest teaching and travel arrangements for access barriers. Get one concrete improvement into the plan.',
-    tess: 'Revise the teaching plan or briefing materials for the next instructor. Reuse past work but question old instructions.',
+    alex: 'Record one decision on revenue, access or workload and what a manager should do with it.',
+    mina: 'Save one delivery or booking handoff with an owner and deadline, or record the decision on an existing one.',
+    noor: 'Write one programme change for the teaching team, with the reason and who should take it forward.',
+    jo: 'Draft a reusable answer to one likely participant question. Flag any assumption that needs checking.',
+    bea: 'Record one booking, waitlist or refund decision the support team can use. Identify any missing confirmation.',
+    kai: 'Save a materials checklist or a fallback for one supply risk. Mark estimates clearly.',
+    omar: 'Write a room brief or a question for the venue about capacity, access or timing.',
+    leo: 'Save a short internal draft of participant guidance. Reuse an existing draft when practical.',
+    remy: 'Write or revise one handbook entry and explain what changed. Make it findable by coworkers.',
+    inez: 'Record one access barrier and a practical change to the workshop or travel plan.',
+    tess: 'Draft or revise one part of the instructor briefing. Include a practical teaching step.',
     sam: 'Prepare to teach from accessible material. Follow an old lead, check what changed and remember any missing detail. You have read-only access.',
 };
 
@@ -50,7 +50,7 @@ export function returnVisit(actor: Person, start: number, current: number): Slot
     const local = localTime(actor,current);
     const workshop = workshopFor(start,Math.floor((current - start) / (6 * day)));
     return { actor, local, id: actor + '-work-' + local.slice(0,10),
-        goal: 'Check team blockers while preparing ' + workshop + '. ' + work[actor] };
+        goal: 'Prepare ' + workshop + '. ' + work[actor] };
 }
 
 // A 24-hour block can omit a local hour at a clock change. Use the closest
