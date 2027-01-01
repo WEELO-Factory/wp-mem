@@ -1,17 +1,17 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.24](https://github.com/WEELO-Factory/wp-mem/tree/4b173545f398f6147fe984a4ba8c18afcb347d78) · 2027-01-01 11:08 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.24](https://github.com/WEELO-Factory/wp-mem/tree/4b173545f398f6147fe984a4ba8c18afcb347d78) · 2027-01-01 11:21 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
-**85 of 326 verified** · 112 features tracked · 117 issues completed · 337/426 QA checks confirmed
+**86 of 326 verified** · 112 features tracked · 118 issues completed · 338/426 QA checks confirmed
 
 ![Parity status by scope, with exact counts in the following table](overview.svg)
 
 | Scope | Features | Verified | Needs QA | Open | Gap | Untracked |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| All features | 326 | **85** | 1 | 9 | 17 | 214 |
+| All features | 326 | **86** | 1 | 8 | 17 | 214 |
 | Launch | 88 | **83** | 0 | 0 | 5 | 0 |
 | Must-have | 73 | **68** | 0 | 0 | 5 | 0 |
-| [Nice to have - Already in WordPress core](#nice-to-have---already-in-wordpress-core) | 23 | **2** | 0 | 9 | 12 | 0 |
+| [Nice to have - Already in WordPress core](#nice-to-have---already-in-wordpress-core) | 23 | **3** | 0 | 8 | 12 | 0 |
 | [Nice to have - Needs to be built](#nice-to-have---needs-to-be-built) | 162 | **0** | 1 | 0 | 0 | 161 |
 | Settings & admin | 68 | **15** | 0 | 0 | 0 | 53 |
 
@@ -167,7 +167,7 @@ Every launch feature has an issue.
 ## Nice to have - Already in WordPress core
 
 <details>
-<summary><strong>Document layout and reuse</strong> · 2/13 verified · 13 tracked</summary>
+<summary><strong>Document layout and reuse</strong> · 3/13 verified · 13 tracked</summary>
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
@@ -183,7 +183,7 @@ Every launch feature has an issue.
 | [081](https://www.notion.com/product/all-features#feature-2wG7WljdDvevvCoTkku13F) | Insert custom HTML into a document<br>Custom HTML is built in. Script, style and iframe support depends on the author’s permissions. | Open | [Yes](https://wordpress.org/documentation/article/custom-html/) | 1/1 | 3/4 | [#732](https://github.com/WEELO-Factory/wp-mem/issues/732) |
 | [294](https://www.notion.com/product/all-features#feature-656cPNMHYViAR00P873DJO) | Organize parts of a page into tabs<br>Tabs, Tab List and Tab Panel group sections inside one document. | Gap | [Yes](https://wordpress.org/documentation/article/tabs-block/) | 1/1 | 2/4 | [#733](https://github.com/WEELO-Factory/wp-mem/issues/733) |
 | [289](https://www.notion.com/product/all-features#feature-1oC6uXooPptCWhoYpuleYk) | Reuse a block across multiple documents<br>Insert the same synced pattern in several posts or pages. | Verified | [Yes](https://wordpress.org/documentation/article/block-pattern/) | 1/1 | 4/4 | [#734](https://github.com/WEELO-Factory/wp-mem/issues/734) |
-| [288](https://www.notion.com/product/all-features#feature-45scWH0VDJkE6hFLTSUbp0) | Keep every copy of a synced block up to date<br>Editing a synced pattern updates its connected instances. Detached copies remain independent. | Open | [Yes](https://wordpress.org/documentation/article/block-pattern/) | 1/1 | 3/4 | [#735](https://github.com/WEELO-Factory/wp-mem/issues/735) |
+| [288](https://www.notion.com/product/all-features#feature-45scWH0VDJkE6hFLTSUbp0) | Keep every copy of a synced block up to date<br>Editing a synced pattern updates its connected instances. Detached copies remain independent. | Verified | [Yes](https://wordpress.org/documentation/article/block-pattern/) | 1/1 | 4/4 | [#735](https://github.com/WEELO-Factory/wp-mem/issues/735) |
 
 </details>
 
