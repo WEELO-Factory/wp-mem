@@ -4,6 +4,7 @@ import { site, verify, type Account } from './profile.ts';
 import { safeText, type Browser } from './visit.ts';
 import type { Person } from './models.ts';
 import { validLetter, isAddress } from './mail.ts';
+import { visibleControls } from './controls.ts';
 import { watchWork } from './work-browser.ts';
 
 type Access = 'read' | 'personal' | 'write' | 'block';
@@ -101,6 +102,7 @@ export async function workspace(page: Page, person: Person, expected: Account, b
     mailbox?: number, members?: Map<number,Person>): Promise<Browser> {
     await verify(page, person, expected);
     const context = page.context();
+    const panel = visibleControls(page, text => safeText(text) && !sensitive.test(text));
     let blocked = false;
     context.on('page', popup => { blocked = true; void popup.close().catch(() => {}); });
     page.on('dialog', dialog => { blocked = true; void dialog.dismiss().catch(() => {}); });
@@ -144,6 +146,7 @@ export async function workspace(page: Page, person: Person, expected: Account, b
                 const match = new RegExp(pattern, 'i');
                 return elements.flatMap((e, i) => match.test((e as HTMLInputElement).value) ? [i] : []);
             }, sensitive.source);
+            const controls = await panel.capture();
             const png = await page.screenshot({
                 scale: 'css', animations: 'disabled', timeout: 10000,
                 mask: [page.locator('iframe, video, canvas, img, #wp-mem-switch, input[type=password], input[type=email]'),
@@ -152,7 +155,7 @@ export async function workspace(page: Page, person: Person, expected: Account, b
             await check(actor, signal);
             const size = page.viewportSize();
             if (!size) throw Error('Unknown viewport');
-            return { png, ...size, observation, review };
+            return { png, ...size, observation, review, controls, controlAt:panel.at };
         },
         async perform(actor, action, signal) {
             await check(actor, signal);
@@ -166,6 +169,11 @@ export async function workspace(page: Page, person: Person, expected: Account, b
             const { kind, text, x, y } = action;
             let evidence: string;
             switch (kind) {
+                case 'activate':
+                case 'fill':
+                case 'select':
+                    evidence = await panel.perform(kind,x,text);
+                    break;
                 case 'click': {
                     const target = await page.evaluate(([x, y]) => {
                         const el = document.elementFromPoint(x, y)?.closest('button, a, [role="button"], input, textarea, select, label, [role="option"]');
@@ -190,7 +198,7 @@ export async function workspace(page: Page, person: Person, expected: Account, b
                     evidence = 'Pressed ' + text;
                     break;
                 case 'scroll':
-                    await page.mouse.wheel(0, text === 'up' ? -540 : 540);
+                    await panel.scroll(text);
                     evidence = 'Scrolled ' + text;
                     break;
                 case 'wait':

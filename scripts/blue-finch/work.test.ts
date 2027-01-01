@@ -378,35 +378,37 @@ test('#697 finding a later assignment first does not interrupt an unanswered tas
     assert.equal(shift.frame(home).assist,true);
 });
 
-test('#697 verified completion restores pending mail and then the original scenario in the prompt and saved visit', async () => {
+test('#697 #756 completion restores mail and then the scenario on subsequent visits without switching mid-visit', async () => {
     const assigned = row(31,2,'Accepted',2);
-    const shift = workReview(2,members,[assigned],1);
-    const goals: string[] = [];
+    const done = row(31,2,'Done',2,2);
+    done.fields.evidence = 'Ready';
     const brief = {actor:'jo' as const,id:'finish',build:'test',goal:'Prepare a new class',journal:[]};
-    const outcome = await runVisit(brief, {
-        async capture() {
-            const view = goals.length === 2 ? {...home,table:8,heading:'Email'} : {...home,record:31,heading:assigned.title};
-            return {png:Buffer.alloc(1),height:840,width:1180,observation:'Workspace',review:shift.frame(view,8)};
-        },
-        async perform() {
-            if (goals.length === 1) {
-                const done = row(31,2,'Done',2,2);
-                done.fields.evidence = 'Ready';
-                shift.saved(done);
-            }
-            return 'Clicked';
-        },
-    }, async visit => {
-        assert.ok(visit.work?.tasks[0].completed);
-        assert.equal(visit.goal,brief.goal);
-    }, async req => {
-        goals.push((req.input as {goal:string}).goal);
-        return {kind:goals.length < 3 ? 'click' : 'completed',x:0,y:0,text:'Finished'};
-    },Date.now);
-    assert.match(goals[0],/assignments first/);
-    assert.match(goals[1],/unanswered Email/);
-    assert.equal(goals[2],brief.goal);
-    assert.equal(outcome,'completed');
+    for (const [source,waiting,step] of [[assigned,0,'deliver'],[done,1,'reply'],[done,0,'prepare']] as const) {
+        const shift = workReview(2,members,[source],waiting);
+        const goals: string[] = [];
+        const outcome = await runVisit(brief, {
+            async capture() {
+                const view = waiting ? {...home,table:8,heading:'Email'} : {...home,record:31,heading:assigned.title};
+                return {png:Buffer.alloc(1),height:840,width:1180,observation:'Workspace',review:shift.frame(view,8)};
+            },
+            async perform() {
+                if (source === assigned) shift.saved(done);
+                return 'Clicked';
+            },
+        }, async visit => {
+            assert.equal(visit.objective,step);
+            assert.equal(visit.goal,goals[0]);
+            assert.equal(visit.requestedOutcome,'completed');
+            if (source === assigned) assert.ok(visit.work?.tasks[0].completed);
+        }, async req => {
+            goals.push((req.input as {goal:string}).goal);
+            return {kind:goals.length === 1 ? 'click' : 'completed',x:0,y:0,text:'Finished'};
+        },Date.now);
+        assert.equal(goals[0],goals[1]);
+        if (step === 'reply') assert.match(goals[0],/unanswered Email/);
+        if (step === 'prepare') assert.equal(goals[0],brief.goal);
+        assert.equal(outcome,step === 'deliver' ? 'completed' : 'deferred');
+    }
 });
 
 test('#697 use at most one shortcut after five actions and keep the original action limit', async () => {
@@ -414,7 +416,7 @@ test('#697 use at most one shortcut after five actions and keep the original act
     let turns = 0;
     let calls = 0;
     const outcome = await runVisit({ actor:'mina', id:'visit', build:'mock', goal:'A new scenario', journal:[] }, {
-        async capture() { return {png:Buffer.alloc(1),height:840,width:1180,observation:'Home',review:shift.frame(home)}; },
+        async capture() { return {png:Buffer.from([turns]),height:840,width:1180,observation:'Home',review:shift.frame(home)}; },
         async perform(_, action) {
             if (action.kind === 'assist') {
                 assert.equal(turns,5);
@@ -433,4 +435,143 @@ test('#697 use at most one shortcut after five actions and keep the original act
     assert.equal(turns,25);
     assert.equal(calls,24);
     assert.equal(outcome,'interrupted');
+});
+
+test('#756 a verified acceptance counts as progress and the next visit starts at delegation', async () => {
+    const accepted = row(44,1,'Accepted',1,2);
+    const brief = {actor:'mina' as const,id:'manager',build:'test',goal:'New scenario',journal:[]};
+    for (const [source,objective] of [[first,'respond'],[accepted,'delegate']] as const) {
+        const shift = workReview(1,members,[source],1);
+        let actions = 0;
+        const prompts: string[] = [];
+        const outcome = await runVisit(brief,{
+            async capture() {
+                const review = shift.frame({...home,record:44,heading:source.title});
+                return {png:Buffer.alloc(1),height:840,width:1180,observation:'Task',review};
+            },
+            async perform() {
+                if (source === first) shift.saved(accepted);
+                else {
+                    const child = row(50,2,'Open',1);
+                    child.fields.outcome = shift.frame(home).evidence.tasks[0].ref+' Confirm seating';
+                    shift.saved(child);
+                }
+                return 'Clicked Save';
+            },
+        },async visit => {
+            assert.equal(visit.outcome,'progressed');
+            assert.equal(visit.requestedOutcome,'completed');
+            assert.equal(visit.objective,objective);
+            assert.equal(visit.work!.delegated.length,source === first ? 0 : 1);
+            assert.ok(needsReview(visit.work!, 'mina'));
+        }, async ({input}) => {
+            const prompt = input as {objective:string;goal:string};
+            prompts.push(prompt.objective);
+            assert.doesNotMatch(prompt.goal,/New scenario|Email/);
+            return {kind:actions++ ? 'completed':'click',x:0,y:0,text:'Ready'};
+        }, Date.now);
+        assert.equal(outcome,'progressed');
+        assert.deepEqual(prompts,[objective,objective]);
+    }
+});
+
+test('#756 two failed attempts redirect the actor and suppress the third even when control ids change', async () => {
+    const attempts: string[] = [];
+    let turn = 0;
+    await runVisit({actor:'jo',id:'stuck',build:'test',goal:'Check bookings',journal:[]},{
+        async capture() {
+            return {png:Buffer.alloc(1),height:840,width:1180,observation:'Home',
+                controls:[{id:turn+1,kind:'activate',label:'Filter'},{id:100,kind:'activate',label:'Search'}]};
+        },
+        async perform(_,action) {
+            assert.equal(action.kind,'activate');
+            attempts.push(action.x === 100 ? 'Search' : 'Filter');
+            return 'Clicked control';
+        },
+    }, async v => {
+        assert.match(v.evidence.join(' '),/Repeated action skipped/);
+        assert.equal(v.requestedOutcome,'blocked');
+        assert.equal(v.outcome,'blocked');
+    },async ({input}) => {
+        turn++;
+        if (turn === 3) assert.match(JSON.stringify(input),/different approach/);
+        if (turn === 5) return {kind:'blocked',x:0,y:0,text:'No results'};
+        return {kind:'activate',x:turn === 4 ? 100 : turn,y:0,text:''};
+    },Date.now);
+    assert.deepEqual(attempts,['Filter','Filter','Search']);
+});
+
+test('#756 genuine scrolling continues even when the visible text excerpt is unchanged', async () => {
+    let moves = 0;
+    await runVisit({actor:'leo',id:'moving',build:'test',goal:'Check handbook',journal:[]},{
+        async capture() { return {png:Buffer.from([moves]),height:840,width:1180,observation:'Home'}; },
+        async perform() { moves++; return 'Scrolled down'; },
+    },async v => assert.equal(v.outcome,'completed'),async () =>
+        ({kind:moves === 4 ? 'completed':'scroll',text:'down',x:0,y:0}), Date.now);
+    assert.equal(moves,4);
+});
+
+test('#756 a verified blocker or challenge is different from abandoning a task', async () => {
+    for (const [status,outcome] of [['Blocked','blocked'],['In review','progressed'],['Accepted','progressed']] as const) {
+        const shift = workReview(1,members,[first],0);
+        const saved = row(44,1,status,1,2);
+        saved.fields.evidence = 'Timing needs a decision';
+        let sent = false;
+        await runVisit({actor:'mina',id:'partial',build:'test',goal:'New scenario',journal:[]},{
+            async capture() {
+                const review = shift.frame({...home,record:44,heading:first.title});
+                return {png:Buffer.alloc(1),height:840,width:1180,observation:'Workspace',review};
+            },
+            async perform() {
+                sent = true;
+                shift.saved(saved);
+                return 'Clicked Save';
+            },
+        },async visit => {
+            assert.equal(visit.requestedOutcome,'deferred');
+            assert.equal(visit.outcome,outcome);
+            assert.ok(visit.work?.tasks[0].response);
+        },async () => ({kind:sent?'deferred':'click',x:0,y:0,text:'More to do'}),Date.now);
+    }
+});
+
+test('#756 a premature deferral gets one concrete alternative, never a request to repeat a save', async () => {
+    for (const attempted of [0,1]) {
+        const shift = workReview(2,members,[],1);
+        let calls = 0;
+        const outcome = await runVisit({actor:'jo',id:'queue',build:'test',goal:'New scenario',journal:[]},{
+            async capture() {
+                const review = shift.frame(home);
+                review.evidence.otherWrites = {attempted,httpOk:0};
+                return {png:Buffer.alloc(1),height:840,width:1180,observation:'Home',review};
+            },
+            async perform() { assert.fail('Unexpected automatic gesture'); },
+        },async visit => {
+            assert.equal(visit.requestedOutcome,'deferred');
+        },async ({input}) => {
+            if (calls++) assert.match(JSON.stringify(input),/specific blocker/);
+            return {kind:'deferred',x:0,y:0,text:'Check later'};
+        },Date.now);
+        assert.equal(outcome,'deferred');
+        assert.equal(calls,attempted ? 1 : 2);
+    }
+});
+
+test('#756 a revised assignment needs a response before the manager can resume delegation', async () => {
+    const accepted = row(44,1,'Accepted',1,2);
+    const shift = workReview(1,members,[accepted],0);
+    const prompts: string[] = [];
+    const outcome = await runVisit({actor:'mina',id:'revised',build:'test',goal:'Workshop',journal:[]},{
+        async capture() {
+            if (prompts.length) shift.validate(accepted,row(44,1,'Open',99,3));
+            const review = shift.frame(prompts.length ? {...home,record:44,heading:accepted.title} : home);
+            return {png:Buffer.alloc(1),height:840,width:1180,observation:'Workspace',review};
+        },
+        async perform() { return 'Clicked task'; },
+    },async () => {},async ({input}) => {
+        prompts.push((input as {objective:string}).objective);
+        return {kind:prompts.length === 1?'click':'blocked',x:0,y:0,text:'Revised'};
+    },Date.now);
+    assert.equal(outcome,'blocked');
+    assert.deepEqual(prompts,['delegate','respond']);
 });

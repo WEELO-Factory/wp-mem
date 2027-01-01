@@ -26,6 +26,7 @@ const assignment = z.strictObject({
 });
 export const workEvidence = z.strictObject({
     available: z.boolean(), mailChecked: z.boolean(), waiting: z.int().nonnegative(),
+    replies: z.int().nonnegative().optional(),
     writeChecks: z.strictObject({ attempted: z.int().nonnegative(), readBack: z.int().nonnegative() }).optional(),
     otherWrites: z.strictObject({ attempted: z.int().nonnegative(), httpOk: z.int().nonnegative() }).optional(),
     tasks: z.array(assignment).max(1000),
@@ -39,7 +40,7 @@ function reference(row: Row) {
     return 'BF-' + createHash('sha256').update(row.dbId + '/' + row.id).digest('hex').slice(0, 10);
 }
 
-export function pendingMail(actor: Person, rows: Row[]) {
+export function pendingThreads(actor: Person, rows: Row[]) {
     const pending = new Set<string>();
     const me = address(actor);
     for (const {title, fields, postStatus} of [...rows].sort((a,b) => a.id - b.id)) {
@@ -47,7 +48,11 @@ export function pendingMail(actor: Person, rows: Row[]) {
         if (fields.to === me) pending.add(JSON.stringify([title,fields.from]));
         if (fields.from === me) pending.delete(JSON.stringify([title,fields.to]));
     }
-    return pending.size;
+    return pending;
+}
+
+export function pendingMail(actor: Person, rows: Row[]) {
+    return pendingThreads(actor,rows).size;
 }
 
 type Assignment = z.infer<typeof assignment>;
@@ -102,6 +107,28 @@ export function needsReview(work: WorkEvidence, actor: Person) {
     return !work.available || (work.waiting > 0 && !work.mailChecked) ||
         work.tasks.some(t => !seen(t) || t.status === 'changed' ||
             (actor === 'sam' ? !t.privateResponse : t.needsResponse || !delegatedEnough(t, actor)));
+}
+
+export const objective = z.enum(['respond','delegate','reply','deliver','prepare','read','check']);
+export type Objective = z.infer<typeof objective>;
+
+function taskObjective(task: Assignment, actor: Person) {
+    if (task.completed || task.status === 'changed') return;
+    if (actor === 'sam') return 'read';
+    if (task.needsResponse) return 'respond';
+    if (task.status === 'Accepted' && !delegatedEnough(task,actor)) return 'delegate';
+    return 'deliver';
+}
+
+export function visitObjective(work: WorkEvidence, actor: Person): Objective {
+    if (!work.available) return 'check';
+    if (actor === 'sam') return 'read';
+    const tasks = work.tasks.map(t => taskObjective(t,actor));
+    if (tasks.includes('respond')) return 'respond';
+    if (tasks.includes('delegate')) return 'delegate';
+    if (work.waiting > 0) return 'reply';
+    if (tasks.includes('deliver')) return 'deliver';
+    return 'prepare';
 }
 
 export function instructorNote(work: WorkEvidence, note: string) {
@@ -165,10 +192,19 @@ export function workReview(user: number, members: Map<number,Person>, rows: Row[
 
     function missing() {
         let next: Row | undefined;
+        let highest = 0;
         for (const [key, task] of mine) {
             if (!before.has(key)) continue;
             if (task.discovery === 'missed' || (actor !== 'sam' && seen(task) && task.needsResponse)) return;
-            if (task.discovery === 'unseen') next ??= pending(key);
+            if (task.discovery !== 'unseen') continue;
+            const candidate = pending(key);
+            if (!candidate) continue;
+            const step = taskObjective(task,actor);
+            const priority = step === 'respond' ? 3 : step === 'delegate' ? 2 : 1;
+            if (priority > highest) {
+                next = candidate;
+                highest = priority;
+            }
         }
         return next;
     }

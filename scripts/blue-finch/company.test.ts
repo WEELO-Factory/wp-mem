@@ -262,3 +262,10 @@ test('#526 repeated ticks, restart, pause and a lost delivery receipt keep the c
     assert.equal(afterRestart.enabled(), false);
     assert.throws(() => afterRestart.setEnabled(true));
 });
+
+test('#756 when queues are empty each working role has one concrete deliverable and the instructor stays read-only', () => {
+    for (const {actor,goal} of schedule(Date.UTC(2027,0,1))) {
+        if (actor === 'sam') assert.match(goal,/read-only/);
+        else assert.match(goal,/\b(save|draft|write|record)\b/i);
+    }
+});

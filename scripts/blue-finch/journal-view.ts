@@ -24,9 +24,10 @@ function result(v: JournalVisit) {
 }
 const review = (v: JournalVisit) => !v.steps.length ? 'No evidence to review' :
     v.reviewed ? 'Reviewed · no finding' : 'Awaiting review';
-function assignmentLog({ work }: JournalVisit) {
+function assignmentLog({ work, objective, requestedOutcome }: JournalVisit) {
     if (!work) return [];
-    if (!work.available && !work.tasks.length) return ['Work review unavailable'];
+    const step = objective ? ['Objective · '+objective+(requestedOutcome ? ' · Actor reported '+requestedOutcome : '')] : [];
+    if (!work.available && !work.tasks.length) return [...step,'Work review unavailable'];
     const discovery = { unseen:'unseen', missed:'shortcut tried, opening unconfirmed',
         found:'opened independently', assisted:'opened after shortcut' };
     const response = (t: typeof work.tasks[number]) => {
@@ -35,9 +36,11 @@ function assignmentLog({ work }: JournalVisit) {
         if (t.status !== 'changed' && t.status !== 'Done') return 'awaiting response';
     };
     return [
+        ...step,
         ...(!work.available ? ['Work review interrupted'] : []),
         work.tasks.length + ' assigned at start · ' + work.waiting + ' unanswered threads at start' +
-            (work.mailChecked ? ' · Email opened' : ''),
+            (work.mailChecked ? ' · Email opened' : '') +
+            (work.replies ? ' · '+work.replies+(work.replies === 1 ? ' reply verified' : ' replies verified') : ''),
         ...work.tasks.map(t => [t.ref, discovery[t.discovery], response(t), t.completed ? 'completion verified' :
             t.status === 'Done' ? 'completion unverified' : 'status ' + t.status].filter(Boolean).join(' · ')),
         ...work.delegated.map(d => d.from + ' delegated to ' + team[d.to].name + ' · ' + d.task),
@@ -175,7 +178,7 @@ function html(data: Journal) {
         issue: 'GitHub issues', noissue: 'No GitHub issue', return: 'Revisited work', local: 'Private flags',
         assignments: 'Assignments and handoffs', assistance: 'Task shortcuts',
         waiting: 'Pending review', scheduled: 'Scheduled', manual: 'Manual follow-ups',
-        completed: 'Completed', deferred: 'Deferred', blocked: 'Blocked', interrupted: 'Interrupted',
+        completed: 'Completed', progressed: 'Progress made', deferred: 'Deferred', blocked: 'Blocked', interrupted: 'Interrupted',
         uncertain: 'Check write', login: 'Check login', checked: 'Checked',
     }).map(([k, name])=>'<option value="'+k+'">'+name+'</option>').join('')}</select>
     <button type="reset">Clear</button></form>

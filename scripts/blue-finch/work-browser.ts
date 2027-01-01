@@ -2,7 +2,8 @@ import type { Page, Request, Response } from 'playwright';
 import { z } from 'zod';
 import type { Person } from './models.ts';
 import { site } from './profile.ts';
-import { pendingMail, priorities, rowSchema, workReview, type Row, type WorkFrame } from './work.ts';
+import { validLetter } from './mail.ts';
+import { pendingThreads, priorities, rowSchema, workReview, type Row, type WorkFrame } from './work.ts';
 
 const id = z.int().positive();
 const table = z.object({
@@ -84,6 +85,9 @@ export function watchWork(page: Page, actor: Person, user: number, members: Map<
     let db: number;
     let review: ReturnType<typeof workReview> | undefined;
     const writes: Response[] = [];
+    const mailPath = '/wp-json/wp-mem/v1/databases/'+mailbox+'/records';
+    let pending = new Set<string>();
+    let replies = 0;
     const attempts = new WeakMap<Request,'task'|'other'>();
     const writeChecks = { attempted:0, readBack:0 };
     const otherWrites = { attempted:0, httpOk:0 };
@@ -114,7 +118,8 @@ export function watchWork(page: Page, actor: Person, user: number, members: Map<
         if (members.get(user) !== actor) throw Error('Unexpected task owner');
         const { db:tasks, rows, mail } = await sharedWork(page,mailbox);
         db = tasks;
-        return workReview(user, members, rows, pendingMail(actor, mail));
+        pending = pendingThreads(actor,mail);
+        return workReview(user, members, rows, pending.size);
     }
 
     page.on('response', response => {
@@ -123,12 +128,17 @@ export function watchWork(page: Page, actor: Person, user: number, members: Map<
         if (!kind || !response.ok()) return;
         attempts.delete(request);
         if (kind === 'task') writes.push(response);
-        else otherWrites.httpOk++;
+        else {
+            otherWrites.httpOk++;
+            if (pending.size && new URL(request.url()).pathname === mailPath) {
+                writes.push(response);
+            }
+        }
     });
 
-    async function reload(key: number) {
-        const { record } = z.object({record:rowSchema}).parse(await read(page, '/' + db + '/records/' + key));
-        if (record.dbId !== db || record.id !== key) throw Error('Unexpected record');
+    async function reload(key: number, table = db) {
+        const { record } = z.object({record:rowSchema}).parse(await read(page, '/' + table + '/records/' + key));
+        if (record.dbId !== table || record.id !== key) throw Error('Unexpected record');
         return record;
     }
 
@@ -138,6 +148,17 @@ export function watchWork(page: Page, actor: Person, user: number, members: Map<
             review ??= await start();
             for (const response of writes.splice(0)) {
                 const { record } = receipt.parse(await response.json());
+                if (new URL(response.url()).pathname === mailPath) {
+                    if (record.dbId !== mailbox) throw Error('Unexpected mail receipt');
+                    const stored = await reload(record.id,mailbox);
+                    const submitted = response.request().postDataJSON();
+                    const matches = stored.title === submitted.title && validLetter(stored.fields,actor) &&
+                        Object.entries(stored.fields).every(([key,value]) => submitted.fields[key] === value);
+                    if (matches && stored.revision === record.revision && stored.postStatus === 'publish' &&
+                        stored.creator.id === user && stored.lastEditor.id === user &&
+                        pending.delete(JSON.stringify([stored.title,stored.fields.to]))) replies++;
+                    continue;
+                }
                 if (record.dbId !== db) throw Error('Unexpected receipt');
                 const stored = await reload(record.id);
                 if (stored.lastEditor.id !== user) {
@@ -152,6 +173,7 @@ export function watchWork(page: Page, actor: Person, user: number, members: Map<
             const opening = review.pending(view.record);
             if (opening) review.validate(opening, await reload(opening.id));
             const frame = review.frame(view, mailbox);
+            frame.evidence.replies = replies;
             frame.evidence.writeChecks = writeChecks;
             frame.evidence.otherWrites = otherWrites;
             evidence = frame.evidence;
