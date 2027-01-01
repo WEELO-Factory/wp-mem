@@ -4,6 +4,15 @@ Each entry summarizes a published version. Dates use the GitHub publication date
 
 **Before you upgrade, back up your database and uploads.** Check the [current requirements](README.md#get-started), [privacy migration](docs/wp-admin.md#before-activating-or-upgrading) and [file access rules](docs/wp-admin.md#protect-private-files) before installing.
 
+## 0.0.24 — Preview Notion imports and find better Quick capture matches
+
+2027-01-01 · [Release notes and ZIP](https://github.com/WEELO-Factory/wp-mem/releases/tag/0.0.24) · [Changes since 0.0.23](https://github.com/WEELO-Factory/wp-mem/compare/0.0.23...0.0.24)
+
+- Expanded the preview for Notion ZIP exports. Choose which page trees to import, review database columns and check warnings about missing links and skipped attachments. Import pages as editable blocks alongside databases, records and backlinks. The same options are available through MCP.
+- **Review access before sharing imported content.** The import does not restore Notion permissions. Choose drafts to review the content first. WordPress administrators and editors retain their usual access.
+- Quick capture now checks page titles when suggesting where to save a note. It ignores unrelated body text and handles titles that mix Latin words, numbers and Japanese text.
+- Added a WordPress Playground link to the README, a release log and paired tests for 23 workflows in WordPress core and wp-mem. Blue Finch now prioritizes handoffs and outstanding work.
+
 ## 0.0.23 — WordPress 6.9 required
 
 2026-12-31 · [Release notes and ZIP](https://github.com/WEELO-Factory/wp-mem/releases/tag/0.0.23) · [Changes since 0.0.22](https://github.com/WEELO-Factory/wp-mem/compare/0.0.22...0.0.23)
