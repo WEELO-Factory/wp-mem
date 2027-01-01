@@ -23,6 +23,7 @@ import { check, chevronLeft, chevronRight, database, moreVertical, pencil, plus,
 import { databaseAccessGuidance, searchLabels } from './commands.mjs';
 import {
     assignmentDatabases,
+    assignmentPage,
     buildCalendarMonth,
     buildQueryString,
     canModifyPreset,
@@ -549,22 +550,27 @@ export function EmbeddedDatabases({ elements, pageId = 0, canEditPage = false })
 }
 
 export function HomeAssignments({ databases }) {
-    const eligible = assignmentDatabases(databases);
+    const { collections } = useWorkspace();
+    const refreshing = !databases && collections.pending;
+    const eligible = assignmentDatabases(refreshing ? collections.data?.databases : databases);
     if (!eligible.length) return null;
     return (
         <Panel className="wm-assignments">
             {eligible.map((db) => (
-                <PanelBody key={db.id} title={'My open assignments in ' + db.title} initialOpen={false}>
-                    <AssignmentList db={db} />
+                <PanelBody key={db.id} title={refreshing ? 'My open assignments' : 'My open assignments in ' + db.title} initialOpen={false}>
+                    <AssignmentList db={db} refreshing={refreshing} />
                 </PanelBody>
             ))}
         </Panel>
     );
 }
 
-function AssignmentList({ db }) {
+function AssignmentList({ db, refreshing }) {
     const { app, revision } = useWorkspace();
     const [page, setPage] = useState(1);
+    const [last, remember] = useState(null);
+    const list = useRef(/** @type {HTMLDivElement | null} */ (null));
+    const focused = useRef(/** @type {HTMLElement | null} */ (null));
     const query = buildQueryString({
         layout: 'table',
         replaceFilters: true,
@@ -575,13 +581,27 @@ function AssignmentList({ db }) {
         page,
         perPage: 6,
     });
-    const resource = useResource(endpoint(db) + query, revision);
-    if (!resource.data || resource.pending) return <Loading resource={resource} />;
-    const { records, pagination } = resource.data;
-    if (!records.length) return <p>No open assignments.</p>;
+    const resource = useResource(refreshing ? null : endpoint(db) + query, revision);
+    const { busy, rewind, visible, pagination } = assignmentPage(page, resource, last, revision);
+    useEffect(() => {
+        if (rewind) setPage(1);
+        else if (!busy && resource.data) remember({ revision, data: resource.data });
+        else if (!busy && !visible) remember(null);
+    }, [rewind, busy, revision, resource.data, visible]);
+    useLayoutEffect(() => {
+        const target = focused.current;
+        if (busy || !target || target.isConnected || document.activeElement !== document.body) return;
+        (list.current?.querySelector('button') ?? list.current)?.focus();
+    }, [busy, visible, resource.error]);
     return (
-        <>
-            {records.map((record) => (
+        <div
+            ref={list}
+            tabIndex={-1}
+            aria-busy={busy}
+            onFocusCapture={(event) => { focused.current = event.target; }}
+            onBlurCapture={(event) => { if (event.relatedTarget) focused.current = null; }}
+        >
+            {visible?.records.map((record) => (
                 <MenuItem
                     key={record.id}
                     role="button"
@@ -593,8 +613,15 @@ function AssignmentList({ db }) {
                     <Truncate className="wm-item-title">{record.title}</Truncate>
                 </MenuItem>
             ))}
-            <Pager info={pagination} change={setPage} />
-        </>
+            {!busy && !resource.error && !visible?.records.length && <p>No open assignments.</p>}
+            <Pager
+                info={pagination}
+                busy={busy}
+                keepFocus
+                change={(next) => next === page ? resource.retry() : setPage(next)}
+            />
+            {(busy || resource.error) && <Loading resource={resource} />}
+        </div>
     );
 }
 
@@ -1220,23 +1247,25 @@ function ClassicRecords({ db, records, fields, layout, callbacks, pagination, ch
     );
 }
 
-function Pager({ info, change }) {
+function Pager({ info, change, busy = false, keepFocus = false }) {
     if (!info || info.totalPages < 2) return null;
     return (
         <Flex>
             <Button
                 icon={chevronLeft}
                 label="Previous page"
-                disabled={info.page <= 1}
+                disabled={busy || info.page <= 1}
+                accessibleWhenDisabled={keepFocus}
                 onClick={() => change(info.page - 1)}
             />
-            <span>
+            <span aria-live={keepFocus ? 'polite' : undefined}>
                 {info.page} / {info.totalPages}
             </span>
             <Button
                 icon={chevronRight}
                 label="Next page"
-                disabled={info.page >= info.totalPages}
+                disabled={busy || info.page >= info.totalPages}
+                accessibleWhenDisabled={keepFocus}
                 onClick={() => change(info.page + 1)}
             />
         </Flex>

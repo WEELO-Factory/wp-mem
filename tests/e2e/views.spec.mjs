@@ -1,4 +1,4 @@
-import { test, expect, saveEditor } from './fixtures.mjs';
+import { test, expect, emitWorkspaceEvent, saveEditor } from './fixtures.mjs';
 
 async function createDb(site, title, extra = {}) {
     const res = await site.post('/wp-mem/v1/databases', { title, ...extra });
@@ -81,11 +81,100 @@ test('#749 Home keeps long assignments and pagination within a narrow screen', a
     await expect(rows).toHaveCount(6);
     const firstPage = await rows.allTextContents();
     expect(await assignments.evaluate((panel) => panel.scrollWidth <= panel.clientWidth)).toBe(true);
-    await assignments.getByRole('button', { name: 'Next page' }).click();
+    const next = assignments.getByRole('button', { name: 'Next page' });
+    const previous = assignments.getByRole('button', { name: 'Previous page' });
+    await next.press('Enter');
     await expect(rows).toHaveCount(1);
+    await expect(next).toBeFocused();
+    await expect(next).toBeDisabled();
     expect(firstPage).not.toContain(await rows.textContent());
-    await assignments.getByRole('button', { name: 'Previous page' }).click();
+    await previous.press('Space');
     await expect(rows).toHaveText(firstPage);
+    await expect(previous).toBeFocused();
+});
+
+test('#749 Home keeps keyboard paging through refresh and retry but clears results on lost access', async ({ page, site }) => {
+    const db = await createDb(site, 'Dispatch');
+    for (let n = 1; n <= 7; n++) await createRecord(site, db.id, 'Shipment ' + n, { owner: 1, status: 'Review' });
+    await site.open(page);
+    const panel = page.locator('.wm-assignments');
+    await panel.getByRole('button', { name: /My open assignments/ }).click();
+    const rows = panel.getByRole('button', { name: /^Shipment/ });
+    const next = panel.getByRole('button', { name: 'Next page' });
+    const previous = panel.getByRole('button', { name: 'Previous page' });
+    await expect(rows).toHaveCount(6);
+    const firstPage = await rows.allTextContents();
+    const matches = (url) => (url.searchParams.get('rest_route') || url.pathname).endsWith('/databases/' + db.id);
+    const started = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    await page.route(matches, async (route) => {
+        started.resolve();
+        await release.promise;
+        await route.fulfill({ status: 503, json: { message: 'Page unavailable.', data: { status: 503 } } });
+    }, { times: 1 });
+    await next.press('Enter');
+    await started.promise;
+    try {
+        await expect(next).toBeFocused();
+        await expect(next).toBeDisabled();
+        await expect(rows).toHaveText(firstPage);
+    } finally {
+        release.resolve();
+    }
+    await expect(panel).toContainText('Page unavailable.');
+    await expect(rows).toHaveText(firstPage);
+    await expect(next).toBeFocused();
+    await next.press('Enter');
+    await expect(rows).toHaveCount(1);
+    await expect(panel).not.toContainText('Page unavailable.');
+    await previous.focus();
+    const refreshed = page.waitForResponse((response) => matches(new URL(response.url())));
+    await emitWorkspaceEvent(page, 'pages-changed');
+    await refreshed;
+    await expect(rows).toHaveCount(1);
+    await expect(previous).toBeFocused();
+    await page.route(matches, (route) => route.fulfill({
+        status: 403, json: { code: 'rest_forbidden', message: 'Access denied.', data: { status: 403 } },
+    }), { times: 1 });
+    await previous.press('Enter');
+    await expect(panel).toContainText('Access denied.');
+    await expect(rows).toHaveCount(0);
+    await expect(next).toHaveCount(0);
+});
+
+test('#749 Home recovers from an empty later page and a shrinking assignment list', async ({ page, site }) => {
+    const db = await createDb(site, 'Dispatch');
+    const jobs = [];
+    for (let n = 1; n <= 7; n++) jobs.push(await createRecord(site, db.id, 'Job ' + n, { owner: 1, status: 'Review' }));
+    await site.open(page);
+    const panel = page.locator('.wm-assignments');
+    await panel.getByRole('button', { name: /My open assignments/ }).click();
+    const rows = panel.getByRole('button', { name: /^Job/ });
+    const next = panel.getByRole('button', { name: 'Next page' });
+    await expect(rows).toHaveCount(6);
+    const matches = (url) => (url.searchParams.get('rest_route') || url.pathname).endsWith('/databases/' + db.id);
+    await page.route((url) => matches(url) && url.searchParams.get('page') === '2', async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({ response, json: { ...await response.json(), records: [] } });
+    }, { times: 1 });
+    const recovered = page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return matches(url) && url.searchParams.get('page') === '1';
+    }, { timeout: 8000 });
+    await next.press('Enter');
+    await recovered;
+    await expect(rows).toHaveCount(6);
+    await expect(next).toBeEnabled();
+    await expect(next).toBeFocused();
+    const job = jobs[0];
+    await site.api('PATCH', `/wp-mem/v1/databases/${db.id}/records/${job.id}`, {
+        revision: job.revision, fields: { status: 'Done' },
+    });
+    await next.press('Enter');
+    await expect(next).toHaveCount(0);
+    await expect(rows).toHaveCount(6);
+    await expect(rows.first()).toBeFocused();
+    await expect(panel).not.toContainText('No open assignments');
 });
 
 test('#749 Home checks the viewer and recovers from a failed assignment query without exposing private work', async ({ site }) => {

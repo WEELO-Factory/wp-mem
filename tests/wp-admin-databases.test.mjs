@@ -6,6 +6,7 @@ import { createWorkspace, parseRoute } from '../src/admin/boot.mjs';
 import { updateRequestData } from '../src/admin/ui.mjs';
 import {
     assignmentDatabases,
+    assignmentPage,
     canMoveBoardCard,
     createRecordSaver,
     groupRecordsForBoard,
@@ -39,6 +40,24 @@ test('#749 Home offers assignments for readable databases with a person owner an
     ];
     assert.deepEqual(assignmentDatabases(undefined), []);
     assert.deepEqual(assignmentDatabases(databases), [projects, tasks]);
+});
+
+test('#749 paging keeps readable results on retry, discards them on access changes and recovers empty pages once', () => {
+    const data = { records: [{ id: 8 }], pagination: { page: 1, totalPages: 2, total: 7 } };
+    const last = { revision: 1, data };
+    assert.equal(assignmentPage(2, { pending: true }, last, 1).visible, data);
+    assert.equal(assignmentPage(2, { error: { data: { status: 503 } } }, last, 1).visible, data);
+    for (const status of [401, 403, 404]) {
+        assert.equal(assignmentPage(2, { error: { data: { status } } }, last, 1).visible, null);
+    }
+    const refresh = assignmentPage(2, { pending: true, data }, last, 2);
+    assert.equal(refresh.visible, null);
+    assert.equal(refresh.pagination, data.pagination);
+    const empty = { records: [], pagination: { page: 2, totalPages: 1, total: 6 } };
+    assert.equal(assignmentPage(2, { data: empty }, last, 1).rewind, true);
+    assert.equal(assignmentPage(1, { data: empty }, last, 1).rewind, false);
+    assert.equal(assignmentPage(2, { data }, last, 1).visible, data);
+    assert.equal(assignmentPage(2, { data: { ...empty, pagination: { page: 1, total: 0 } } }, last, 1).rewind, false);
 });
 
 test('#755 quick filters surface the personal preset and keep every other visible choice reachable once', () => {
