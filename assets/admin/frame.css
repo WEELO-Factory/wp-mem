@@ -445,6 +445,36 @@ html, body.wp-mem-workspace { overscroll-behavior: none; }
     margin-inline: auto;
 }
 #wm-content .wm-screen { max-width: 896px; }
+#wm-content .wm-screen.wm-home-screen {
+    container-type: inline-size;
+    container-name: wm-home;
+}
+#wm-content .wm-home-actions .components-button svg { flex-shrink: 0; }
+@container wm-home (max-width: 480px) {
+    #wm-content .wm-home-actions:has(> :nth-child(3)) {
+        flex-wrap: nowrap;
+        gap: var(--wpds-dimension-gap-sm, 8px);
+    }
+    #wm-content .wm-home-actions:has(> :nth-child(3)) > .components-button {
+        flex: 1 1 auto;
+        min-width: 0;
+        justify-content: center;
+        white-space: nowrap;
+        padding-inline: 10px;
+    }
+    #wm-content .wm-home-actions:has(> :nth-child(3)) .wm-home-action-suffix {
+        display: none;
+    }
+}
+@container wm-home (max-width: 340px) {
+    #wm-content .wm-home-actions:has(> :nth-child(3)) {
+        gap: var(--wpds-dimension-gap-xs, 4px);
+    }
+    #wm-content .wm-home-actions:has(> :nth-child(3)) > .components-button {
+        padding-inline: 6px;
+        gap: 4px;
+    }
+}
 #wm-content .wm-screen.wm-reader-full { max-width: none; }
 #wm-content .wm-database {
     padding: clamp(12px, 3%, 24px);
