@@ -1,6 +1,6 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.24](https://github.com/WEELO-Factory/wp-mem/tree/302d673e9baf2ff92164ac1ce8c12568567d8fa9) · 2027-01-01 10:41 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.24](https://github.com/WEELO-Factory/wp-mem/tree/4b173545f398f6147fe984a4ba8c18afcb347d78) · 2027-01-01 10:53 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
 **83 of 326 verified** · 112 features tracked · 115 issues completed · 335/426 QA checks confirmed
 
@@ -17,7 +17,7 @@
 
 Launch combines must-haves and launch settings. It overlaps the other groups. **83/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/WEELO-Factory/wp-mem/blob/main/FEATURES.md)
 
-**Test run** · 1188 passed · 0 failed · 1 skipped. Of those, 786 passing tests link directly to catalog issues. [See the tests](https://github.com/WEELO-Factory/wp-mem/tree/302d673e9baf2ff92164ac1ce8c12568567d8fa9/tests)
+**Test run** · 1188 passed · 0 failed · 1 skipped. Of those, 786 passing tests link directly to catalog issues. [See the tests](https://github.com/WEELO-Factory/wp-mem/tree/4b173545f398f6147fe984a4ba8c18afcb347d78/tests)
 
 **Nice-to-haves** are split by what you can do in WordPress 7.2. **Needs to be built** includes partial support and missing features. Expand an area to see what core provides and what remains.
 
