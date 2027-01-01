@@ -1,8 +1,8 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.25](https://github.com/WEELO-Factory/wp-mem/tree/b6643e3e7e84591106dfb3a2751392f2f4cfb925) · 2027-01-01 23:25 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.25](https://github.com/WEELO-Factory/wp-mem/tree/980e31a50b132b9868c6cafdfaa8ef4bcd606640) · 2027-01-01 23:28 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
-**89 of 326 verified** · 112 features tracked · 133 issues completed · 362/426 QA checks confirmed
+**89 of 326 verified** · 112 features tracked · 135 issues completed · 366/426 QA checks confirmed
 
 ![Parity status by scope, with exact counts in the following table](overview.svg)
 
@@ -17,7 +17,7 @@
 
 Launch combines must-haves and launch settings. It overlaps the other groups. **83/88 launch features verified.** [Browse launch settings](#launch-queue) · [Must-haves](#must-have--73) · [Full catalog](https://github.com/WEELO-Factory/wp-mem/blob/main/FEATURES.md)
 
-**Test run** · 1188 passed · 0 failed · 1 skipped. Of those, 786 passing tests link directly to catalog issues. [See the tests](https://github.com/WEELO-Factory/wp-mem/tree/b6643e3e7e84591106dfb3a2751392f2f4cfb925/tests)
+**Test run** · 1190 passed · 0 failed · 1 skipped. Of those, 786 passing tests link directly to catalog issues. [See the tests](https://github.com/WEELO-Factory/wp-mem/tree/980e31a50b132b9868c6cafdfaa8ef4bcd606640/tests)
 
 **Nice-to-haves** are split by what you can do in WordPress 7.2. **Needs to be built** includes partial support and missing features. Expand an area to see what core provides and what remains.
 
@@ -40,8 +40,8 @@ A completed issue needs a passing test, completed QA checklist and `parity:verif
 | [217](https://www.notion.com/product/all-features#feature-6nKE0G6HfqEdCmd7WBvT3q) | Add a banner image to a page<br>Cover places text over a banner image. A featured image can also appear through a template. | Gap | [Yes](https://wordpress.org/documentation/article/cover-block/) | 1/1 | 4/4 | [#729](https://github.com/WEELO-Factory/wp-mem/issues/729) |
 | [147](https://www.notion.com/product/all-features#feature-3J2LUMGESiQO7bGYzbRoUm) | Crop, align and caption images<br>Image has cropping, alignment and caption controls. | Gap | [Yes](https://wordpress.org/documentation/article/image-block/) | 1/1 | 4/4 | [#730](https://github.com/WEELO-Factory/wp-mem/issues/730) |
 | [116](https://www.notion.com/product/all-features#feature-3peshu6lb6v5gCF2CfjoNd) | Typeset mathematical expressions<br>Math renders LaTeX expressions in a dedicated block. | Gap | [Yes](https://wordpress.org/documentation/article/math-block/) | 1/1 | 4/4 | [#731](https://github.com/WEELO-Factory/wp-mem/issues/731) |
-| [294](https://www.notion.com/product/all-features#feature-656cPNMHYViAR00P873DJO) | Organize parts of a page into tabs<br>Tabs, Tab List and Tab Panel group sections inside one document. | Gap | [Yes](https://wordpress.org/documentation/article/tabs-block/) | 1/1 | 2/4 | [#733](https://github.com/WEELO-Factory/wp-mem/issues/733) |
-| [112](https://www.notion.com/product/all-features#feature-6uE8Qqvx2mVnxt9st7wZ2c) | Rich embeds from a catalog of providers<br>The Embed block has service variations and oEmbed discovery for compatible sites. | Gap | [Yes](https://wordpress.org/documentation/article/embeds/) | 1/1 | 2/4 | [#736](https://github.com/WEELO-Factory/wp-mem/issues/736) |
+| [294](https://www.notion.com/product/all-features#feature-656cPNMHYViAR00P873DJO) | Organize parts of a page into tabs<br>Tabs, Tab List and Tab Panel group sections inside one document. | Gap | [Yes](https://wordpress.org/documentation/article/tabs-block/) | 1/1 | 4/4 | [#733](https://github.com/WEELO-Factory/wp-mem/issues/733) |
+| [112](https://www.notion.com/product/all-features#feature-6uE8Qqvx2mVnxt9st7wZ2c) | Rich embeds from a catalog of providers<br>The Embed block has service variations and oEmbed discovery for compatible sites. | Gap | [Yes](https://wordpress.org/documentation/article/embeds/) | 1/1 | 4/4 | [#736](https://github.com/WEELO-Factory/wp-mem/issues/736) |
 | [206](https://www.notion.com/product/all-features#feature-1V36EAL2og3cwOsIH36u26) | Build a website from workspace pages<br>Pages, the Site Editor, templates and navigation support a complete public site. | Gap | [Yes](https://wordpress.org/documentation/article/site-editor/) | 1/1 | 2/4 | [#738](https://github.com/WEELO-Factory/wp-mem/issues/738) |
 | [297](https://www.notion.com/product/all-features#feature-7D2K2VxFGJdCrQBFyd2gMO) | Browse a gallery of installable templates<br>Browse and insert layouts from the pattern library, including full-page designs where available. | Gap | [Yes](https://wordpress.org/documentation/article/block-pattern/) | 1/1 | 2/4 | [#740](https://github.com/WEELO-Factory/wp-mem/issues/740) |
 
@@ -181,7 +181,7 @@ Every launch feature has an issue.
 | [147](https://www.notion.com/product/all-features#feature-3J2LUMGESiQO7bGYzbRoUm) | Crop, align and caption images<br>Image has cropping, alignment and caption controls. | Gap | [Yes](https://wordpress.org/documentation/article/image-block/) | 1/1 | 4/4 | [#730](https://github.com/WEELO-Factory/wp-mem/issues/730) |
 | [116](https://www.notion.com/product/all-features#feature-3peshu6lb6v5gCF2CfjoNd) | Typeset mathematical expressions<br>Math renders LaTeX expressions in a dedicated block. | Gap | [Yes](https://wordpress.org/documentation/article/math-block/) | 1/1 | 4/4 | [#731](https://github.com/WEELO-Factory/wp-mem/issues/731) |
 | [081](https://www.notion.com/product/all-features#feature-2wG7WljdDvevvCoTkku13F) | Insert custom HTML into a document<br>Custom HTML is built in. Script, style and iframe support depends on the author’s permissions. | Open | [Yes](https://wordpress.org/documentation/article/custom-html/) | 1/1 | 3/4 | [#732](https://github.com/WEELO-Factory/wp-mem/issues/732) |
-| [294](https://www.notion.com/product/all-features#feature-656cPNMHYViAR00P873DJO) | Organize parts of a page into tabs<br>Tabs, Tab List and Tab Panel group sections inside one document. | Gap | [Yes](https://wordpress.org/documentation/article/tabs-block/) | 1/1 | 2/4 | [#733](https://github.com/WEELO-Factory/wp-mem/issues/733) |
+| [294](https://www.notion.com/product/all-features#feature-656cPNMHYViAR00P873DJO) | Organize parts of a page into tabs<br>Tabs, Tab List and Tab Panel group sections inside one document. | Gap | [Yes](https://wordpress.org/documentation/article/tabs-block/) | 1/1 | 4/4 | [#733](https://github.com/WEELO-Factory/wp-mem/issues/733) |
 | [289](https://www.notion.com/product/all-features#feature-1oC6uXooPptCWhoYpuleYk) | Reuse a block across multiple documents<br>Insert the same synced pattern in several posts or pages. | Verified | [Yes](https://wordpress.org/documentation/article/block-pattern/) | 1/1 | 4/4 | [#734](https://github.com/WEELO-Factory/wp-mem/issues/734) |
 | [288](https://www.notion.com/product/all-features#feature-45scWH0VDJkE6hFLTSUbp0) | Keep every copy of a synced block up to date<br>Editing a synced pattern updates its connected instances. Detached copies remain independent. | Verified | [Yes](https://wordpress.org/documentation/article/block-pattern/) | 1/1 | 4/4 | [#735](https://github.com/WEELO-Factory/wp-mem/issues/735) |
 
@@ -192,7 +192,7 @@ Every launch feature has an issue.
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
-| [112](https://www.notion.com/product/all-features#feature-6uE8Qqvx2mVnxt9st7wZ2c) | Rich embeds from a catalog of providers<br>The Embed block has service variations and oEmbed discovery for compatible sites. | Gap | [Yes](https://wordpress.org/documentation/article/embeds/) | 1/1 | 2/4 | [#736](https://github.com/WEELO-Factory/wp-mem/issues/736) |
+| [112](https://www.notion.com/product/all-features#feature-6uE8Qqvx2mVnxt9st7wZ2c) | Rich embeds from a catalog of providers<br>The Embed block has service variations and oEmbed discovery for compatible sites. | Gap | [Yes](https://wordpress.org/documentation/article/embeds/) | 1/1 | 4/4 | [#736](https://github.com/WEELO-Factory/wp-mem/issues/736) |
 
 </details>
 
