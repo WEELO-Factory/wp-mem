@@ -157,13 +157,11 @@ test('#706 prevents asymmetric inline safe-area padding inside centered modals a
     await site.open(page, 'home');
     await page.setViewportSize({ width: 867, height: 669 });
 
-    await page.evaluate(() => {
+    const contentMetrics = await page.evaluate(() => {
         const root = document.documentElement.style;
         root.setProperty('--wm-safe-inline-end', '84px');
         root.setProperty('--wm-safe-trim-right', '84px');
-    });
 
-    const contentMetrics = await page.evaluate(() => {
         const content = document.getElementById('wm-content');
         const toolbar = document.querySelector('#wp-mem-root .wm-toolbar');
         return {

@@ -51,6 +51,7 @@ export default function setup() {
         }
         cpSync(join(here, 'wordpress/config.php'), join(root, 'wp-config.php'));
         cpSync(join(here, 'wordpress/mail.php'), join(content, 'mu-plugins/mail.php'));
+        cpSync(join(here, 'wordpress/core-services.php'), join(content, 'mu-plugins/core-services.php'));
         cpSync(join(here, 'wordpress/split-page-create.php'), join(content, 'mu-plugins/split-page-create.php'));
         cpSync(join(here, 'wordpress/deny-self-edit.php'), join(content, 'mu-plugins/deny-self-edit.php'));
         cpSync(join(here, 'wordpress/classic-editor.php'), join(content, 'mu-plugins/classic-editor.php'));

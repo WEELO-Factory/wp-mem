@@ -23,9 +23,15 @@ define( 'DB_PASSWORD', '' );
 define( 'DB_HOST', 'localhost' );
 define( 'DB_CHARSET', 'utf8mb4' );
 define( 'DB_COLLATE', '' );
-define( 'WP_HOME', 'http://127.0.0.1:' . (int) $_SERVER['SERVER_PORT'] );
+$site_origin = 'http://127.0.0.1:' . (int) $_SERVER['SERVER_PORT'];
+$site_uploads = 'wp-content/uploads/' . basename( $state );
+define( 'WP_HOME', $site_origin );
 define( 'WP_SITEURL', WP_HOME );
-define( 'UPLOADS', 'wp-content/uploads/' . basename( $state ) );
+define( 'UPLOADS', $site_uploads );
+if ( is_file( $state . '/installer' ) ) {
+    define( 'WP_PLUGIN_DIR', ABSPATH . $site_uploads . '/plugins' );
+    define( 'WP_PLUGIN_URL', $site_origin . '/' . $site_uploads . '/plugins' );
+}
 define( 'DISABLE_WP_CRON', true );
 define( 'AUTOMATIC_UPDATER_DISABLED', true );
 define( 'WP_HTTP_BLOCK_EXTERNAL', true );

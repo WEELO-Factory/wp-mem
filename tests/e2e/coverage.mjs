@@ -122,6 +122,7 @@ async function runCli() {
     const cases = new Map(Array.from({ length: 73 }, (_, i) => [i + 4, new Set()]));
     // Follow-up workflows have separate suites beyond the original issue range.
     for (const id of [452, 485, 493, 494, 495, 497, 499, 535, 553, 614, 615, 637, 660, 661, 662, 663, 664, 665, 699, 706]) cases.set(id, new Set());
+    for (let id = 723; id <= 745; id++) cases.set(id, new Set());
     for (const { issue, active } of launchFeatures()) {
         if (active) cases.set(issue, new Set());
     }
