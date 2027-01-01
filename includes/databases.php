@@ -2689,6 +2689,8 @@ function wp_mem_databases_format_record( WP_Post $post, int $db_id, array $schem
 	$record = array(
 		'id'                => (int) $post->ID,
 		'dbId'              => (int) $db_id,
+		'sourceIcon'        => (string) get_post_meta( $post->ID, '_wp_mem_icon', true ),
+		'sourceEditedAt'    => (string) get_post_meta( $post->ID, '_wp_mem_notion_edited_at', true ),
 		'title'             => '' !== $post->post_title ? $post->post_title : __( 'Untitled', 'wp-mem' ),
 		'postStatus'        => (string) $post->post_status,
 		'canEdit'           => wp_mem_databases_can_edit_post( $post ),

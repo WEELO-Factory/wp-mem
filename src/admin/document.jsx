@@ -342,6 +342,7 @@ function WikiStatusBar({ page }) {
 
 function CodeBlockBar({ wrapper, code }) {
     const [wrapped, setWrapped] = useState(true);
+    const language = code.closest('pre')?.className.match(/(?:^|\s)language-([a-z0-9_+#.-]+)/i)?.[1];
     const [status, setStatus] = useState({ state: 'idle', message: '' });
     const resetTimer = useRef(null);
 
@@ -384,6 +385,7 @@ function CodeBlockBar({ wrapper, code }) {
 
     return (
         <>
+            {language && <span>{language}</span>}
             <span className="wm-code-block__status" role="status" aria-live="polite">
                 {status.message}
             </span>
@@ -617,7 +619,7 @@ function Reader({ page }) {
     return (
         <article className="wm-screen" ref={article}>
             {find && <Find target={body} inputRef={findInput} contentVersion={embeds} close={closeFind} />}
-            <h1>{page.title || '(Untitled)'}</h1>
+            <h1>{page.sourceIcon && <span aria-hidden="true">{page.sourceIcon} </span>}{page.title || '(Untitled)'}</h1>
             <p>
                 {[
                     page.postType === 'post' && 'Post',
@@ -625,6 +627,7 @@ function Reader({ page }) {
                     sharingLabel(page, { detail: true }),
                     page.ownerId === undefined && page.authorName,
                     page.modifiedFormatted,
+                    page.sourceEditedAt && 'Edited in Notion on ' + page.sourceEditedAt,
                 ]
                     .filter(Boolean)
                     .join(' · ')}

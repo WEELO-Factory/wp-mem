@@ -13,6 +13,7 @@ function wp_mem_mcp_transfer_non_negative_int( string $description ): array {
 function wp_mem_mcp_transfer_warning_schema(): array {
 	return wp_mem_mcp_object(
 		array(
+			'count'        => wp_mem_mcp_id( 'Occurrences in this file.' ),
 			'code'         => wp_mem_mcp_string( 'Machine-readable warning code (e.g. unsafe_path, unsupported_file, missing_target, ambiguous_parent, unsupported_parent, missing_parent, ambiguous_database_row, unmatched_database_row, upload_permission_denied, unsupported_markdown, unsafe_url, value_not_preserved).' ),
 			'path'         => wp_mem_mcp_string( 'Archive entry path associated with the warning.' ),
 			'row'          => wp_mem_mcp_id( '1-based CSV row number when warning applies to a CSV cell.' ),
@@ -399,6 +400,15 @@ function wp_mem_mcp_transfer_preview_import( array $input ): mixed {
 	}
 
 	$extra = array();
+	if ( isset( $input['status'] ) ) {
+		$extra['status'] = $input['status'];
+	}
+	if ( isset( $input['notionOptions'] ) ) {
+		if ( 'zip' !== $prepared['kind'] ) {
+			return wp_mem_notion_invalid( 'notionOptions' );
+		}
+		$extra['notionOptions'] = $input['notionOptions'];
+	}
 	if ( isset( $input['columnTypes'] ) && is_array( $input['columnTypes'] ) && ! empty( $input['columnTypes'] ) ) {
 		if ( 'csv' !== $prepared['kind'] ) {
 			return new WP_Error(
@@ -446,6 +456,12 @@ function wp_mem_mcp_transfer_import_content( array $input ): mixed {
 		$extra['title'] = trim( wp_mem_transfer_sanitize_literal_text( $input['title'], false ) );
 	}
 
+	if ( isset( $input['notionOptions'] ) ) {
+		if ( 'zip' !== $prepared['kind'] ) {
+			return wp_mem_notion_invalid( 'notionOptions' );
+		}
+		$extra['notionOptions'] = $input['notionOptions'];
+	}
 	if ( isset( $input['columnTypes'] ) && is_array( $input['columnTypes'] ) && ! empty( $input['columnTypes'] ) ) {
 		if ( 'csv' !== $prepared['kind'] ) {
 			return new WP_Error(
@@ -614,6 +630,8 @@ wp_mem_mcp_register(
 	array(
 		'filename'      => wp_mem_mcp_string( 'Plain filename with supported extension (.zip, .md, .markdown, .txt, .text, .csv). Path separators and URLs are rejected.' ),
 		'content'       => wp_mem_mcp_string( 'UTF-8 file content for Markdown, plain text, or CSV files (max 2 MB). Mutually exclusive with contentBase64.' ),
+		'status'        => wp_mem_mcp_string( 'Requested page and row status for the ZIP access preview.', array( 'draft', 'private' ) ),
+		'notionOptions' => wp_mem_mcp_string( 'Optional ZIP settings as JSON. Use roots (archive paths), audience (standard or draft), databases keyed by CSV path (fields, view, description), metadata and inventory keyed by Notion ID. Preview and submit the same settings.' ),
 		'contentBase64' => wp_mem_mcp_string( 'Base64-encoded file bytes (required for .zip up to 20 MB; also accepted for text formats up to 2 MB). Mutually exclusive with content.' ),
 		'columnTypes'   => wp_mem_mcp_transfer_column_types_schema( 'Optional CSV column type overrides to validate against CSV rows during preview without mutating.' ),
 	),
@@ -621,6 +639,8 @@ wp_mem_mcp_register(
 	'wp_mem_mcp_transfer_preview_import',
 	'wp_mem_mcp_transfer_can_import',
 	array(
+		'totals' => array( 'type' => 'object', 'description' => 'Page, database, record, attachment and rejected row counts.' ),
+		'report' => array( 'type' => 'object', 'description' => 'Archive roots, inventory coverage, record paths, access, audience and source limitations.' ),
 		'kind'           => wp_mem_mcp_string( 'Detected import format.', array( 'zip', 'markdown', 'text', 'csv' ) ),
 		'filename'       => wp_mem_mcp_string( 'Sanitized filename.' ),
 		'title'          => wp_mem_mcp_string( 'Suggested page or database title for Markdown, text, or CSV previews.' ),
@@ -660,6 +680,10 @@ wp_mem_mcp_register(
 					'title'    => wp_mem_mcp_string( 'Cleaned database title.' ),
 					'columns'  => wp_mem_mcp_list( wp_mem_mcp_string( 'CSV column header.' ) ),
 					'rowCount' => wp_mem_mcp_transfer_non_negative_int( 'Data row count.' ),
+					'fields' => array( 'type' => 'object', 'description' => 'Proposed field definitions keyed by heading.' ),
+					'view' => array( 'type' => 'object', 'description' => 'Resolved initial view.' ),
+					'sourceSettings' => wp_mem_mcp_string( 'View hints from the source.' ),
+					'aliases' => wp_mem_mcp_list( wp_mem_mcp_string( 'Path to this database.' ) ),
 				),
 				array( 'path', 'title', 'columns', 'rowCount' )
 			)
@@ -693,6 +717,7 @@ wp_mem_mcp_register(
 	array(
 		'filename'      => wp_mem_mcp_string( 'Plain filename with supported extension (.zip, .md, .markdown, .txt, .text, .csv). Path separators and URLs are rejected.' ),
 		'content'       => wp_mem_mcp_string( 'UTF-8 file content for Markdown, plain text, or CSV files (max 2 MB). Mutually exclusive with contentBase64.' ),
+		'notionOptions' => wp_mem_mcp_string( 'Optional ZIP settings as JSON. Use roots (archive paths), audience (standard or draft), databases keyed by CSV path (fields, view, description), metadata and inventory keyed by Notion ID. Preview and submit the same settings.' ),
 		'contentBase64' => wp_mem_mcp_string( 'Base64-encoded file bytes (required for .zip up to 20 MB; also accepted for text formats up to 2 MB). Mutually exclusive with content.' ),
 		'parentId'      => wp_mem_mcp_id( 'Optional editable destination parent page ID.' ),
 		'status'        => wp_mem_mcp_string( 'Initial private post status for imported pages/records (defaults to draft; private requires publish_pages).', array( 'draft', 'private' ) ),
@@ -703,6 +728,8 @@ wp_mem_mcp_register(
 	'wp_mem_mcp_transfer_import_content',
 	'wp_mem_mcp_transfer_can_import_target',
 	array(
+		'totals' => array( 'type' => 'object', 'description' => 'Page, database, record, attachment and rejected row counts.' ),
+		'report' => array( 'type' => 'object', 'description' => 'Archive roots, inventory coverage, record paths, access, audience and source limitations.' ),
 		'kind'          => wp_mem_mcp_string( 'Imported format.', array( 'zip', 'markdown', 'text', 'csv' ) ),
 		'page'          => wp_mem_mcp_object(
 			array(

@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, useState } from '@wordpress/element';
 import {
     Button,
+    CheckboxControl,
+    TextareaControl,
     DropdownMenu,
     Flex,
     FormFileUpload,
@@ -147,10 +149,120 @@ function Messages({ messages = [], limit = 0, label = 'conversion warnings', sta
             {visible.map((message, i) => (
                 <Notice key={i} status={status} isDismissible={false}>
                     {message.row && 'Row ' + message.row + ' · '}
-                    {message.column || message.path} {message.message || String(message)}
+                    {message.path && <strong>{message.path} </strong>}
+                    {message.column && message.column + ' '}
+                    {message.message || String(message)}
+                    {message.count && <small> ({message.code} × {message.count})</small>}
                 </Notice>
             ))}
         </>
+    );
+}
+
+function ArchiveSummary({ data }) {
+    const { totals, report } = data;
+    if (!totals || !report) return null;
+    const groups = [
+        ['Page', data.pages.map(item => item.path)],
+        ['Database', data.databases.map(item => item.path)],
+        ['Record', report.records],
+        ['Attachment', data.assets.map(item => item.path)],
+    ];
+    return (
+        <>
+            <p>
+                {totals.pages} pages · {totals.databases} databases · {totals.attachments} attachments ·{' '}
+                {totals.records} records · {totals.rejected} rejected rows
+            </p>
+            <ul>
+                {groups.flatMap(([kind, paths]) => paths.map((path) => (
+                    <li key={kind + path}>{kind} · <span>{path}</span></li>
+                )))}
+            </ul>
+        </>
+    );
+}
+
+function ArchiveSettings({ preview, config, update, refresh, dirty, busy }) {
+    const { roots, audience, access, notice, coverage } = preview.report;
+    const settings = config.value;
+    const editingJson = config.manual;
+    const included = settings.roots || roots.filter(root => root.available).map(root => root.path);
+    const change = (patch) => update({ ...settings, ...patch });
+    return (
+        <fieldset disabled={busy}>
+            <legend>Review this archive</legend>
+            <p>{notice}</p>
+            <fieldset disabled={editingJson}>
+                {roots.map(({ path, available, kind }) => (
+                    <CheckboxControl
+                        key={path}
+                        label={'Include ' + path + (kind === 'expected' ? '' : ' (' + kind + ')')}
+                        checked={available && included.includes(path)}
+                        disabled={!available}
+                        onChange={(checked) => change({ roots: checked ? [...included, path] : included.filter(p => p !== path) })}
+                    />
+                ))}
+                {Object.entries(coverage).map(([id, state]) => <p key={id}>{id} · {String(state)}</p>)}
+                <SelectControl
+                    {...sizes}
+                    label="Destination"
+                    value={settings.audience || 'standard'}
+                    options={[
+                        { label: 'Use WordPress defaults', value: 'standard' },
+                        { label: 'Save everything as drafts', value: 'draft' },
+                    ]}
+                    onChange={(audience) => change({ audience })}
+                />
+                <p>Pages · {audience.pages} / Database definitions · {audience.databases} / Records · {audience.records}</p>
+                <p>{access}</p>
+                {preview.databases.map(db => {
+                    const current = settings.databases?.[db.path] || {};
+                    const fields = current.fields || {};
+                    const setField = (name, value) => {
+                        const next = { ...fields };
+                        if (value) next[name] = value;
+                        else delete next[name];
+                        change({ databases: { ...settings.databases, [db.path]: { ...current, fields: next } } });
+                    };
+                    return (
+                        <details key={db.path}>
+                            <summary>Map {db.title} · {db.rowCount} records</summary>
+                            <p>{db.path}</p>
+                            <p>{db.view.origin === 'generated' ? 'Generated view in CSV order' : 'Imported view'} · {db.view.name}</p>
+                            {db.sourceSettings && <pre>{db.sourceSettings}</pre>}
+                            {db.columns.map((name, index) => {
+                                const field = db.fields[name];
+                                const value = fields[name]?.type || fields[name] || '';
+                                const choices = index ? [...CSV_FIELD_TYPES, 'status', 'tags'] : CSV_FIELD_TYPES;
+                                return (
+                                    <SelectControl
+                                        key={name}
+                                        {...sizes}
+                                        label={name + (field.format ? ' · ' + field.format : '')}
+                                        value={value}
+                                        options={[{ value: '', label: 'Automatic (' + field.type + ')' }, ...choices.map(type => ({ value: type, label: type }))]}
+                                        onChange={(type) => setField(name, type)}
+                                    />
+                                );
+                            })}
+                        </details>
+                    );
+                })}
+            </fieldset>
+            {editingJson && <p>Update the preview to use your JSON settings with the controls above.</p>}
+            <details>
+                <summary>Source metadata and advanced mappings</summary>
+                <TextareaControl
+                    label="Notion settings (JSON)"
+                    help={'Use metadata and inventory keyed by Notion ID. For comma-separated tags, confirm each split with a mapping such as {"type":"tags","values":{"A, B":["A","B"]}}.'}
+                    rows={9}
+                    value={config.text}
+                    onChange={text => update(null, text)}
+                />
+            </details>
+            {dirty && <Button variant="secondary" disabled={busy} onClick={refresh}>Update preview</Button>}
+        </fieldset>
     );
 }
 
@@ -206,20 +318,12 @@ function Preview({ preview, csv, types, change }) {
     if (preview.pages)
         return (
             <>
-                <p>
-                    {preview.pages.length} pages · {preview.databases.length} databases · {preview.assets.length}{' '}
-                    attachments
-                </p>
+                <ArchiveSummary data={preview} />
                 {preview.canUploadFiles === false && (
                     <Notice status="warning" isDismissible={false}>
                         Attachments cannot be imported with this account.
                     </Notice>
                 )}
-                <ul>
-                    {[...preview.pages, ...preview.databases, ...preview.assets].map((item, index) => (
-                        <li key={index}>{item.path || item.title}</li>
-                    ))}
-                </ul>
                 <Messages messages={preview.warnings} limit={PREVIEW_MESSAGE_LIMIT} label="warnings" />
             </>
         );
@@ -238,15 +342,18 @@ function Import() {
     const [title, rename] = useState('');
     const [types, change] = useState(/** @type {Record<string, any>} */ ({}));
     const [result, report] = useState(null);
-    const upload = (action, file) => {
+    const [config, configure] = useState({ value: {}, text: '{}', dirty: false, manual: false });
+    const upload = (action, file, options = '{}') => {
         const body = new FormData();
         body.append('file', file, file.name);
+        body.append('notionOptions', options);
         return app.api('/transfer/' + action, { method: 'POST', body });
     };
     const preview = (file) =>
         run(async () => {
             if (!file) return;
             set(null);
+            configure({ value: {}, text: '{}', dirty: false, manual: false });
             const kind = importKind({ filename: file.name });
             if (!kind) throw new Error('Choose a Markdown, text, CSV or Notion ZIP file.');
             const max = kind === 'zip' ? MAX_ZIP_BYTES : MAX_TEXT_BYTES;
@@ -263,11 +370,22 @@ function Import() {
             rename(data.title || file.name.replace(/\.[^.]+$/, ''));
             change(data.inferredTypes || csv?.inferredTypes || {});
         });
+    const update = (value, text = JSON.stringify(value, null, 2)) => {
+        configure({ value: value || config.value, text, dirty: true, manual: !value });
+    };
+    const refresh = () => run(async () => {
+        const value = JSON.parse(config.text);
+        if (!value || Array.isArray(value) || typeof value !== 'object') throw new Error('Use a JSON object for Notion settings.');
+        const data = await upload('preview', source.file, config.text);
+        configure({ value, text: config.text, dirty: false, manual: false });
+        set({ ...source, preview: data });
+    });
     const save = async () => {
+        if (config.dirty) throw new Error('Review your updated preview before importing.');
         const { file, kind, content } = source;
         const response =
             kind === 'zip'
-                ? await upload('import', file)
+                ? await upload('import', file, config.text)
                 : await post(app, '/transfer/import', { filename: file.name, title, content, columnTypes: types });
         report(response);
         app.emit('pages-changed');
@@ -275,6 +393,7 @@ function Import() {
     if (result)
         return (
             <Modal title="Import complete" onRequestClose={close}>
+                <ArchiveSummary data={result} />
                 {result.importedCount != null && (
                     <p>
                         {result.importedCount} imported · {result.rejectedCount} rejected
@@ -300,7 +419,7 @@ function Import() {
             close={close}
             save={save}
             submit="Import"
-            disabled={!source || busy}
+            disabled={!source || busy || config.dirty}
             size="medium"
         >
             <FormFileUpload
@@ -324,6 +443,9 @@ function Import() {
                     </span>
                     {source.kind !== 'zip' && (
                         <TextControl {...sizes} label="Title" value={title} onChange={rename} />
+                    )}
+                    {source.preview.report && (
+                        <ArchiveSettings preview={source.preview} config={config} update={update} refresh={refresh} dirty={config.dirty} busy={busy} />
                     )}
                     <Preview {...source} types={types} change={change} />
                 </>

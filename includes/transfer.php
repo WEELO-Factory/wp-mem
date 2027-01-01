@@ -11,6 +11,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 require_once __DIR__ . '/shared.php';
+require_once __DIR__ . '/notion-blocks.php';
+require_once __DIR__ . '/notion-databases.php';
+require_once __DIR__ . '/notion-archive.php';
 
 if ( ! defined( 'WP_MEM_TRANSFER_MAX_TEXT_BYTES' ) ) {
 	define( 'WP_MEM_TRANSFER_MAX_TEXT_BYTES', 2 * 1024 * 1024 ); // 2 MB
@@ -679,13 +682,14 @@ function wp_mem_transfer_push_warning( array &$warnings, string $code, string $m
 		$extra
 	);
 	if ( empty( $extra ) ) {
-		foreach ( $warnings as $existing ) {
+		foreach ( $warnings as $index => $existing ) {
 			if (
 				( $existing['code'] ?? '' ) === $entry['code'] &&
 				( $existing['message'] ?? '' ) === $entry['message'] &&
 				! isset( $existing['row'] ) &&
 				! isset( $existing['path'] )
 			) {
+				$warnings[ $index ]['count'] = ( $existing['count'] ?? 1 ) + 1;
 				return;
 			}
 		}
@@ -1134,6 +1138,7 @@ function wp_mem_transfer_md_apply_emphasis( string $text, array $placeholders ):
 function wp_mem_transfer_markdown_inline( string $text, ?callable $link_rewriter = null, mixed &$warnings = null, bool $allow_links = true ): string {
 	$text         = (string) $text;
 	$placeholders = array();
+	$underlines = array();
 	$len          = strlen( $text );
 	$i            = 0;
 	$out          = '';
@@ -1185,6 +1190,13 @@ function wp_mem_transfer_markdown_inline( string $text, ?callable $link_rewriter
 			continue;
 		}
 
+		if ( $allow_links && $link_rewriter instanceof WP_Mem_Notion_Links ) {
+			$mention = $link_rewriter->at( $text, $i );
+			if ( null !== $mention ) {
+				$out .= $add_placeholder( $mention );
+				continue;
+			}
+		}
 		// Markdown image: ![alt](url).
 		if ( '!' === $ch && $i + 1 < $len && '[' === $text[ $i + 1 ] ) {
 			$parsed = wp_mem_transfer_md_parse_link_at( $text, $i + 1 );
@@ -1250,6 +1262,19 @@ function wp_mem_transfer_markdown_inline( string $text, ?callable $link_rewriter
 					continue;
 				}
 			}
+			if ( str_starts_with( $slice, '<u>' ) ) {
+				$key = $add_placeholder( '' );
+				$underlines[] = $key;
+				$out .= $key;
+				$i += 3;
+				continue;
+			}
+			if ( str_starts_with( $slice, '</u>' ) && $underlines ) {
+				$placeholders[ array_pop( $underlines ) ] = '<u>';
+				$out .= $add_placeholder( '</u>' );
+				$i += 4;
+				continue;
+			}
 			if ( preg_match( '/^<br\s*\/?>/i', $slice, $m ) ) {
 				$out .= $add_placeholder( '<br />' );
 				$i   += strlen( $m[0] );
@@ -1273,6 +1298,9 @@ function wp_mem_transfer_markdown_inline( string $text, ?callable $link_rewriter
 		$i++;
 	}
 
+	if ( $underlines && is_array( $warnings ) ) {
+		wp_mem_transfer_push_warning( $warnings, 'unclosed_underline', __( 'Kept text without an unclosed underline.', 'wp-mem' ) );
+	}
 	return wp_mem_transfer_md_apply_emphasis( $out, $placeholders );
 }
 
@@ -1392,14 +1420,14 @@ function wp_mem_transfer_parse_notion_row_markdown( string $markdown, array $csv
 		}
 		return array(
 			'properties'           => $properties,
-			'body'                 => trim( implode( "\n", array_slice( $lines, $i ) ) ),
+			'body'                 => rtrim( implode( "\n", array_slice( $lines, $i ) ), "\n" ),
 			'matchedPropertyCount' => count( $properties ),
 		);
 	}
 
 	return array(
 		'properties'           => array(),
-		'body'                 => trim( implode( "\n", array_slice( $lines, $props_start ) ) ),
+		'body'                 => rtrim( implode( "\n", array_slice( $lines, $props_start ) ), "\n" ),
 		'matchedPropertyCount' => 0,
 	);
 }
@@ -1914,9 +1942,10 @@ function wp_mem_transfer_md_build_checklist_block( array $items ): array {
  *
  * @param string        $markdown      Markdown source.
  * @param callable|null $link_rewriter Optional URL rewriter callback.
- * @return array{blocks:string,blockCount:int,warnings:array<int,array<string,mixed>>}
+ * @return array{blocks:string,blockCount:int,warnings:array<int,array<string,mixed>>,childLinks:array}
  */
-function wp_mem_transfer_markdown_to_blocks( string $markdown, ?callable $link_rewriter = null ): array {
+function wp_mem_transfer_markdown_to_blocks( string $markdown, ?callable $link_rewriter = null, array $context = array() ): array {
+	$child_links = array();
 	$normalized = str_replace( array( "\r\n", "\r" ), "\n", (string) $markdown );
 	$lines      = explode( "\n", $normalized );
 	$total      = count( $lines );
@@ -1930,6 +1959,16 @@ function wp_mem_transfer_markdown_to_blocks( string $markdown, ?callable $link_r
 
 		if ( '' === $trimmed ) {
 			$i++;
+			continue;
+		}
+
+		if ( str_starts_with( $line, '    ' ) && ( 0 === $i || '' === trim( $lines[ $i - 1 ] ) ) ) {
+			$code_lines = array();
+			while ( $i < $total && ( str_starts_with( $lines[ $i ], '    ' ) || '' === trim( $lines[ $i ] ) ) ) {
+				$code_lines[] = substr( $lines[ $i++ ], 4 );
+			}
+			$literal = htmlspecialchars( rtrim( implode( "\n", $code_lines ), "\n" ), ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8' );
+			$blocks[] = get_comment_delimited_block_content( 'core/code', array(), '<pre class="wp-block-code"><code>' . $literal . '</code></pre>' );
 			continue;
 		}
 
@@ -1948,16 +1987,27 @@ function wp_mem_transfer_markdown_to_blocks( string $markdown, ?callable $link_r
 				$i++;
 			}
 			$code_text = htmlspecialchars( implode( "\n", $code_lines ), ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8' );
-			$html      = '<pre class="wp-block-code"><code>' . $code_text . '</code></pre>';
+			$language = wp_mem_notion_language( trim( $fm[2] ) );
+			if ( '' === $language && '' !== trim( $fm[2] ) ) {
+				wp_mem_transfer_push_warning( $warnings, 'invalid_language', __( 'Ignored an invalid code language label. The code is unchanged.', 'wp-mem' ) );
+			}
+			$class = '' === $language ? '' : 'language-' . $language;
+			$html = '<pre class="wp-block-code' . ( $class ? ' ' . $class : '' ) . '"><code>' . $code_text . '</code></pre>';
 			$blocks[]  = wp_mem_transfer_serialize_block(
 				array(
 					'blockName'    => 'core/code',
-					'attrs'        => array(),
+					'attrs'        => $class ? array( 'className' => $class ) : array(),
 					'innerBlocks'  => array(),
 					'innerHTML'    => $html,
 					'innerContent' => array( $html ),
 				)
 			);
+			continue;
+		}
+
+		$container = wp_mem_notion_container( $lines, $i, $link_rewriter, $warnings, $context );
+		if ( null !== $container ) {
+			$blocks[] = $container;
 			continue;
 		}
 
@@ -2380,6 +2430,7 @@ function wp_mem_transfer_markdown_to_blocks( string $markdown, ?callable $link_r
 
 		// Paragraph: accumulate until blank line or structural block boundary.
 		$para_lines = array();
+		$first_line = $lines[ $i ];
 		while ( $i < $total ) {
 			if ( ! empty( $para_lines ) && wp_mem_transfer_md_is_block_opener( $lines, $i, $total ) ) {
 				break;
@@ -2388,11 +2439,23 @@ function wp_mem_transfer_markdown_to_blocks( string $markdown, ?callable $link_r
 			$i++;
 		}
 		if ( ! empty( $para_lines ) ) {
-			$html     = '<p>' . implode( '<br />', $para_lines ) . '</p>';
+			$class = '';
+			if ( ! empty( $context['children'] ) && 1 === count( $para_lines ) && str_starts_with( $first_line, '[' ) ) {
+				$link = wp_mem_transfer_md_parse_link_at( $first_line, 0 );
+				if ( $link && $link['end'] === strlen( rtrim( $first_line ) ) ) {
+					$target = wp_mem_transfer_resolve_archive_target( $context['path'], $link['url'] );
+					$child = $context['children'][ $target ] ?? null;
+					if ( $child && $child['title'] === $link['label'] && ! isset( $child_links[ $child['path'] ] ) ) {
+						$child_links[ $child['path'] ] = true;
+						$class = 'wp-mem-child-link';
+					}
+				}
+			}
+			$html = ( $class ? '<p class="wp-mem-child-link">' : '<p>' ) . implode( '<br />', $para_lines ) . '</p>';
 			$blocks[] = wp_mem_transfer_serialize_block(
 				array(
 					'blockName'    => 'core/paragraph',
-					'attrs'        => array(),
+					'attrs'        => $class ? array( 'className' => $class ) : array(),
 					'innerBlocks'  => array(),
 					'innerHTML'    => $html,
 					'innerContent' => array( $html ),
@@ -2402,6 +2465,7 @@ function wp_mem_transfer_markdown_to_blocks( string $markdown, ?callable $link_r
 	}
 
 	return array(
+		'childLinks' => array_keys( $child_links ),
 		'blocks'     => implode( "\n\n", $blocks ),
 		'blockCount' => count( $blocks ),
 		'warnings'   => $warnings,
@@ -2912,8 +2976,8 @@ function wp_mem_transfer_csv_source_line( int $zero_based_data_index ): int {
  * @param int                  $parent_id    Optional parent page ID.
  * @param string               $post_status  Safe post status.
  */
-function wp_mem_transfer_create_csv_database( string $title, array $headers, array $rows, array $column_types, int $parent_id = 0, string $post_status = 'draft' ): array|WP_Error {
-	$allowed_types = array( 'text', 'number', 'date', 'boolean' );
+function wp_mem_transfer_create_csv_database( string $title, array $headers, array $rows, array $column_types, int $parent_id = 0, string $post_status = 'draft', array $notion = array() ): array|WP_Error {
+	$allowed_types = $notion ? array( 'text', 'number', 'date', 'boolean', 'status', 'tags' ) : array( 'text', 'number', 'date', 'boolean' );
 	$schema        = array();
 	foreach ( $headers as $col ) {
 		$type           = isset( $column_types[ $col ] ) ? sanitize_key( $column_types[ $col ] ) : 'text';
@@ -2930,7 +2994,9 @@ function wp_mem_transfer_create_csv_database( string $title, array $headers, arr
 			array(
 				'post_type'   => 'wp_mem_db',
 				'post_title'  => $clean_db_title,
-				'post_status' => current_user_can( 'publish_pages' ) ? 'private' : 'draft',
+				'post_status' => $notion['dbStatus'] ?? ( current_user_can( 'publish_pages' ) ? 'private' : 'draft' ),
+				'post_content' => $notion['description'] ?? '',
+				'menu_order' => $notion['order'] ?? 0,
 				'post_parent' => $parent_id > 0 ? $parent_id : 0,
 				'post_author' => get_current_user_id(),
 			)
@@ -2957,7 +3023,7 @@ function wp_mem_transfer_create_csv_database( string $title, array $headers, arr
 		if ( $column === $title_column ) {
 			$title_field_id = $id;
 		}
-		$definitions[] = array(
+		$definitions[] = $notion['fields'][ $column ] ?? array(
 			'id'      => $id,
 			'name'    => trim( wp_mem_transfer_sanitize_literal_text( $column, false ) ),
 			'type'    => $schema[ $column ],
@@ -2966,6 +3032,9 @@ function wp_mem_transfer_create_csv_database( string $title, array $headers, arr
 		);
 	}
 	update_post_meta( $db_id, '_wp_mem_db_schema', wp_slash( $definitions ) );
+	if ( $notion ) {
+		wp_mem_notion_save_view( (int) $db_id, $notion, $definitions );
+	}
 	update_post_meta( $db_id, '_wp_mem_title_column', wp_slash( trim( wp_mem_transfer_sanitize_literal_text( $title_column, false ) ) ) );
 	if ( '' !== $title_field_id ) {
 		update_post_meta( $db_id, '_wp_mem_title_field_id', $title_field_id );
@@ -2984,6 +3053,10 @@ function wp_mem_transfer_create_csv_database( string $title, array $headers, arr
 		$fields       = array();
 
 		foreach ( $headers as $col ) {
+			if ( 'tags' === $schema[ $col ] ) {
+				$fields[ $col ] = $row[ $col ] ?? array();
+				continue;
+			}
 			$raw  = isset( $row[ $col ] ) ? (string) $row[ $col ] : '';
 			$type = $schema[ $col ];
 			$res  = wp_mem_transfer_convert_csv_cell( $raw, $type );
@@ -3339,7 +3412,7 @@ function wp_mem_transfer_deduplicate_zip_databases( array $raw_databases ): arra
  * @param array              $raw_page     Parsed Markdown entry.
  * @param array              $db           Database descriptor with columns and rows.
  * @param array<int,bool>    $consumed     Map of already-matched 0-based row indices.
- * @return array{rowIndex:int,score:int,parsed:array}|null
+ * @return array{rowIndex:int,score:int,parsed:array,ambiguous?:bool}|null
  */
 function wp_mem_transfer_match_notion_db_row( array $raw_page, array $db, array $consumed ): ?array {
 	if ( empty( $db['columns'] ) || empty( $db['rows'] ) ) {
@@ -3396,7 +3469,9 @@ function wp_mem_transfer_match_notion_db_row( array $raw_page, array $db, array 
 			$score -= 2;
 		}
 
-		if ( null === $best || $score > $best['score'] ) {
+		if ( null !== $best && $score === $best['score'] ) {
+			$best['ambiguous'] = true;
+		} elseif ( null === $best || $score > $best['score'] ) {
 			$best = array(
 				'rowIndex' => (int) $row_idx,
 				'score'    => $score,
@@ -3498,7 +3573,11 @@ function wp_mem_transfer_detect_wpmem_archive_manifest( mixed $manifest_json ): 
  * @param string $tmp_path         Temporary upload path.
  * @param bool   $include_contents Whether to keep asset/file payloads for import.
  */
-function wp_mem_transfer_inspect_zip( string $tmp_path, bool $include_contents = false ): array|WP_Error {
+function wp_mem_transfer_inspect_zip( string $tmp_path, bool $include_contents = false, mixed $raw_options = null, string $status = 'draft' ): array|WP_Error {
+	$options = wp_mem_notion_options( $raw_options );
+	if ( is_wp_error( $options ) ) {
+		return $options;
+	}
 	if ( ! class_exists( 'ZipArchive' ) ) {
 		return new WP_Error(
 			'wp_mem_zip_unavailable',
@@ -3790,6 +3869,7 @@ function wp_mem_transfer_inspect_zip( string $tmp_path, bool $include_contents =
 
 	// Pass 2: Deduplicate Notion database `.csv` + `_all.csv` companion pairs.
 	$databases = wp_mem_transfer_deduplicate_zip_databases( $raw_databases );
+	wp_mem_notion_wrappers( $raw_pages, $databases, $warnings );
 
 	// Sort raw Markdown entries shallowest-first for deterministic classification.
 	usort(
@@ -3901,10 +3981,11 @@ function wp_mem_transfer_inspect_zip( string $tmp_path, bool $include_contents =
 						}
 					);
 
-					if ( 1 === count( $tied_top_db ) ) {
+					if ( 1 === count( $tied_top_db ) && empty( $db_matches[0]['match']['ambiguous'] ) ) {
 						$winner_db  = $db_matches[0]['dbIndex'];
 						$winner_row = $db_matches[0]['match']['rowIndex'];
 						$parsed_row = $db_matches[0]['match']['parsed'];
+						wp_mem_notion_properties( $databases[ $winner_db ], $winner_row, $parsed_row['properties'], $raw_page['path'], $warnings );
 
 						$consumed_db_rows[ $winner_db ][ $winner_row ] = true;
 						$record_pages[]                                = array(
@@ -3925,7 +4006,7 @@ function wp_mem_transfer_inspect_zip( string $tmp_path, bool $include_contents =
 						'path'    => $raw_page['path'],
 						'message' => sprintf(
 							/* translators: %s: archive entry path */
-							__( 'Skipped database row page %s because multiple same-name databases share its folder.', 'wp-mem' ),
+							__( 'Skipped database row page %s because multiple rows or databases could match it.', 'wp-mem' ),
 							$raw_page['path']
 						),
 					);
@@ -4368,6 +4449,11 @@ function wp_mem_transfer_inspect_zip( string $tmp_path, bool $include_contents =
 
 	// Pass 5: Build complete known-target index (including database `_all.csv` aliases & record pages)
 	// and validate links identically for preview and import.
+	$report = wp_mem_notion_select( $pages, $databases, $record_pages, $assets, $page_links_by_path + $record_links_by_path, $options, $warnings, $status );
+	if ( is_wp_error( $report ) ) {
+		return $report;
+	}
+	wp_mem_notion_children( $pages, $databases, $record_pages, $warnings );
 	$known_paths       = array();
 	$page_id_counts    = array();
 	$record_id_counts  = array();
@@ -4419,7 +4505,22 @@ function wp_mem_transfer_inspect_zip( string $tmp_path, bool $include_contents =
 	}
 
 	// Shared by preview and import, in both the workspace and the Abilities API.
-	if ( $assets && function_exists( 'wp_mem_media_uses_wpcom_uploads' ) && wp_mem_media_uses_wpcom_uploads() && current_user_can( 'upload_files' ) ) {
+	$skipped_asset_path = array();
+	if ( $assets && ! current_user_can( 'upload_files' ) ) {
+		foreach ( $assets as $asset ) {
+			$skipped_asset_path[ $asset['path'] ] = true;
+			$warnings[] = array(
+				'code'    => 'upload_permission_denied',
+				'path'    => $asset['path'],
+				'message' => sprintf(
+					/* translators: %s: asset path */
+					__( 'Skipped attachment %s (upload_files capability required).', 'wp-mem' ),
+					$asset['path']
+				),
+			);
+		}
+		$assets = array();
+	} elseif ( $assets && function_exists( 'wp_mem_media_uses_wpcom_uploads' ) && wp_mem_media_uses_wpcom_uploads() ) {
 		$warnings[] = array(
 			'code'    => 'public_media_url',
 			'message' => wp_mem_media_upload_warning(),
@@ -4484,6 +4585,8 @@ function wp_mem_transfer_inspect_zip( string $tmp_path, bool $include_contents =
 
 		return array(
 			'pages'     => $preview_pages,
+			'report' => $report,
+			'totals' => wp_mem_notion_totals( $pages, $databases, $assets ),
 			'databases' => array_map(
 				function ( mixed $d ): mixed {
 					return array(
@@ -4491,9 +4594,13 @@ function wp_mem_transfer_inspect_zip( string $tmp_path, bool $include_contents =
 						'title'    => $d['title'],
 						'columns'  => $d['columns'],
 						'rowCount' => $d['rowCount'],
+						'fields' => $d['fields'],
+						'view' => $d['view'],
+						'sourceSettings' => $d['sourceSettings'] ?? '',
+						'aliases' => $d['aliasPaths'],
 					);
 				},
-				$databases
+				array_values( $databases )
 			),
 			'assets'    => array_map(
 				function ( mixed $a ): mixed {
@@ -4506,15 +4613,17 @@ function wp_mem_transfer_inspect_zip( string $tmp_path, bool $include_contents =
 				},
 				$assets
 			),
-			'warnings'  => $warnings,
+			'warnings'  => wp_mem_notion_warnings( $warnings ),
 		);
 	}
 
 	return array(
+		'report' => $report,
 		'pages'       => $pages,
 		'databases'   => $databases,
 		'recordPages' => $record_pages,
 		'assets'      => $assets,
+		'skippedAssetPaths' => $skipped_asset_path,
 		'warnings'    => $warnings,
 	);
 }
@@ -4596,7 +4705,7 @@ function wp_mem_transfer_rest_preview( WP_REST_Request $request ): WP_REST_Respo
 		$title     = wp_mem_transfer_extract_md_title( $upload['content'], $upload['filename'] );
 		$body_md   = wp_mem_transfer_strip_leading_md_title( $upload['content'] );
 		$converted = wp_mem_transfer_markdown_to_blocks( $body_md );
-		$warnings  = isset( $converted['warnings'] ) && is_array( $converted['warnings'] ) ? $converted['warnings'] : array();
+		$warnings  = $converted['warnings'];
 		$rendered  = function_exists( 'do_blocks' ) ? do_blocks( $converted['blocks'] ) : $converted['blocks'];
 		return rest_ensure_response(
 			array(
@@ -4659,7 +4768,7 @@ function wp_mem_transfer_rest_preview( WP_REST_Request $request ): WP_REST_Respo
 	}
 
 	if ( 'zip' === $kind ) {
-		$inspected = wp_mem_transfer_inspect_zip( $upload['tmp_path'], false );
+		$inspected = wp_mem_transfer_inspect_zip( $upload['tmp_path'], false, $request->get_param( 'notionOptions' ), wp_mem_transfer_resolve_import_status( $request->get_param( 'status' ) ) );
 		if ( is_wp_error( $inspected ) ) {
 			return $inspected;
 		}
@@ -4671,6 +4780,9 @@ function wp_mem_transfer_rest_preview( WP_REST_Request $request ): WP_REST_Respo
 				'databases'      => $inspected['databases'],
 				'assets'         => $inspected['assets'],
 				'warnings'       => $inspected['warnings'],
+				'warningCount'   => array_sum( array_column( $inspected['warnings'], 'count' ) ),
+				'report' => $inspected['report'],
+				'totals' => $inspected['totals'],
 				'canUploadFiles' => current_user_can( 'upload_files' ),
 			)
 		);
@@ -4716,7 +4828,7 @@ function wp_mem_transfer_rest_import( WP_REST_Request $request ): WP_REST_Respon
 		$converted = ( 'markdown' === $kind )
 			? wp_mem_transfer_markdown_to_blocks( wp_mem_transfer_strip_leading_md_title( $upload['content'] ) )
 			: wp_mem_transfer_plaintext_to_blocks( $upload['content'] );
-		$warnings  = isset( $converted['warnings'] ) && is_array( $converted['warnings'] ) ? $converted['warnings'] : array();
+		$warnings  = $converted['warnings'];
 
 		$page_id = wp_insert_post(
 			wp_slash(
@@ -4796,17 +4908,18 @@ function wp_mem_transfer_rest_import( WP_REST_Request $request ): WP_REST_Respon
 	}
 
 	if ( 'zip' === $kind ) {
-		$inspected = wp_mem_transfer_inspect_zip( $upload['tmp_path'], true );
+		$inspected = wp_mem_transfer_inspect_zip( $upload['tmp_path'], true, $request->get_param( 'notionOptions' ), $post_status );
 		if ( is_wp_error( $inspected ) ) {
 			return $inspected;
 		}
 
+		$post_status = $inspected['report']['audience']['pages'];
 		$warnings           = $inspected['warnings'];
 		$path_to_page_id    = array();
 		$path_to_record_id  = array();
 		$path_to_db_id      = array();
 		$path_to_asset      = array();
-		$skipped_asset_path = array();
+		$skipped_asset_path = $inspected['skippedAssetPaths'];
 		$created_pages      = array();
 		$created_dbs        = array();
 		$created_assets     = array();
@@ -4827,6 +4940,7 @@ function wp_mem_transfer_rest_import( WP_REST_Request $request ): WP_REST_Respon
 						'post_content' => '',
 						'post_status'  => $post_status,
 						'post_parent'  => $resolved_parent,
+						'menu_order' => $page['order'],
 						'post_author'  => get_current_user_id(),
 					)
 				),
@@ -4842,6 +4956,7 @@ function wp_mem_transfer_rest_import( WP_REST_Request $request ): WP_REST_Respon
 				continue;
 			}
 
+			wp_mem_notion_store_source( (int) $new_id, $page );
 			$path_to_page_id[ $page['path'] ] = (int) $new_id;
 			$created_pages[]                  = array(
 				'id'       => (int) $new_id,
@@ -4856,14 +4971,15 @@ function wp_mem_transfer_rest_import( WP_REST_Request $request ): WP_REST_Respon
 			$db_parent = ( null !== $db['parentPath'] && isset( $path_to_page_id[ $db['parentPath'] ] ) )
 				? $path_to_page_id[ $db['parentPath'] ]
 				: $parent_id;
-			$inferred  = wp_mem_transfer_infer_column_types( $db['columns'], $db['rows'] );
+			$inferred  = $db['types'];
 			$res       = wp_mem_transfer_create_csv_database(
 				$db['title'],
 				$db['columns'],
 				$db['rows'],
 				$inferred,
 				$db_parent,
-				$post_status
+				$post_status,
+				$db
 			);
 
 			if ( is_wp_error( $res ) ) {
@@ -4914,22 +5030,7 @@ function wp_mem_transfer_rest_import( WP_REST_Request $request ): WP_REST_Respon
 		}
 
 		// Pass 2: Sideload permitted assets and attach them to their owning page or record.
-		$can_upload = current_user_can( 'upload_files' );
 		foreach ( $inspected['assets'] as $asset ) {
-			if ( ! $can_upload ) {
-				$skipped_asset_path[ $asset['path'] ] = true;
-				$warnings[]                           = array(
-					'code'    => 'upload_permission_denied',
-					'path'    => $asset['path'],
-					'message' => sprintf(
-						/* translators: %s: asset path */
-						__( 'Skipped attachment %s (upload_files capability required).', 'wp-mem' ),
-						$asset['path']
-					),
-				);
-				continue;
-			}
-
 			$owner_id = 0;
 			if ( null !== $asset['ownerPagePath'] && isset( $path_to_page_id[ $asset['ownerPagePath'] ] ) ) {
 				$owner_id = $path_to_page_id[ $asset['ownerPagePath'] ];
@@ -5079,17 +5180,18 @@ function wp_mem_transfer_rest_import( WP_REST_Request $request ): WP_REST_Respon
 			};
 		};
 
+		$mention_targets = $page_by_nid + $record_by_nid + $db_by_nid;
 		foreach ( $inspected['pages'] as $page ) {
 			if ( ! isset( $path_to_page_id[ $page['path'] ] ) ) {
 				continue;
 			}
 			$page_id   = $path_to_page_id[ $page['path'] ];
-			$converted = wp_mem_transfer_markdown_to_blocks( $page['bodyMarkdown'], $make_rewriter( $page['path'] ) );
+			$converted = wp_mem_notion_convert( $page, $make_rewriter( $page['path'] ), $mention_targets );
 			wp_update_post(
 				wp_slash(
 					array(
 						'ID'           => $page_id,
-						'post_content' => $converted['blocks'],
+						'post_content' => $converted,
 					)
 				)
 			);
@@ -5097,30 +5199,35 @@ function wp_mem_transfer_rest_import( WP_REST_Request $request ): WP_REST_Respon
 
 		// Preserve non-empty body blocks from Notion database row Markdown files onto their wp_mem_record posts.
 		foreach ( $record_pages as $rp ) {
-			if ( '' === $rp['bodyMarkdown'] || ! isset( $path_to_record_id[ $rp['path'] ] ) ) {
+			if ( ! isset( $path_to_record_id[ $rp['path'] ] ) ) {
 				continue;
 			}
 			$record_id = $path_to_record_id[ $rp['path'] ];
-			$converted = wp_mem_transfer_markdown_to_blocks( $rp['bodyMarkdown'], $make_rewriter( $rp['path'] ) );
-			if ( '' !== $converted['blocks'] ) {
+			wp_mem_notion_store_source( $record_id, $rp );
+			$converted = wp_mem_notion_convert( $rp, $make_rewriter( $rp['path'] ), $mention_targets );
+			if ( '' !== $converted ) {
 				wp_update_post(
 					wp_slash(
 						array(
 							'ID'           => $record_id,
-							'post_content' => $converted['blocks'],
+							'post_content' => $converted,
 						)
 					)
 				);
 			}
 		}
 
+		$warnings = wp_mem_notion_warnings( $warnings );
 		return rest_ensure_response(
 			array(
 				'kind'      => 'zip',
 				'pages'     => $created_pages,
 				'databases' => $created_dbs,
 				'assets'    => $created_assets,
+				'report' => $inspected['report'],
+				'totals' => wp_mem_notion_totals( $created_pages, $created_dbs, $created_assets ),
 				'warnings'  => $warnings,
+				'warningCount' => array_sum( array_column( $warnings, 'count' ) ),
 			)
 		);
 	}
@@ -5217,8 +5324,8 @@ function wp_mem_transfer_md_wrap_inline_code( string $code ): string {
  *
  * @param string $code Raw code text.
  */
-function wp_mem_transfer_md_wrap_code_block( string $code ): string {
-	$code = trim( str_replace( array( "\r\n", "\r" ), "\n", (string) $code ), "\n" );
+function wp_mem_transfer_md_wrap_code_block( string $code, string $language = '' ): string {
+	$code = str_replace( array( "\r\n", "\r" ), "\n", $code );
 	$max  = 2;
 	if ( preg_match_all( '/`{3,}/', $code, $matches ) ) {
 		foreach ( $matches[0] as $run ) {
@@ -5229,7 +5336,7 @@ function wp_mem_transfer_md_wrap_code_block( string $code ): string {
 		}
 	}
 	$fence = str_repeat( '`', $max + 1 );
-	return $fence . "\n" . $code . "\n" . $fence;
+	return $fence . wp_mem_notion_language( $language ) . "\n" . $code . "\n" . $fence;
 }
 
 /**
@@ -5815,7 +5922,8 @@ function wp_mem_transfer_block_to_markdown( array $block ): string {
 			} else {
 				$raw_code = html_entity_decode( wp_strip_all_tags( $inner_html ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 			}
-			return wp_mem_transfer_md_wrap_code_block( $raw_code );
+			preg_match( '/(?:^|\s)language-(\S+)/', (string) ( $attrs['className'] ?? '' ), $label );
+			return wp_mem_transfer_md_wrap_code_block( $raw_code, $label[1] ?? '' );
 
 		case 'core/separator':
 			return '---';

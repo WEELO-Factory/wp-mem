@@ -106,6 +106,7 @@ function wp_mem_mcp_navigation_schema( string $kind ): array {
 					'canEdit'      => array( 'type' => 'boolean', 'description' => 'Whether the current user can edit this document.' ),
 					'isEmptyDraft' => array( 'type' => 'boolean', 'description' => 'Whether this is a draft with no visible body content.' ),
 					'protected'    => array( 'type' => 'boolean', 'description' => 'Whether the document has a post password.' ),
+					'sourceIcon'   => wp_mem_mcp_string( 'Confirmed source icon, if known.' ),
 					'menuOrder'    => array( 'type' => 'integer', 'description' => 'Sibling sort order.' ),
 				),
 				array( 'id', 'postType', 'title', 'parent', 'status', 'section', 'canEdit', 'isEmptyDraft', 'protected', 'menuOrder' )

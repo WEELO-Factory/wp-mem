@@ -454,6 +454,7 @@ foreach ( $users as $user_label => $user_id ) {
 		$policy_map = array(
 			WP_Mem_Document_Read_Policy::Document->value     => $row['document'],
 			WP_Mem_Document_Read_Policy::DatabaseView->value => $row['databases'],
+			WP_Mem_Document_Read_Policy::Reference->value => $row['databases'] && ( 0 === wp_mem_permissions_record_db_id( $post ) || wp_mem_record_has_parent_access( $post->ID, (int) $user_id ) ),
 		);
 		foreach ( WP_Mem_Document_Read_Policy::cases() as $policy ) {
 			wp_mem_read_matrix_assert( isset( $policy_map[ $policy->value ] ), 'Policy ' . $policy->value . ' has no matrix row.' );
@@ -536,6 +537,7 @@ wp_update_post(
 wp_set_current_user( (int) $page_editor_id );
 wp_mem_read_matrix_assert( user_can( (int) $page_editor_id, 'edit_post', $legacy_record_id ), 'Page editor should edit the password-protected legacy record.' );
 wp_mem_read_matrix_assert( ! wp_mem_record_has_parent_access( $legacy_record_id, (int) $page_editor_id ), 'Page editor should lack parent database access.' );
+wp_mem_read_matrix_assert( ! wp_mem_permissions_can_read_document( $legacy_record_id, null, WP_Mem_Document_Read_Policy::Reference ), 'Record mentions and backlinks require access to the parent database even for the author.' );
 $results['author_record_without_parent'] = array(
 	'database_view' => wp_mem_permissions_can_read_document( $legacy_record_id, null, WP_Mem_Document_Read_Policy::DatabaseView ),
 	'document'      => wp_mem_permissions_can_read_document( $legacy_record_id, null, WP_Mem_Document_Read_Policy::Document ),
