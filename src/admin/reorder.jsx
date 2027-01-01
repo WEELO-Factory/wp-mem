@@ -12,7 +12,9 @@ import {
 } from './section-order.mjs';
 
 function announce(message) {
-    const speak = /** @type {any} */ (window)?.wp?.a11y?.speak;
+    const speak =
+        /** @type {{ wp?: { a11y?: { speak?: (text: string, ariaLive?: string) => void } } }} */ (window)
+            ?.wp?.a11y?.speak;
     if (typeof speak === 'function') speak(message, 'polite');
 }
 
@@ -48,7 +50,22 @@ export function useSectionReorder({
     const isDraggingRef = useRef(false);
     const lastDragEndRef = useRef(0);
     const refocusingRef = useRef(false);
-    const sessionRef = useRef(/** @type {any} */ (null));
+    const sessionRef = useRef(
+        /** @type {{
+         *   sectionId: string,
+         *   label: string,
+         *   pointerId: number | null,
+         *   startX: number,
+         *   startY: number,
+         *   currentY: number,
+         *   isTouch: boolean,
+         *   activated: boolean,
+         *   finished: boolean,
+         *   timerId: number | null,
+         *   dropTarget: { targetId: string, position: 'before' | 'after' } | null,
+         *   detach: (() => void) | null
+         * } | null} */ (null)
+    );
     const suppressClickTimerRef = useRef(/** @type {number | null} */ (null));
     const suppressClickListenerRef = useRef(/** @type {((event: Event) => void) | null} */ (null));
     const autoScrollFrameRef = useRef(/** @type {number | null} */ (null));

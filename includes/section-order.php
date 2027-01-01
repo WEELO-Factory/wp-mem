@@ -339,7 +339,10 @@ function wp_mem_section_order_register_routes(): void {
 	);
 }
 
-function wp_mem_section_order_entry_config( array $config ): array {
+function wp_mem_section_order_entry_config( mixed $config ): mixed {
+	if ( ! is_array( $config ) ) {
+		return $config;
+	}
 	$user_id = isset( $config['userId'] ) ? (int) $config['userId'] : 0;
 	if ( $user_id <= 0 && function_exists( 'get_current_user_id' ) ) {
 		$user_id = (int) get_current_user_id();
