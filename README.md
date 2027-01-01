@@ -1,17 +1,17 @@
 # wp-mem · Notion parity
 
-[wp-mem 0.0.24](https://github.com/WEELO-Factory/wp-mem/tree/4b173545f398f6147fe984a4ba8c18afcb347d78) · 2027-01-01 12:33 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
+[wp-mem 0.0.24](https://github.com/WEELO-Factory/wp-mem/tree/4b173545f398f6147fe984a4ba8c18afcb347d78) · 2027-01-01 12:47 UTC · [Refresh runs](https://github.com/WEELO-Factory/wp-mem/actions/workflows/parity.yml) · [History](https://github.com/WEELO-Factory/wp-mem/commits/parity/) · [Download interactive dashboard](https://github.com/WEELO-Factory/wp-mem/raw/refs/heads/parity/index.html)
 
-**87 of 326 verified** · 112 features tracked · 120 issues completed · 340/426 QA checks confirmed
+**88 of 326 verified** · 112 features tracked · 121 issues completed · 341/426 QA checks confirmed
 
 ![Parity status by scope, with exact counts in the following table](overview.svg)
 
 | Scope | Features | Verified | Needs QA | Open | Gap | Untracked |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| All features | 326 | **87** | 2 | 6 | 17 | 214 |
+| All features | 326 | **88** | 2 | 5 | 17 | 214 |
 | Launch | 88 | **83** | 0 | 0 | 5 | 0 |
 | Must-have | 73 | **68** | 0 | 0 | 5 | 0 |
-| [Nice to have - Already in WordPress core](#nice-to-have---already-in-wordpress-core) | 23 | **4** | 1 | 6 | 12 | 0 |
+| [Nice to have - Already in WordPress core](#nice-to-have---already-in-wordpress-core) | 23 | **5** | 1 | 5 | 12 | 0 |
 | [Nice to have - Needs to be built](#nice-to-have---needs-to-be-built) | 162 | **0** | 1 | 0 | 0 | 161 |
 | Settings & admin | 68 | **15** | 0 | 0 | 0 | 53 |
 
@@ -209,11 +209,11 @@ Every launch feature has an issue.
 </details>
 
 <details>
-<summary><strong>Buttons and automation</strong> · 0/1 verified · 1 tracked</summary>
+<summary><strong>Buttons and automation</strong> · 1/1 verified · 1 tracked</summary>
 
 | Notion | Feature | Status | WP core | Tests passed | QA checks | GitHub |
 | --- | --- | --- | --- | ---: | ---: | --- |
-| [212](https://www.notion.com/product/all-features#feature-7CgJGp20d3BTL3BBnb6p5s) | Open a page, form or website from a button<br>A Button can navigate to a page, a hosted form URL or another website. | Open | [Yes](https://wordpress.org/documentation/article/buttons-block/) | 1/1 | 3/4 | [#741](https://github.com/WEELO-Factory/wp-mem/issues/741) |
+| [212](https://www.notion.com/product/all-features#feature-7CgJGp20d3BTL3BBnb6p5s) | Open a page, form or website from a button<br>A Button can navigate to a page, a hosted form URL or another website. | Verified | [Yes](https://wordpress.org/documentation/article/buttons-block/) | 1/1 | 4/4 | [#741](https://github.com/WEELO-Factory/wp-mem/issues/741) |
 
 </details>
 
