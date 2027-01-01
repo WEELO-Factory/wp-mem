@@ -1506,7 +1506,7 @@ test('#32 keeps latest visit first across sidebar and Home when A, B, A occur wi
 });
 
 
-test('#33 captures a quick note without leaving the current page and saves it as a personal draft (#684)', async ({
+test('#33 captures a quick note without leaving the current page and saves it as a personal draft (#684, #760)', async ({
     page,
     site,
 }) => {
@@ -1523,6 +1523,8 @@ test('#33 captures a quick note without leaving the current page and saves it as
     await expect(dialog).toContainText('choose Share');
     await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
 
+    await dialog.getByLabel('Title').fill('API Spec');
+    await expect(dialog.locator(`[data-wm-capture-match="${specId}"] small`)).toHaveText('Published · Public');
     await dialog.getByLabel('Title').fill('Follow up on webhook retries');
     await dialog.getByLabel('Details').fill('Check backoff timing with platform team.');
     await dialog.getByRole('button', { name: 'Save', exact: true }).click();
@@ -1554,16 +1556,23 @@ test('#33 captures a quick note without leaving the current page and saves it as
     await expect(editor.locator('#wm-sidebar')).not.toContainText('Follow up on webhook retries');
 
     await test.step('Quick capture distinguishes role access, explicit grants and hidden drafts', async () => {
+        const internal = await site.createPage('Webhook guidance', '<p>For site members</p>', {
+            status: 'private',
+            meta: { _wp_mem_audience: 'internal' },
+        });
         const byRole = await site.createPage('Webhook plan', '<p>Planning</p>', { status: 'private' });
         const draft = await site.createPage('Webhook budget', '<p>Costs</p>', { status: 'draft', author: 2 });
         const shared = await site.createPage('Webhook agenda', '<p>Meet at noon</p>', { status: 'draft' });
         await site.post(`/wp-mem/v1/sharing/pages/${shared}/grants`, { user_id: 2, level: 'edit' });
+        await site.open(editor, `read/${internal}`);
+        await expect(editor.locator('#wm-content article')).toContainText('Published · Internal');
         await editor.locator('#wm-sidebar [data-wm-action="capture"]').click();
         const matches = editor.getByRole('dialog', { name: 'Quick capture' });
         await matches.getByLabel('Title').fill('Webhook');
-        await expect(matches.locator(`[data-wm-capture-match="${byRole}"] small`)).toHaveText('private · Not shared');
-        await expect(matches.locator(`[data-wm-capture-match="${draft}"] small`)).toHaveText('draft · Not shared');
-        await expect(matches.locator(`[data-wm-capture-match="${shared}"] small`)).toHaveText('draft · Shared');
+        await expect(matches.locator(`[data-wm-capture-match="${internal}"] small`)).toHaveText('Published · Internal');
+        await expect(matches.locator(`[data-wm-capture-match="${byRole}"] small`)).toHaveText('Private · Not shared');
+        await expect(matches.locator(`[data-wm-capture-match="${draft}"] small`)).toHaveText('Draft · Not shared');
+        await expect(matches.locator(`[data-wm-capture-match="${shared}"] small`)).toHaveText('Draft · Shared');
         await expect(matches).not.toContainText('Follow up on webhook retries');
     });
 
@@ -1976,12 +1985,12 @@ test('#33 surfaces accessible existing notes and updates one intentionally witho
             hasText: 'Follow up on instructor brief for Sam',
         });
         await expect(existingRow).toBeVisible();
-        await expect(existingRow.locator('small')).toHaveText('draft · Not shared');
+        await expect(existingRow.locator('small')).toHaveText('Draft · Not shared');
         const emptyRow = matchesRegion.locator(`[data-wm-capture-match="${blank}"]`);
         await expect(emptyRow.locator('small')).toHaveText('Empty draft · Not shared');
         await expect(emptyRow.getByRole('button', { name: 'Update this' })).toBeVisible();
         await expect(emptyRow.getByRole('button', { name: 'Open' })).toBeVisible();
-        await expect(matchesRegion.locator(`[data-wm-capture-match="${image}"] small`)).toHaveText('draft · Not shared');
+        await expect(matchesRegion.locator(`[data-wm-capture-match="${image}"] small`)).toHaveText('Draft · Not shared');
     });
     await test.step('Selecting Update this preserves draft, toggles cleanly back and forth, and appends without overwriting.', async () => {
         await existingRow.getByRole('button', { name: 'Update this', exact: true }).click();

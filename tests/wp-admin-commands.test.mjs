@@ -2972,8 +2972,26 @@ test('#33 capture matches distinguish sharing from sidebar sections and editing 
     assert.equal(captureMatchMeta({ ...draft, hasShares: false }), 'draft · Not shared');
     assert.equal(captureMatchMeta({ ...draft, context: 'Handbook', hasShares: true, canEdit: false }), 'Handbook · draft · Shared · Read-only');
     assert.equal(captureMatchMeta(draft), 'draft');
-    assert.equal(captureMatchMeta({ ...draft, status: 'private', visibility: 'internal', hasShares: false }), 'private · Internal');
     assert.equal(captureMatchMeta({ ...draft, status: 'publish', hasShares: true }), 'publish');
+});
+
+test('#33 Quick capture distinguishes publication from the audience selected for a draft (#760)', () => {
+    const internal = { type: 'page', status: 'private', visibility: 'internal', hasShares: false, canEdit: true };
+    assert.equal(captureMatchMeta(internal), 'Published · Internal');
+    assert.equal(captureMatchMeta({ ...internal, type: 'post', statusLabel: 'Published', canEdit: false }), 'Published · Internal · Read-only');
+    assert.equal(captureMatchMeta({ ...internal, statusLabel: 'Pubblicato' }), 'Pubblicato · Internal');
+    assert.equal(captureMatchMeta({ ...internal, visibility: 'private', statusLabel: 'Private' }), 'Private · Not shared');
+    assert.equal(captureMatchMeta({ ...internal, status: 'future', statusLabel: 'Scheduled' }), 'Scheduled · Not shared');
+    const draft = { ...internal, status: 'draft', statusLabel: 'Draft' };
+    assert.equal(captureMatchMeta(draft), 'Draft · Not shared');
+    assert.equal(captureMatchMeta({ ...draft, isEmptyDraft: true }), 'Empty draft · Not shared');
+});
+
+test('#33 Quick capture only labels an explicitly unprotected public match as Public (#760)', () => {
+    const page = { type: 'page', status: 'publish', statusLabel: 'Published', visibility: 'public', canEdit: true };
+    assert.equal(captureMatchMeta({ ...page, passwordProtected: false }), 'Published · Public');
+    assert.equal(captureMatchMeta({ ...page, passwordProtected: true }), 'Published');
+    assert.equal(captureMatchMeta(page), 'Published');
 });
 
 test('#33 capture shows the empty draft marker independently of snippets and sharing (#685)', () => {

@@ -3145,9 +3145,11 @@ function wp_mem_commands_rest_capture_matches( WP_REST_Request $request ): WP_RE
 			continue;
 		}
 
-		$post            = $page_cache[ $item['id'] ];
-		$item           += wp_mem_commands_result_sharing_meta( $post );
-		$item['section'] = function_exists( 'wp_mem_tree_classify_section' )
+		$post                      = $page_cache[ $item['id'] ];
+		$item['statusLabel']       = wp_mem_document_status_label( $item['status'], $post );
+		$item['passwordProtected'] = ! empty( $post->post_password );
+		$item                     += wp_mem_commands_result_sharing_meta( $post );
+		$item['section']           = function_exists( 'wp_mem_tree_classify_section' )
 			? wp_mem_tree_classify_section( $post, $user_id, $item['hasShares'] ?? null )
 			: ( 'draft' === $post->post_status && (int) $post->post_author === $user_id ? 'personal' : 'shared' );
 	}
