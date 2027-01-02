@@ -820,8 +820,8 @@ html, body.wp-mem-workspace { overscroll-behavior: none; }
         inset-block-start: 0;
     }
     .wm-record-source dl {
-        /* Reserve the modal header, panel toggle and form actions inside core's 70vh dialog. */
-        max-height: clamp(112px, 70vh - 232px, 44vh);
+        --wm-record-dialog-controls-height: 232px;
+        max-height: clamp(112px, 70vh - var(--wm-record-dialog-controls-height), 44vh);
     }
 }
 .wm-record-prop-row {
