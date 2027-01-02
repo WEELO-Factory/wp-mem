@@ -323,12 +323,17 @@ mcp_assert( false === $empty_flags[ $media_only_draft ] && false === $empty_flag
 $capture_schema = wp_get_ability( 'wp-mem/find-capture-matches' )->get_output_schema();
 $match_props    = $capture_schema['properties']['matches']['items']['properties'];
 mcp_assert( isset( $match_props['hasShares'], $match_props['visibility'], $match_props['isEmptyDraft'] ), '#33 (#684, #685) match schema describes sharing, visibility and empty drafts' );
+mcp_assert( isset( $match_props['statusLabel'], $match_props['passwordProtected'] ), '#760 agents can discover reader labels and password protection on matches' );
 $deck_query     = array( 'title' => 'Board Deck', 'limit' => 10 );
 $owner_matches  = array_column( mcp_call( 'find-capture-matches', $deck_query )['matches'], null, 'id' );
 foreach ( array( $board_id, $empty_draft, $media_only_draft, $empty_pub_page, $empty_priv_page ) as $id ) {
 	mcp_assert( $empty_flags[ $id ] === $owner_matches[ $id ]['isEmptyDraft'], '#685 capture matches agree with Search for blank, populated, media-only and non-draft items' );
 }
 mcp_assert( false === $owner_matches[ $empty_draft ]['hasShares'] && 'private' === $owner_matches[ $empty_draft ]['visibility'], '#684 unshared draft reports its actual sharing and audience' );
+mcp_assert( 'Private' === $owner_matches[ $empty_priv_page ]['statusLabel'] && 'Draft' === $owner_matches[ $empty_draft ]['statusLabel'], '#760 private pages and drafts remain distinct from internal publications' );
+mcp_assert( 'Published' === $owner_matches[ $empty_pub_page ]['statusLabel'] && false === $owner_matches[ $empty_pub_page ]['passwordProtected'], '#760 public matches expose publication and password state independently' );
+$protected_matches = array_column( mcp_call( 'find-capture-matches', array( 'title' => 'Protected Spec' ) )['matches'], null, 'id' );
+mcp_assert( true === $protected_matches[ $pw_protected ]['passwordProtected'], '#760 editors can distinguish password-protected publications from public ones' );
 
 mcp_call( 'record-page-visit', array( 'pageId' => $empty_pub_page ) );
 mcp_call( 'record-page-visit', array( 'pageId' => $empty_priv_page ) );
@@ -1274,6 +1279,13 @@ mcp_assert( null === $find_result_454( $reader_454_before, 'post:' . $post_454_i
 $reader_internal_row = $find_result_454( $reader_454_before, 'page:' . $internal_454_id );
 mcp_assert( is_array( $reader_internal_row ) && 'internal' === $reader_internal_row['visibility'] && false === $reader_internal_row['hasShares'], '#35 (#454) site member sees internal page with visibility=internal' );
 mcp_assert( ! str_contains( wp_json_encode( $reader_454_before ), 'Workshop454 Handoff Draft' ), '#35 (#454) denied unshared draft title and sharing state are never disclosed' );
+
+$member_matches = array_column( mcp_call( 'find-capture-matches', array( 'title' => 'Workshop454' ) )['matches'], null, 'id' );
+$internal_match = $member_matches[ $internal_454_id ];
+$document       = mcp_call( 'get-document', array( 'pageId' => $internal_454_id ) );
+mcp_assert( 'private' === $internal_match['status'] && 'internal' === $internal_match['visibility'] && ! $internal_match['canEdit'], '#760 internal publications retain their storage status, audience and read-only access' );
+mcp_assert( 'Published' === $internal_match['statusLabel'] && $document['statusLabel'] === $internal_match['statusLabel'], '#760 Quick capture and the reader agree on the publication label' );
+mcp_assert( ! isset( $member_matches[ $handoff_454_id ] ) && ! isset( $member_matches[ $post_454_id ] ), '#760 matching drafts stay hidden from site members without access' );
 
 $grant_454 = $nav_grant( $handoff_454_id, 3, 'view' );
 wp_set_current_user( 1 );

@@ -6,7 +6,7 @@
 
 import { isFormInputTarget } from './dom-guards.mjs';
 import { HELP_GUIDANCE, buildSharedHelpTopics, platformMods } from './shared.mjs';
-import { emptyDraftLabel, sharingLabel, titleOf } from './tree.mjs';
+import { emptyDraftLabel, publicationLabel, sharingLabel, titleOf } from './tree.mjs';
 import { visibleWikiShortcuts } from './wiki.mjs';
 
 export { isFormInputTarget, platformMods };
@@ -49,8 +49,10 @@ export function captureMatchQuery(draft) {
 }
 
 export function captureMatchMeta(item) {
-    const status = item.type === 'record' ? 'Record' : emptyDraftLabel(item) || item.status;
-    return [item.context, status, searchResultSharingLabel(item), !item.canEdit && 'Read-only']
+    const record = item.type === 'record';
+    const status = record ? 'Record' : emptyDraftLabel(item) || publicationLabel(item);
+    const sharing = !record && sharingLabel(item, { detail: item.status === 'publish' && item.passwordProtected === false });
+    return [item.context, status, sharing, !item.canEdit && 'Read-only']
         .filter(Boolean)
         .join(' · ');
 }

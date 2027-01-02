@@ -2223,6 +2223,8 @@ wp_mem_mcp_register(
 					'title'        => wp_mem_mcp_string( 'Existing plain-text title.' ),
 					'snippet'      => wp_mem_mcp_string( 'Permission-filtered plain-text excerpt.' ),
 					'status'       => wp_mem_mcp_string( 'WordPress post status.' ),
+					'statusLabel'  => wp_mem_mcp_string( 'Reader publication label for a page or post. Internal publications display Published even though WordPress stores them as private.' ),
+					'passwordProtected' => array( 'type' => 'boolean', 'description' => 'Whether the page or post is password protected.' ),
 					'section'      => wp_mem_mcp_string( 'Sidebar grouping. Use hasShares to check explicit sharing.', array( 'personal', 'shared', 'database' ) ),
 					'context'      => wp_mem_mcp_string( 'Readable parent page or database title, otherwise empty.' ),
 					'isEmptyDraft' => array( 'type' => 'boolean', 'description' => 'For pages and posts, whether this is a draft with no visible body content.' ),
