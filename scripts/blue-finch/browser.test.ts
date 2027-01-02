@@ -169,13 +169,23 @@ async function workPage(t: TestContext, rows: Row[], user: number, mail: Row[] =
         });
         await route.fallback();
     });
-    const save = (id:number, fields:Row['fields'], create=false) => page.evaluate(async ({id,fields,create,revision}) => {
-        const response = await fetch('/wp-json/wp-mem/v1/databases/7/records'+(create?'':'/'+id), {
-            method:create?'POST':'PATCH', headers:{ 'Content-Type':'application/json' },
-            body:JSON.stringify(create ? {title:'Task '+id,fields,visibility:'workspace'} : {fields,revision}),
-        });
-        return response.status;
-    }, {id,fields,create,revision:rows.find(r=>r.id===id)?.revision ?? 1});
+    const save = async (id:number, fields:Row['fields'], create=false) => {
+        const path = '/wp-json/wp-mem/v1/databases/7/records' + (create ? '' : '/' + id);
+        const method = create ? 'POST' : 'PATCH';
+        const body = create
+            ? { title:'Task '+id, fields, visibility:'workspace' }
+            : { fields, revision:rows.find(r => r.id === id)?.revision ?? 1 };
+        const [, status] = await Promise.all([
+            page.waitForEvent('requestfinished', request => request.method() === method && request.url() === site + path),
+            page.evaluate(async ({path,method,body}) => {
+                const response = await fetch(path, {
+                    method, headers:{ 'Content-Type':'application/json' }, body:JSON.stringify(body),
+                });
+                return response.status;
+            }, {path,method,body}),
+        ]);
+        return status;
+    };
     const post = (path:string, body:object, override?:string) => page.evaluate(async ({path,body,override}) => {
         const headers = new Headers({'Content-Type':'application/json'});
         if (override) headers.set('X-HTTP-Method-Override',override);
