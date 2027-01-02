@@ -17,6 +17,7 @@ import {
     normalizeEmbedPerPage,
     parseEmbedDataset,
     quickFilterChoices,
+    recordReference,
     resolveRecordReturnRoute,
     shouldSubmitTextCell,
 } from '../src/admin/databases.mjs';
@@ -24,6 +25,33 @@ import { casesFor } from './support/unit.mjs';
 
 const check = casesFor('admin/databases');
 const databasesPhp = fileURLToPath(new URL('../includes/databases.php', import.meta.url));
+
+test('#768 reference shows complete, readable properties from the source schema without exposing raw relations', () => {
+    const body = 'Which entrance?\n' + 'Long instructions. '.repeat(60);
+    const data = {
+        isRecord: true,
+        database: { id: 2, fields: [
+            { id: 'notes', name: 'Body', type: 'text' },
+            { id: 'author', name: 'From', type: 'person' },
+            { id: 'visits', name: 'Visits', type: 'relation' },
+            { id: 'confirmed', name: 'Confirmed', type: 'boolean' },
+        ] },
+        people: [{ id: 3, name: 'Jo' }],
+        record: {
+            id: 7, title: 'Access', fields: { notes: body, author: 3, visits: [11, 12], confirmed: false, removed: 'Old' },
+            resolvedRelations: { visits: [{ id: 11, title: 'Monday' }] },
+        },
+    };
+    assert.deepEqual(recordReference(data, 2, 7), { title: 'Access', properties: [
+        { id: 'notes', name: 'Body', value: body },
+        { id: 'author', name: 'From', value: 'Jo' },
+        { id: 'visits', name: 'Visits', value: 'Monday' },
+        { id: 'confirmed', name: 'Confirmed', value: 'No' },
+    ] });
+    assert.equal(recordReference({ ...data, isRecord: false }, 2, 7), null);
+    assert.equal(recordReference(data, 5, 7), null);
+    assert.equal(recordReference(data, 2, 9), null);
+});
 
 test('#749 Home offers assignments for readable databases with a person owner and a Done status', () => {
     const owner = { id: 'owner', type: 'person' };

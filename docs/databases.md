@@ -22,6 +22,8 @@ Use **Database options → New view** to create a private view or, with edit per
 
 Use **New record** or the row action **Edit properties** to open a DataForm generated from the database schema. The same property definitions drive the table columns. Inline edits, template defaults, relation choices, optimistic revision checks and the **Copy record links** bulk action work with the original WordPress post IDs. The WordPress entity registry exposes a read-only database name and an **Open in wp-mem** action. Database-specific properties are delivered with the permission-checked database response.
 
+To consult an existing record while writing another, open it and choose **New record** in its properties. The **Source record** panel shows the original title and properties. Collapse or reopen it without losing your draft. Choose which values to enter and who can see the new record. **Create** opens the saved record for review. The source stays unchanged.
+
 Boards and calendars reuse DataViews search, filter and view controls. wp-mem supplies the lanes, date grid and drag targets. **Advanced filters** supports additional operations such as “is me”, empty values and links to records.
 
 - In a **table**, press Enter to save a text cell, Shift+Enter to insert a line break or Escape to cancel. Clearing an optional number removes its value.

@@ -1,7 +1,21 @@
+import { formatPropertyLabel } from '../../scripts/dataviews/fields.mjs';
 import { normalizeCalendarMonth } from './calendar.mjs';
 import { normalizeLayout, resolveLayout, routeRegex } from './shared.mjs';
 
 export { normalizeCalendarMonth };
+
+export function recordReference(context, databaseId, recordId) {
+    if (!context?.isRecord || context.database?.id !== databaseId || context.record?.id !== recordId) return null;
+    const { database, record, people } = context;
+    return {
+        title: record.title,
+        properties: database.fields.map((field) => ({
+            id: field.id,
+            name: field.name,
+            value: formatPropertyLabel(record, field, people),
+        })),
+    };
+}
 
 export const OPERATORS_BY_TYPE = Object.freeze({
     text: ['contains', 'not_contains', 'eq', 'neq', 'is_empty', 'is_not_empty'],

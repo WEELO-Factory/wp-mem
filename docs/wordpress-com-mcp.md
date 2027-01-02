@@ -6,7 +6,7 @@ wp-mem publishes its workspace operations through the [WordPress Abilities API](
 
 1. Use a plugin-enabled WordPress.com site or a Jetpack-connected site. wp-mem requires WordPress 6.9 or later, which includes the Abilities API. [Review the privacy migration](wp-admin.md#before-activating-or-upgrading) before activating wp-mem.
 2. Connect an MCP client to the [standard WordPress.com server](https://wordpress.com/support/mcp/) at `https://public-api.wordpress.com/wpcom/v2/mcp/v1`. Sign in with an account that belongs to the site. Keep the account read-only until the client needs to make changes.
-3. Review the site’s AI tools or Jetpack AI settings under **MCP and Connectors**. Allow only the wp-mem abilities the client needs. Writes require permission at the account, site and individual resource levels. The [ChatGPT WordPress app](https://jetpack.com/support/create-better-content-with-jetpack-ai/mcp/) has a curated tool list and may report wp-mem in `not_offered` even when the site publishes all its abilities.
+3. Review the site’s AI tools or Jetpack AI settings under **MCP and Connectors**. Allow only the wp-mem abilities the client needs. Writes require permission at the account, site and individual resource levels. If the bundled WordPress app reports [`not_offered`](#why-the-wordpress-app-reports-not_offered), check the connection first.
 4. Ask the client to search for `wp-mem` with `wpcom_site` set to the intended domain or site ID. On the four-tool interface, **search twice**. The default `readonly: false` search returns operations that require approval. Use `readonly: true` to find reads.
 
 The [WordPress.com tools reference](https://wordpress.com/support/mcp/tools-reference/#abilities-published-by-connected-sites) covers both interfaces. In a client with `search`, `describe` and `execute`, use the discovered names such as `remote:wp-mem/get-document`. In a client with individual tools, use `search_remote_abilities`, `describe_remote_abilities`, `execute_remote_read_ability` and `execute_remote_ability`. WordPress.com may ask for approval. The plugin never needs your WordPress.com credential.
@@ -22,6 +22,18 @@ On the four-tool interface, run each of these `search` requests with your site i
 ```
 
 Pass up to five exact names at a time to `describe` with the same `wpcom_site` and `include_output_schema: true`. To run an ability, pass its `name`, `wpcom_site` and `input` to `execute`. Approve the specific change and content before any write. The site's result is in `data`.
+
+## Why the WordPress app reports `not_offered`
+
+In the bundled WordPress app in Codex or ChatGPT, `search-remote-abilities` can return zero callable tools and count wp-mem matches under `not_offered`. The site publishes those matches, but the [app’s tool list](https://jetpack.com/support/create-better-content-with-jetpack-ai/mcp/) omits them. Text searches can match related names. Changing roles won’t add tools to the app.
+
+In wp-mem, open **Databases → All databases** and choose **New database** if available. To use an agent, [connect directly to WordPress.com MCP](#connect-a-site) with the same site and account.
+
+Search both read and write tools. Describe `remote:wp-mem/list-databases` and `remote:wp-mem/create-database`. Creation requires a `title`. Inspecting its schema creates nothing. Execute only the list operation with `{}`. An empty `databases` array is a successful read.
+
+- **Missing or incompatible plugin.** Confirm wp-mem is active on the selected site. Check the version in workspace Help against the [database abilities](../includes/abilities/databases.php) in that release.
+- **Disabled ability.** Have the site owner check that specific operation under **Site-published abilities** on the Read or Write tab.
+- **Access denied.** Check the account’s MCP access and WordPress permissions for the requested action. If `canCreate` is false, the account can’t create a database even when it can discover the schema.
 
 ## Try a private document
 
@@ -238,6 +250,8 @@ On an empty Home or Inbox, start with `recents` from `wp-mem/get-tree` and `wp-m
 When `wp-mem/get-inbox` returns an empty `items` list, read `recents` from `wp-mem/get-tree`. The tree’s `pages`, `sections` and `recents`, and the `recents` returned by `wp-mem/record-page-visit`, use the same `isEmptyDraft` check as search. It considers only content visible to the caller.
 
 **Database records ([#690](https://github.com/WEELO-Factory/wp-mem/issues/690), [#691](https://github.com/WEELO-Factory/wp-mem/issues/691), [#693](https://github.com/WEELO-Factory/wp-mem/issues/693)).** [Search inside the database](#find-shared-work) with `wp-mem/query-view`. Pass a result’s ID as `recordId` to `wp-mem/get-record-context` and read `record.fields` when `isRecord` is true. The page body is optional. If the context request fails or properties are unavailable, report that limitation instead of describing the record as empty.
+
+**Create a record while consulting another ([#768](https://github.com/WEELO-Factory/wp-mem/issues/768)).** Read the source with `wp-mem/get-record-context` and check `database.canCreateRecord`. Keep the source separate from the draft. With approval, pass `database.id` as `databaseId`, the new `title`, chosen `fields` and intended `visibility` to `wp-mem/create-record`. Verify with `wp-mem/get-record` using the same `databaseId` and the **new** `record.id` as `recordId`.
 
 To record a database visit, pass the record ID as `pageId` to `wp-mem/record-page-visit`. Check `recents` and `lastPageId` in `wp-mem/get-tree`. Unpinning a record leaves its visit in Recent. Losing access to either the record or its database removes the visit on the next read.
 
