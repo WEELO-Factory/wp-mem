@@ -190,6 +190,13 @@ const fetch = async ({ path, method = 'GET', data, signal }) => {
         if (accountHandler) return accountHandler(data);
         return { appearance: data?.appearance || 'system' };
     }
+    if (route === '/section-order' && method === 'POST') {
+        return {
+            home: data?.home || ['assignments', 'recents', 'favorites', 'pages', 'posts', 'databases'],
+            sidebar: data?.sidebar || ['wikis', 'create', 'favorites', 'recents', 'personal', 'shared', 'databases'],
+            scope: 'self-site',
+        };
+    }
     if (route === '/wiki/index') return { rootPageId: 0, totalPages: 0, sections: {}, wikiHomes: wikiHomesState };
     if (route === '/tree' && treeHandler) return treeHandler(signal);
     if (route === '/tree')

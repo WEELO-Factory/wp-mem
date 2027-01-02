@@ -66,6 +66,15 @@ import { Workspace, useWorkspace, useResource, Loading, post } from './ui.jsx';
 import { Commands, Inbox, CoreCommands } from './commands.jsx';
 import { Document } from './document.jsx';
 import { Database, Directory, DatabaseDialogs, HomeAssignments } from './databases.jsx';
+import { assignmentDatabases } from './databases.mjs';
+import { DragHandle, ReorderHint, useSectionReorder } from './reorder.jsx';
+import {
+    HOME_SECTION_DEFAULTS,
+    SIDEBAR_SECTION_DEFAULTS,
+    areTreeSectionsContiguous,
+    normalizeSectionOrder,
+    orderSections,
+} from './section-order.mjs';
 import { Sharing, SharingActions, redeem } from './sharing.jsx';
 import { SessionsDialog } from './sessions.jsx';
 import { Guests } from './guests.jsx';
@@ -363,7 +372,21 @@ function WikiShortcut({ item, dismiss }) {
  * @param {{ dismiss?: any }} [props]
  */
 function Navigation({ dismiss } = {}) {
-    const { app, route, tree, collections, databaseLinks, unread, open, current, toggleBranch, setPin, treeBusy } = useWorkspace();
+    const {
+        app,
+        route,
+        tree,
+        collections,
+        databaseLinks,
+        unread,
+        open,
+        current,
+        toggleBranch,
+        setPin,
+        treeBusy,
+        sectionOrder,
+        reorderSections,
+    } = useWorkspace();
     const admin = adminCapabilities(app.config);
     const { active, showNew } = frameState({
         active: route.view,
@@ -372,6 +395,10 @@ function Navigation({ dismiss } = {}) {
         canAdmin: admin.canAccess,
     });
     const touch = useRef(/** @type {Touch | undefined} */ (undefined));
+    const sectionsRef = useRef(/** @type {HTMLDivElement | null} */ (null));
+    const [panelOpen, setPanelOpen] = useState(/** @type {Record<string, boolean>} */ ({ recents: false }));
+    const isPanelOpen = (id) => (Object.hasOwn(panelOpen, id) ? panelOpen[id] : true);
+    const togglePanel = (id) => setPanelOpen((prev) => ({ ...prev, [id]: !(Object.hasOwn(prev, id) ? prev[id] : true) }));
     const disclosureRef = useRef(null);
     disclosureRef.current = (event) => {
         if (treeBusy) return;
@@ -447,6 +474,215 @@ function Navigation({ dismiss } = {}) {
             default: return null;
         }
     });
+    const sidebarCandidates = [];
+    if (wikiShortcuts.length > 1) {
+        sidebarCandidates.push({
+            id: 'wikis',
+            label: 'Wikis',
+            render: () => (
+                <PanelBody title="Wikis" opened={isPanelOpen('wikis')} onToggle={() => togglePanel('wikis')}>
+                    <Flex direction="column" expanded={false} justify="flex-start" align="stretch" gap={0}>
+                        {wikiShortcuts.map(renderWikiShortcut)}
+                    </Flex>
+                </PanelBody>
+            ),
+        });
+    }
+    if (create.length > 1) {
+        sidebarCandidates.push({
+            id: 'create',
+            label: 'Create',
+            render: () => (
+                <PanelBody title="Create" opened={isPanelOpen('create')} onToggle={() => togglePanel('create')}>
+                    <Flex direction="column" expanded={false} justify="flex-start" align="stretch" gap={0}>
+                        {create}
+                    </Flex>
+                </PanelBody>
+            ),
+        });
+    }
+    if (favorites.length > 0) {
+        sidebarCandidates.push({
+            id: 'favorites',
+            label: 'Favorites',
+            render: () => (
+                <PanelBody title="Favorites" opened={isPanelOpen('favorites')} onToggle={() => togglePanel('favorites')}>
+                    <Flex direction="column" expanded={false} justify="flex-start" align="stretch" gap={0}>
+                        {favorites.map((item) => (
+                            <Flex key={item.id} gap={0}>
+                                {readItem(item)}
+                                <Button
+                                    icon={starFilled}
+                                    size="small"
+                                    disabled={treeBusy}
+                                    label={'Unpin ' + titleOf(item)}
+                                    onClick={() => setPin(item.id, false)}
+                                />
+                            </Flex>
+                        ))}
+                    </Flex>
+                </PanelBody>
+            ),
+        });
+    }
+    if (recents.length > 0) {
+        sidebarCandidates.push({
+            id: 'recents',
+            label: 'Recent',
+            render: () => (
+                <PanelBody title="Recent" opened={isPanelOpen('recents')} onToggle={() => togglePanel('recents')}>
+                    {recents.map((item) => (
+                        <Flex key={item.id} gap={0}>
+                            {readItem(item, { recent: true })}
+                        </Flex>
+                    ))}
+                </PanelBody>
+            ),
+        });
+    }
+    if (sections.personal.length > 0) {
+        sidebarCandidates.push({
+            id: 'personal',
+            label: 'Personal',
+            isTree: true,
+            render: () => (
+                <PanelBody
+                    className="wm-personal"
+                    title={<span className="wm-personal-label">Personal</span>}
+                    opened={isPanelOpen('personal')}
+                    onToggle={() => togglePanel('personal')}
+                >
+                    {({ opened }) => (
+                        <>
+                            <PersonalInfo
+                                note={tree.data.sectionNotes?.personal || personalSectionNote}
+                                inline={!!dismiss}
+                            />
+                            {opened && <PageTree pages={sections.personal} tree={tree} current={current} />}
+                        </>
+                    )}
+                </PanelBody>
+            ),
+        });
+    }
+    if (sections.shared.length > 0) {
+        sidebarCandidates.push({
+            id: 'shared',
+            label: 'Shared',
+            isTree: true,
+            render: () => (
+                <PanelBody title="Shared" opened={isPanelOpen('shared')} onToggle={() => togglePanel('shared')}>
+                    <PageTree pages={sections.shared} tree={tree} current={current} />
+                </PanelBody>
+            ),
+        });
+    }
+    sidebarCandidates.push({
+        id: 'databases',
+        label: 'Databases',
+        render: () => (
+            <PanelBody title="Databases" opened={isPanelOpen('databases')} onToggle={() => togglePanel('databases')}>
+                <Flex direction="column" expanded={false} justify="flex-start" align="stretch" gap={0}>
+                    {row('databases', 'All databases', itemIcon('wp_mem_db'))}
+                    {!databaseLinks && <Loading resource={collections} />}
+                    {databaseLinks?.databases.map((db) => (
+                        <Flex key={db.id} gap={0}>
+                            <SidebarItem
+                                item={db}
+                                postType="wp_mem_db"
+                                isPressed={active === 'database' && db.id === route.id}
+                                onClick={() => app.go('database', db.id)}
+                            />
+                            {!!db.views?.length && (
+                                <DropdownMenu
+                                    icon={moreVertical}
+                                    label={'Views for ' + titleOf(db)}
+                                    popoverProps={{ flip: true, resize: false, shift: true, inline: !!dismiss }}
+                                    controls={db.views.map((view) => ({
+                                        title: view.name,
+                                        onClick: () => app.go('database', db.id, view.id),
+                                    }))}
+                                />
+                            )}
+                        </Flex>
+                    ))}
+                </Flex>
+            </PanelBody>
+        ),
+    });
+
+    const savedSidebarOrder = sectionOrder?.sidebar || SIDEBAR_SECTION_DEFAULTS;
+    const baseVisibleIds = orderSections(sidebarCandidates, savedSidebarOrder).map((item) => item.id);
+    const sidebarReorder = useSectionReorder({
+        surface: 'sidebar',
+        order: savedSidebarOrder,
+        visibleIds: baseVisibleIds,
+        onCommit: (next) => reorderSections('sidebar', next),
+        containerRef: sectionsRef,
+        scrollContainerSelector: '.wm-destinations',
+    });
+    const orderedSidebar = orderSections(sidebarCandidates, sidebarReorder.activeOrder);
+    const visibleSidebarIds = orderedSidebar.map((item) => item.id);
+    const canReorderSidebar = visibleSidebarIds.length > 1;
+    const treeContiguous = areTreeSectionsContiguous(visibleSidebarIds);
+
+    const renderSidebarSection = (section) => {
+        const classes = ['wm-reorder-section', 'wm-sidebar-section'];
+        if (sidebarReorder.draggingId === section.id) classes.push('wm-is-dragging');
+        if (sidebarReorder.dropTarget?.targetId === section.id) {
+            classes.push(sidebarReorder.dropTarget.position === 'before' ? 'wm-drop-before' : 'wm-drop-after');
+        }
+        return (
+            <div
+                key={section.id}
+                className={classes.join(' ')}
+                data-wm-section={section.id}
+                onPointerDown={(event) => sidebarReorder.onSectionPointerDown(section.id, section.label, event)}
+            >
+                {canReorderSidebar && (
+                    <DragHandle
+                        sectionId={section.id}
+                        label={section.label}
+                        className="wm-sidebar-drag-handle"
+                        reorder={sidebarReorder}
+                    />
+                )}
+                {section.render()}
+            </div>
+        );
+    };
+
+    const renderedSidebarNodes = [];
+    if (treeContiguous) {
+        let index = 0;
+        let placedTree = false;
+        while (index < orderedSidebar.length) {
+            if (orderedSidebar[index].isTree) {
+                const treeGroup = [];
+                while (index < orderedSidebar.length && orderedSidebar[index].isTree) {
+                    treeGroup.push(renderSidebarSection(orderedSidebar[index]));
+                    index += 1;
+                }
+                placedTree = true;
+                renderedSidebarNodes.push(
+                    <div id="wm-tree" key="wm-tree">
+                        {treeGroup}
+                    </div>
+                );
+            } else {
+                renderedSidebarNodes.push(renderSidebarSection(orderedSidebar[index]));
+                index += 1;
+            }
+        }
+        if (!placedTree) {
+            renderedSidebarNodes.push(<div id="wm-tree" key="wm-tree" />);
+        }
+    } else {
+        for (const section of orderedSidebar) {
+            renderedSidebarNodes.push(renderSidebarSection(section));
+        }
+    }
+
     return (
         <WorkspaceSidebar
             id="wm-sidebar"
@@ -455,6 +691,10 @@ function Navigation({ dismiss } = {}) {
                 touch.current = e.touches[0];
             }}
             onTouchEnd={(e) => {
+                if (sidebarReorder.wasRecentlyDragging() || e.defaultPrevented) {
+                    touch.current = undefined;
+                    return;
+                }
                 const start = touch.current,
                     end = e.changedTouches[0];
                 if (
@@ -490,101 +730,20 @@ function Navigation({ dismiss } = {}) {
                     {wikiShortcuts.length === 1 && renderWikiShortcut(wikiShortcuts[0])}
                     {create.length === 1 && create[0]}
                 </Flex>
-                {wikiShortcuts.length > 1 && (
-                    <PanelBody title="Wikis">
-                        <Flex direction="column" expanded={false} justify="flex-start" align="stretch" gap={0}>
-                            {wikiShortcuts.map(renderWikiShortcut)}
-                        </Flex>
-                    </PanelBody>
-                )}
-                {create.length > 1 && (
-                    <PanelBody title="Create">
-                        <Flex direction="column" expanded={false} justify="flex-start" align="stretch" gap={0}>
-                            {create}
-                        </Flex>
-                    </PanelBody>
-                )}
                 {!tree.data && <Loading resource={tree} />}
-                {favorites.length > 0 && (
-                    <PanelBody key="Favorites" title="Favorites">
-                        <Flex
-                            direction="column"
-                            expanded={false}
-                            justify="flex-start"
-                            align="stretch"
-                            gap={0}
-                        >
-                            {favorites.map((item) => (
-                                <Flex key={item.id} gap={0}>
-                                    {readItem(item)}
-                                    <Button
-                                        icon={starFilled}
-                                        size="small"
-                                        disabled={treeBusy}
-                                        label={'Unpin ' + titleOf(item)}
-                                        onClick={() => setPin(item.id, false)}
-                                    />
-                                </Flex>
-                            ))}
-                        </Flex>
-                    </PanelBody>
-                )}
-                {recents.length > 0 && (
-                    <PanelBody key="Recent" title="Recent" initialOpen={false}>
-                        {recents.map((item) => (
-                            <Flex key={item.id} gap={0}>
-                                {readItem(item, { recent: true })}
-                            </Flex>
-                        ))}
-                    </PanelBody>
-                )}
-                <div id="wm-tree">
-                    {sections.personal.length > 0 && (
-                        <PanelBody className="wm-personal" title={<span className="wm-personal-label">Personal</span>}>
-                            {({ opened }) => (
-                                <>
-                                    <PersonalInfo
-                                        note={tree.data.sectionNotes?.personal || personalSectionNote}
-                                        inline={!!dismiss}
-                                    />
-                                    {opened && <PageTree pages={sections.personal} tree={tree} current={current} />}
-                                </>
-                            )}
-                        </PanelBody>
-                    )}
-                    {sections.shared.length > 0 && (
-                        <PanelBody title="Shared">
-                            <PageTree pages={sections.shared} tree={tree} current={current} />
-                        </PanelBody>
-                    )}
+                <div
+                    ref={sectionsRef}
+                    id={treeContiguous ? undefined : 'wm-tree'}
+                    className={
+                        sidebarReorder.isReordering
+                            ? 'wm-sidebar-sections wm-is-reordering'
+                            : 'wm-sidebar-sections'
+                    }
+                    data-wm-reorder-list="sidebar"
+                >
+                    {canReorderSidebar && <ReorderHint id={sidebarReorder.hintId} />}
+                    {renderedSidebarNodes}
                 </div>
-                <PanelBody title="Databases">
-                    <Flex direction="column" expanded={false} justify="flex-start" align="stretch" gap={0}>
-                        {row('databases', 'All databases', itemIcon('wp_mem_db'))}
-                        {!databaseLinks && <Loading resource={collections} />}
-                        {databaseLinks?.databases.map((db) => (
-                            <Flex key={db.id} gap={0}>
-                                <SidebarItem
-                                    item={db}
-                                    postType="wp_mem_db"
-                                    isPressed={active === 'database' && db.id === route.id}
-                                    onClick={() => app.go('database', db.id)}
-                                />
-                                {!!db.views?.length && (
-                                    <DropdownMenu
-                                        icon={moreVertical}
-                                        label={'Views for ' + titleOf(db)}
-                                        popoverProps={{ flip: true, resize: false, shift: true, inline: !!dismiss }}
-                                        controls={db.views.map((view) => ({
-                                            title: view.name,
-                                            onClick: () => app.go('database', db.id, view.id),
-                                        }))}
-                                    />
-                                )}
-                            </Flex>
-                        ))}
-                    </Flex>
-                </PanelBody>
             </NavigableMenu>
             <Flex id="wm-admin" expanded={false} align="center" justify="space-between" gap={1}>
                 <Flex expanded={false} gap={1}>
@@ -602,18 +761,63 @@ function Navigation({ dismiss } = {}) {
 }
 
 function Home() {
-    const { app, tree, databaseLinks, open, workspaceEmpty, displayName } = useWorkspace();
+    const {
+        app,
+        tree,
+        collections,
+        databaseLinks,
+        open,
+        workspaceEmpty,
+        displayName,
+        sectionOrder,
+        reorderSections,
+    } = useWorkspace();
+    const sectionsRef = useRef(/** @type {HTMLDivElement | null} */ (null));
     const hour = new Date().getHours();
     const greeting =
         hour >= 5 && hour < 12 ? 'Good morning' : hour >= 12 && hour < 18 ? 'Good afternoon' : 'Good evening';
     const name = displayName?.trim().split(/\s+/)[0];
+    const refreshingAssignments = !databaseLinks?.databases && collections.pending;
+    const hasAssignments =
+        assignmentDatabases(refreshingAssignments ? collections.data?.databases : databaseLinks?.databases).length > 0;
     const groups = [
-        ['Recently visited', tree.data?.recents, { recent: true, emptyDraft: true }],
-        ['Favorites', tree.data?.pinItems],
-        ['Pages', tree.data?.pages?.filter((item) => item.postType !== 'post'), { emptyDraft: true }],
-        ['Posts', tree.data?.pages?.filter((item) => item.postType === 'post'), { emptyDraft: true }],
-        ['Databases', databaseLinks?.databases],
+        ['recents', 'Recently visited', tree.data?.recents, { recent: true, emptyDraft: true }],
+        ['favorites', 'Favorites', tree.data?.pinItems],
+        ['pages', 'Pages', tree.data?.pages?.filter((item) => item.postType !== 'post'), { emptyDraft: true }],
+        ['posts', 'Posts', tree.data?.pages?.filter((item) => item.postType === 'post'), { emptyDraft: true }],
+        ['databases', 'Databases', databaseLinks?.databases],
     ];
+    const homeCandidates = [];
+    if (hasAssignments) {
+        homeCandidates.push({
+            id: 'assignments',
+            label: 'My open assignments',
+            kind: 'assignments',
+        });
+    }
+    for (const [id, label, items, options] of groups) {
+        if (!items?.length) continue;
+        homeCandidates.push({
+            id,
+            label,
+            kind: 'card',
+            items,
+            options,
+            db: id === 'databases',
+        });
+    }
+    const savedHomeOrder = sectionOrder?.home || HOME_SECTION_DEFAULTS;
+    const baseVisibleHomeIds = orderSections(homeCandidates, savedHomeOrder).map((item) => item.id);
+    const homeReorder = useSectionReorder({
+        surface: 'home',
+        order: savedHomeOrder,
+        visibleIds: baseVisibleHomeIds,
+        onCommit: (next) => reorderSections('home', next),
+        containerRef: sectionsRef,
+        scrollContainerSelector: '#wm-content',
+    });
+    const orderedHome = orderSections(homeCandidates, homeReorder.activeOrder);
+    const canReorderHome = orderedHome.length > 1;
     const [searchShort, searchSuffix] = searchLabels.workspace.startsWith('Search ')
         ? ['Search', searchLabels.workspace.slice('Search'.length)]
         : [searchLabels.workspace, ''];
@@ -658,7 +862,6 @@ function Home() {
                     </span>
                 </Button>
             </Flex>
-            <HomeAssignments databases={databaseLinks?.databases} />
             {workspaceEmpty && (
                 <Card>
                     <CardHeader>
@@ -670,36 +873,99 @@ function Home() {
                     </CardBody>
                 </Card>
             )}
-            {groups.map(([label, items, options]) => {
-                const db = label === 'Databases';
-                if (!items?.length) return null;
-                return (
-                    <Card key={label}>
-                        <CardHeader>
-                            <strong>{label}</strong>
-                            {db && (
-                                <Button variant="link" onClick={() => app.go('databases')}>
-                                    View all
-                                </Button>
-                            )}
-                        </CardHeader>
-                        <CardBody>
-                            {items.slice(0, 6).map((item) => (
-                                <MenuItem
-                                    key={item.id}
-                                    className="wm-home-item"
-                                    title={titleOf(item)}
-                                    icon={itemIcon(db ? 'wp_mem_db' : item.postType)}
-                                    data-id={item.id}
-                                    onClick={() => app.go(db ? 'database' : 'read', item.id)}
+            {orderedHome.length > 0 && (
+                <div
+                    ref={sectionsRef}
+                    className={
+                        homeReorder.isReordering
+                            ? 'wm-home-sections wm-is-reordering'
+                            : 'wm-home-sections'
+                    }
+                    data-wm-reorder-list="home"
+                >
+                    {canReorderHome && <ReorderHint id={homeReorder.hintId} />}
+                    {orderedHome.map((section) => {
+                        const classes = ['wm-reorder-section', 'wm-home-section'];
+                        if (homeReorder.draggingId === section.id) classes.push('wm-is-dragging');
+                        if (homeReorder.dropTarget?.targetId === section.id) {
+                            classes.push(
+                                homeReorder.dropTarget.position === 'before' ? 'wm-drop-before' : 'wm-drop-after'
+                            );
+                        }
+                        if (section.kind === 'assignments') {
+                            return (
+                                <div
+                                    key={section.id}
+                                    className={classes.join(' ')}
+                                    data-wm-section={section.id}
+                                    onPointerDown={(event) =>
+                                        homeReorder.onSectionPointerDown(section.id, section.label, event)
+                                    }
                                 >
-                                    <PageRowLabel item={item} {...options} />
-                                </MenuItem>
-                            ))}
-                        </CardBody>
-                    </Card>
-                );
-            })}
+                                    {canReorderHome && (
+                                        <DragHandle
+                                            sectionId={section.id}
+                                            label={section.label}
+                                            className="wm-assignments-drag-handle"
+                                            reorder={homeReorder}
+                                        />
+                                    )}
+                                    <HomeAssignments databases={databaseLinks?.databases} />
+                                </div>
+                            );
+                        }
+                        return (
+                            <div
+                                key={section.id}
+                                className={classes.join(' ')}
+                                data-wm-section={section.id}
+                                onPointerDown={(event) =>
+                                    homeReorder.onSectionPointerDown(section.id, section.label, event)
+                                }
+                            >
+                                <Card>
+                                    <CardHeader className="wm-home-section-header">
+                                        <Flex
+                                            className="wm-home-section-heading"
+                                            align="center"
+                                            gap={1}
+                                            expanded={false}
+                                        >
+                                            {canReorderHome && (
+                                                <DragHandle
+                                                    sectionId={section.id}
+                                                    label={section.label}
+                                                    reorder={homeReorder}
+                                                />
+                                            )}
+                                            <strong>{section.label}</strong>
+                                        </Flex>
+                                        {section.db && (
+                                            <Button variant="link" onClick={() => app.go('databases')}>
+                                                View all
+                                            </Button>
+                                        )}
+                                    </CardHeader>
+                                    <CardBody>
+                                        {section.items.slice(0, 6).map((item) => (
+                                            <MenuItem
+                                                key={item.id}
+                                                className="wm-home-item"
+                                                title={titleOf(item)}
+                                                icon={itemIcon(section.db ? 'wp_mem_db' : item.postType)}
+                                                data-id={item.id}
+                                                onClick={() => app.go(section.db ? 'database' : 'read', item.id)}
+                                            >
+                                                <PageRowLabel item={item} {...section.options} />
+                                            </MenuItem>
+                                        ))}
+                                    </CardBody>
+                                </Card>
+                            </div>
+                        );
+                    })}
+                </div>
+            )}
         </Flex>
     );
 }
@@ -876,6 +1142,21 @@ function Shell({ app, ready }) {
     const [treeBusy, setTreeBusy] = useState(false);
     const [appearance, setAppearance] = useState(() => app.root.ownerDocument.documentElement.dataset.wpMemAppearance);
     const [appearanceBusy, setAppearanceBusy] = useState(false);
+    const [sectionOrder, setSectionOrder] = useState(() => ({
+        home: normalizeSectionOrder(app.config.homeSectionOrder, HOME_SECTION_DEFAULTS),
+        sidebar: normalizeSectionOrder(app.config.sidebarSectionOrder, SIDEBAR_SECTION_DEFAULTS),
+    }));
+    const confirmedSectionOrderRef = useRef(sectionOrder);
+    const latestSectionOrderRef = useRef(sectionOrder);
+    const sectionOrderQueueRef = useRef(
+        /** @type {{
+         *   home: { inFlight: boolean, pending: string[] | null },
+         *   sidebar: { inFlight: boolean, pending: string[] | null }
+         * }} */ ({
+            home: { inFlight: false, pending: null },
+            sidebar: { inFlight: false, pending: null },
+        })
+    );
     const [mq] = useState(() => matchMedia('(max-width: ' + COMPACT_BREAKPOINT + 'px)'));
     const [drawerMq] = useState(() => matchMedia(SIDEBAR_DRAWER_MEDIA_QUERY));
     const [compact, setCompact] = useState(mq.matches);
@@ -953,6 +1234,53 @@ function Shell({ app, ready }) {
         } finally {
             setAppearanceBusy(false);
         }
+    };
+
+    const flushSectionOrder = async (surface) => {
+        const queue = sectionOrderQueueRef.current[surface];
+        if (queue.inFlight) return;
+        const defaults = surface === 'home' ? HOME_SECTION_DEFAULTS : SIDEBAR_SECTION_DEFAULTS;
+        queue.inFlight = true;
+        try {
+            while (queue.pending) {
+                const next = queue.pending;
+                queue.pending = null;
+                try {
+                    const saved = await post(app, '/section-order', { [surface]: next });
+                    const confirmed = saved?.[surface];
+                    if (!Array.isArray(confirmed)) throw new Error('Could not save section order.');
+                    const clean = normalizeSectionOrder(confirmed, defaults);
+                    confirmedSectionOrderRef.current = { ...confirmedSectionOrderRef.current, [surface]: clean };
+                    if (!queue.pending) {
+                        latestSectionOrderRef.current = { ...latestSectionOrderRef.current, [surface]: clean };
+                        setSectionOrder((prev) => ({ ...prev, [surface]: clean }));
+                    }
+                } catch (error) {
+                    if (!queue.pending) {
+                        const rollback = confirmedSectionOrderRef.current[surface];
+                        latestSectionOrderRef.current = { ...latestSectionOrderRef.current, [surface]: rollback };
+                        setSectionOrder((prev) => ({ ...prev, [surface]: rollback }));
+                        app.notice(error?.message || 'Could not save section order.', 'error');
+                    }
+                }
+            }
+        } finally {
+            queue.inFlight = false;
+            if (queue.pending) flushSectionOrder(surface);
+        }
+    };
+
+    const reorderSections = (surface, nextOrder) => {
+        const defaults = surface === 'home' ? HOME_SECTION_DEFAULTS : SIDEBAR_SECTION_DEFAULTS;
+        const normalized = normalizeSectionOrder(nextOrder, defaults);
+        const current = latestSectionOrderRef.current[surface];
+        if (current.length === normalized.length && current.every((id, idx) => id === normalized[idx])) {
+            return;
+        }
+        latestSectionOrderRef.current = { ...latestSectionOrderRef.current, [surface]: normalized };
+        setSectionOrder((prev) => ({ ...prev, [surface]: normalized }));
+        sectionOrderQueueRef.current[surface].pending = normalized;
+        flushSectionOrder(surface);
     };
 
     useEffect(() => {
@@ -1113,6 +1441,8 @@ function Shell({ app, ready }) {
         appearance,
         appearanceBusy,
         selectAppearance,
+        sectionOrder,
+        reorderSections,
         collections,
         databaseLinks,
         displayName,
