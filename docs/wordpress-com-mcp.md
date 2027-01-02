@@ -251,6 +251,8 @@ When `wp-mem/get-inbox` returns an empty `items` list, read `recents` from `wp-m
 
 **Database records ([#690](https://github.com/WEELO-Factory/wp-mem/issues/690), [#691](https://github.com/WEELO-Factory/wp-mem/issues/691), [#693](https://github.com/WEELO-Factory/wp-mem/issues/693)).** [Search inside the database](#find-shared-work) with `wp-mem/query-view`. Pass a result’s ID as `recordId` to `wp-mem/get-record-context` and read `record.fields` when `isRecord` is true. The page body is optional. If the context request fails or properties are unavailable, report that limitation instead of describing the record as empty.
 
+**Create a record while consulting another ([#768](https://github.com/WEELO-Factory/wp-mem/issues/768)).** Read the source with `wp-mem/get-record-context` and check `database.canCreateRecord`. Keep the source separate from the draft. With approval, pass `database.id` as `databaseId`, the new `title`, chosen `fields` and intended `visibility` to `wp-mem/create-record`. Verify with `wp-mem/get-record` using the same `databaseId` and the **new** `record.id` as `recordId`.
+
 To record a database visit, pass the record ID as `pageId` to `wp-mem/record-page-visit`. Check `recents` and `lastPageId` in `wp-mem/get-tree`. Unpinning a record leaves its visit in Recent. Losing access to either the record or its database removes the visit on the next read.
 
 Pass a recent item's `id` as `pageId` to `wp-mem/get-document`. Both recent entries and documents expose `hasShares` for active grants or links. WordPress roles can still provide access to an unshared draft. Check `canEdit` on the document before using `wp-mem/update-document`. To inspect your access and who can reshare the page, use `wp-mem/get-page-sharing`.

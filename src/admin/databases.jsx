@@ -43,6 +43,7 @@ import {
     parseEmbedDataset,
     presetVisibilityOptions,
     quickFilterChoices,
+    recordReference,
     resolveRecordReturnRoute,
     shouldSubmitTextCell,
     updateSortRule,
@@ -390,11 +391,22 @@ export function RecordProperties({ page }) {
                 >
                     {db.title}
                 </Button>
-                {record.canEdit && (
-                    <Button variant="secondary" onClick={() => open({ type: 'record', db, people, record })}>
-                        Edit properties
-                    </Button>
-                )}
+                <Flex expanded={false} wrap gap={2}>
+                    {record.canEdit && (
+                        <Button variant="secondary" onClick={() => open({ type: 'record', db, people, record })}>
+                            Edit properties
+                        </Button>
+                    )}
+                    {db.canCreateRecord && (
+                        <Button
+                            variant="secondary"
+                            icon={plus}
+                            onClick={() => open({ type: 'record', db, people, sourceId: record.id })}
+                        >
+                            New record
+                        </Button>
+                    )}
+                </Flex>
             </CardHeader>
             <CardBody>
                 {db.fields.map((field) => (
@@ -1778,7 +1790,39 @@ function DatabaseForm({ db } = {}) {
     );
 }
 
-function RecordDialog({ type, db, people, record, preset = {} }) {
+function SourceRecord({ databaseId, sourceId }) {
+    const { revision } = useWorkspace();
+    const context = useResource('/records/' + sourceId + '/context', revision);
+    const source = recordReference(context.data, databaseId, sourceId);
+    return (
+        <section className="wm-record-source" aria-label="Source record">
+            <Panel>
+                <PanelBody title="Source record" initialOpen>
+                    {context.pending || context.error ? (
+                        <Loading resource={context} />
+                    ) : source ? (
+                        <dl>
+                            <div className="wm-record-prop-row">
+                                <dt className="wm-record-prop-label">Title</dt>
+                                <dd><strong>{source.title}</strong></dd>
+                            </div>
+                            {source.properties.map(({ id, name, value }) => (
+                                <div key={id} className="wm-record-prop-row">
+                                    <dt className="wm-record-prop-label">{name}</dt>
+                                    <dd>{value || '—'}</dd>
+                                </div>
+                            ))}
+                        </dl>
+                    ) : (
+                        <p>Source record is unavailable.</p>
+                    )}
+                </PanelBody>
+            </Panel>
+        </section>
+    );
+}
+
+function RecordDialog({ type, db, people, record, preset = {}, sourceId }) {
     const { app, close } = useWorkspace();
     const template = type === 'templates';
     const [templates, setTemplates] = useState(db.templates || []);
@@ -1838,18 +1882,13 @@ function RecordDialog({ type, db, people, record, preset = {} }) {
         } else {
             const result = await post(app, endpoint(db) + '/records', { title, fields, templateId, visibility });
             if (edit) app.go('edit', result.record.id);
+            else if (sourceId) app.go('read', result.record.id);
         }
         if (!record) app.emit('pages-changed');
         close();
     };
-    return (
-        <FormDialog
-            title={template ? 'Templates' : record ? 'Edit properties' : 'New record'}
-            submit={template ? 'Save template' : record ? 'Save' : 'Create'}
-            disabled={!title.trim() || !valid}
-            close={close}
-            save={save}
-        >
+    const inputs = (
+        <>
             {template &&
                 templates.map((t) => (
                     <Flex key={t.id} wrap gap={2} align="center">
@@ -1943,6 +1982,25 @@ function RecordDialog({ type, db, people, record, preset = {} }) {
                     onChange={setEdit}
                 />
             )}
+        </>
+    );
+    return (
+        <FormDialog
+            title={template ? 'Templates' : record ? 'Edit properties' : 'New record'}
+            submit={template ? 'Save template' : record ? 'Save' : 'Create'}
+            disabled={!title.trim() || !valid}
+            close={close}
+            save={save}
+            size={sourceId ? 'large' : undefined}
+        >
+            {sourceId ? (
+                <div className="wm-record-compose">
+                    <SourceRecord databaseId={db.id} sourceId={sourceId} />
+                    <Flex direction="column" expanded={false} justify="flex-start" gap={4} align="stretch">
+                        {inputs}
+                    </Flex>
+                </div>
+            ) : inputs}
         </FormDialog>
     );
 }

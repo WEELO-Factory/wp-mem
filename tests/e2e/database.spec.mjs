@@ -229,6 +229,84 @@ test('#40 edits record properties from its page view and reflects updates back i
 });
 
 
+test('#768 consult a message while composing a separate record without copying or changing the source', async ({ page, site }) => {
+    const db = await createDatabase(site, {
+        title: 'Email',
+        fields: ['Subject', 'From', 'To', 'Body'].map((name) => ({ id: name.toLowerCase(), name, type: 'text' })),
+    });
+    const fields = {
+        subject: 'Access', from: 'jo@example.com', to: 'lee@example.com',
+        body: 'Which entrance?\n' + 'Long directions. '.repeat(30).trim(),
+    };
+    const message = await createRecord(site, db.id, { title: 'Visit', fields });
+    await page.setViewportSize({ width: 1100, height: 610 });
+    await site.open(page, `read/${message.id}`);
+    await page.getByRole('button', { name: 'New record', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'New record' });
+    const input = (name) => dialog.getByLabel(name, { exact: true });
+    const source = dialog.getByRole('region', { name: 'Source record' });
+    await expect(source).toContainText(message.title);
+    for (const name of ['Title', 'Subject', 'From', 'To', 'Body']) await expect(input(name)).toHaveValue('');
+    await input('Title').fill(message.title);
+    await input('Subject').fill(fields.subject);
+    await source.getByRole('button', { name: 'Source record' }).click();
+    await expect(source.getByText(fields.body)).toBeHidden();
+    await input('Body').fill('Use the west door.');
+    await source.getByRole('button', { name: 'Source record' }).click();
+    for (const value of Object.values(fields)) await expect(source.getByText(value, { exact: true })).toBeVisible();
+    await expect(input('Title')).toHaveValue(message.title);
+    await expect(input('Body')).toHaveValue('Use the west door.');
+    await input('From').fill(fields.to);
+    await input('To').fill(fields.from);
+    const submit = dialog.getByRole('button', { name: 'Create', exact: true });
+    await submit.scrollIntoViewIfNeeded();
+    const toggle = source.getByRole('button', { name: 'Source record' });
+    await expect(toggle).toBeInViewport({ ratio: 1 });
+    const saved = page.waitForResponse((response) =>
+        response.request().method() === 'POST' && decodeURIComponent(response.url()).includes(`/databases/${db.id}/records`)
+    );
+    await submit.click();
+    const { record } = await (await saved).json();
+    expect(record.id).not.toBe(message.id);
+    await expect(page).toHaveURL(new RegExp(`#/read/${record.id}$`));
+    await expect(page.locator('.wm-record-properties')).toContainText('Use the west door.');
+    expect(record.fields).toEqual({ subject: fields.subject, from: fields.to, to: fields.from, body: 'Use the west door.' });
+    const original = await site.api('GET', `/wp-mem/v1/databases/${db.id}/records/${message.id}`);
+    expect(original.record.fields).toEqual(fields);
+    expect(original.record.revision).toBe(message.revision);
+});
+
+test('#768 source lookup can be retried without losing input and readers cannot create records', async ({ page, site }) => {
+    const db = await createDatabase(site, { title: 'Events', visibility: 'workspace' });
+    const notes = 'West door ' + 'x'.repeat(240);
+    const row = await createRecord(site, db.id, { title: 'Visit', visibility: 'workspace', fields: { notes } });
+    await site.open(page, `read/${row.id}`);
+    await page.setViewportSize({ width: 375, height: 680 });
+    const create = page.getByRole('button', { name: 'New record', exact: true });
+    await expect(create).toBeVisible();
+    await page.route(isRecordContext, (route) =>
+        route.fulfill({ status: 503, json: { message: 'Source temporarily unavailable.' } }), { times: 1 });
+    await create.click();
+    const dialog = page.getByRole('dialog', { name: 'New record' });
+    const source = dialog.getByRole('region', { name: 'Source record' });
+    await expect(source).toContainText('Source temporarily unavailable.');
+    await expect(source).not.toContainText('West door');
+    await dialog.getByLabel('Title', { exact: true }).fill('Arrival');
+    await source.getByRole('button', { name: 'Retry' }).click();
+    await expect(source).toContainText(notes);
+    expect(await source.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await expect(dialog.getByLabel('Title', { exact: true })).toHaveValue('Arrival');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await page.locator('.wm-record-properties').getByRole('button', { name: 'Events', exact: true }).click();
+    await create.click();
+    await expect(dialog).toBeVisible();
+    await expect(source).toHaveCount(0);
+    const reader = await site.login('reader');
+    await site.open(reader, `read/${row.id}`);
+    await expect(reader.locator('.wm-record-properties')).toContainText('West door');
+    await expect(reader.getByRole('button', { name: 'New record', exact: true })).toHaveCount(0);
+});
+
 test('#41 defines custom typed properties, saves typed values, and tracks creator vs last editor', async ({ page, site }) => {
     const db = await createDatabase(site, { title: 'Budget Tracker' });
     await site.open(page, `database/${db.id}`);

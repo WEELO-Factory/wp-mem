@@ -793,6 +793,37 @@ html, body.wp-mem-workspace { overscroll-behavior: none; }
     -webkit-overflow-scrolling: touch;
 }
 .wm-record-properties { overflow-wrap: anywhere; }
+.wm-record-compose {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--wpds-dimension-gap-lg, 16px);
+}
+.wm-record-source {
+    align-self: start;
+    overflow-wrap: anywhere;
+}
+.wm-record-source dl {
+    max-height: 28vh;
+    overflow: auto;
+    margin: 0;
+}
+.wm-record-source dd {
+    margin: 0;
+    white-space: pre-wrap;
+}
+@media (min-width: 782px) {
+    .wm-record-compose {
+        grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    }
+    .wm-record-source {
+        position: sticky;
+        inset-block-start: 0;
+    }
+    .wm-record-source dl {
+        /* Reserve the modal header, panel toggle and form actions inside core's 70vh dialog. */
+        max-height: clamp(112px, 70vh - 232px, 44vh);
+    }
+}
 .wm-record-prop-row {
     padding-block: var(--wpds-dimension-gap-xs, 4px);
     border-block-end: 1px solid var(--wpds-color-stroke-surface-neutral-weak, transparent);

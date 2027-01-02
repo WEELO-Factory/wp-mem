@@ -295,7 +295,32 @@ $private_rec_id = (int) mcp_call(
 mcp_assert( 'private' === get_post_status( $private_rec_id ), 'Private record context and reads are hidden from subscribers. Creation must persist private status by default.');
 $bodyless_context = mcp_call( 'get-record-context', array( 'recordId' => $private_rec_id ) );
 mcp_assert( '' === get_post_field( 'post_content', $private_rec_id ) && 'Ready for review' === $bodyless_context['record']['fields']['notes'], '#690 #693 Read record properties even when the optional body is empty.' );
+$message = mcp_call(
+	'create-record',
+	array(
+		'databaseId' => $alpha_id,
+		'title'      => 'Entrance',
+		'visibility' => 'workspace',
+		'fields'     => array( 'notes' => 'Which door?' ),
+	)
+)['record'];
+$source = mcp_call( 'get-record-context', array( 'recordId' => $message['id'] ) );
+mcp_assert( $source['database']['canCreateRecord'] && 'Which door?' === $source['record']['fields']['notes'], '#768 Read a source and check creation access.' );
+$reply_input = array(
+	'databaseId' => $source['database']['id'],
+	'title'      => $source['record']['title'],
+	'fields'     => array( 'notes' => 'Use the west door.' ),
+);
+$reply_id = mcp_call( 'create-record', $reply_input )['record']['id'];
+$reply    = mcp_call( 'get-record', array( 'databaseId' => $alpha_id, 'recordId' => $reply_id ) )['record'];
+mcp_assert( $message['id'] !== $reply_id && 'Use the west door.' === $reply['fields']['notes'] && 'private' === $reply['postStatus'], '#768 Save a separate record with its own fields and visibility.' );
+$original = mcp_call( 'get-record-context', array( 'recordId' => $message['id'] ) )['record'];
+mcp_assert( $message['revision'] === $original['revision'] && $message['fields'] === $original['fields'], '#768 Creating the reply must leave the source intact.' );
 wp_set_current_user( 3 );
+$reader_context = mcp_call( 'get-record-context', array( 'recordId' => $message['id'] ) );
+mcp_assert( ! $reader_context['database']['canCreateRecord'], '#768 A reader can reference a shared source without creation access.' );
+mcp_denied( 'create-record', $reply_input, 403 );
+mcp_denied( 'get-record-context', array( 'recordId' => $reply_id ), 403 );
 mcp_denied( 'get-record', array( 'databaseId' => $alpha_id, 'recordId' => $private_rec_id ), 403 );
 mcp_denied( 'get-record-context', array( 'recordId' => $private_rec_id ), 403 );
 $private_search = mcp_call( 'query-view', array( 'databaseId' => $alpha_id, 'search' => 'Confidential Alpha Row' ) );
